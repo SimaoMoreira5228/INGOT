@@ -454,9 +454,9 @@ test "dce removes only dead pure instructions" {
     const effectful = opt.findFunction("effectful").?;
     try std.testing.expectEqual(@as(usize, 0), countOp(effectful, .mul));
     try std.testing.expectEqual(@as(usize, 1), countOp(effectful, .add));
-    try std.testing.expectEqual(@as(usize, 1), countOp(effectful, .alloca));
-    try std.testing.expectEqual(@as(usize, 2), countOp(effectful, .store));
-    try std.testing.expectEqual(@as(usize, 2), countOp(effectful, .load));
+    try std.testing.expectEqual(@as(usize, 0), countOp(effectful, .alloca));
+    try std.testing.expectEqual(@as(usize, 0), countOp(effectful, .store));
+    try std.testing.expectEqual(@as(usize, 0), countOp(effectful, .load));
 
     const sink = opt.findFunction("sink").?;
     try std.testing.expectEqual(@as(usize, 0), countOp(sink, .add));
@@ -624,7 +624,9 @@ test "optimization preserves memory and global semantics" {
     try optimizeChecked(opt);
 
     try std.testing.expectEqual(@as(usize, 0), countOp(opt.findFunction("bump").?, .mul));
-    try std.testing.expectEqual(@as(usize, 1), countOp(opt.findFunction("bump").?, .alloca));
+    try std.testing.expectEqual(@as(usize, 0), countOp(opt.findFunction("bump").?, .alloca));
+    try std.testing.expectEqual(@as(usize, 1), countOp(opt.findFunction("bump").?, .load));
+    try std.testing.expectEqual(@as(usize, 1), countOp(opt.findFunction("bump").?, .store));
 
     const bump_args = [_][]const i64{
         &.{5},

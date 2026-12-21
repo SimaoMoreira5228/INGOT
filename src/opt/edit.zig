@@ -16,6 +16,23 @@ pub fn unlinkInstruction(block: *ir.Block, v: *ir.Value) void {
     v.next = null;
 }
 
+pub fn removeInstruction(block: *ir.Block, v: *ir.Value) void {
+    unlinkInstruction(block, v);
+    v.block = null;
+}
+
+pub fn insertBefore(block: *ir.Block, before: *ir.Value, v: *ir.Value) void {
+    v.block = block;
+    v.prev = before.prev;
+    v.next = before;
+    if (before.prev) |previous| {
+        previous.next = v;
+    } else {
+        block.first = v;
+    }
+    before.prev = v;
+}
+
 pub fn removeValue(func: *ir.Function, v: *ir.Value) void {
     for (func.values.items, 0..) |candidate, i| {
         if (candidate == v) {
