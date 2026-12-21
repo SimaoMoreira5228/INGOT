@@ -117,4 +117,17 @@ pub fn build(b: *std.Build) void {
     cli_diff_globals.addFileArg(b.path("tests/ir/globals.ig"));
     cli_diff_globals.addArgs(&.{ "--", "5" });
     test_step.dependOn(&cli_diff_globals.step);
+
+    const cli_from_qbe = b.addRunArtifact(cli);
+    cli_from_qbe.addArgs(&.{"from-qbe"});
+    cli_from_qbe.addFileArg(b.path("tests/qbe/add.ssa"));
+    cli_from_qbe.addArg("-o");
+    const qbe_ir = cli_from_qbe.addOutputFileArg("add.ig");
+    test_step.dependOn(&cli_from_qbe.step);
+
+    const cli_diff_qbe = b.addRunArtifact(cli);
+    cli_diff_qbe.addArgs(&.{ "diff", "--func", "add" });
+    cli_diff_qbe.addFileArg(qbe_ir);
+    cli_diff_qbe.addArgs(&.{ "--", "20", "22" });
+    test_step.dependOn(&cli_diff_qbe.step);
 }

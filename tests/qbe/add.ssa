@@ -1,0 +1,6 @@
+export function w $add(w %a, w %b) {
+@start
+  %r =w add %a, %b
+  ret %r
+}
+data $str = { b "hi", b 0 }
