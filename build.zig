@@ -130,4 +130,23 @@ pub fn build(b: *std.Build) void {
     cli_diff_qbe.addFileArg(qbe_ir);
     cli_diff_qbe.addArgs(&.{ "--", "20", "22" });
     test_step.dependOn(&cli_diff_qbe.step);
+
+    const cli_diff_sum_o1 = b.addRunArtifact(cli);
+    cli_diff_sum_o1.addArgs(&.{ "diff", "-O1", "--func", "sum" });
+    cli_diff_sum_o1.addFileArg(b.path("tests/ir/sum.ig"));
+    cli_diff_sum_o1.addArgs(&.{ "--", "10" });
+    test_step.dependOn(&cli_diff_sum_o1.step);
+
+    const cli_run_jit_o1 = b.addRunArtifact(cli);
+    cli_run_jit_o1.addArgs(&.{ "run", "--jit", "-O1", "--func", "sum" });
+    cli_run_jit_o1.addFileArg(b.path("tests/ir/sum.ig"));
+    cli_run_jit_o1.addArgs(&.{ "--", "10" });
+    test_step.dependOn(&cli_run_jit_o1.step);
+
+    const cli_compile_o1 = b.addRunArtifact(cli);
+    cli_compile_o1.addArgs(&.{ "compile", "-O1" });
+    cli_compile_o1.addFileArg(b.path("tests/ir/sum.ig"));
+    cli_compile_o1.addArg("-o");
+    _ = cli_compile_o1.addOutputFileArg("sum.o");
+    test_step.dependOn(&cli_compile_o1.step);
 }
