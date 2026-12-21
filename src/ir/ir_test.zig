@@ -49,3 +49,62 @@ test "build sum loop with variables" {
 
     try verifier.verifyModule(std.testing.allocator, mod);
 }
+
+test "verifier rejects missing terminator" {
+    var ctx = try ir.Context.init(std.testing.allocator);
+    defer ctx.deinit();
+
+    const mod = try ctx.createModule("bad");
+    const i32_ty = try ctx.typeInt(32);
+    const func = try mod.createFunction("f", .c, &.{}, i32_ty);
+    var b = try builder_mod.FunctionBuilder.init(func);
+    _ = try b.constInt(i32_ty, 1);
+
+    try std.testing.expectError(error.MissingTerminator, verifier.verifyFunction(std.testing.allocator, func));
+}
+
+test "verifier rejects edge arg count mismatch" {
+    var ctx = try ir.Context.init(std.testing.allocator);
+    defer ctx.deinit();
+
+    const mod = try ctx.createModule("bad");
+    const i32_ty = try ctx.typeInt(32);
+    const func = try mod.createFunction("f", .c, &.{}, i32_ty);
+    var b = try builder_mod.FunctionBuilder.init(func);
+    const target = try b.newBlock("target");
+    _ = try target.addParam(i32_ty, null);
+    _ = try b.br(target);
+
+    b.at(target);
+    const val = try b.constInt(i32_ty, 7);
+    _ = try b.ret(val);
+
+    try std.testing.expectError(error.MissingEdgeArg, verifier.verifyFunction(std.testing.allocator, func));
+}
+
+test "verifier rejects non dominating use" {
+    var ctx = try ir.Context.init(std.testing.allocator);
+    defer ctx.deinit();
+
+    const mod = try ctx.createModule("bad");
+    const i32_ty = try ctx.typeInt(32);
+    const func = try mod.createFunction("f", .c, &.{}, i32_ty);
+    var b = try builder_mod.FunctionBuilder.init(func);
+    const left = try b.newBlock("left");
+    const right = try b.newBlock("right");
+    const end = try b.newBlock("end");
+    const cond = try b.constInt(i32_ty, 0);
+    _ = try b.brif(try b.icmp(.ne, cond, try b.constInt(i32_ty, 0)), left, right);
+
+    b.at(left);
+    const defined = try b.constInt(i32_ty, 9);
+    _ = try b.br(end);
+
+    b.at(right);
+    _ = try b.br(end);
+
+    b.at(end);
+    _ = try b.ret(defined);
+
+    try std.testing.expectError(error.UseNotDominated, verifier.verifyFunction(std.testing.allocator, func));
+}

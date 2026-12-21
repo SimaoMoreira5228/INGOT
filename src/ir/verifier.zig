@@ -363,7 +363,7 @@ fn verifyDominance(gpa: std.mem.Allocator, func: *Function, entry: *Block) Error
         for (0..n) |j| dom[i * n + j] = true;
         dom[i * n + i] = true;
     }
-    dom[entry_idx * n + entry_idx] = true;
+    for (0..n) |j| dom[entry_idx * n + j] = j == entry_idx;
 
     const new_dom = try alloc.alloc(bool, n);
     var changed = true;
