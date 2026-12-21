@@ -5,6 +5,7 @@ pub const verifier = @import("ir/verifier.zig");
 pub const text = @import("ir/text.zig");
 pub const binary = @import("ir/binary.zig");
 pub const opt = @import("opt/optimize.zig");
+pub const rewrite = @import("opt/rewrite.zig");
 pub const interp = @import("interp/interp.zig");
 pub const qbe = @import("frontend/qbe.zig");
 pub const bigint = @import("ir/bigint.zig");
@@ -31,6 +32,7 @@ test {
     _ = @import("ir/binary_test.zig");
     _ = @import("ir/features_test.zig");
     _ = @import("opt/opt_test.zig");
+    _ = @import("opt/rewrite_test.zig");
     _ = @import("opt/sccp_test.zig");
     _ = @import("opt/licm_test.zig");
     _ = @import("opt/mem2reg_test.zig");

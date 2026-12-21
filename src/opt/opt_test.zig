@@ -392,9 +392,9 @@ test "local cse reuses equivalent pure values" {
     try optimizeChecked(opt);
 
     const math = opt.findFunction("cse_math").?;
-    try std.testing.expectEqual(@as(usize, 3), countOp(math, .add));
+    try std.testing.expectEqual(@as(usize, 2), countOp(math, .add));
     try std.testing.expectEqual(@as(usize, 1), countOp(math, .mul));
-    try std.testing.expectEqual(@as(usize, 1), countOp(math, .sub));
+    try std.testing.expectEqual(@as(usize, 0), countOp(math, .sub));
 
     try std.testing.expectEqual(@as(usize, 3), countOp(opt.findFunction("secret_no_cse").?, .add));
     try std.testing.expectEqual(@as(usize, 3), countOp(opt.findFunction("frame_no_cse").?, .add));

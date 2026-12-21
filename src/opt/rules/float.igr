@@ -1,0 +1,2 @@
+rule fneg_fneg: (fneg (fneg x)) => x
+rule fabs_fabs: (fabs (fabs x)) => (fabs x)
