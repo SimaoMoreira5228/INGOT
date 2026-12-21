@@ -5,6 +5,8 @@ const cse = @import("cse.zig");
 const dce = @import("dce.zig");
 const cfg = @import("cfg.zig");
 const mem2reg = @import("mem2reg.zig");
+const sccp = @import("sccp.zig");
+const licm = @import("licm.zig");
 
 const max_iterations: usize = 8;
 
@@ -29,6 +31,9 @@ pub fn optimizeFunction(gpa: std.mem.Allocator, func: *ir.Function, opt_level: u
         const promoted = try mem2reg.promoteScalarAllocas(temp, func);
         changed = changed or promoted;
 
+        const propagated = try sccp.propagate(temp, func);
+        changed = changed or propagated;
+
         const folded = try const_fold.foldConstants(temp, func);
         changed = changed or folded;
 
@@ -43,6 +48,9 @@ pub fn optimizeFunction(gpa: std.mem.Allocator, func: *ir.Function, opt_level: u
 
         const promoted_after = try mem2reg.promoteScalarAllocas(temp, func);
         changed = changed or promoted_after;
+
+        const hoisted = try licm.hoistLoopInvariants(temp, func);
+        changed = changed or hoisted;
 
         if (!changed) break;
     }

@@ -25,11 +25,14 @@ comptime {
 
 test {
     _ = @import("analysis/dominators_test.zig");
+    _ = @import("analysis/loops_test.zig");
     _ = @import("ir/ir_test.zig");
     _ = @import("ir/text_test.zig");
     _ = @import("ir/binary_test.zig");
     _ = @import("ir/features_test.zig");
     _ = @import("opt/opt_test.zig");
+    _ = @import("opt/sccp_test.zig");
+    _ = @import("opt/licm_test.zig");
     _ = @import("opt/mem2reg_test.zig");
     _ = @import("opt/mem2reg_qbe_test.zig");
     _ = @import("opt/jit_opt_test.zig");
