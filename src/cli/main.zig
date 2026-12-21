@@ -19,6 +19,7 @@ const Command = enum {
     verify,
     interp,
     run,
+    diff,
     compile,
     dump,
 };
@@ -49,6 +50,7 @@ fn run(init: std.process.Init) !void {
         .verify => try cmdVerify(init, args[2..]),
         .interp => try cmdInterp(init, args[2..], false),
         .run => try cmdInterp(init, args[2..], true),
+        .diff => try cmdDiff(init, args[2..]),
         .compile => try cmdCompile(init, args[2..]),
         .dump => try cmdDump(init, args[2..]),
     }
@@ -60,6 +62,7 @@ fn parseCommand(s: []const u8) ?Command {
     if (std.mem.eql(u8, s, "verify")) return .verify;
     if (std.mem.eql(u8, s, "interp")) return .interp;
     if (std.mem.eql(u8, s, "run")) return .run;
+    if (std.mem.eql(u8, s, "diff")) return .diff;
     if (std.mem.eql(u8, s, "compile")) return .compile;
     if (std.mem.eql(u8, s, "dump")) return .dump;
     return null;
@@ -74,6 +77,7 @@ fn printUsage(io: Io) !void {
         \\  verify <file.ig>
         \\  interp [--func name] <file.ig> [-- args...]
         \\  run [--jit|--interp] [--func name] <file.ig> [-- args...]
+        \\  diff [--func name] <file.ig> [-- args...]
         \\  compile [-O0|-O1|-O2|-O3|-Os] [--target t] <file.ig> -o <out.o>
         \\  dump <file.ig>
         \\  version
@@ -225,6 +229,48 @@ fn cmdInterp(init: std.process.Init, args: []const []const u8, allow_jit: bool) 
 
     const result = if (use_jit) try runJit(init.gpa, module, func, parsed_args) else try interp.evalFunction(init.gpa, func, parsed_args);
     try printResult(init.io, result);
+}
+
+fn cmdDiff(init: std.process.Init, args: []const []const u8) !void {
+    const split = splitRuntimeArgs(args);
+    var input: ?[]const u8 = null;
+    var func_name: []const u8 = "main";
+    var i: usize = 0;
+    while (i < split.opts.len) : (i += 1) {
+        const arg = split.opts[i];
+        if (std.mem.eql(u8, arg, "--func")) {
+            i += 1;
+            if (i >= split.opts.len) return error.MissingFunction;
+            func_name = split.opts[i];
+        } else if (std.mem.startsWith(u8, arg, "-")) {
+            return error.UnknownOption;
+        } else if (input == null) {
+            input = arg;
+        } else {
+            return error.TooManyInputs;
+        }
+    }
+
+    const path = input orelse return error.MissingInput;
+    const module = try loadModule(init, path);
+    defer destroyModuleContext(moduleContext(module));
+
+    const func = module.findFunction(func_name) orelse return error.FunctionNotFound;
+    const parsed_args = try parseCallArgs(init.gpa, func, split.rest);
+    defer init.gpa.free(parsed_args);
+
+    const interpreted = try interp.evalFunction(init.gpa, func, parsed_args);
+    const compiled = try runJit(init.gpa, module, func, parsed_args);
+    if (interpreted.poison != compiled.poison or interpreted.bits != compiled.bits) {
+        std.debug.print("mismatch: interp poison={} bits={x} jit poison={} bits={x}\n", .{
+            interpreted.poison,
+            interpreted.bits,
+            compiled.poison,
+            compiled.bits,
+        });
+        return error.ResultMismatch;
+    }
+    try writeStdout(init.io, "ok\n");
 }
 
 fn parseCallArgs(gpa: Allocator, func: *ir.Function, raw: []const []const u8) ![]interp.Result {
