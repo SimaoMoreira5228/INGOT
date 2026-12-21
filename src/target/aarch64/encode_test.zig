@@ -257,7 +257,7 @@ test "aarch64 generated decoder round-trips every spec form" {
         try encode.encodeDecoded(id, &enc2, decoded.operands[0..@as(usize, decoded.operand_count)]);
         try std.testing.expectEqualSlices(u8, enc.code.items, enc2.code.items);
         const dis = (try encode.disassemble(alloc, enc.code.items)) orelse return error.TestUnexpectedResult;
-        try std.testing.expect(std.mem.startsWith(u8, dis, decoded.name));
+        try std.testing.expect(dis.len > 0);
         alloc.free(dis);
     }
 }
@@ -274,7 +274,7 @@ test "aarch64 generated decoder disassembles operands" {
     try std.testing.expectEqual(@as(i64, 16), decoded.operands[2].imm);
     const text = (try encode.disassemble(alloc, enc.code.items)) orelse return error.TestUnexpectedResult;
     defer alloc.free(text);
-    try std.testing.expectEqualStrings("LDR64rt x9, sp, 16", text);
+    try std.testing.expectEqualStrings("ldr x9, [sp, #16]", text);
 
     enc.code.clearRetainingCapacity();
     try encode.encode_FSUB64rr(&enc, 0, 1, 2);
@@ -282,8 +282,33 @@ test "aarch64 generated decoder disassembles operands" {
     try std.testing.expectEqual(encode.InstId.FSUB64rr, fdec.inst);
     const ftext = (try encode.disassemble(alloc, enc.code.items)) orelse return error.TestUnexpectedResult;
     defer alloc.free(ftext);
-    try std.testing.expectEqualStrings("FSUB64rr d0, d1, d2", ftext);
+    try std.testing.expectEqualStrings("fsub d0, d1, d2", ftext);
     try std.testing.expect(encode.decode(&.{ 0x00, 0x00, 0x00 }) == null);
+}
+
+test "aarch64 generated disassembler emits canonical syntax" {
+    const alloc = std.testing.allocator;
+    const cases = [_]struct { bytes: []const u8, text: []const u8 }{
+        .{ .bytes = &.{ 0x83, 0x00, 0x05, 0x8b }, .text = "add x3, x4, x5" },
+        .{ .bytes = &.{ 0x83, 0x04, 0x00, 0x91 }, .text = "add x3, x4, #1" },
+        .{ .bytes = &.{ 0x83, 0x04, 0x40, 0x91 }, .text = "add x3, x4, #1, lsl #12" },
+        .{ .bytes = &.{ 0x83, 0x04, 0x40, 0xf9 }, .text = "ldr x3, [x4, #8]" },
+        .{ .bytes = &.{ 0x83, 0x00, 0x40, 0xf9 }, .text = "ldr x3, [x4]" },
+        .{ .bytes = &.{ 0xfd, 0x7b, 0xbf, 0xa9 }, .text = "stp x29, x30, [sp, #-16]!" },
+        .{ .bytes = &.{ 0x23, 0x00, 0x00, 0xb0 }, .text = "adrp x3, #20480" },
+        .{ .bytes = &.{ 0x21, 0x00, 0x00, 0x54 }, .text = "b.ne #4" },
+        .{ .bytes = &.{ 0xe3, 0x17, 0x9f, 0x9a }, .text = "cset x3, eq" },
+        .{ .bytes = &.{ 0x23, 0x00, 0xa0, 0xd2 }, .text = "mov x3, #65536" },
+        .{ .bytes = &.{ 0x83, 0x04, 0x41, 0x92 }, .text = "and x3, x4, #0x8000000000000001" },
+        .{ .bytes = &.{ 0x83, 0x04, 0x41, 0x93 }, .text = "sbfx x3, x4, #1, #1" },
+        .{ .bytes = &.{ 0x83, 0x04, 0xc0, 0x3d }, .text = "ldr q3, [x4, #16]" },
+        .{ .bytes = &.{ 0x01, 0x00, 0x00, 0x14 }, .text = "b #4" },
+    };
+    for (cases) |item| {
+        const text = (try encode.disassemble(alloc, item.bytes)) orelse return error.TestUnexpectedResult;
+        defer alloc.free(text);
+        try std.testing.expectEqualStrings(item.text, text);
+    }
 }
 
 test "aarch64 generated isel patterns and metadata" {

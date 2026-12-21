@@ -26,12 +26,20 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
 
+    const igrc_smt_mod = b.createModule(.{
+        .root_source_file = b.path("tools/igrc/smt_typed.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+
     const igtgen_mod = b.createModule(.{
         .root_source_file = b.path("tools/igtgen/main.zig"),
         .target = target,
         .optimize = optimize,
         .link_libc = true,
     });
+    igtgen_mod.addImport("igrc_smt", igrc_smt_mod);
     const igtgen = b.addExecutable(.{
         .name = "igtgen",
         .root_module = igtgen_mod,
@@ -42,6 +50,7 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
         .link_libc = true,
     });
+    igtgen_test_mod.addImport("igrc_smt", igrc_smt_mod);
     const igtgen_tests = b.addTest(.{ .root_module = igtgen_test_mod });
     const run_igtgen_tests = b.addRunArtifact(igtgen_tests);
 
@@ -142,6 +151,13 @@ pub fn build(b: *std.Build) void {
     verify_run.addDirectoryArg(b.path("src/opt/rules"));
     const verify_step = b.step("verify-rules", "Verify rewrite rules with Z3");
     verify_step.dependOn(&verify_run.step);
+
+    const verify_patterns_run = b.addRunArtifact(igtgen);
+    verify_patterns_run.addArg("--smt");
+    verify_patterns_run.addFileArg(b.path("targets/x86_64/x86_64.igt"));
+    verify_patterns_run.addFileArg(b.path("targets/aarch64/aarch64.igt"));
+    const verify_patterns_step = b.step("verify-patterns", "Verify isel patterns with Z3");
+    verify_patterns_step.dependOn(&verify_patterns_run.step);
 
     const capi_mod = b.createModule(.{
         .target = target,

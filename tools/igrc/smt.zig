@@ -1,7 +1,6 @@
 const std = @import("std");
-const ast = @import("ast.zig");
-const analyze = @import("analyze.zig");
-const codegen = @import("codegen.zig");
+pub const ast = @import("ast.zig");
+pub const analyze = @import("analyze.zig");
 
 pub const SmtError = error{
     OutOfMemory,
@@ -22,19 +21,19 @@ const Domain = enum {
     float,
 };
 
-const Val = struct {
+pub const Val = struct {
     value: []const u8,
     poison: []const u8,
     width: u32,
 };
 
-const Translator = struct {
+pub const Translator = struct {
     alloc: std.mem.Allocator,
     analysis: *const analyze.Analysis,
     domain: Domain,
     data_width: u32,
 
-    fn fmt(self: *Translator, comptime format: []const u8, args: anytype) SmtError![]const u8 {
+    pub fn fmt(self: *Translator, comptime format: []const u8, args: anytype) SmtError![]const u8 {
         return std.fmt.allocPrint(self.alloc, format, args);
     }
 
@@ -85,10 +84,12 @@ const Translator = struct {
         if (op.op.isFloatUnary()) {
             return self.translateFloatUnary(op, expected_width);
         }
+        if (op.op.isFloatBinary()) {
+            return self.translateFloatBinary(op, expected_width);
+        }
         if (op.op.isSelect()) {
             return self.translateSelect(op, expected_width);
         }
-        if (op.op.isFloatBinary()) return error.UnsupportedOp;
         return error.UnsupportedOp;
     }
 
@@ -97,14 +98,26 @@ const Translator = struct {
         if (expected_width != width) return error.TypeMismatch;
         const lhs = try self.translateNode(&op.operands[0], width);
         const rhs = try self.translateNode(&op.operands[1], width);
-        const flags: ast.Flags = if (op.flags.any) .{} else op.flags;
+        return self.intBinaryVals(op.op, op.flags, width, lhs, rhs);
+    }
+
+    pub fn intBinaryVals(
+        self: *Translator,
+        op: ast.Op,
+        flags_in: ast.Flags,
+        width: u32,
+        lhs: Val,
+        rhs: Val,
+    ) SmtError!Val {
+        if (lhs.width != width or rhs.width != width) return error.TypeMismatch;
+        const flags: ast.Flags = if (flags_in.any) .{} else flags_in;
 
         var poison_parts: std.ArrayList([]const u8) = .empty;
         try poison_parts.append(self.alloc, lhs.poison);
         try poison_parts.append(self.alloc, rhs.poison);
 
-        if (op.op == .shl or op.op == .lshr or op.op == .ashr) {
-            const result = switch (op.op) {
+        if (op == .shl or op == .lshr or op == .ashr) {
+            const result = switch (op) {
                 .shl => try self.fmt("(bvshl {s} {s})", .{ lhs.value, rhs.value }),
                 .lshr => try self.fmt("(bvlshr {s} {s})", .{ lhs.value, rhs.value }),
                 .ashr => try self.fmt("(bvashr {s} {s})", .{ lhs.value, rhs.value }),
@@ -113,13 +126,13 @@ const Translator = struct {
             const width_bv = try self.bvSmall(width, width);
             try poison_parts.append(self.alloc, try self.fmt("(bvuge {s} {s})", .{ rhs.value, width_bv }));
 
-            if (op.op == .shl and flags.nuw) {
+            if (op == .shl and flags.nuw) {
                 try poison_parts.append(self.alloc, try self.fmt("(not (= (bvlshr {s} {s}) {s}))", .{ result, rhs.value, lhs.value }));
             }
-            if (op.op == .shl and flags.nsw) {
+            if (op == .shl and flags.nsw) {
                 try poison_parts.append(self.alloc, try self.fmt("(not (= (bvashr {s} {s}) {s}))", .{ result, rhs.value, lhs.value }));
             }
-            if ((op.op == .lshr or op.op == .ashr) and flags.exact) {
+            if ((op == .lshr or op == .ashr) and flags.exact) {
                 const one = try self.bvSmall(1, width);
                 const mask = try self.fmt("(bvsub (bvshl {s} {s}) {s})", .{ one, rhs.value, one });
                 try poison_parts.append(self.alloc, try self.fmt("(not (= (bvand {s} {s}) {s}))", .{
@@ -135,17 +148,17 @@ const Translator = struct {
             };
         }
 
-        const result = switch (op.op) {
+        const result = switch (op) {
             .add => try self.fmt("(bvadd {s} {s})", .{ lhs.value, rhs.value }),
             .sub => try self.fmt("(bvsub {s} {s})", .{ lhs.value, rhs.value }),
             .mul => try self.fmt("(bvmul {s} {s})", .{ lhs.value, rhs.value }),
             .and_ => try self.fmt("(bvand {s} {s})", .{ lhs.value, rhs.value }),
             .or_ => try self.fmt("(bvor {s} {s})", .{ lhs.value, rhs.value }),
             .xor => try self.fmt("(bvxor {s} {s})", .{ lhs.value, rhs.value }),
-            else => unreachable,
+            else => return error.UnsupportedOp,
         };
 
-        if (op.op == .add) {
+        if (op == .add) {
             if (flags.nuw) {
                 try poison_parts.append(self.alloc, try self.fmt("(bvult {s} {s})", .{ result, lhs.value }));
             }
@@ -155,7 +168,7 @@ const Translator = struct {
                 const sr = try self.signBit(result, width);
                 try poison_parts.append(self.alloc, try self.fmt("(and (= {s} {s}) (not (= {s} {s})))", .{ sa, sb, sr, sa }));
             }
-        } else if (op.op == .sub) {
+        } else if (op == .sub) {
             if (flags.nuw) {
                 try poison_parts.append(self.alloc, try self.fmt("(bvult {s} {s})", .{ lhs.value, rhs.value }));
             }
@@ -165,7 +178,7 @@ const Translator = struct {
                 const sr = try self.signBit(result, width);
                 try poison_parts.append(self.alloc, try self.fmt("(and (not (= {s} {s})) (not (= {s} {s})))", .{ sa, sb, sr, sa }));
             }
-        } else if (op.op == .mul) {
+        } else if (op == .mul) {
             if (flags.nuw) {
                 const zl = try self.fmt("((_ zero_extend {d}) {s})", .{ width, lhs.value });
                 const zr = try self.fmt("((_ zero_extend {d}) {s})", .{ width, rhs.value });
@@ -187,12 +200,65 @@ const Translator = struct {
         };
     }
 
+    pub fn divVals(
+        self: *Translator,
+        op: ast.TypedOp,
+        width: u32,
+        lhs: Val,
+        rhs: Val,
+    ) SmtError!Val {
+        if (lhs.width != width or rhs.width != width) return error.TypeMismatch;
+        const result = switch (op) {
+            .sdiv => try self.fmt("(bvsdiv {s} {s})", .{ lhs.value, rhs.value }),
+            .udiv => try self.fmt("(bvudiv {s} {s})", .{ lhs.value, rhs.value }),
+            .srem => try self.fmt("(bvsrem {s} {s})", .{ lhs.value, rhs.value }),
+            .urem => try self.fmt("(bvurem {s} {s})", .{ lhs.value, rhs.value }),
+            else => return error.UnsupportedOp,
+        };
+
+        var poison_parts: std.ArrayList([]const u8) = .empty;
+        try poison_parts.append(self.alloc, lhs.poison);
+        try poison_parts.append(self.alloc, rhs.poison);
+        const zero = try self.bvSmall(0, width);
+        try poison_parts.append(self.alloc, try self.fmt("(= {s} {s})", .{ rhs.value, zero }));
+
+        if (op == .sdiv or op == .srem) {
+            const min_signed: i128 = -@as(i128, 1) << @intCast(width - 1);
+            const min_lit = try self.bvLiteral(min_signed, width);
+            const all_ones: i128 = -1;
+            const ones_lit = try self.bvLiteral(all_ones, width);
+            try poison_parts.append(self.alloc, try self.fmt("(and (= {s} {s}) (= {s} {s}))", .{
+                lhs.value,
+                min_lit,
+                rhs.value,
+                ones_lit,
+            }));
+        }
+
+        return .{
+            .value = result,
+            .poison = try self.orList(try poison_parts.toOwnedSlice(self.alloc)),
+            .width = width,
+        };
+    }
+
     fn translateIcmp(self: *Translator, op: ast.Operation, expected_width: u32) SmtError!Val {
         if (expected_width != 1) return error.TypeMismatch;
         const width = self.data_width;
         const lhs = try self.translateNode(&op.operands[0], width);
         const rhs = try self.translateNode(&op.operands[1], width);
-        const cond = switch (op.op) {
+        return self.icmpVals(op.op, width, lhs, rhs);
+    }
+
+    pub fn icmpVals(
+        self: *Translator,
+        op: ast.Op,
+        width: u32,
+        lhs: Val,
+        rhs: Val,
+    ) SmtError!Val {
+        if (lhs.width != width or rhs.width != width) return error.TypeMismatch;
+        const cond = switch (op) {
             .icmp_eq => try self.fmt("(= {s} {s})", .{ lhs.value, rhs.value }),
             .icmp_ne => try self.fmt("(not (= {s} {s}))", .{ lhs.value, rhs.value }),
             .icmp_ult => try self.fmt("(bvult {s} {s})", .{ lhs.value, rhs.value }),
@@ -203,7 +269,7 @@ const Translator = struct {
             .icmp_sle => try self.fmt("(bvsle {s} {s})", .{ lhs.value, rhs.value }),
             .icmp_sgt => try self.fmt("(bvsgt {s} {s})", .{ lhs.value, rhs.value }),
             .icmp_sge => try self.fmt("(bvsge {s} {s})", .{ lhs.value, rhs.value }),
-            else => unreachable,
+            else => return error.UnsupportedOp,
         };
         return .{
             .value = try self.fmt("(ite {s} (_ bv1 1) (_ bv0 1))", .{cond}),
@@ -215,19 +281,29 @@ const Translator = struct {
     fn translateFloatUnary(self: *Translator, op: ast.Operation, expected_width: u32) SmtError!Val {
         const width = self.data_width;
         if (expected_width != width) return error.TypeMismatch;
-        if (width != 16 and width != 32 and width != 64) return error.TypeMismatch;
         const operand = try self.translateNode(&op.operands[0], width);
+        return self.floatUnaryVals(op.op, width, operand);
+    }
+
+    pub fn floatUnaryVals(
+        self: *Translator,
+        op: ast.Op,
+        width: u32,
+        operand: Val,
+    ) SmtError!Val {
+        if (operand.width != width) return error.TypeMismatch;
+        if (width != 16 and width != 32 and width != 64) return error.TypeMismatch;
         const sign_mask: u64 = @as(u64, 1) << @intCast(width - 1);
         const all_ones: u64 = if (width == 64) std.math.maxInt(u64) else (@as(u64, 1) << @intCast(width)) - 1;
         const mask_text = try self.fmt("(_ bv{d} {d})", .{ sign_mask, width });
-        const value = switch (op.op) {
+        const value = switch (op) {
             .fneg => try self.fmt("(bvxor {s} {s})", .{ operand.value, mask_text }),
             .fabs => blk: {
                 const keep = all_ones ^ sign_mask;
                 const keep_text = try self.fmt("(_ bv{d} {d})", .{ keep, width });
                 break :blk try self.fmt("(bvand {s} {s})", .{ operand.value, keep_text });
             },
-            else => unreachable,
+            else => return error.UnsupportedOp,
         };
         return .{
             .value = value,
@@ -236,29 +312,73 @@ const Translator = struct {
         };
     }
 
+    fn translateFloatBinary(self: *Translator, op: ast.Operation, expected_width: u32) SmtError!Val {
+        const width = self.data_width;
+        if (expected_width != width) return error.TypeMismatch;
+        const lhs = try self.translateNode(&op.operands[0], width);
+        const rhs = try self.translateNode(&op.operands[1], width);
+        return self.floatBinaryVals(op.op, width, lhs, rhs);
+    }
+
+    pub fn floatBinaryVals(
+        self: *Translator,
+        op: ast.Op,
+        width: u32,
+        lhs: Val,
+        rhs: Val,
+    ) SmtError!Val {
+        if (lhs.width != width or rhs.width != width) return error.TypeMismatch;
+        const format = fpFormat(width) orelse return error.TypeMismatch;
+        const lf = try self.fmt("((_ to_fp {d} {d}) {s})", .{ format.eb, format.sb, lhs.value });
+        const rf = try self.fmt("((_ to_fp {d} {d}) {s})", .{ format.eb, format.sb, rhs.value });
+        const result_fp = switch (op) {
+            .fadd => try self.fmt("(fp.add RNE {s} {s})", .{ lf, rf }),
+            .fsub => try self.fmt("(fp.sub RNE {s} {s})", .{ lf, rf }),
+            .fmul => try self.fmt("(fp.mul RNE {s} {s})", .{ lf, rf }),
+            .fdiv => try self.fmt("(fp.div RNE {s} {s})", .{ lf, rf }),
+            else => return error.UnsupportedOp,
+        };
+        return .{
+            .value = try self.fmt("(fp.to_ieee_bv {s})", .{result_fp}),
+            .poison = try self.orList(&.{ lhs.poison, rhs.poison }),
+            .width = width,
+        };
+    }
+
     fn translateSelect(self: *Translator, op: ast.Operation, expected_width: u32) SmtError!Val {
         const cond = try self.translateNode(&op.operands[0], 1);
         const if_true = try self.translateNode(&op.operands[1], expected_width);
         const if_false = try self.translateNode(&op.operands[2], expected_width);
+        return self.selectVals(cond, if_true, if_false, expected_width);
+    }
+
+    pub fn selectVals(
+        self: *Translator,
+        cond: Val,
+        if_true: Val,
+        if_false: Val,
+        width: u32,
+    ) SmtError!Val {
+        if (cond.width != 1 or if_true.width != width or if_false.width != width) return error.TypeMismatch;
         const value = try self.fmt("(ite (= {s} (_ bv1 1)) {s} {s})", .{ cond.value, if_true.value, if_false.value });
         const chosen_poison = try self.fmt("(ite (= {s} (_ bv1 1)) {s} {s})", .{ cond.value, if_true.poison, if_false.poison });
         const poison = try self.orList(&.{ cond.poison, chosen_poison });
         return .{
             .value = value,
             .poison = poison,
-            .width = expected_width,
+            .width = width,
         };
     }
 
-    fn signBit(self: *Translator, value: []const u8, width: u32) SmtError![]const u8 {
+    pub fn signBit(self: *Translator, value: []const u8, width: u32) SmtError![]const u8 {
         return self.fmt("((_ extract {d} {d}) {s})", .{ width - 1, width - 1, value });
     }
 
-    fn bvSmall(self: *Translator, value: u64, width: u32) SmtError![]const u8 {
+    pub fn bvSmall(self: *Translator, value: u64, width: u32) SmtError![]const u8 {
         return self.fmt("(_ bv{d} {d})", .{ value, width });
     }
 
-    fn bvLiteral(self: *Translator, literal: i128, width: u32) SmtError![]const u8 {
+    pub fn bvLiteral(self: *Translator, literal: i128, width: u32) SmtError![]const u8 {
         const masked = if (width >= 128) std.math.maxInt(u128) else (@as(u128, 1) << @intCast(width)) - 1;
         if (literal >= 0) {
             const value: u128 = @as(u128, @intCast(literal)) & masked;
@@ -270,7 +390,7 @@ const Translator = struct {
         return self.fmt("(bvnot {s})", .{inner});
     }
 
-    fn orList(self: *Translator, items: []const []const u8) SmtError![]const u8 {
+    pub fn orList(self: *Translator, items: []const []const u8) SmtError![]const u8 {
         var kept: std.ArrayList([]const u8) = .empty;
         for (items) |item| {
             if (std.mem.eql(u8, item, "false")) continue;
@@ -288,7 +408,7 @@ const Translator = struct {
         return out.toOwnedSlice(self.alloc);
     }
 
-    fn andList(self: *Translator, items: []const []const u8) SmtError![]const u8 {
+    pub fn andList(self: *Translator, items: []const []const u8) SmtError![]const u8 {
         var kept: std.ArrayList([]const u8) = .empty;
         for (items) |item| {
             if (std.mem.eql(u8, item, "true")) continue;
@@ -347,6 +467,20 @@ const Translator = struct {
         }
     }
 };
+
+pub const FloatFormat = struct {
+    eb: u32,
+    sb: u32,
+};
+
+pub fn fpFormat(width: u32) ?FloatFormat {
+    return switch (width) {
+        16 => .{ .eb = 5, .sb = 11 },
+        32 => .{ .eb = 8, .sb = 24 },
+        64 => .{ .eb = 11, .sb = 53 },
+        else => null,
+    };
+}
 
 const Script = struct {
     script: []const u8,
@@ -446,16 +580,12 @@ fn buildRuleScript(alloc: std.mem.Allocator, rule: *const ast.Rule, analysis: *c
     };
 }
 
-pub fn verifyRule(
+pub fn runZ3(
     alloc: std.mem.Allocator,
     io: std.Io,
     z3_path: []const u8,
-    rule: *const ast.Rule,
-    analysis: *const analyze.Analysis,
-) SmtError!VerifyResult {
-    const built = try buildRuleScript(alloc, rule, analysis);
-    if (built.widths.len == 0) return .{ .ok = 0 };
-
+    script: []const u8,
+) SmtError![]const []const u8 {
     var child = std.process.spawn(io, .{
         .argv = &.{ z3_path, "-in" },
         .stdin = .pipe,
@@ -465,7 +595,7 @@ pub fn verifyRule(
     defer child.kill(io);
 
     if (child.stdin) |file| {
-        file.writeStreamingAll(io, built.script) catch return error.Z3SpawnFailed;
+        file.writeStreamingAll(io, script) catch return error.Z3SpawnFailed;
         file.close(io);
         child.stdin = null;
     }
@@ -490,14 +620,26 @@ pub fn verifyRule(
         if (line.len == 0) continue;
         try results.append(alloc, line);
     }
-    if (results.items.len != built.widths.len) {
-        std.debug.print("z3: expected {d} results, got {d}\n", .{ built.widths.len, results.items.len });
-        if (stdout.len != 0) std.debug.print("z3 stdout: {s}\n", .{stdout});
-        if (stderr.len != 0) std.debug.print("z3 stderr: {s}\n", .{stderr});
+    return results.toOwnedSlice(alloc);
+}
+
+pub fn verifyRule(
+    alloc: std.mem.Allocator,
+    io: std.Io,
+    z3_path: []const u8,
+    rule: *const ast.Rule,
+    analysis: *const analyze.Analysis,
+) SmtError!VerifyResult {
+    const built = try buildRuleScript(alloc, rule, analysis);
+    if (built.widths.len == 0) return .{ .ok = 0 };
+
+    const results = try runZ3(alloc, io, z3_path, built.script);
+    if (results.len != built.widths.len) {
+        std.debug.print("z3: expected {d} results, got {d}\n", .{ built.widths.len, results.len });
         return error.Z3BadOutput;
     }
 
-    for (results.items, built.widths) |result, width| {
+    for (results, built.widths) |result, width| {
         if (std.mem.eql(u8, result, "unsat")) continue;
         if (std.mem.eql(u8, result, "sat")) return .{ .failed = width };
         if (std.mem.eql(u8, result, "unknown")) return .{ .failed = width };

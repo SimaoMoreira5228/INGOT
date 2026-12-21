@@ -1,5 +1,16 @@
 const std = @import("std");
 const ast = @import("ast.zig");
+const operand_types = @import("operand.zig");
+const pattern = @import("pattern.zig");
+const asm_template = @import("asm_template.zig");
+
+pub const OperandKind = operand_types.OperandKind;
+pub const TypeRef = operand_types.TypeRef;
+pub const Operand = operand_types.Operand;
+const bitsForCount = operand_types.bitsForCount;
+const parseIntType = operand_types.parseIntType;
+const findOperand = operand_types.findOperand;
+const addrmodeFieldIndex = operand_types.addrmodeFieldIndex;
 
 pub const AnalyzeError = error{
     DuplicateRegClass,
@@ -26,35 +37,14 @@ pub const AnalyzeError = error{
     InvalidAddrMode,
     InvalidImmediateWidth,
     InvalidPattern,
+    InvalidSemantics,
+    InvalidAsm,
+    MissingAsm,
     AmbiguousEncoding,
     OverlappingEncoding,
     EncodingWidthMismatch,
     InvalidField,
     OutOfMemory,
-};
-
-pub const OperandKind = enum {
-    reg,
-    cond,
-    imm,
-    mem,
-};
-
-pub const TypeRef = struct {
-    kind: OperandKind,
-    class_id: u8 = 255,
-    enum_id: u8 = 255,
-    addrmode_id: u8 = 255,
-    bits: u16 = 0,
-    signed: bool = false,
-};
-
-pub const Operand = struct {
-    name: []const u8,
-    type_name: []const u8,
-    tied_alias: ?[]const u8,
-    optional: bool,
-    ty: TypeRef,
 };
 
 pub const X86RexMode = enum {
@@ -117,32 +107,12 @@ pub const InstInfo = struct {
     a64: ?A64Form = null,
 };
 
-pub const PatKind = enum {
-    op,
-    leaf,
-    int,
-};
-
-pub const PatternNode = struct {
-    kind: PatKind,
-    text: []const u8 = "",
-    child_start: u16 = 0,
-    child_count: u8 = 0,
-    operand_index: u8 = 255,
-    int_value: i64 = 0,
-};
-
-pub const PatternInfo = struct {
-    inst_index: u16,
-    root_node: u16,
-};
-
 pub const Program = struct {
     spec: *const ast.Spec,
     insts: []const InstInfo,
-    pattern_nodes: []const PatternNode,
+    pattern_nodes: []const pattern.PatternNode,
     pattern_children: []const u16,
-    patterns: []const PatternInfo,
+    patterns: []const pattern.PatternInfo,
 };
 
 const Builder = struct {
@@ -152,9 +122,9 @@ const Builder = struct {
     enum_ids: std.StringHashMap(u16),
     addrmode_ids: std.StringHashMap(u16),
     inst_names: std.StringHashMap(void),
-    pattern_nodes: std.ArrayList(PatternNode) = .empty,
-    pattern_children: std.ArrayList(u16) = .empty,
-    patterns: std.ArrayList(PatternInfo) = .empty,
+    pattern_nodes: pattern.NodeList = .empty,
+    pattern_children: pattern.ChildList = .empty,
+    patterns: std.ArrayList(pattern.PatternInfo) = .empty,
 };
 
 fn regClassIndex(spec: *const ast.Spec, name: []const u8) ?u16 {
@@ -183,29 +153,6 @@ fn memberIndex(members: []const []const u8, name: []const u8) ?usize {
         if (std.mem.eql(u8, member, name)) return i;
     }
     return null;
-}
-
-fn bitsForCount(count: usize) u16 {
-    var bits: u16 = 1;
-    var limit: usize = 2;
-    while (limit < count) : (bits += 1) limit <<= 1;
-    return bits;
-}
-
-fn parseIntType(name: []const u8) ?TypeRef {
-    if (name.len < 2) return null;
-    const signed = switch (name[0]) {
-        'i' => true,
-        'u' => false,
-        else => return null,
-    };
-    const bits = std.fmt.parseInt(u16, name[1..], 10) catch return null;
-    if (bits == 0 or bits > 64) return null;
-    return .{
-        .kind = .imm,
-        .bits = bits,
-        .signed = signed,
-    };
 }
 
 fn validateTypeNames(b: *Builder) AnalyzeError!void {
@@ -296,23 +243,6 @@ fn resolveType(b: *Builder, type_name: []const u8) AnalyzeError!TypeRef {
     }
     if (parseIntType(type_name)) |imm_type| return imm_type;
     return error.UnknownOperandType;
-}
-
-fn findOperand(operands: []const Operand, name: []const u8) ?u8 {
-    for (operands, 0..) |operand, i| {
-        if (std.mem.eql(u8, operand.name, name)) return @intCast(i);
-        if (operand.tied_alias) |alias| {
-            if (std.mem.eql(u8, alias, name)) return @intCast(i);
-        }
-    }
-    return null;
-}
-
-fn addrmodeFieldIndex(addrmode: *const ast.AddrModeDecl, name: []const u8) ?usize {
-    for (addrmode.fields, 0..) |field, i| {
-        if (std.mem.eql(u8, field.name, name)) return i;
-    }
-    return null;
 }
 
 fn validateX86AddrMode(spec: *const ast.Spec, addrmode: *const ast.AddrModeDecl) AnalyzeError!void {
@@ -588,84 +518,37 @@ fn analyzeA64(b: *Builder, operands: []const Operand, ops: []const ast.EncOp) An
     };
 }
 
-fn isValidPatternOp(name: []const u8) bool {
-    const base = if (std.mem.indexOfScalar(u8, name, '.')) |dot| name[0..dot] else name;
-    const known = [_][]const u8{
-        "add",         "sub",         "mul",     "udiv",        "sdiv",    "urem",      "srem",
-        "and",         "and_",        "or",      "or_",         "xor",     "shl",       "lshr",
-        "ashr",        "fadd",        "fsub",    "fmul",        "fdiv",    "fneg",      "fabs",
-        "icmp",        "fcmp",        "sext",    "zext",        "trunc",   "bitcast",   "sitofp",
-        "uitofp",      "fptosi",      "fptoui",  "fpext",       "fptrunc", "select",    "freeze",
-        "ptradd",      "load",        "store",   "call",        "param",   "const_int", "const",
-        "const_float", "copy",        "alloca",  "global_addr", "br",      "brif",      "ret",
-        "trap",        "unreachable", "extract",
+fn validateAsmTemplate(alloc: std.mem.Allocator, inst_ast: *const ast.Inst, operands: []const Operand) AnalyzeError!void {
+    const text = inst_ast.asm_text orelse return error.MissingAsm;
+    const parts = asm_template.parse(alloc, text) catch |err| switch (err) {
+        error.InvalidAsm => return error.InvalidAsm,
+        error.OutOfMemory => return error.OutOfMemory,
     };
-    for (known) |candidate| {
-        if (std.mem.eql(u8, base, candidate)) return true;
-    }
-    return false;
-}
-
-fn compilePatternNode(
-    b: *Builder,
-    node: *const ast.PatNode,
-    operands: []const Operand,
-) AnalyzeError!u16 {
-    switch (node.*) {
-        .int => |value| {
-            const idx: u16 = @intCast(b.pattern_nodes.items.len);
-            try b.pattern_nodes.append(b.alloc, .{
-                .kind = .int,
-                .int_value = value,
-            });
-            return idx;
-        },
-        .leaf => |leaf| {
-            if (std.mem.indexOfScalar(u8, leaf, '.')) |dot| {
-                const head = leaf[0..dot];
-                const field_name = leaf[dot + 1 ..];
-                const idx = findOperand(operands, head) orelse return error.UnknownPatternOperand;
-                const ty = operands[idx].ty;
-                if (ty.kind != .mem) return error.UnknownPatternField;
-                const addrmode = &b.spec.addrmodes[ty.addrmode_id];
-                if (addrmodeFieldIndex(addrmode, field_name) == null) return error.UnknownPatternField;
-                const node_idx: u16 = @intCast(b.pattern_nodes.items.len);
-                try b.pattern_nodes.append(b.alloc, .{
-                    .kind = .leaf,
-                    .text = leaf,
-                    .operand_index = idx,
-                });
-                return node_idx;
-            }
-            const idx = findOperand(operands, leaf) orelse return error.UnknownPatternOperand;
-            const node_idx: u16 = @intCast(b.pattern_nodes.items.len);
-            try b.pattern_nodes.append(b.alloc, .{
-                .kind = .leaf,
-                .text = leaf,
-                .operand_index = idx,
-            });
-            return node_idx;
-        },
-        .op => |op| {
-            if (!isValidPatternOp(op.name)) return error.UnknownPatternOp;
-            if (op.args.len > 8) return error.InvalidPattern;
-            var child_indices: [8]u16 = undefined;
-            for (op.args, 0..) |*arg, ai| {
-                child_indices[ai] = try compilePatternNode(b, arg, operands);
-            }
-            const child_start: u16 = @intCast(b.pattern_children.items.len);
-            for (child_indices[0..op.args.len]) |child_idx| {
-                try b.pattern_children.append(b.alloc, child_idx);
-            }
-            const node_idx: u16 = @intCast(b.pattern_nodes.items.len);
-            try b.pattern_nodes.append(b.alloc, .{
-                .kind = .op,
-                .text = op.name,
-                .child_start = child_start,
-                .child_count = @intCast(op.args.len),
-            });
-            return node_idx;
-        },
+    for (parts) |part| {
+        switch (part) {
+            .literal => {},
+            .operand => |placeholder| {
+                const index = findOperand(operands, placeholder.name) orelse return error.InvalidAsm;
+                const kind = operands[index].ty.kind;
+                switch (placeholder.modifier) {
+                    .default => {},
+                    .zreg => if (kind != .reg) return error.InvalidAsm,
+                    .invcond => if (kind != .cond) return error.InvalidAsm,
+                    .raw,
+                    .ripmem,
+                    .lsl,
+                    .branch,
+                    .memoff,
+                    .hex,
+                    .adrppage,
+                    .bitmask,
+                    => if (kind != .imm) return error.InvalidAsm,
+                }
+                if (placeholder.arg) |arg| {
+                    _ = findOperand(operands, arg) orelse return error.InvalidAsm;
+                }
+            },
+        }
     }
 }
 
@@ -700,6 +583,20 @@ fn analyzeInsts(b: *Builder) AnalyzeError![]const InstInfo {
             });
         }
         const operands_slice = try operands.toOwnedSlice(b.alloc);
+        if (inst_ast.pattern) |_| {
+            if (inst_ast.pattern_unverified) {
+                if (inst_ast.semantics != null) return error.InvalidSemantics;
+            } else {
+                if (inst_ast.semantics) |*semantics| {
+                    try pattern.validateExpr(semantics, operands_slice);
+                } else {
+                    return error.InvalidSemantics;
+                }
+            }
+        } else if (inst_ast.semantics != null or inst_ast.pattern_unverified) {
+            return error.InvalidSemantics;
+        }
+        try validateAsmTemplate(b.alloc, inst_ast, operands_slice);
         var info = InstInfo{
             .ast_inst = inst_ast,
             .operands = operands_slice,
@@ -708,8 +605,8 @@ fn analyzeInsts(b: *Builder) AnalyzeError![]const InstInfo {
             .x86_64 => info.x86 = try analyzeX86(b, operands_slice, inst_ast.encode),
             .aarch64 => info.a64 = try analyzeA64(b, operands_slice, inst_ast.encode),
         }
-        if (inst_ast.pattern) |*pattern| {
-            const root = try compilePatternNode(b, pattern, operands_slice);
+        if (inst_ast.pattern) |*pattern_node| {
+            const root = try pattern.compilePattern(b.alloc, b.spec, &b.pattern_nodes, &b.pattern_children, pattern_node, operands_slice);
             const inst_index: u16 = @intCast(insts.items.len);
             try b.patterns.append(b.alloc, .{
                 .inst_index = inst_index,
