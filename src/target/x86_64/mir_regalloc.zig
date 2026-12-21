@@ -10,6 +10,7 @@ pub const Location = union(enum) {
     gpr: encode.Reg,
     xmm: u8,
     slot,
+    unused,
 };
 
 pub const Entry = struct {
@@ -164,6 +165,9 @@ fn collectFlow(arena: std.mem.Allocator, func: *const mir.Function) ![]BlockFlow
             for (inst.operands) |operand| {
                 markUse(&flow, defined, operand, vcount);
             }
+            if (inst.addr_index) |index| {
+                markUse(&flow, defined, index, vcount);
+            }
             switch (inst.extra) {
                 .call => |target| switch (target) {
                     .indirect => |vreg| markUse(&flow, defined, vreg, vcount),
@@ -254,6 +258,9 @@ fn collectUsePositions(func: *const mir.Function, layouts: []const BlockLayout, 
         for (block.insts, 0..) |inst, inst_index| {
             const pos = layout.insts_start + @as(u32, @intCast(inst_index));
             markUsePos(inst.operands, pos, end);
+            if (inst.addr_index) |index| {
+                raiseEnd(end, index, pos);
+            }
             switch (inst.extra) {
                 .call => |target| switch (target) {
                     .indirect => |vreg| raiseEnd(end, vreg, pos),
@@ -348,7 +355,7 @@ fn markUsed(used: []bool, location: Location, comptime is_float: bool) void {
         .xmm => |xmm| if (is_float) {
             used[xmm - 8] = true;
         },
-        .slot => {},
+        .slot, .unused => {},
     }
 }
 
@@ -360,7 +367,7 @@ fn clearUsed(used: []bool, location: Location, comptime is_float: bool) void {
         .xmm => |xmm| if (is_float) {
             used[xmm - 8] = false;
         },
-        .slot => {},
+        .slot, .unused => {},
     }
 }
 
@@ -369,6 +376,54 @@ fn crossesCall(start: u32, end: u32, call_positions: []const u32) bool {
         if (call_pos > start and call_pos < end) return true;
     }
     return false;
+}
+
+const caller_gpr_count: usize = 2;
+
+fn locationIsCallee(location: Location) bool {
+    return switch (location) {
+        .gpr => |reg| blk: {
+            for (callee_gprs) |callee| {
+                if (reg == callee) break :blk true;
+            }
+            break :blk false;
+        },
+        else => false,
+    };
+}
+
+fn poolLocation(pool_index: usize, comptime is_float: bool) Location {
+    if (is_float) {
+        return .{ .xmm = pool_xmms[pool_index] };
+    }
+    return .{ .gpr = pool_gprs[pool_index] };
+}
+
+fn findFreePoolIndex(used: []const bool, crossing: bool, comptime is_float: bool) ?usize {
+    if (crossing) {
+        if (is_float) return null;
+        var pool_index = caller_gpr_count;
+        while (pool_index < pool_gprs.len) : (pool_index += 1) {
+            if (!used[pool_index]) return pool_index;
+        }
+        return null;
+    }
+
+    var pool_index: usize = 0;
+    if (is_float) {
+        while (pool_index < pool_xmms.len) : (pool_index += 1) {
+            if (!used[pool_index]) return pool_index;
+        }
+        return null;
+    }
+
+    while (pool_index < caller_gpr_count) : (pool_index += 1) {
+        if (!used[pool_index]) return pool_index;
+    }
+    while (pool_index < pool_gprs.len) : (pool_index += 1) {
+        if (!used[pool_index]) return pool_index;
+    }
+    return null;
 }
 
 fn allocateClass(
@@ -398,25 +453,14 @@ fn allocateClass(
             }
         }
 
-        if (crossesCall(entry.start, entry.end, call_positions)) {
+        const crossing = crossesCall(entry.start, entry.end, call_positions);
+        if (is_float and crossing) {
             entry.location = .slot;
             continue;
         }
 
-        var free_index: ?usize = null;
-        for (0..pool_len) |pool_index| {
-            if (!used[pool_index]) {
-                free_index = pool_index;
-                break;
-            }
-        }
-
-        if (free_index) |pool_index| {
-            if (is_float) {
-                entry.location = .{ .xmm = pool_xmms[pool_index] };
-            } else {
-                entry.location = .{ .gpr = pool_gprs[pool_index] };
-            }
+        if (findFreePoolIndex(&used, crossing, is_float)) |pool_index| {
+            entry.location = poolLocation(pool_index, is_float);
             markUsed(&used, entry.location, is_float);
             scratch[active_len] = entry_index;
             active_len += 1;
@@ -427,6 +471,11 @@ fn allocateClass(
         var candidate_end: u32 = 0;
         for (scratch[0..active_len], 0..) |active_index, slot| {
             const candidate = entries[active_index];
+            if (crossing) {
+                if (!locationIsCallee(candidate.location)) continue;
+            } else if (crossesCall(candidate.start, candidate.end, call_positions)) {
+                continue;
+            }
             if (candidate_slot == null or candidate.end > candidate_end or
                 (candidate.end == candidate_end and candidate.vreg < entries[scratch[candidate_slot.?]].vreg))
             {
@@ -562,7 +611,7 @@ pub fn allocate(arena: std.mem.Allocator, func: *const mir.Function) !Alloc {
     allocateClass(entries, scratch, func, call_positions.items, false);
 
     const locations = try arena.alloc(Location, vcount);
-    @memset(locations, .slot);
+    @memset(locations, .unused);
     for (entries) |entry| {
         locations[entry.vreg] = entry.location;
     }

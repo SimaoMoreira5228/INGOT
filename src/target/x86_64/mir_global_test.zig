@@ -483,7 +483,7 @@ test "mir global allocation resolves spilled block param cycles" {
             switch (lowered.alloc.locations[param]) {
                 .gpr => loop_gpr = true,
                 .slot => loop_slot = true,
-                .xmm => return error.TestUnexpectedResult,
+                .xmm, .unused => return error.TestUnexpectedResult,
             }
         }
     }

@@ -143,12 +143,22 @@ pub const Extra = union(enum) {
     brif: BrIfInfo,
 };
 
+pub const ImmOperand = enum {
+    none,
+    rhs,
+};
+
 pub const Inst = struct {
     op: Op,
     dst: ?VReg = null,
     ty: MirType = .{},
     operands: []const VReg = &.{},
     imm: u64 = 0,
+    imm_operand: ImmOperand = .none,
+    addr_alloca: ?VReg = null,
+    addr_index: ?VReg = null,
+    addr_scale: u8 = 1,
+    addr_disp: i32 = 0,
     extra: Extra = .none,
 };
 
