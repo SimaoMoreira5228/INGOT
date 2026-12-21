@@ -1,0 +1,343 @@
+const std = @import("std");
+const ir = @import("ir.zig");
+const types = @import("types.zig");
+
+const Type = types.Type;
+
+const Printer = struct {
+    gpa: std.mem.Allocator,
+    module: *ir.Module,
+    out: std.ArrayList(u8) = .empty,
+
+    fn write(self: *Printer, text: []const u8) !void {
+        try self.out.appendSlice(self.gpa, text);
+    }
+
+    fn print(self: *Printer, comptime fmt: []const u8, args: anytype) !void {
+        try self.out.print(self.gpa, fmt, args);
+    }
+
+    fn writeSpaces(self: *Printer, count: usize) !void {
+        for (0..count) |_| {
+            try self.out.append(self.gpa, ' ');
+        }
+    }
+
+    fn valueName(self: *Printer, value: *const ir.Value, buf: []u8) []const u8 {
+        _ = self;
+        if (value.name) |name| {
+            if (name.len > 0) return name;
+        }
+        return std.fmt.bufPrint(buf, "{d}", .{value.id}) catch "?";
+    }
+
+    fn blockName(self: *Printer, block: *const ir.Block, buf: []u8) []const u8 {
+        _ = self;
+        if (block.name) |name| {
+            if (name.len > 0) return name;
+        }
+        return std.fmt.bufPrint(buf, "block{d}", .{block.id}) catch "block?";
+    }
+
+    fn writeType(self: *Printer, ty: *const Type) !void {
+        var buf: [80]u8 = undefined;
+        try self.write(ty.name(&buf));
+    }
+
+    fn writeOperand(self: *Printer, value: *const ir.Value) !void {
+        var buf: [16]u8 = undefined;
+        try self.print("%{s}", .{self.valueName(value, &buf)});
+    }
+
+    fn writeFlags(self: *Printer, flags: ir.Flags) !void {
+        if (flags.nsw) try self.write(", nsw");
+        if (flags.nuw) try self.write(", nuw");
+        if (flags.exact) try self.write(", exact");
+        if (flags.inbounds) try self.write(", inbounds");
+        if (flags.nnan) try self.write(", nnan");
+        if (flags.ninf) try self.write(", ninf");
+        if (flags.nsz) try self.write(", nsz");
+        if (flags.reassoc) try self.write(", reassoc");
+        if (flags.contract) try self.write(", contract");
+        if (flags.arcp) try self.write(", arcp");
+        if (flags.volatile_) try self.write(", volatile");
+    }
+
+    fn writeMemory(self: *Printer, mem: ir.MemoryInfo) !void {
+        try self.print(", align {d}", .{mem.alignment});
+        if (mem.volatile_) try self.write(", volatile");
+        if (mem.alias_class != 0 and mem.alias_class < self.module.alias_names.items.len) {
+            const name = self.module.alias_names.items[mem.alias_class];
+            if (name.len > 0) try self.print(", class @{s}", .{name});
+        }
+        if (mem.scope != 0) try self.print(", scope {d}", .{mem.scope});
+    }
+
+    fn writeEdge(self: *Printer, edge: ir.Edge) !void {
+        var buf: [24]u8 = undefined;
+        try self.write(self.blockName(edge.block, &buf));
+        if (edge.args.len == 0) return;
+
+        try self.write("(");
+        for (edge.args, 0..) |maybe_arg, i| {
+            if (i > 0) try self.write(", ");
+            if (maybe_arg) |arg| try self.writeOperand(arg);
+        }
+        try self.write(")");
+    }
+
+    fn writeAll(self: *Printer) !void {
+        const wrapped = self.module.name.len > 0;
+        if (wrapped) {
+            try self.print("module @{s} {{\n", .{self.module.name});
+        }
+
+        const indent: usize = if (wrapped) 2 else 0;
+        for (self.module.functions.items) |func| {
+            try self.writeFunction(func, indent);
+        }
+        for (self.module.globals.items) |global| {
+            try self.writeGlobal(global, indent);
+        }
+
+        if (wrapped) try self.write("}\n");
+    }
+
+    fn writeFunction(self: *Printer, func: *ir.Function, indent: usize) !void {
+        try self.writeSpaces(indent);
+        try self.write("func");
+        if (func.cc != .c) try self.print(" {s}", .{@tagName(func.cc)});
+        try self.print(" @{s}(", .{func.name});
+
+        for (func.params.items, 0..) |param, i| {
+            if (i > 0) try self.write(", ");
+            var buf: [16]u8 = undefined;
+            try self.print("%{s}: ", .{self.valueName(param, &buf)});
+            try self.writeType(param.ty);
+        }
+        try self.write(") -> ");
+        try self.writeType(func.ret_type);
+        try self.write(" {\n");
+
+        for (func.blocks.items) |block| {
+            try self.writeBlock(block, indent + 2);
+        }
+
+        try self.writeSpaces(indent);
+        try self.write("}\n");
+    }
+
+    fn writeBlock(self: *Printer, block: *ir.Block, indent: usize) !void {
+        try self.writeSpaces(indent);
+        var buf: [24]u8 = undefined;
+        try self.write(self.blockName(block, &buf));
+
+        if (block.params.items.len > 0) {
+            try self.write("(");
+            for (block.params.items, 0..) |param, i| {
+                if (i > 0) try self.write(", ");
+                var pbuf: [16]u8 = undefined;
+                try self.print("%{s}: ", .{self.valueName(param, &pbuf)});
+                try self.writeType(param.ty);
+            }
+            try self.write(")");
+        }
+        try self.write(":\n");
+
+        var current = block.first;
+        while (current) |value| : (current = value.next) {
+            try self.writeInstruction(value, indent + 2);
+        }
+    }
+
+    fn writeInstruction(self: *Printer, value: *ir.Value, indent: usize) !void {
+        try self.writeSpaces(indent);
+        if (!value.ty.isVoid()) {
+            var buf: [16]u8 = undefined;
+            try self.print("%{s} = ", .{self.valueName(value, &buf)});
+        }
+
+        switch (value.op) {
+            .param => {},
+            .const_int => {
+                try self.write("const.");
+                try self.writeType(value.ty);
+                try self.print(" {d}", .{value.extra.int_const});
+            },
+            .const_float => {
+                try self.write("const.");
+                try self.writeType(value.ty);
+                try self.print(" 0x{x}", .{value.extra.float_const});
+            },
+            .const_null => {
+                try self.write("const.null ");
+                try self.writeType(value.ty);
+            },
+            .add, .sub, .mul, .udiv, .sdiv, .urem, .srem, .and_, .or_, .xor, .shl, .lshr, .ashr, .fadd, .fsub, .fmul, .fdiv => {
+                try self.write(opName(value.op));
+                try self.write(".");
+                try self.writeType(value.ty);
+                try self.write(" ");
+                try self.writeOperand(value.operands[0]);
+                try self.write(", ");
+                try self.writeOperand(value.operands[1]);
+                try self.writeFlags(value.flags);
+            },
+            .fneg, .fabs => {
+                try self.write(opName(value.op));
+                try self.write(".");
+                try self.writeType(value.ty);
+                try self.write(" ");
+                try self.writeOperand(value.operands[0]);
+                try self.writeFlags(value.flags);
+            },
+            .icmp, .fcmp => {
+                try self.write(opName(value.op));
+                try self.write(".");
+                try self.write(@tagName(value.extra.cmp));
+                try self.write(".");
+                try self.writeType(value.operands[0].ty);
+                try self.write(" ");
+                try self.writeOperand(value.operands[0]);
+                try self.write(", ");
+                try self.writeOperand(value.operands[1]);
+            },
+            .sext, .zext, .trunc, .bitcast, .sitofp, .uitofp, .fptosi, .fptoui, .fpext, .fptrunc => {
+                try self.write(opName(value.op));
+                try self.write(".");
+                try self.writeType(value.ty);
+                try self.write(" ");
+                try self.writeOperand(value.operands[0]);
+            },
+            .select => {
+                try self.write("select ");
+                try self.writeOperand(value.operands[0]);
+                try self.write(", ");
+                try self.writeOperand(value.operands[1]);
+                try self.write(", ");
+                try self.writeOperand(value.operands[2]);
+            },
+            .freeze => {
+                try self.write("freeze ");
+                try self.writeOperand(value.operands[0]);
+            },
+            .ptradd => {
+                try self.write("ptradd ");
+                try self.writeOperand(value.operands[0]);
+                try self.write(", ");
+                try self.writeOperand(value.operands[1]);
+                try self.writeFlags(value.flags);
+            },
+            .alloca => {
+                try self.write("alloca.");
+                try self.writeType(value.extra.alloca.elem_ty);
+                if (value.operands.len == 1) {
+                    try self.write(" ");
+                    try self.writeOperand(value.operands[0]);
+                }
+                try self.print(", align {d}", .{value.extra.alloca.alignment});
+            },
+            .load => {
+                try self.write("load.");
+                try self.writeType(value.ty);
+                try self.write(" ");
+                try self.writeOperand(value.operands[0]);
+                try self.writeMemory(value.extra.memory);
+            },
+            .store => {
+                try self.write("store.");
+                try self.writeType(value.operands[1].ty);
+                try self.write(" ");
+                try self.writeOperand(value.operands[0]);
+                try self.write(", ");
+                try self.writeOperand(value.operands[1]);
+                try self.writeMemory(value.extra.memory);
+            },
+            .call => try self.writeCall(value),
+            .br => {
+                try self.write("br ");
+                try self.writeEdge(value.extra.br);
+            },
+            .brif => {
+                try self.write("brif ");
+                try self.writeOperand(value.operands[0]);
+                try self.write(", ");
+                try self.writeEdge(value.extra.brif.then_edge);
+                try self.write(", ");
+                try self.writeEdge(value.extra.brif.else_edge);
+            },
+            .ret => {
+                try self.write("ret");
+                if (value.operands.len > 0) {
+                    try self.write(" ");
+                    try self.writeOperand(value.operands[0]);
+                }
+            },
+            .unreachable_ => try self.write("unreachable"),
+        }
+
+        try self.write("\n");
+    }
+
+    fn writeCall(self: *Printer, value: *ir.Value) !void {
+        try self.write("call.");
+        try self.writeType(value.ty);
+
+        const info = value.extra.call;
+        if (info.cc != .c) try self.print(" {s}", .{@tagName(info.cc)});
+        try self.write(" ");
+
+        var first_arg: usize = 0;
+        switch (info.callee) {
+            .function => |func| try self.print("@{s}", .{func.name}),
+            .symbol => |name| try self.print("@{s}", .{name}),
+            .indirect => {
+                if (value.operands.len == 0) return;
+                try self.writeOperand(value.operands[0]);
+                first_arg = 1;
+            },
+        }
+
+        try self.write("(");
+        const args = if (first_arg <= value.operands.len) value.operands[first_arg..] else value.operands[0..0];
+        for (args, 0..) |arg, i| {
+            if (i > 0) try self.write(", ");
+            try self.writeOperand(arg);
+        }
+        try self.write(")");
+    }
+
+    fn writeGlobal(self: *Printer, global: *ir.Global, indent: usize) !void {
+        try self.writeSpaces(indent);
+        if (global.is_const) try self.write("const ");
+        if (global.is_extern) {
+            try self.write("extern ");
+        } else {
+            try self.write("global ");
+        }
+        try self.print("@{s}: ", .{global.name});
+        try self.writeType(global.ty);
+        if (global.init) |init| try self.print(" = {s}", .{init});
+        if (global.alignment != 1) try self.print(", align {d}", .{global.alignment});
+        try self.write("\n");
+    }
+};
+
+fn opName(op: ir.Op) []const u8 {
+    return switch (op) {
+        .and_ => "and",
+        .or_ => "or",
+        else => @tagName(op),
+    };
+}
+
+pub fn printModule(gpa: std.mem.Allocator, module: *ir.Module) ![]u8 {
+    var printer = Printer{
+        .gpa = gpa,
+        .module = module,
+    };
+    errdefer printer.out.deinit(gpa);
+
+    try printer.writeAll();
+    return try printer.out.toOwnedSlice(gpa);
+}
