@@ -148,8 +148,14 @@ fn compileGlobals(
 ) Error!void {
     for (module.globals.items) |global| {
         if (global.is_extern) continue;
-        if (global.ty.isVoid() or global.ty.isVector() or !typeSupported(global.ty)) return error.Unsupported;
-        const size = typeSize(global.ty);
+        if (global.ty.isVoid()) return error.Unsupported;
+        const is_vector = global.ty.isVector();
+        if (is_vector) {
+            if (global.ty.scalable) return error.Unsupported;
+        } else if (!typeSupported(global.ty)) {
+            return error.Unsupported;
+        }
+        const size: u64 = if (is_vector) global.ty.sizeBytes() else typeSize(global.ty);
         if (size == 0) return error.Unsupported;
         const alignment = global.alignment;
         if (alignment == 0 or !std.math.isPowerOfTwo(alignment) or alignment > 4096) return error.Unsupported;

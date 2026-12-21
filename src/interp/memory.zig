@@ -93,7 +93,8 @@ pub const Memory = struct {
 pub fn typeByteSize(ty: *const Type) Error!usize {
     if (ty.isVoid()) return 0;
     const bits = ty.totalBits();
-    if (bits == 0 or bits > 128) return error.UnsupportedType;
+    if (bits == 0) return error.UnsupportedType;
+    if (bits > 128 and !ty.isVector()) return error.UnsupportedType;
     return @as(usize, bits + 7) / 8;
 }
 

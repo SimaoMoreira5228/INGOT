@@ -30,4 +30,5 @@ test {
     _ = @import("jit/jit_test.zig");
     _ = @import("jit/jit_call_test.zig");
     _ = @import("jit/jit_float_test.zig");
+    _ = @import("qbe_test.zig");
 }
