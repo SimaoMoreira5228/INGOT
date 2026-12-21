@@ -78,8 +78,8 @@ pub fn emitStore(ctx: anytype, inst: mir.Inst) !void {
     const ty = ctx.func.vregs[value].ty;
     try ctx.loadRaw(ptr, .rcx);
 
-    const value_entry = try ctx.entryOf(value);
-    switch (value_entry.location) {
+    const value_location = try ctx.locationOf(value);
+    switch (value_location) {
         .gpr => |reg| {
             switch (ty.kind) {
                 .int => switch (ty.bits) {

@@ -35,7 +35,6 @@ pub const Emitter = struct {
     frame: FrameInfo,
     labels: std.ArrayList(usize),
     fixups: std.ArrayList(Fixup),
-    block_alloc: ?*const regalloc.BlockAlloc = null,
 
     pub fn allocaDisp(self: *const Emitter, vreg: mir.VReg) Error!i32 {
         if (vreg >= self.frame.alloca_disp.len) return error.MissingSlot;
@@ -44,35 +43,36 @@ pub const Emitter = struct {
         return disp;
     }
 
-    pub fn entryOf(self: *Emitter, vreg: mir.VReg) Error!*const regalloc.LocalEntry {
-        const block_alloc = self.block_alloc orelse return error.MissingSlot;
-        if (vreg >= block_alloc.local_of_vreg.len) return error.MissingSlot;
-        const index = block_alloc.local_of_vreg[vreg];
-        if (index == regalloc.no_local) return error.MissingSlot;
-        if (index >= block_alloc.entries.len) return error.MissingSlot;
-        return &block_alloc.entries[index];
+    pub fn locationOf(self: *const Emitter, vreg: mir.VReg) Error!regalloc.Location {
+        if (vreg >= self.alloc.locations.len) return error.MissingSlot;
+        return self.alloc.locations[vreg];
     }
 
     pub fn gprLocation(self: *Emitter, vreg: mir.VReg) Error!?encode.Reg {
-        const entry = try self.entryOf(vreg);
-        return switch (entry.location) {
+        const location = try self.locationOf(vreg);
+        return switch (location) {
             .gpr => |reg| reg,
             else => null,
         };
     }
 
     pub fn xmmLocation(self: *Emitter, vreg: mir.VReg) Error!?u8 {
-        const entry = try self.entryOf(vreg);
-        return switch (entry.location) {
+        const location = try self.locationOf(vreg);
+        return switch (location) {
             .xmm => |xmm| xmm,
             else => null,
         };
     }
 
+    fn valueDisp(self: *const Emitter, vreg: mir.VReg) Error!i32 {
+        if (vreg >= self.frame.value_disp.len) return error.MissingSlot;
+        return self.frame.value_disp[vreg];
+    }
+
     pub fn loadRaw(self: *Emitter, vreg: mir.VReg, dst: encode.Reg) Error!void {
-        const entry = try self.entryOf(vreg);
+        const location = try self.locationOf(vreg);
         const ty = self.func.vregs[vreg].ty;
-        switch (entry.location) {
+        switch (location) {
             .gpr => |reg| try self.enc.movRR64(dst, reg),
             .xmm => |xmm| {
                 if (ty.bits == 32) {
@@ -82,7 +82,7 @@ pub const Emitter = struct {
                 }
             },
             .slot => {
-                const disp = self.frame.value_disp[vreg];
+                const disp = try self.valueDisp(vreg);
                 if (ty.isFloat() and ty.bits == 32) {
                     try self.enc.movRM32(dst, .rbp, disp);
                 } else {
@@ -93,9 +93,9 @@ pub const Emitter = struct {
     }
 
     pub fn storeRaw(self: *Emitter, vreg: mir.VReg, src: encode.Reg) Error!void {
-        const entry = try self.entryOf(vreg);
+        const location = try self.locationOf(vreg);
         const ty = self.func.vregs[vreg].ty;
-        switch (entry.location) {
+        switch (location) {
             .gpr => |reg| try self.enc.movRR64(reg, src),
             .xmm => |xmm| {
                 if (ty.bits == 32) {
@@ -105,20 +105,20 @@ pub const Emitter = struct {
                 }
             },
             .slot => {
-                const disp = self.frame.value_disp[vreg];
+                const disp = try self.valueDisp(vreg);
                 try self.enc.movMR64(.rbp, disp, src);
             },
         }
     }
 
     pub fn loadFloat(self: *Emitter, vreg: mir.VReg, dst_xmm: u8) Error!void {
-        const entry = try self.entryOf(vreg);
+        const location = try self.locationOf(vreg);
         const ty = self.func.vregs[vreg].ty;
         const is_f32 = ty.bits == 32;
-        switch (entry.location) {
+        switch (location) {
             .xmm => |xmm| try self.enc.sseMov(is_f32, dst_xmm, xmm),
             .slot => {
-                const disp = self.frame.value_disp[vreg];
+                const disp = try self.valueDisp(vreg);
                 if (is_f32) {
                     try self.enc.movssLoad(dst_xmm, .rbp, disp);
                 } else {
@@ -130,13 +130,13 @@ pub const Emitter = struct {
     }
 
     pub fn storeXmm(self: *Emitter, vreg: mir.VReg, src_xmm: u8) Error!void {
-        const entry = try self.entryOf(vreg);
+        const location = try self.locationOf(vreg);
         const ty = self.func.vregs[vreg].ty;
         const is_f32 = ty.bits == 32;
-        switch (entry.location) {
+        switch (location) {
             .xmm => |xmm| try self.enc.sseMov(is_f32, xmm, src_xmm),
             .slot => {
-                const disp = self.frame.value_disp[vreg];
+                const disp = try self.valueDisp(vreg);
                 if (is_f32) {
                     try self.enc.movssStore(src_xmm, .rbp, disp);
                 } else {
@@ -221,40 +221,66 @@ pub const Emitter = struct {
         }
     }
 
-    fn spillParams(self: *Emitter) Error!void {
+    fn storeParams(self: *Emitter) Error!void {
         var int_index: usize = 0;
         var float_index: usize = 0;
         for (self.func.params) |vreg| {
+            if (vreg >= self.func.vregs.len) return error.MissingSlot;
             const ty = self.func.vregs[vreg].ty;
-            const disp = self.frame.value_disp[vreg];
+            const location = try self.locationOf(vreg);
             switch (ty.kind) {
                 .float => {
                     if (ty.bits != 32 and ty.bits != 64) return error.Unsupported;
                     if (float_index >= 8) return error.Unsupported;
                     const xmm: u8 = @intCast(float_index);
                     float_index += 1;
-                    if (ty.bits == 32) {
-                        try self.enc.movssStore(xmm, .rbp, disp);
-                    } else {
-                        try self.enc.movsdStore(xmm, .rbp, disp);
+                    const is_f32 = ty.bits == 32;
+                    switch (location) {
+                        .xmm => |dst| try self.enc.sseMov(is_f32, dst, xmm),
+                        .slot => {
+                            const disp = try self.valueDisp(vreg);
+                            if (is_f32) {
+                                try self.enc.movssStore(xmm, .rbp, disp);
+                            } else {
+                                try self.enc.movsdStore(xmm, .rbp, disp);
+                            }
+                        },
+                        .gpr => return error.Unsupported,
                     }
                 },
                 .ptr, .ref => {
                     if (int_index >= int_arg_regs.len) return error.Unsupported;
-                    const reg = int_arg_regs[int_index];
+                    const src = int_arg_regs[int_index];
                     int_index += 1;
-                    try self.enc.movMR64(.rbp, disp, reg);
+                    switch (location) {
+                        .gpr => |dst| try self.enc.movRR64(dst, src),
+                        .slot => {
+                            const disp = try self.valueDisp(vreg);
+                            try self.enc.movMR64(.rbp, disp, src);
+                        },
+                        .xmm => return error.Unsupported,
+                    }
                 },
                 .int => {
                     if (int_index >= int_arg_regs.len) return error.Unsupported;
-                    const reg = int_arg_regs[int_index];
+                    const src = int_arg_regs[int_index];
                     int_index += 1;
-                    if (ty.bits == 64) {
-                        try self.enc.movMR64(.rbp, disp, reg);
-                    } else {
-                        try self.enc.movRR64(.rax, reg);
-                        try self.canonicalizeRax(ty.bits);
-                        try self.enc.movMR64(.rbp, disp, .rax);
+                    switch (location) {
+                        .gpr => |dst| {
+                            try self.enc.movRR64(dst, src);
+                            try self.canonicalizeReg(dst, ty.bits);
+                        },
+                        .slot => {
+                            const disp = try self.valueDisp(vreg);
+                            if (ty.bits == 64) {
+                                try self.enc.movMR64(.rbp, disp, src);
+                            } else {
+                                try self.enc.movRR64(.rax, src);
+                                try self.canonicalizeRax(ty.bits);
+                                try self.enc.movMR64(.rbp, disp, .rax);
+                            }
+                        },
+                        .xmm => return error.Unsupported,
                     }
                 },
                 else => return error.Unsupported,
@@ -284,47 +310,104 @@ pub const Emitter = struct {
         if (self.frame.frame_size > 0) {
             try self.enc.subRspImm32(self.frame.frame_size);
         }
-        try self.spillParams();
         try self.saveCallee();
+        try self.storeParams();
     }
 
-    fn emitBlockStartLoads(self: *Emitter) Error!void {
-        const block_alloc = self.block_alloc orelse return error.MissingSlot;
-        for (block_alloc.entries) |entry| {
-            if (entry.kind == .defined) continue;
-            const ty = self.func.vregs[entry.vreg].ty;
-            const disp = self.frame.value_disp[entry.vreg];
-            switch (entry.location) {
-                .gpr => |reg| try self.enc.movRM64(reg, .rbp, disp),
-                .xmm => |xmm| {
-                    if (ty.bits == 32) {
-                        try self.enc.movssLoad(xmm, .rbp, disp);
-                    } else {
-                        try self.enc.movsdLoad(xmm, .rbp, disp);
-                    }
+    const LocRef = union(enum) {
+        gpr: encode.Reg,
+        xmm: u8,
+        disp: i32,
+    };
+
+    const EdgeMove = struct {
+        src: LocRef,
+        dst: LocRef,
+        ty: mir.MirType,
+    };
+
+    fn refEql(a: LocRef, b: LocRef) bool {
+        return switch (a) {
+            .gpr => |ar| switch (b) {
+                .gpr => |br| ar == br,
+                else => false,
+            },
+            .xmm => |ax| switch (b) {
+                .xmm => |bx| ax == bx,
+                else => false,
+            },
+            .disp => |ad| switch (b) {
+                .disp => |bd| ad == bd,
+                else => false,
+            },
+        };
+    }
+
+    fn locRefOf(self: *const Emitter, vreg: mir.VReg) Error!LocRef {
+        const location = try self.locationOf(vreg);
+        return switch (location) {
+            .gpr => |reg| .{ .gpr = reg },
+            .xmm => |xmm| .{ .xmm = xmm },
+            .slot => .{ .disp = try self.valueDisp(vreg) },
+        };
+    }
+
+    fn emitLocMove(self: *Emitter, src: LocRef, dst: LocRef, ty: mir.MirType) Error!void {
+        if (refEql(src, dst)) return;
+        const is_f32 = ty.bits == 32;
+
+        if (ty.isFloat()) {
+            switch (src) {
+                .xmm => |source| switch (dst) {
+                    .xmm => |dest| try self.enc.sseMov(is_f32, dest, source),
+                    .disp => |dest| {
+                        if (is_f32) {
+                            try self.enc.movssStore(source, .rbp, dest);
+                        } else {
+                            try self.enc.movsdStore(source, .rbp, dest);
+                        }
+                    },
+                    .gpr => return error.Unsupported,
                 },
-                .slot => {},
+                .disp => |source| switch (dst) {
+                    .xmm => |dest| {
+                        if (is_f32) {
+                            try self.enc.movssLoad(dest, .rbp, source);
+                        } else {
+                            try self.enc.movsdLoad(dest, .rbp, source);
+                        }
+                    },
+                    .disp => |dest| {
+                        if (is_f32) {
+                            try self.enc.movssLoad(0, .rbp, source);
+                            try self.enc.movssStore(0, .rbp, dest);
+                        } else {
+                            try self.enc.movsdLoad(0, .rbp, source);
+                            try self.enc.movsdStore(0, .rbp, dest);
+                        }
+                    },
+                    .gpr => return error.Unsupported,
+                },
+                .gpr => return error.Unsupported,
             }
+            return;
         }
-    }
 
-    fn emitLiveOutStores(self: *Emitter) Error!void {
-        const block_alloc = self.block_alloc orelse return error.MissingSlot;
-        for (block_alloc.entries) |entry| {
-            if (!entry.needs_store) continue;
-            const ty = self.func.vregs[entry.vreg].ty;
-            const disp = self.frame.value_disp[entry.vreg];
-            switch (entry.location) {
-                .gpr => |reg| try self.enc.movMR64(.rbp, disp, reg),
-                .xmm => |xmm| {
-                    if (ty.bits == 32) {
-                        try self.enc.movssStore(xmm, .rbp, disp);
-                    } else {
-                        try self.enc.movsdStore(xmm, .rbp, disp);
-                    }
+        switch (src) {
+            .gpr => |source| switch (dst) {
+                .gpr => |dest| try self.enc.movRR64(dest, source),
+                .disp => |dest| try self.enc.movMR64(.rbp, dest, source),
+                .xmm => return error.Unsupported,
+            },
+            .disp => |source| switch (dst) {
+                .gpr => |dest| try self.enc.movRM64(dest, .rbp, source),
+                .disp => |dest| {
+                    try self.enc.movRM64(.rax, .rbp, source);
+                    try self.enc.movMR64(.rbp, dest, .rax);
                 },
-                .slot => {},
-            }
+                .xmm => return error.Unsupported,
+            },
+            .xmm => return error.Unsupported,
         }
     }
 
@@ -339,30 +422,61 @@ pub const Emitter = struct {
         if (edge.args.len != target.params.len) return error.InvalidEdgeArg;
         if (edge.args.len > self.frame.temp_disp.len) return error.InvalidEdgeArg;
 
-        var needs_temp = false;
-        for (edge.args) |arg| {
-            for (target.params) |param| {
-                if (arg == param) {
-                    needs_temp = true;
+        var pending: std.ArrayList(EdgeMove) = .empty;
+        for (edge.args, 0..) |arg, i| {
+            const param = target.params[i];
+            if (arg >= self.func.vregs.len or param >= self.func.vregs.len) {
+                return error.InvalidEdgeArg;
+            }
+            const arg_ty = self.func.vregs[arg].ty;
+            const param_ty = self.func.vregs[param].ty;
+            if (arg_ty.isFloat() != param_ty.isFloat()) return error.InvalidEdgeArg;
+            if (arg_ty.isFloat() and arg_ty.bits != param_ty.bits) return error.InvalidEdgeArg;
+
+            const src = try self.locRefOf(arg);
+            const dst = try self.locRefOf(param);
+            if (refEql(src, dst)) continue;
+            try pending.append(self.arena, .{
+                .src = src,
+                .dst = dst,
+                .ty = param_ty,
+            });
+        }
+
+        var temp_used: usize = 0;
+        while (pending.items.len > 0) {
+            var ready: ?usize = null;
+            for (pending.items, 0..) |move, move_index| {
+                var blocked = false;
+                for (pending.items) |other| {
+                    if (refEql(other.src, move.dst)) {
+                        blocked = true;
+                        break;
+                    }
+                }
+                if (!blocked) {
+                    ready = move_index;
+                    break;
                 }
             }
-        }
 
-        if (!needs_temp) {
-            for (edge.args, 0..) |arg, i| {
-                try self.loadRaw(arg, .rax);
-                try self.enc.movMR64(.rbp, self.frame.value_disp[target.params[i]], .rax);
+            if (ready) |move_index| {
+                const move = pending.swapRemove(move_index);
+                try self.emitLocMove(move.src, move.dst, move.ty);
+                continue;
             }
-            return;
-        }
 
-        for (edge.args, 0..) |arg, i| {
-            try self.loadRaw(arg, .rax);
-            try self.enc.movMR64(.rbp, self.frame.temp_disp[i], .rax);
-        }
-        for (target.params, 0..) |param, i| {
-            try self.enc.movRM64(.rax, .rbp, self.frame.temp_disp[i]);
-            try self.enc.movMR64(.rbp, self.frame.value_disp[param], .rax);
+            if (temp_used >= self.frame.temp_disp.len) return error.InvalidEdgeArg;
+            const move = pending.items[0];
+            const temp_disp = self.frame.temp_disp[temp_used];
+            temp_used += 1;
+            try self.emitLocMove(move.dst, .{ .disp = temp_disp }, move.ty);
+            const temp_ref = LocRef{ .disp = temp_disp };
+            for (pending.items) |*item| {
+                if (refEql(item.src, move.dst)) {
+                    item.src = temp_ref;
+                }
+            }
         }
     }
 
@@ -420,14 +534,11 @@ pub const Emitter = struct {
     fn emitBlock(self: *Emitter, block_index: u32) Error!void {
         if (block_index >= self.func.blocks.len) return error.InvalidBlock;
         const block = &self.func.blocks[block_index];
-        self.block_alloc = &self.alloc.blocks[block_index];
         try self.bindBlock(block_index);
-        try self.emitBlockStartLoads();
 
         var terminated = false;
         for (block.insts) |inst| {
             if (inst.op.isTerminator()) {
-                try self.emitLiveOutStores();
                 try self.emitTerminator(inst);
                 terminated = true;
                 break;
