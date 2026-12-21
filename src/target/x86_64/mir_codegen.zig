@@ -30,6 +30,7 @@ pub const Emitter = struct {
     arena: std.mem.Allocator,
     enc: *encode.Encoder,
     relocs: *std.ArrayList(ct.Reloc),
+    traps: *std.ArrayList(ct.TrapInfo),
     func: *const mir.Function,
     alloc: *const regalloc.Alloc,
     frame: FrameInfo,
@@ -186,6 +187,16 @@ pub const Emitter = struct {
     pub fn bindLabel(self: *Emitter, label: u32) Error!void {
         if (label >= self.labels.items.len) return error.UnboundLabel;
         self.labels.items[label] = self.enc.len();
+    }
+
+    fn emitTrap(self: *Emitter, code: u16) Error!void {
+        const offset = self.enc.len();
+        if (offset > std.math.maxInt(u32)) return error.OutputTooLarge;
+        try self.traps.append(self.gpa, .{
+            .offset = @intCast(offset),
+            .code = code,
+        });
+        try self.enc.ud2();
     }
 
     fn bindBlock(self: *Emitter, block_index: u32) Error!void {
@@ -526,7 +537,7 @@ pub const Emitter = struct {
                 try self.emitJmp(else_target);
             },
             .ret => try self.emitRet(inst),
-            .unreachable_ => try self.enc.ud2(),
+            .unreachable_ => try self.emitTrap(0),
             else => return error.Unsupported,
         }
     }
@@ -635,6 +646,7 @@ pub fn compileFunction(
     func: *const ir.Function,
     enc: *encode.Encoder,
     relocs: *std.ArrayList(ct.Reloc),
+    traps: *std.ArrayList(ct.TrapInfo),
 ) Error!FunctionInfo {
     const mir_func = try mir_lower.lower(arena, func);
     const alloc = try regalloc.allocate(arena, mir_func);
@@ -654,6 +666,7 @@ pub fn compileFunction(
         .arena = arena,
         .enc = enc,
         .relocs = relocs,
+        .traps = traps,
         .func = mir_func,
         .alloc = &alloc,
         .frame = frame,

@@ -10,6 +10,7 @@ const codegen = @import("codegen.zig");
 const encode = @import("encode.zig");
 const elf = @import("../../emit/elf.zig");
 const object = @import("../../emit/object.zig");
+const text_mod = @import("../../ir/text.zig");
 
 fn buildAdd(ctx: *ir.Context) !*ir.Function {
     const mod = try ctx.createModule("add_mod");
@@ -37,13 +38,22 @@ test "compile add to text and ELF object" {
         std.testing.allocator.free(compiled.relocs);
         std.testing.allocator.free(compiled.data);
         std.testing.allocator.free(compiled.globals);
+        std.testing.allocator.free(compiled.traps);
     }
     try std.testing.expect(compiled.text.len > 0);
     try std.testing.expectEqual(@as(usize, 1), compiled.functions.len);
     try std.testing.expectEqual(@as(u32, 0), compiled.functions[0].offset);
     try std.testing.expectEqual(@as(usize, 0), compiled.relocs.len);
 
-    const object_file = try elf.emitElf64(std.testing.allocator, compiled.text, compiled.functions, compiled.relocs, compiled.data, compiled.globals);
+    const object_file = try elf.emitElf64(
+        std.testing.allocator,
+        compiled.text,
+        compiled.functions,
+        compiled.relocs,
+        compiled.data,
+        compiled.globals,
+        compiled.traps,
+    );
     defer std.testing.allocator.free(object_file);
     try std.testing.expect(object_file.len >= 64);
     try std.testing.expectEqualSlices(u8, "\x7fELF", object_file[0..4]);
@@ -86,6 +96,7 @@ test "compile direct and external call relocations" {
         std.testing.allocator.free(compiled.relocs);
         std.testing.allocator.free(compiled.data);
         std.testing.allocator.free(compiled.globals);
+        std.testing.allocator.free(compiled.traps);
     }
 
     try std.testing.expectEqual(@as(usize, 3), compiled.functions.len);
@@ -161,6 +172,7 @@ test "compile options accept optimization levels" {
         std.testing.allocator.free(first.relocs);
         std.testing.allocator.free(first.data);
         std.testing.allocator.free(first.globals);
+        std.testing.allocator.free(first.traps);
     }
     const unoptimized = try codegen.compileModule(std.testing.allocator, mod, .{ .opt_level = 0 });
     defer {
@@ -169,6 +181,7 @@ test "compile options accept optimization levels" {
         std.testing.allocator.free(unoptimized.relocs);
         std.testing.allocator.free(unoptimized.data);
         std.testing.allocator.free(unoptimized.globals);
+        std.testing.allocator.free(unoptimized.traps);
     }
     const second = try codegen.compileModule(std.testing.allocator, mod, .{ .opt_level = 2, .debug_info = true });
     defer {
@@ -177,6 +190,7 @@ test "compile options accept optimization levels" {
         std.testing.allocator.free(second.relocs);
         std.testing.allocator.free(second.data);
         std.testing.allocator.free(second.globals);
+        std.testing.allocator.free(second.traps);
     }
 
     try verifier.verifyModule(std.testing.allocator, mod);
@@ -284,6 +298,148 @@ test "x86 codegen rejects seven integer argument C tail calls" {
     _ = try fb.ret(result);
     try verifier.verifyModule(std.testing.allocator, mod);
     try std.testing.expectError(error.Unsupported, codegen.compileModule(std.testing.allocator, mod, .{}));
+}
+
+test "x86 codegen records trap sites and emits trap table" {
+    var ctx = try ir.Context.init(std.testing.allocator);
+    defer ctx.deinit();
+    const source =
+        \\func @sites(%p: ptr, %i: i64, %len: i64) -> void {
+        \\entry:
+        \\  check.null %p, trap 2
+        \\  check.bounds %i, %len, trap 1
+        \\  trap 42
+        \\}
+    ;
+    const mod = try text_mod.parseModule(std.testing.allocator, &ctx, source);
+
+    const compiled = try codegen.compileModule(std.testing.allocator, mod, .{});
+    defer {
+        std.testing.allocator.free(compiled.text);
+        std.testing.allocator.free(compiled.functions);
+        std.testing.allocator.free(compiled.relocs);
+        std.testing.allocator.free(compiled.data);
+        std.testing.allocator.free(compiled.globals);
+        std.testing.allocator.free(compiled.traps);
+    }
+
+    const expected_codes = [_]u16{ 2, 1, 42 };
+    try std.testing.expectEqual(expected_codes.len, compiled.traps.len);
+    for (compiled.traps, expected_codes, 0..) |trap, code, i| {
+        try std.testing.expectEqual(code, trap.code);
+        try std.testing.expectEqual(@as(u32, 0), trap.line);
+        try std.testing.expectEqual(@as(u32, 0), trap.column);
+        try std.testing.expect(trap.offset + 2 <= compiled.text.len);
+        try std.testing.expectEqualSlices(u8, &.{ 0x0F, 0x0B }, compiled.text[trap.offset..][0..2]);
+        if (i > 0) {
+            try std.testing.expect(trap.offset > compiled.traps[i - 1].offset);
+        }
+    }
+
+    const bytes = try elf.emitElf64(
+        std.testing.allocator,
+        compiled.text,
+        compiled.functions,
+        compiled.relocs,
+        compiled.data,
+        compiled.globals,
+        compiled.traps,
+    );
+    defer std.testing.allocator.free(bytes);
+
+    const shoff: usize = @intCast(std.mem.readInt(u64, bytes[40..48], .little));
+    const traps_section = shoff + 4 * 64;
+    const rela_section = shoff + 5 * 64;
+    const traps_offset: usize = @intCast(std.mem.readInt(u64, bytes[traps_section + 24 ..][0..8], .little));
+    const rela_offset: usize = @intCast(std.mem.readInt(u64, bytes[rela_section + 24 ..][0..8], .little));
+    try std.testing.expectEqual(@as(u64, 72), std.mem.readInt(u64, bytes[traps_section + 32 ..][0..8], .little));
+    try std.testing.expectEqual(@as(u64, 72), std.mem.readInt(u64, bytes[rela_section + 32 ..][0..8], .little));
+    try std.testing.expectEqual(@as(u32, 6), std.mem.readInt(u32, bytes[rela_section + 40 ..][0..4], .little));
+    try std.testing.expectEqual(@as(u32, 4), std.mem.readInt(u32, bytes[rela_section + 44 ..][0..4], .little));
+
+    for (compiled.traps, 0..) |trap, i| {
+        const entry = traps_offset + i * 24;
+        try std.testing.expectEqual(@as(u64, 0), std.mem.readInt(u64, bytes[entry..][0..8], .little));
+        try std.testing.expectEqual(trap.code, std.mem.readInt(u16, bytes[entry + 8 ..][0..2], .little));
+        const rela_entry = rela_offset + i * 24;
+        const rela_r_offset = std.mem.readInt(u64, bytes[rela_entry..][0..8], .little);
+        const rela_info = std.mem.readInt(u64, bytes[rela_entry + 8 ..][0..8], .little);
+        const rela_addend = std.mem.readInt(i64, bytes[rela_entry + 16 ..][0..8], .little);
+        try std.testing.expectEqual(@as(u64, i * 24), rela_r_offset);
+        try std.testing.expectEqual((@as(u64, 1) << 32) | 1, rela_info);
+        try std.testing.expectEqual(@as(i64, trap.offset), rela_addend);
+    }
+
+    const object_bytes = try object.emitObjectBytes(std.testing.allocator, mod, .{});
+    defer std.testing.allocator.free(object_bytes);
+    const object_shoff: usize = @intCast(std.mem.readInt(u64, object_bytes[40..48], .little));
+    const object_traps = object_shoff + 4 * 64;
+    const object_traps_size = std.mem.readInt(u64, object_bytes[object_traps + 32 ..][0..8], .little);
+    try std.testing.expectEqual(@as(u64, 72), object_traps_size);
+    const object_traps_offset: usize = @intCast(std.mem.readInt(u64, object_bytes[object_traps + 24 ..][0..8], .little));
+    const first_code = std.mem.readInt(u16, object_bytes[object_traps_offset + 8 ..][0..2], .little);
+    try std.testing.expectEqual(@as(u16, 2), first_code);
+}
+
+test "x86 trap table object links and runs" {
+    var ctx = try ir.Context.init(std.testing.allocator);
+    defer ctx.deinit();
+    const source =
+        \\func @sites(%p: ptr, %i: i64, %len: i64) -> void {
+        \\entry:
+        \\  check.null %p, trap 2
+        \\  check.bounds %i, %len, trap 1
+        \\  trap 42
+        \\}
+        \\func @answer() -> i64 {
+        \\entry:
+        \\  %x = const.i64 42
+        \\  ret %x
+        \\}
+    ;
+    const mod = try text_mod.parseModule(std.testing.allocator, &ctx, source);
+    const object_bytes = try object.emitObjectBytes(std.testing.allocator, mod, .{});
+    defer std.testing.allocator.free(object_bytes);
+
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const io = std.testing.io;
+
+    try tmp.dir.writeFile(io, .{ .sub_path = "traps.o", .data = object_bytes });
+    const object_path = try tmp.dir.realPathFileAlloc(io, "traps.o", std.testing.allocator);
+    defer std.testing.allocator.free(object_path);
+
+    const harness =
+        \\long answer(void);
+        \\int main(void) {
+        \\    return answer() == 42 ? 0 : 1;
+        \\}
+    ;
+    try tmp.dir.writeFile(io, .{ .sub_path = "harness.c", .data = harness });
+    const harness_path = try tmp.dir.realPathFileAlloc(io, "harness.c", std.testing.allocator);
+    defer std.testing.allocator.free(harness_path);
+    const exe_path = try std.fmt.allocPrint(std.testing.allocator, "{s}.exe", .{object_path});
+    defer std.testing.allocator.free(exe_path);
+
+    const link = try std.process.run(std.testing.allocator, io, .{
+        .argv = &.{ "gcc", "-no-pie", "-Wl,-z,noexecstack", object_path, harness_path, "-o", exe_path },
+    });
+    defer std.testing.allocator.free(link.stdout);
+    defer std.testing.allocator.free(link.stderr);
+    if (!link.term.success()) {
+        std.debug.print("gcc failed: {s}\n", .{link.stderr});
+        return error.TestUnexpectedResult;
+    }
+
+    const run = try std.process.run(std.testing.allocator, io, .{
+        .argv = &.{exe_path},
+    });
+    defer std.testing.allocator.free(run.stdout);
+    defer std.testing.allocator.free(run.stderr);
+    if (!run.term.success()) {
+        std.debug.print("harness failed: {s}\n", .{run.stderr});
+        return error.TestUnexpectedResult;
+    }
 }
 
 test "encoder emits direct and indirect jump bytes" {

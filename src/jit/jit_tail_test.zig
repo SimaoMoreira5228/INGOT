@@ -440,6 +440,7 @@ test "ELF tail calls link and run with a C harness" {
         std.testing.allocator.free(compiled.relocs);
         std.testing.allocator.free(compiled.data);
         std.testing.allocator.free(compiled.globals);
+        std.testing.allocator.free(compiled.traps);
     }
 
     try std.testing.expectEqual(@as(usize, 2), compiled.relocs.len);
@@ -462,6 +463,7 @@ test "ELF tail calls link and run with a C harness" {
         compiled.relocs,
         compiled.data,
         compiled.globals,
+        compiled.traps,
     );
     defer std.testing.allocator.free(object_bytes);
 

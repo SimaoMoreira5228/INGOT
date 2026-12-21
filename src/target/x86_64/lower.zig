@@ -473,7 +473,7 @@ pub fn lowerCheckNull(ctx: anytype, v: *Value) !void {
     try ctx.loadValueToReg(v.operands[0], .rax);
     try ctx.enc.testRR64(.rax, .rax);
     try ctx.emitJcc(.ne, ok);
-    try ctx.enc.ud2();
+    try ctx.emitTrap(v.trap_code);
     try ctx.bindLabel(ok);
 }
 
@@ -483,7 +483,7 @@ pub fn lowerCheckBounds(ctx: anytype, v: *Value) !void {
     try ctx.loadValueToReg(v.operands[1], .rcx);
     try ctx.enc.cmpRR64(.rax, .rcx);
     try ctx.emitJcc(.b, ok);
-    try ctx.enc.ud2();
+    try ctx.emitTrap(v.trap_code);
     try ctx.bindLabel(ok);
 }
 

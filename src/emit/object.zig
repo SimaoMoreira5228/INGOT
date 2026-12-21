@@ -12,6 +12,7 @@ pub const FunctionInfo = object_types.FunctionInfo;
 pub const RelocKind = object_types.RelocKind;
 pub const Reloc = object_types.Reloc;
 pub const GlobalInfo = object_types.GlobalInfo;
+pub const TrapInfo = object_types.TrapInfo;
 
 pub fn compileModuleToText(gpa: std.mem.Allocator, module: *ir.Module, options: CompileOptions) !CompiledModule {
     return x86_codegen.compileModule(gpa, module, options);
@@ -35,6 +36,7 @@ fn freeCompiled(gpa: std.mem.Allocator, compiled: CompiledModule) void {
     gpa.free(compiled.relocs);
     gpa.free(compiled.data);
     gpa.free(compiled.globals);
+    gpa.free(compiled.traps);
 }
 
 pub fn emitObjectBytes(gpa: std.mem.Allocator, module: *ir.Module, options: CompileOptions) ![]u8 {
@@ -57,6 +59,7 @@ pub fn emitObjectBytesForArch(
         compiled.relocs,
         compiled.data,
         compiled.globals,
+        compiled.traps,
     );
 }
 

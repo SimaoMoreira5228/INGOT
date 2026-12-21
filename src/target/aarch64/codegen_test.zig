@@ -14,6 +14,7 @@ fn freeCompiled(compiled: codegen.CompiledModule) void {
     std.testing.allocator.free(compiled.relocs);
     std.testing.allocator.free(compiled.data);
     std.testing.allocator.free(compiled.globals);
+    std.testing.allocator.free(compiled.traps);
 }
 
 fn buildAdd(ctx: *ir.Context) !*ir.Function {
@@ -161,6 +162,37 @@ test "aarch64 compile supports trap and unreachable terminators" {
     try std.testing.expectEqual(@as(usize, 2), compiled.functions.len);
     try std.testing.expect(std.mem.indexOf(u8, compiled.text, &.{ 0x00, 0x00, 0x20, 0xD4 }) != null);
     try std.testing.expect(std.mem.indexOf(u8, compiled.text, &.{ 0xE0, 0x00, 0x20, 0xD4 }) != null);
+}
+
+test "aarch64 codegen records trap sites and brk encodings" {
+    var ctx = try ir.Context.init(std.testing.allocator);
+    defer ctx.deinit();
+    const source =
+        \\func @sites(%p: ptr, %i: i64, %len: i64) -> void {
+        \\entry:
+        \\  check.null %p, trap 2
+        \\  check.bounds %i, %len, trap 1
+        \\  trap 42
+        \\}
+    ;
+    const mod = try text.parseModule(std.testing.allocator, &ctx, source);
+    const compiled = try codegen.compileModule(std.testing.allocator, mod, .{});
+    defer freeCompiled(compiled);
+
+    const expected_codes = [_]u16{ 2, 1, 42 };
+    try std.testing.expectEqual(expected_codes.len, compiled.traps.len);
+    for (compiled.traps, expected_codes, 0..) |trap, code, i| {
+        try std.testing.expectEqual(code, trap.code);
+        try std.testing.expectEqual(@as(u32, 0), trap.line);
+        try std.testing.expectEqual(@as(u32, 0), trap.column);
+        try std.testing.expectEqual(@as(u32, 0), trap.offset % 4);
+        try std.testing.expect(trap.offset + 4 <= compiled.text.len);
+        const word = std.mem.readInt(u32, compiled.text[trap.offset..][0..4], .little);
+        try std.testing.expectEqual(@as(u32, 0xD4200000) | (@as(u32, code) << 5), word);
+        if (i > 0) {
+            try std.testing.expect(trap.offset > compiled.traps[i - 1].offset);
+        }
+    }
 }
 
 test "aarch64 compile rejects unsupported signatures and constructs" {
