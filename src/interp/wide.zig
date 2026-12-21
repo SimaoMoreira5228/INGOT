@@ -17,7 +17,7 @@ pub fn limbCount(bits: u32) usize {
     return (@as(usize, bits) + 63) / 64;
 }
 
-fn maskLimbs(limbs: []u64, bits: u32) void {
+pub fn maskLimbs(limbs: []u64, bits: u32) void {
     if (limbs.len == 0) return;
     const rem: u6 = @intCast(bits % 64);
     if (rem != 0) {
@@ -26,20 +26,20 @@ fn maskLimbs(limbs: []u64, bits: u32) void {
     }
 }
 
-fn getBit(limbs: []const u64, bit_index: u32) bool {
+pub fn getBit(limbs: []const u64, bit_index: u32) bool {
     const index: usize = bit_index / 64;
     if (index >= limbs.len) return false;
     const shift: u6 = @intCast(bit_index % 64);
     return (limbs[index] & (@as(u64, 1) << shift)) != 0;
 }
 
-fn setBit(limbs: []u64, bit_index: u32) void {
+pub fn setBit(limbs: []u64, bit_index: u32) void {
     const index: usize = bit_index / 64;
     const shift: u6 = @intCast(bit_index % 64);
     limbs[index] |= @as(u64, 1) << shift;
 }
 
-fn anyBitsFrom(limbs: []const u64, start_bit: u32) bool {
+pub fn anyBitsFrom(limbs: []const u64, start_bit: u32) bool {
     const index: usize = start_bit / 64;
     if (index >= limbs.len) return false;
     const offset: u6 = @intCast(start_bit % 64);
@@ -51,7 +51,7 @@ fn anyBitsFrom(limbs: []const u64, start_bit: u32) bool {
     return false;
 }
 
-fn anyBitsBelow(limbs: []const u64, count: u32) bool {
+pub fn anyBitsBelow(limbs: []const u64, count: u32) bool {
     if (count == 0) return false;
     const full: usize = count / 64;
     const rem: u6 = @intCast(count % 64);
@@ -66,14 +66,14 @@ fn anyBitsBelow(limbs: []const u64, count: u32) bool {
     return false;
 }
 
-fn isZero(limbs: []const u64) bool {
+pub fn isZero(limbs: []const u64) bool {
     for (limbs) |limb| {
         if (limb != 0) return false;
     }
     return true;
 }
 
-fn cmpUnsigned(a: []const u64, b: []const u64) i8 {
+pub fn cmpUnsigned(a: []const u64, b: []const u64) i8 {
     var i = @max(a.len, b.len);
     while (i > 0) {
         i -= 1;
@@ -85,21 +85,21 @@ fn cmpUnsigned(a: []const u64, b: []const u64) i8 {
     return 0;
 }
 
-fn signedAddOverflow(a: []const u64, b: []const u64, res: []const u64, width: u32) bool {
+pub fn signedAddOverflow(a: []const u64, b: []const u64, res: []const u64, width: u32) bool {
     const sa = getBit(a, width - 1);
     const sb = getBit(b, width - 1);
     const sr = getBit(res, width - 1);
     return sa == sb and sr != sa;
 }
 
-fn signedSubOverflow(a: []const u64, b: []const u64, res: []const u64, width: u32) bool {
+pub fn signedSubOverflow(a: []const u64, b: []const u64, res: []const u64, width: u32) bool {
     const sa = getBit(a, width - 1);
     const sb = getBit(b, width - 1);
     const sr = getBit(res, width - 1);
     return sa != sb and sr != sa;
 }
 
-fn addLimbs(a: []const u64, b: []const u64, out: []u64) void {
+pub fn addLimbs(a: []const u64, b: []const u64, out: []u64) void {
     var carry: u64 = 0;
     for (out, 0..) |*slot, i| {
         const av: u128 = if (i < a.len) a[i] else 0;
@@ -110,7 +110,7 @@ fn addLimbs(a: []const u64, b: []const u64, out: []u64) void {
     }
 }
 
-fn subLimbs(a: []const u64, b: []const u64, out: []u64) void {
+pub fn subLimbs(a: []const u64, b: []const u64, out: []u64) void {
     var borrow: u64 = 0;
     for (out, 0..) |*slot, i| {
         const av: u128 = if (i < a.len) a[i] else 0;
@@ -120,7 +120,7 @@ fn subLimbs(a: []const u64, b: []const u64, out: []u64) void {
     }
 }
 
-fn mulModLimbs(a: []const u64, b: []const u64, out: []u64) void {
+pub fn mulModLimbs(a: []const u64, b: []const u64, out: []u64) void {
     @memset(out, 0);
     for (a, 0..) |av, i| {
         var carry: u64 = 0;
@@ -135,7 +135,7 @@ fn mulModLimbs(a: []const u64, b: []const u64, out: []u64) void {
     }
 }
 
-fn mulFullLimbs(a: []const u64, b: []const u64, out: []u64) void {
+pub fn mulFullLimbs(a: []const u64, b: []const u64, out: []u64) void {
     @memset(out, 0);
     for (a, 0..) |av, i| {
         var carry: u64 = 0;
@@ -155,7 +155,7 @@ fn mulFullLimbs(a: []const u64, b: []const u64, out: []u64) void {
     }
 }
 
-fn negateLimbs(limbs: []u64, bits: u32) void {
+pub fn negateLimbs(limbs: []u64, bits: u32) void {
     var carry: u64 = 1;
     for (limbs) |*limb| {
         const inv: u64 = ~limb.*;
@@ -166,7 +166,7 @@ fn negateLimbs(limbs: []u64, bits: u32) void {
     maskLimbs(limbs, bits);
 }
 
-fn absLimbs(src: []const u64, dst: []u64, bits: u32) void {
+pub fn absLimbs(src: []const u64, dst: []u64, bits: u32) void {
     @memcpy(dst, src[0..dst.len]);
     if (getBit(src, bits - 1)) negateLimbs(dst, bits);
 }
@@ -196,7 +196,7 @@ fn writeBytes(ty: *const Type, limbs: []const u64, out: []u8) void {
     }
 }
 
-fn makeWideResult(ty: *const Type, limbs: []const u64) Result {
+pub fn makeWideResult(ty: *const Type, limbs: []const u64) Result {
     return .{ .ty = ty, .bits = 0, .wide = limbs, .poison = false };
 }
 
@@ -204,7 +204,7 @@ fn poisonResult(ty: *const Type) Result {
     return value.poisonResult(ty);
 }
 
-fn getLimbs(result: Result) Error![]const u64 {
+pub fn getLimbs(result: Result) Error![]const u64 {
     return result.wide orelse error.InvalidOperand;
 }
 
@@ -279,13 +279,13 @@ pub fn evalIntBinary(alloc: std.mem.Allocator, results: []?Result, v: *ir.Value)
     return makeWideResult(v.ty, out);
 }
 
-fn mulNuwOverflow(alloc: std.mem.Allocator, a: []const u64, b: []const u64, width: u32) !bool {
+pub fn mulNuwOverflow(alloc: std.mem.Allocator, a: []const u64, b: []const u64, width: u32) !bool {
     const full = try alloc.alloc(u64, a.len + b.len);
     mulFullLimbs(a, b, full);
     return anyBitsFrom(full, width);
 }
 
-fn mulNswOverflow(alloc: std.mem.Allocator, a: []const u64, b: []const u64, width: u32) !bool {
+pub fn mulNswOverflow(alloc: std.mem.Allocator, a: []const u64, b: []const u64, width: u32) !bool {
     const mag_a = try alloc.alloc(u64, a.len);
     const mag_b = try alloc.alloc(u64, b.len);
     absLimbs(a, mag_a, width);
@@ -301,7 +301,7 @@ fn mulNswOverflow(alloc: std.mem.Allocator, a: []const u64, b: []const u64, widt
     return anyBitsFrom(full, width - 1);
 }
 
-const DivResult = struct {
+pub const DivResult = struct {
     q: []u64,
     r: []u64,
 };
@@ -318,7 +318,7 @@ fn highestBitCount(a: []const u64) u32 {
     return 0;
 }
 
-fn udivmod(alloc: std.mem.Allocator, a: []const u64, b: []const u64, width: u32) !DivResult {
+pub fn udivmod(alloc: std.mem.Allocator, a: []const u64, b: []const u64, width: u32) !DivResult {
     const q = try alloc.alloc(u64, a.len);
     const r = try alloc.alloc(u64, a.len);
     @memset(q, 0);
@@ -371,7 +371,7 @@ fn subRem(rem: []u64, b: []const u64) void {
     }
 }
 
-fn isAllOnes(limbs: []const u64, width: u32) bool {
+pub fn isAllOnes(limbs: []const u64, width: u32) bool {
     const full: usize = width / 64;
     const rem: u6 = @intCast(width % 64);
     for (limbs[0..@min(full, limbs.len)]) |limb| {
@@ -384,7 +384,7 @@ fn isAllOnes(limbs: []const u64, width: u32) bool {
     return true;
 }
 
-fn isMinSigned(limbs: []const u64, width: u32) bool {
+pub fn isMinSigned(limbs: []const u64, width: u32) bool {
     if (!getBit(limbs, width - 1)) return false;
     return !anyBitsBelow(limbs, width - 1);
 }

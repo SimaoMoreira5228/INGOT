@@ -55,7 +55,7 @@ pub fn verifyModule(gpa: std.mem.Allocator, module: *Module) Error!void {
     for (module.globals.items) |g| {
         if (seen_globals.contains(g.name)) return error.DuplicateGlobal;
         try seen_globals.put(g.name, {});
-        if (g.ty.isVoid()) return error.InvalidGlobalType;
+        if (g.ty.isVoid() or g.ty.isTuple()) return error.InvalidGlobalType;
         if (g.alignment == 0 or !std.math.isPowerOfTwo(g.alignment)) return error.InvalidGlobalType;
         if (g.init) |init| {
             if (init.len > g.ty.sizeBytes()) return error.InvalidGlobalType;
@@ -69,11 +69,12 @@ pub fn verifyModule(gpa: std.mem.Allocator, module: *Module) Error!void {
 
 pub fn verifyFunction(gpa: std.mem.Allocator, func: *Function) Error!void {
     if (func.ret_type.isVector() and func.ret_type.scalable) return error.InvalidFunctionType;
+    if (func.ret_type.isTuple()) try validateTupleType(func.ret_type);
 
     for (func.params.items, 0..) |p, i| {
         if (!p.isParam() or p.block != null) return error.InvalidParam;
         if (p.param_index != i) return error.InvalidParam;
-        if (p.ty.isVoid()) return error.InvalidFunctionType;
+        if (p.ty.isVoid() or p.ty.isTuple()) return error.InvalidFunctionType;
     }
 
     for (func.blocks.items) |block| {
@@ -93,7 +94,7 @@ fn verifyBlock(func: *Function, block: *Block) Error!void {
         if (!p.isParam()) return error.InvalidParam;
         if (p.block != block) return error.InvalidParam;
         if (p.param_index != i) return error.InvalidParam;
-        if (p.ty.isVoid()) return error.TypeMismatch;
+        if (p.ty.isVoid() or p.ty.isTuple()) return error.TypeMismatch;
     }
 
     var count: usize = 0;
@@ -154,7 +155,19 @@ fn edgeKindOfBlock(pred: *Block, kind: ir.EdgeKind, target: *Block) bool {
     return edge.block == target;
 }
 
+fn validateTupleType(ty: *const Type) Error!void {
+    if (!ty.isTuple()) return error.InvalidFunctionType;
+    if (ty.elems.len == 0) return error.InvalidFunctionType;
+    for (ty.elems) |elem| {
+        if (elem.isVoid() or elem.isTuple()) return error.InvalidFunctionType;
+    }
+}
+
 fn verifyValue(func: *Function, v: *Value) Error!void {
+    for (v.frame_state) |fs| {
+        if (!valueBelongsToFunction(func, fs)) return error.InvalidOperand;
+    }
+
     switch (v.op) {
         .param => return error.InvalidParam,
         .const_int => {
@@ -166,18 +179,91 @@ fn verifyValue(func: *Function, v: *Value) Error!void {
         },
         .const_float => {
             if (!v.ty.isFloat()) return error.TypeMismatch;
+            if (v.ty.isBf16() and v.ty.bits != 16) return error.TypeMismatch;
             if (v.operands.len != 0) return error.InvalidOperandCount;
             if (v.extra != .float_const) return error.InvalidExtra;
         },
         .const_null => {
-            if (!v.ty.isPtr()) return error.TypeMismatch;
+            if (!v.ty.isPointer()) return error.TypeMismatch;
             if (v.operands.len != 0) return error.InvalidOperandCount;
         },
-        .add, .sub, .mul, .udiv, .sdiv, .urem, .srem, .and_, .or_, .xor, .shl, .lshr, .ashr => {
+        .add,
+        .sub,
+        .mul,
+        .udiv,
+        .sdiv,
+        .urem,
+        .srem,
+        .and_,
+        .or_,
+        .xor,
+        .shl,
+        .lshr,
+        .ashr,
+        .udiv_safe,
+        .sdiv_safe,
+        .urem_safe,
+        .srem_safe,
+        => {
             try expectOperands(v, 2);
             if (!v.ty.isInt()) return error.TypeMismatch;
             try expectOperandType(v, 0, v.ty);
             try expectOperandType(v, 1, v.ty);
+        },
+        .add_ovf_s,
+        .add_ovf_u,
+        .sub_ovf_s,
+        .sub_ovf_u,
+        .mul_ovf_s,
+        .mul_ovf_u,
+        => {
+            try expectOperands(v, 2);
+            if (!v.ty.isTuple()) return error.TypeMismatch;
+            try validateTupleType(v.ty);
+            if (v.ty.elems.len != 2) return error.TypeMismatch;
+            const result_ty = v.ty.elems[0];
+            const flag_ty = v.ty.elems[1];
+            if (!result_ty.isInt()) return error.TypeMismatch;
+            if (!flag_ty.isInt() or flag_ty.bits != 1) return error.TypeMismatch;
+            try expectOperandType(v, 0, result_ty);
+            try expectOperandType(v, 1, result_ty);
+        },
+        .add_trap_s,
+        .add_trap_u,
+        .sub_trap_s,
+        .sub_trap_u,
+        .mul_trap_s,
+        .mul_trap_u,
+        => {
+            try expectOperands(v, 2);
+            if (!v.ty.isInt()) return error.TypeMismatch;
+            try expectOperandType(v, 0, v.ty);
+            try expectOperandType(v, 1, v.ty);
+        },
+        .check_bounds => {
+            try expectOperands(v, 2);
+            if (!v.ty.isVoid()) return error.TypeMismatch;
+            if (!v.operands[0].ty.isInt() or !v.operands[1].ty.isInt()) return error.TypeMismatch;
+            if (!v.operands[0].ty.eql(v.operands[1].ty)) return error.TypeMismatch;
+        },
+        .check_null => {
+            try expectOperands(v, 1);
+            if (!v.ty.isVoid()) return error.TypeMismatch;
+            if (!v.operands[0].ty.isPointer()) return error.TypeMismatch;
+        },
+        .trap => {
+            if (v.operands.len != 0) return error.InvalidOperandCount;
+            if (!v.ty.isVoid()) return error.TypeMismatch;
+        },
+        .extract => {
+            try expectOperands(v, 1);
+            if (v.extra != .extract_index) return error.InvalidExtra;
+            const tuple_ty = v.operands[0].ty;
+            if (!tuple_ty.isTuple()) return error.TypeMismatch;
+            try validateTupleType(tuple_ty);
+            const index = v.extra.extract_index;
+            if (index >= tuple_ty.elems.len) return error.InvalidOperand;
+            if (!v.ty.eql(tuple_ty.elems[index])) return error.TypeMismatch;
         },
         .fadd, .fsub, .fmul, .fdiv => {
             try expectOperands(v, 2);
@@ -197,7 +283,7 @@ fn verifyValue(func: *Function, v: *Value) Error!void {
             const pred = v.extra.cmp;
             if (pred == .oeq or pred == .one or pred == .olt or pred == .ole or pred == .ogt or pred == .oge or pred == .ord or pred == .uno) return error.InvalidPredicate;
             if (!v.operands[0].ty.eql(v.operands[1].ty)) return error.TypeMismatch;
-            if (!v.operands[0].ty.isInt() and !v.operands[0].ty.isPtr()) return error.TypeMismatch;
+            if (!v.operands[0].ty.isInt() and !v.operands[0].ty.isPointer()) return error.TypeMismatch;
         },
         .fcmp => {
             try expectOperands(v, 2);
@@ -219,6 +305,7 @@ fn verifyValue(func: *Function, v: *Value) Error!void {
         },
         .bitcast => {
             try expectOperands(v, 1);
+            if (v.ty.isTuple() or v.operands[0].ty.isTuple()) return error.TypeMismatch;
             if (v.operands[0].ty.totalBits() != v.ty.totalBits()) return error.TypeMismatch;
         },
         .sitofp, .uitofp => {
@@ -243,15 +330,17 @@ fn verifyValue(func: *Function, v: *Value) Error!void {
             try expectOperands(v, 3);
             const cond = v.operands[0];
             if (!cond.ty.isInt() or cond.ty.bits != 1) return error.TypeMismatch;
+            if (v.ty.isTuple()) return error.TypeMismatch;
             if (!v.operands[1].ty.eql(v.ty) or !v.operands[2].ty.eql(v.ty)) return error.TypeMismatch;
         },
         .freeze => {
             try expectOperands(v, 1);
+            if (v.ty.isTuple()) return error.TypeMismatch;
             try expectOperandType(v, 0, v.ty);
         },
         .ptradd => {
             try expectOperands(v, 2);
-            if (!v.ty.isPtr() or !v.operands[0].ty.eql(v.ty)) return error.TypeMismatch;
+            if (!v.ty.isPointer() or !v.operands[0].ty.eql(v.ty)) return error.TypeMismatch;
             if (!v.operands[1].ty.isInt()) return error.TypeMismatch;
         },
         .alloca => {
@@ -259,21 +348,22 @@ fn verifyValue(func: *Function, v: *Value) Error!void {
             if (v.operands.len > 1) return error.InvalidOperandCount;
             if (v.extra != .alloca) return error.InvalidAlloca;
             const info = v.extra.alloca;
-            if (info.elem_ty.isVoid()) return error.InvalidAlloca;
+            if (info.elem_ty.isVoid() or info.elem_ty.isTuple()) return error.InvalidAlloca;
             if (info.alignment == 0 or !std.math.isPowerOfTwo(info.alignment)) return error.InvalidAlloca;
             if (v.operands.len == 1 and !v.operands[0].ty.isInt()) return error.InvalidAlloca;
         },
         .load => {
             try expectOperands(v, 1);
-            if (!v.operands[0].ty.isPtr()) return error.InvalidLoadStore;
-            if (v.ty.isVoid()) return error.InvalidLoadStore;
+            if (!v.operands[0].ty.isPointer()) return error.InvalidLoadStore;
+            if (v.ty.isVoid() or v.ty.isTuple()) return error.InvalidLoadStore;
             if (v.extra != .memory) return error.InvalidExtra;
             if (v.extra.memory.alignment == 0 or !std.math.isPowerOfTwo(v.extra.memory.alignment)) return error.InvalidLoadStore;
         },
         .store => {
             try expectOperands(v, 2);
-            if (!v.operands[0].ty.isPtr()) return error.InvalidLoadStore;
+            if (!v.operands[0].ty.isPointer()) return error.InvalidLoadStore;
             if (!v.ty.isVoid()) return error.TypeMismatch;
+            if (v.operands[1].ty.isTuple()) return error.InvalidLoadStore;
             if (v.extra != .memory) return error.InvalidExtra;
             if (v.extra.memory.alignment == 0 or !std.math.isPowerOfTwo(v.extra.memory.alignment)) return error.InvalidLoadStore;
         },
@@ -292,9 +382,11 @@ fn verifyValue(func: *Function, v: *Value) Error!void {
                 .symbol => {},
                 .indirect => {
                     if (v.operands.len == 0) return error.InvalidCall;
-                    if (!v.operands[0].ty.isPtr()) return error.InvalidCall;
+                    if (!v.operands[0].ty.isPointer()) return error.InvalidCall;
                 },
             }
+            if (v.ty.isTuple()) try validateTupleType(v.ty);
+            if (info.tail) try verifyTailCall(v);
         },
         .global_addr => {
             if (!v.ty.isPtr()) return error.TypeMismatch;
@@ -317,6 +409,12 @@ fn verifyValue(func: *Function, v: *Value) Error!void {
             if (!v.ty.isVoid()) return error.TypeMismatch;
             if (func.ret_type.isVoid()) {
                 if (v.operands.len != 0) return error.InvalidOperandCount;
+            } else if (func.ret_type.isTuple()) {
+                try validateTupleType(func.ret_type);
+                if (v.operands.len != func.ret_type.elems.len) return error.InvalidOperandCount;
+                for (v.operands, func.ret_type.elems) |operand, elem_ty| {
+                    if (!operand.ty.eql(elem_ty)) return error.TypeMismatch;
+                }
             } else {
                 try expectOperands(v, 1);
                 try expectOperandType(v, 0, func.ret_type);
@@ -327,6 +425,54 @@ fn verifyValue(func: *Function, v: *Value) Error!void {
             if (!v.ty.isVoid()) return error.TypeMismatch;
         },
     }
+}
+
+fn valueBelongsToFunction(func: *Function, value: *const Value) bool {
+    if (value.op == .param) {
+        if (value.block) |block| {
+            return block.func == func;
+        }
+        for (func.params.items) |param| {
+            if (param == value) return true;
+        }
+        return false;
+    }
+    for (func.values.items) |candidate| {
+        if (candidate == value) return true;
+    }
+    return false;
+}
+
+fn verifyTailCall(v: *Value) Error!void {
+    if (v.ty.isTuple()) {
+        var extracts: [16]*Value = undefined;
+        var count: usize = 0;
+        var cursor = v.next;
+        while (cursor) |next| : (cursor = next.next) {
+            if (next.op != .extract) break;
+            if (next.operands.len != 1 or next.operands[0] != v) break;
+            if (count >= extracts.len) return error.InvalidCall;
+            extracts[count] = next;
+            count += 1;
+        }
+        const ret = cursor orelse return error.InvalidCall;
+        if (ret.op != .ret) return error.InvalidCall;
+        if (count != v.ty.elems.len) return error.InvalidCall;
+        if (ret.operands.len != count) return error.InvalidCall;
+        for (ret.operands, extracts[0..count]) |operand, extract| {
+            if (operand != extract) return error.InvalidCall;
+        }
+        return;
+    }
+
+    const ret = v.next orelse return error.InvalidCall;
+    if (ret.op != .ret) return error.InvalidCall;
+    if (v.ty.isVoid()) {
+        if (ret.operands.len != 0) return error.InvalidCall;
+        return;
+    }
+    if (ret.operands.len != 1) return error.InvalidCall;
+    if (ret.operands[0] != v) return error.InvalidCall;
 }
 
 fn expectOperands(v: *Value, n: usize) Error!void {
@@ -419,6 +565,9 @@ fn verifyDominance(gpa: std.mem.Allocator, func: *Function, entry: *Block) Error
         var cur = b.first;
         while (cur) |v| : (cur = v.next) {
             for (v.operands) |operand| {
+                try checkDominated(operand, b, use_order, blocks, dom, n, &defs, reachable);
+            }
+            for (v.frame_state) |operand| {
                 try checkDominated(operand, b, use_order, blocks, dom, n, &defs, reachable);
             }
             if (v.isTerminator()) {

@@ -9,6 +9,7 @@ pub const Type = struct {
     scalable: bool = false,
     address_space: u32 = 0,
     elem: ?*const Type = null,
+    elems: []const *const Type = &.{},
 
     pub const Kind = enum {
         void,
@@ -16,6 +17,9 @@ pub const Type = struct {
         float,
         ptr,
         vector,
+        ref,
+        bf16,
+        tuple,
     };
 
     pub fn isVoid(self: *const Type) bool {
@@ -27,15 +31,31 @@ pub const Type = struct {
     }
 
     pub fn isFloat(self: *const Type) bool {
-        return self.kind == .float;
+        return self.kind == .float or self.kind == .bf16;
+    }
+
+    pub fn isBf16(self: *const Type) bool {
+        return self.kind == .bf16;
     }
 
     pub fn isPtr(self: *const Type) bool {
         return self.kind == .ptr;
     }
 
+    pub fn isRef(self: *const Type) bool {
+        return self.kind == .ref;
+    }
+
+    pub fn isPointer(self: *const Type) bool {
+        return self.kind == .ptr or self.kind == .ref;
+    }
+
     pub fn isVector(self: *const Type) bool {
         return self.kind == .vector;
+    }
+
+    pub fn isTuple(self: *const Type) bool {
+        return self.kind == .tuple;
     }
 
     pub fn scalar(self: *const Type) *const Type {
@@ -49,7 +69,9 @@ pub const Type = struct {
     pub fn totalBits(self: *const Type) u32 {
         return switch (self.kind) {
             .vector => self.lanes * self.elem.?.bits,
-            .ptr => 64,
+            .ptr, .ref => 64,
+            .bf16 => 16,
+            .tuple => 0,
             else => self.bits,
         };
     }
@@ -79,17 +101,46 @@ pub const Type = struct {
         return switch (self.kind) {
             .void => "void",
             .ptr => if (self.address_space == 0) "ptr" else std.fmt.bufPrint(buf, "ptr.address_space{d}", .{self.address_space}) catch "ptr",
+            .ref => if (self.address_space == 0) "ref" else std.fmt.bufPrint(buf, "ref.address_space{d}", .{self.address_space}) catch "ref",
+            .bf16 => "bf16",
             .int => std.fmt.bufPrint(buf, "i{d}", .{self.bits}) catch "i?",
             .float => std.fmt.bufPrint(buf, "f{d}", .{self.bits}) catch "f?",
             .vector => blk: {
-                var ebuf: [16]u8 = undefined;
+                var ebuf: [512]u8 = undefined;
                 const ename = self.elem.?.name(&ebuf);
                 const prefix: []const u8 = if (self.scalable) "vs" else "v";
                 break :blk std.fmt.bufPrint(buf, "{s}{d}x{s}", .{ prefix, self.lanes, ename }) catch "v?";
             },
+            .tuple => formatTupleName(self.elems, buf),
         };
     }
 };
+
+fn formatTupleName(elems: []const *const Type, buf: []u8) []const u8 {
+    if (buf.len < 2) return "?";
+
+    var offset: usize = 0;
+    buf[offset] = '(';
+    offset += 1;
+
+    for (elems, 0..) |elem, i| {
+        if (i > 0) {
+            if (offset + 2 >= buf.len) return "?";
+            buf[offset] = ',';
+            buf[offset + 1] = ' ';
+            offset += 2;
+        }
+        var ebuf: [256]u8 = undefined;
+        const ename = elem.name(&ebuf);
+        if (offset + ename.len + 1 > buf.len) return "?";
+        @memcpy(buf[offset .. offset + ename.len], ename);
+        offset += ename.len;
+    }
+
+    buf[offset] = ')';
+    offset += 1;
+    return buf[0..offset];
+}
 
 pub const TypeKey = struct {
     kind: Type.Kind,
@@ -100,3 +151,13 @@ pub const TypeKey = struct {
     elem_kind: Type.Kind = .void,
     elem_bits: u16 = 0,
 };
+
+pub fn bf16ToF32Bits(bits: u16) u32 {
+    return @as(u32, bits) << 16;
+}
+
+pub fn f32ToBf16Bits(bits: u32) u16 {
+    const lsb: u32 = (bits >> 16) & 1;
+    const rounding_bias: u32 = 0x7fff + lsb;
+    return @truncate((bits +% rounding_bias) >> 16);
+}

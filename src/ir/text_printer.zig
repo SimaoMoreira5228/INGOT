@@ -41,7 +41,7 @@ const Printer = struct {
     }
 
     fn writeType(self: *Printer, ty: *const Type) !void {
-        var buf: [80]u8 = undefined;
+        var buf: [512]u8 = undefined;
         try self.write(ty.name(&buf));
     }
 
@@ -157,6 +157,7 @@ const Printer = struct {
             var buf: [16]u8 = undefined;
             try self.print("%{s} = ", .{self.valueName(value, &buf)});
         }
+        if (value.secret) try self.write("secret ");
 
         switch (value.op) {
             .param => {},
@@ -190,6 +191,80 @@ const Printer = struct {
                 try self.write(", ");
                 try self.writeOperand(value.operands[1]);
                 try self.writeFlags(value.flags);
+            },
+            .udiv_safe, .sdiv_safe, .urem_safe, .srem_safe => {
+                const root = switch (value.op) {
+                    .udiv_safe => "udiv",
+                    .sdiv_safe => "sdiv",
+                    .urem_safe => "urem",
+                    .srem_safe => "srem",
+                    else => unreachable,
+                };
+                try self.write(root);
+                try self.write(".safe.");
+                try self.writeType(value.ty);
+                try self.write(" ");
+                try self.writeOperand(value.operands[0]);
+                try self.write(", ");
+                try self.writeOperand(value.operands[1]);
+                try self.writeFlags(value.flags);
+            },
+            .add_ovf_s,
+            .add_ovf_u,
+            .sub_ovf_s,
+            .sub_ovf_u,
+            .mul_ovf_s,
+            .mul_ovf_u,
+            => {
+                const root = checkedRoot(value.op);
+                try self.writeCheckedName(root, "ovf", checkedSigned(value.op));
+                try self.writeType(value.ty.elems[0]);
+                try self.write(" ");
+                try self.writeOperand(value.operands[0]);
+                try self.write(", ");
+                try self.writeOperand(value.operands[1]);
+                try self.writeFlags(value.flags);
+            },
+            .add_trap_s,
+            .add_trap_u,
+            .sub_trap_s,
+            .sub_trap_u,
+            .mul_trap_s,
+            .mul_trap_u,
+            => {
+                const root = checkedRoot(value.op);
+                try self.writeCheckedName(root, "trap", checkedSigned(value.op));
+                try self.writeType(value.ty);
+                try self.write(" ");
+                try self.writeOperand(value.operands[0]);
+                try self.write(", ");
+                try self.writeOperand(value.operands[1]);
+                try self.writeFlags(value.flags);
+                try self.writeTrapSuffix(value.trap_code);
+            },
+            .check_bounds => {
+                try self.write("check.bounds ");
+                try self.writeOperand(value.operands[0]);
+                try self.write(", ");
+                try self.writeOperand(value.operands[1]);
+                try self.writeTrapSuffix(value.trap_code);
+            },
+            .check_null => {
+                try self.write("check.null ");
+                try self.writeOperand(value.operands[0]);
+                try self.writeTrapSuffix(value.trap_code);
+            },
+            .trap => {
+                try self.write("trap");
+                if (value.trap_code != 0) try self.print(" {d}", .{value.trap_code});
+            },
+            .extract => {
+                const index = switch (value.extra) {
+                    .extract_index => |i| i,
+                    else => return error.InvalidExtra,
+                };
+                try self.print("extract.{d} ", .{index});
+                try self.writeOperand(value.operands[0]);
             },
             .fneg, .fabs => {
                 try self.write(opName(value.op));
@@ -280,15 +355,37 @@ const Printer = struct {
             },
             .ret => {
                 try self.write("ret");
-                if (value.operands.len > 0) {
-                    try self.write(" ");
-                    try self.writeOperand(value.operands[0]);
+                for (value.operands, 0..) |operand, i| {
+                    if (i == 0) try self.write(" ") else try self.write(", ");
+                    try self.writeOperand(operand);
                 }
             },
             .unreachable_ => try self.write("unreachable"),
         }
 
+        if (value.frame_state.len > 0) {
+            try self.write(", frame_state(");
+            for (value.frame_state, 0..) |operand, i| {
+                if (i > 0) try self.write(", ");
+                try self.writeOperand(operand);
+            }
+            try self.write(")");
+        }
+
         try self.write("\n");
+    }
+
+    fn writeTrapSuffix(self: *Printer, trap_code: u16) !void {
+        if (trap_code != 0) try self.print(", trap {d}", .{trap_code});
+    }
+
+    fn writeCheckedName(self: *Printer, root: []const u8, mode: []const u8, signed: bool) !void {
+        try self.write(root);
+        try self.write(".");
+        try self.write(mode);
+        try self.write(".");
+        try self.write(if (signed) "s" else "u");
+        try self.write(".");
     }
 
     fn writeCall(self: *Printer, value: *ir.Value) !void {
@@ -297,6 +394,7 @@ const Printer = struct {
 
         const info = value.extra.call;
         if (info.cc != .c) try self.print(" {s}", .{@tagName(info.cc)});
+        if (info.tail) try self.write(" tail");
         try self.write(" ");
 
         var first_arg: usize = 0;
@@ -353,7 +451,7 @@ const Printer = struct {
         }
         if (ty.isFloat()) {
             try self.print("0x{x}", .{@as(u64, @truncate(raw))});
-        } else if (ty.isPtr()) {
+        } else if (ty.isPointer()) {
             try self.print("0x{x}", .{@as(u64, @truncate(raw))});
         } else if (ty.isVector()) {
             try self.write("{ ");
@@ -373,6 +471,28 @@ fn opName(op: ir.Op) []const u8 {
         .and_ => "and",
         .or_ => "or",
         else => @tagName(op),
+    };
+}
+
+fn checkedRoot(op: ir.Op) []const u8 {
+    return switch (op) {
+        .add_ovf_s, .add_ovf_u, .add_trap_s, .add_trap_u => "add",
+        .sub_ovf_s, .sub_ovf_u, .sub_trap_s, .sub_trap_u => "sub",
+        .mul_ovf_s, .mul_ovf_u, .mul_trap_s, .mul_trap_u => "mul",
+        else => unreachable,
+    };
+}
+
+fn checkedSigned(op: ir.Op) bool {
+    return switch (op) {
+        .add_ovf_s,
+        .add_trap_s,
+        .sub_ovf_s,
+        .sub_trap_s,
+        .mul_ovf_s,
+        .mul_trap_s,
+        => true,
+        else => false,
     };
 }
 

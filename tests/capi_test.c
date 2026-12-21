@@ -76,6 +76,102 @@ int main(void) {
     assert(ig_builder_ret(wide_builder, wide_const) == IG_OK);
     assert(ig_module_verify(wide_mod) == IG_OK);
 
+    assert(IG_CC_PRESERVE_NONE == 4);
+    ig_type *i1 = ig_type_int(ctx, 1);
+    ig_type *bf16 = ig_type_bf16(ctx);
+    ig_type *ref = ig_type_ref(ctx);
+    assert(i1 && bf16 && ref);
+    ig_type *tuple_elems[2] = {i64, i1};
+    ig_type *tuple_ty = ig_type_tuple(ctx, tuple_elems, 2);
+    assert(tuple_ty != NULL);
+    assert(ig_type_tuple(ctx, tuple_elems, 0) == NULL);
+
+    ig_module *v02_mod = ig_module_new(ctx, "capi_v02");
+    assert(v02_mod != NULL);
+
+    ig_type *pair_params[2] = {i64, i1};
+    ig_func *pair = ig_func_new(v02_mod, "pair", IG_CC_C, pair_params, 2, tuple_ty);
+    assert(pair != NULL);
+    ig_builder *pb = ig_builder_new(pair);
+    assert(pb != NULL);
+    ig_value *pair_a = ig_builder_use(pb, ig_builder_param_var(pb, 0));
+    ig_value *pair_b = ig_builder_use(pb, ig_builder_param_var(pb, 1));
+    ig_value *pair_vals[2] = {pair_a, pair_b};
+    assert(ig_builder_ret_multi(pb, pair_vals, 2) == IG_OK);
+
+    ig_func *caller = ig_func_new(v02_mod, "caller", IG_CC_C, pair_params, 2, i64);
+    assert(caller != NULL);
+    ig_builder *cb = ig_builder_new(caller);
+    assert(cb != NULL);
+    ig_value *caller_a = ig_builder_use(cb, ig_builder_param_var(cb, 0));
+    ig_value *caller_b = ig_builder_use(cb, ig_builder_param_var(cb, 1));
+    ig_value *call_args[2] = {caller_a, caller_b};
+    ig_value *call = ig_call(cb, pair, call_args, 2);
+    assert(call != NULL);
+    ig_value *q = ig_extract(cb, call, 0);
+    ig_value *flag_val = ig_extract(cb, call, 1);
+    assert(q && flag_val);
+    ig_value *flag64 = ig_zext(cb, flag_val, i64);
+    assert(flag64 != NULL);
+    ig_value *caller_sum = ig_add(cb, q, flag64, 0);
+    assert(caller_sum != NULL);
+    assert(ig_mark_secret(cb, caller_sum) == IG_OK);
+    ig_value *frame_state[2] = {caller_a, caller_b};
+    assert(ig_set_frame_state(cb, call, frame_state, 2) == IG_OK);
+    assert(ig_builder_ret(cb, caller_sum) == IG_OK);
+
+    ig_type *checked_params[2] = {i64, i64};
+    ig_func *checked = ig_func_new(v02_mod, "checked", IG_CC_C, checked_params, 2, i64);
+    assert(checked != NULL);
+    ig_builder *kb = ig_builder_new(checked);
+    assert(kb != NULL);
+    ig_value *ka = ig_builder_use(kb, ig_builder_param_var(kb, 0));
+    ig_value *kc = ig_builder_use(kb, ig_builder_param_var(kb, 1));
+    ig_value *ovf = ig_add_ovf_s(kb, ka, kc);
+    assert(ovf != NULL);
+    ig_value *ovf_res = ig_extract(kb, ovf, 0);
+    ig_value *ovf_flag = ig_extract(kb, ovf, 1);
+    assert(ovf_res && ovf_flag);
+    ig_value *ovf_flag64 = ig_zext(kb, ovf_flag, i64);
+    ig_value *ovf_sum = ig_add(kb, ovf_res, ovf_flag64, 0);
+    ig_value *trap_val = ig_add_trap_s(kb, ka, kc, 42);
+    assert(trap_val != NULL);
+    ig_value *one = ig_const_int(kb, i64, 1);
+    ig_value *safe = ig_sdiv_safe(kb, ovf_sum, one, 0);
+    assert(safe != NULL);
+    ig_value *ten = ig_const_int(kb, i64, 10);
+    assert(ig_check_bounds(kb, ka, ten, 9) != NULL);
+    ig_value *null_ref = ig_const_null(kb, ref);
+    assert(null_ref != NULL);
+    assert(ig_check_null(kb, null_ref, 5) != NULL);
+    assert(ig_builder_ret(kb, safe) == IG_OK);
+
+    ig_func *trap_fn = ig_func_new(v02_mod, "trapfn", IG_CC_C, NULL, 0, ig_type_void(ctx));
+    assert(trap_fn != NULL);
+    ig_builder *tb = ig_builder_new(trap_fn);
+    assert(tb != NULL);
+    assert(ig_trap(tb, 99) == IG_OK);
+
+    ig_func *bf_fn = ig_func_new(v02_mod, "bfconst", IG_CC_C, NULL, 0, bf16);
+    assert(bf_fn != NULL);
+    ig_builder *bb = ig_builder_new(bf_fn);
+    assert(bb != NULL);
+    ig_value *bf_const = ig_const_float(bb, bf16, 1.5);
+    assert(bf_const != NULL);
+    assert(ig_builder_ret(bb, bf_const) == IG_OK);
+
+    ig_func *tail_fn = ig_func_new(v02_mod, "tailcall", IG_CC_C, &i64, 1, i64);
+    assert(tail_fn != NULL);
+    ig_builder *tlb = ig_builder_new(tail_fn);
+    assert(tlb != NULL);
+    ig_value *tail_arg = ig_builder_use(tlb, ig_builder_param_var(tlb, 0));
+    ig_value *tail_args[1] = {tail_arg};
+    ig_value *tail_call = ig_call_symbol_ex(tlb, "external_callee", i64, tail_args, 1, IG_CC_C, 1);
+    assert(tail_call != NULL);
+    assert(ig_builder_ret(tlb, tail_call) == IG_OK);
+
+    assert(ig_module_verify(v02_mod) == IG_OK);
+
     ig_context_free(ctx);
     return 0;
 }

@@ -25,6 +25,7 @@ pub const Error = error{
     InvalidPredicate,
     InvalidReturn,
     TypeMismatch,
+    Trapped,
 };
 
 pub const Result = struct {
@@ -32,6 +33,7 @@ pub const Result = struct {
     bits: u128 = 0,
     wide: ?[]const u64 = null,
     poison: bool = false,
+    elements: []const Result = &.{},
 
     pub fn fromInt(ty: *const Type, value: i128) Result {
         return makeResult(ty, @bitCast(value), false);
@@ -45,10 +47,49 @@ pub const Result = struct {
         return makeResult(ty, address, false);
     }
 
+    pub fn fromTuple(ty: *const Type, elements: []const Result) Result {
+        return .{ .ty = ty, .elements = elements };
+    }
+
     pub fn deinit(self: Result, gpa: std.mem.Allocator) void {
+        if (self.elements.len > 0) {
+            for (self.elements) |element| element.deinit(gpa);
+            gpa.free(@constCast(self.elements));
+        }
         if (self.wide) |limbs| gpa.free(@constCast(limbs));
     }
 };
+
+pub fn cloneResult(self: Result, gpa: std.mem.Allocator) Error!Result {
+    if (self.elements.len > 0) {
+        const elements = try gpa.alloc(Result, self.elements.len);
+        var built: usize = 0;
+        errdefer {
+            for (elements[0..built]) |element| element.deinit(gpa);
+            gpa.free(elements);
+        }
+        for (self.elements, 0..) |element, i| {
+            elements[i] = try cloneResult(element, gpa);
+            built += 1;
+        }
+        return .{
+            .ty = self.ty,
+            .poison = self.poison,
+            .elements = elements,
+        };
+    }
+    if (self.wide) |limbs| {
+        const owned = try gpa.alloc(u64, limbs.len);
+        @memcpy(owned, limbs);
+        return .{
+            .ty = self.ty,
+            .bits = self.bits,
+            .wide = owned,
+            .poison = self.poison,
+        };
+    }
+    return self;
+}
 
 pub fn getResult(results: []const ?Result, v: *ir.Value) Error!Result {
     const id: usize = @intCast(v.id);
@@ -82,7 +123,7 @@ pub fn evalConst(v: *ir.Value) Error!Result {
             return makeResult(v.ty, bits, false);
         },
         .const_null => {
-            if (!v.ty.isPtr()) return error.TypeMismatch;
+            if (!v.ty.isPointer()) return error.TypeMismatch;
             return makeResult(v.ty, 0, false);
         },
         else => return error.InvalidOperand,
@@ -212,6 +253,7 @@ pub fn evalIntShift(results: []?Result, v: *ir.Value) Error!Result {
 }
 
 pub fn evalFloatBinary(results: []?Result, v: *ir.Value) Error!Result {
+    if (v.ty.isBf16()) return evalBf16Binary(results, v);
     const width = try floatWidth(v.ty);
     const lhs = try getResult(results, v.operands[0]);
     const rhs = try getResult(results, v.operands[1]);
@@ -224,6 +266,23 @@ pub fn evalFloatBinary(results: []?Result, v: *ir.Value) Error!Result {
         else => return error.UnsupportedType,
     };
     return makeResult(v.ty, raw, false);
+}
+
+fn evalBf16Binary(results: []?Result, v: *ir.Value) Error!Result {
+    const lhs = try getResult(results, v.operands[0]);
+    const rhs = try getResult(results, v.operands[1]);
+    if (lhs.poison or rhs.poison) return poisonResult(v.ty);
+
+    const a: f32 = @bitCast(types.bf16ToF32Bits(@truncate(lhs.bits)));
+    const b: f32 = @bitCast(types.bf16ToF32Bits(@truncate(rhs.bits)));
+    const result: f32 = switch (v.op) {
+        .fadd => a + b,
+        .fsub => a - b,
+        .fmul => a * b,
+        .fdiv => a / b,
+        else => return error.InvalidOperand,
+    };
+    return makeResult(v.ty, types.f32ToBf16Bits(@bitCast(result)), false);
 }
 
 fn doFloatBinary(
@@ -272,7 +331,7 @@ pub fn evalIcmp(results: []?Result, v: *ir.Value) Error!Result {
     const op_ty = v.operands[0].ty;
     if (!op_ty.eql(v.operands[1].ty)) return error.TypeMismatch;
 
-    const width: u16 = if (op_ty.isPtr()) 64 else blk: {
+    const width: u16 = if (op_ty.isPointer()) 64 else blk: {
         if (!op_ty.isInt()) return error.TypeMismatch;
         if (op_ty.bits == 0 or op_ty.bits > 128) return error.UnsupportedType;
         break :blk op_ty.bits;
@@ -362,17 +421,21 @@ pub fn evalIntToFloat(results: []?Result, v: *ir.Value) Error!Result {
     const from = v.operands[0].ty;
     if (!from.isInt()) return error.TypeMismatch;
     if (from.bits == 0 or from.bits > 128) return error.UnsupportedType;
-    const width = try floatWidth(v.ty);
+    _ = try floatWidth(v.ty);
 
     const raw = if (v.op == .sitofp)
-        try signedToFloatRaw(asSigned(x.bits, from.bits), width)
+        try signedToFloatRaw(asSigned(x.bits, from.bits), v.ty)
     else
-        try unsignedToFloatRaw(maskToBits(x.bits, from.bits), width);
+        try unsignedToFloatRaw(maskToBits(x.bits, from.bits), v.ty);
     return makeResult(v.ty, raw, false);
 }
 
-fn signedToFloatRaw(value: i128, width: u16) Error!u128 {
-    return switch (width) {
+fn signedToFloatRaw(value: i128, to: *const Type) Error!u128 {
+    if (to.isBf16()) {
+        const result: f32 = @floatFromInt(value);
+        return types.f32ToBf16Bits(@bitCast(result));
+    }
+    return switch (to.bits) {
         16 => blk: {
             const result: f16 = @floatFromInt(value);
             break :blk @as(u16, @bitCast(result));
@@ -389,8 +452,12 @@ fn signedToFloatRaw(value: i128, width: u16) Error!u128 {
     };
 }
 
-fn unsignedToFloatRaw(value: u128, width: u16) Error!u128 {
-    return switch (width) {
+fn unsignedToFloatRaw(value: u128, to: *const Type) Error!u128 {
+    if (to.isBf16()) {
+        const result: f32 = @floatFromInt(value);
+        return types.f32ToBf16Bits(@bitCast(result));
+    }
+    return switch (to.bits) {
         16 => blk: {
             const result: f16 = @floatFromInt(value);
             break :blk @as(u16, @bitCast(result));
@@ -457,6 +524,10 @@ pub fn evalFloatConv(results: []?Result, v: *ir.Value) Error!Result {
 }
 
 fn floatCastRaw(bits: u128, from: *const Type, to: *const Type) Error!u128 {
+    if (from.isBf16()) {
+        const value: f32 = @bitCast(types.bf16ToF32Bits(@truncate(bits)));
+        return try castFloatValue(value, to);
+    }
     const from_width = try floatWidth(from);
     _ = try floatWidth(to);
     return switch (from_width) {
@@ -477,6 +548,10 @@ fn floatCastRaw(bits: u128, from: *const Type, to: *const Type) Error!u128 {
 }
 
 fn castFloatValue(value: anytype, to: *const Type) Error!u128 {
+    if (to.isBf16()) {
+        const result: f32 = @floatCast(value);
+        return types.f32ToBf16Bits(@bitCast(result));
+    }
     return switch (to.bits) {
         16 => blk: {
             const result: f16 = @floatCast(value);
@@ -512,6 +587,10 @@ pub fn evalFreeze(results: []?Result, v: *ir.Value) Error!Result {
 
 fn floatWidth(ty: *const Type) Error!u16 {
     if (!ty.isFloat()) return error.TypeMismatch;
+    if (ty.isBf16()) {
+        if (ty.bits != 16) return error.UnsupportedType;
+        return 16;
+    }
     return switch (ty.bits) {
         16, 32, 64 => ty.bits,
         else => error.UnsupportedType,
@@ -519,6 +598,10 @@ fn floatWidth(ty: *const Type) Error!u16 {
 }
 
 fn f64FromBits(bits: u128, ty: *const Type) Error!f64 {
+    if (ty.isBf16()) {
+        const value: f32 = @bitCast(types.bf16ToF32Bits(@truncate(bits)));
+        return @floatCast(value);
+    }
     const width = try floatWidth(ty);
     return switch (width) {
         16 => blk: {
@@ -550,13 +633,14 @@ pub fn maskForType(ty: *const Type, bits: u128) u128 {
     return switch (ty.kind) {
         .void => 0,
         .int => maskToBits(bits, ty.bits),
-        .float => maskToBits(bits, ty.bits),
-        .ptr => maskToBits(bits, 64),
+        .float, .bf16 => maskToBits(bits, ty.bits),
+        .ptr, .ref => maskToBits(bits, 64),
         .vector => maskToBits(bits, ty.totalBits()),
+        .tuple => 0,
     };
 }
 
-fn maskToBits(bits: u128, width: u32) u128 {
+pub fn maskToBits(bits: u128, width: u32) u128 {
     if (width == 0) return 0;
     if (width >= 128) return bits;
     const shift: u7 = @intCast(width);
@@ -578,13 +662,13 @@ pub fn asSigned(bits: u128, width: u16) i128 {
     return @bitCast(extended);
 }
 
-fn minSigned(width: u16) i128 {
+pub fn minSigned(width: u16) i128 {
     if (width >= 128) return std.math.minInt(i128);
     if (width == 0) return 0;
     return -(@as(i128, 1) << @intCast(width - 1));
 }
 
-fn signedAddOverflow(a: u128, b: u128, res: u128, width: u16) bool {
+pub fn signedAddOverflow(a: u128, b: u128, res: u128, width: u16) bool {
     const sign_bit = @as(u128, 1) << @intCast(width - 1);
     const sa = (a & sign_bit) != 0;
     const sb = (b & sign_bit) != 0;
@@ -592,7 +676,7 @@ fn signedAddOverflow(a: u128, b: u128, res: u128, width: u16) bool {
     return sa == sb and sr != sa;
 }
 
-fn signedSubOverflow(a: u128, b: u128, res: u128, width: u16) bool {
+pub fn signedSubOverflow(a: u128, b: u128, res: u128, width: u16) bool {
     const sign_bit = @as(u128, 1) << @intCast(width - 1);
     const sa = (a & sign_bit) != 0;
     const sb = (b & sign_bit) != 0;
@@ -600,13 +684,13 @@ fn signedSubOverflow(a: u128, b: u128, res: u128, width: u16) bool {
     return sa != sb and sr != sa;
 }
 
-fn unsignedMulOverflow(a: u128, b: u128, width: u16) bool {
+pub fn unsignedMulOverflow(a: u128, b: u128, width: u16) bool {
     const product: u256 = @as(u256, a) * @as(u256, b);
     const limit: u256 = @as(u256, 1) << @intCast(width);
     return product >= limit;
 }
 
-fn signedMulOverflow(a: u128, b: u128, width: u16) bool {
+pub fn signedMulOverflow(a: u128, b: u128, width: u16) bool {
     const sa: i256 = asSigned(a, width);
     const sb: i256 = asSigned(b, width);
     const product = sa * sb;

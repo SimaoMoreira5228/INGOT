@@ -1,3 +1,4 @@
+const std = @import("std");
 const ir = @import("../../ir/ir.zig");
 const encode = @import("encode.zig");
 
@@ -38,6 +39,7 @@ pub fn lowerScalar(ctx: anytype, v: *Value) !void {
         .select => try lowerSelect(ctx, v),
         .freeze => try lowerFreeze(ctx, v),
         .ptradd => try lowerPtrAdd(ctx, v),
+        .udiv_safe, .sdiv_safe, .urem_safe, .srem_safe => try lowerIntBinary(ctx, v),
         else => return error.Unsupported,
     }
 }
@@ -113,6 +115,52 @@ fn lowerIntBinary(ctx: anytype, v: *Value) !void {
             try ctx.enc.idivRR64(.rcx);
             if (v.op == .srem) try ctx.enc.movRR64(.rax, .rdx);
             try ctx.canonicalizeRax(bits);
+        },
+        .udiv_safe, .urem_safe => {
+            try ctx.loadValueToReg(rhs, .rcx);
+            const do_div = try ctx.newLabel();
+            const done = try ctx.newLabel();
+            try ctx.enc.testRR64(.rcx, .rcx);
+            try ctx.emitJcc(.ne, do_div);
+            try ctx.enc.xorRR32(.rax, .rax);
+            try ctx.emitJmp(done);
+            try ctx.bindLabel(do_div);
+            try ctx.enc.xorRR32(.rdx, .rdx);
+            try ctx.enc.divRR64(.rcx);
+            if (v.op == .urem_safe) try ctx.enc.movRR64(.rax, .rdx);
+            try ctx.canonicalizeRax(bits);
+            try ctx.bindLabel(done);
+        },
+        .sdiv_safe, .srem_safe => {
+            try ctx.loadValueToReg(rhs, .rcx);
+            const do_div = try ctx.newLabel();
+            const real_div = try ctx.newLabel();
+            const done = try ctx.newLabel();
+            try ctx.enc.testRR64(.rcx, .rcx);
+            try ctx.emitJcc(.ne, do_div);
+            try ctx.enc.xorRR32(.rax, .rax);
+            try ctx.emitJmp(done);
+            try ctx.bindLabel(do_div);
+            try ctx.signExtend64(.rax, bits);
+            try ctx.signExtend64(.rcx, bits);
+            const min_value: u64 = if (bits >= 64)
+                0x8000000000000000
+            else
+                @as(u64, 1) << @intCast(bits - 1);
+            try ctx.enc.movRI64(.rdx, min_value);
+            try ctx.enc.cmpRR64(.rax, .rdx);
+            try ctx.emitJcc(.ne, real_div);
+            try ctx.enc.movRI64(.rdx, std.math.maxInt(u64));
+            try ctx.enc.cmpRR64(.rcx, .rdx);
+            try ctx.emitJcc(.ne, real_div);
+            try ctx.enc.xorRR32(.rax, .rax);
+            try ctx.emitJmp(done);
+            try ctx.bindLabel(real_div);
+            try ctx.enc.cqo();
+            try ctx.enc.idivRR64(.rcx);
+            if (v.op == .srem_safe) try ctx.enc.movRR64(.rax, .rdx);
+            try ctx.canonicalizeRax(bits);
+            try ctx.bindLabel(done);
         },
         else => return error.Unsupported,
     }
@@ -414,4 +462,23 @@ fn lowerPtrAdd(ctx: anytype, v: *Value) !void {
     try ctx.signExtend64(.rcx, offset.ty.bits);
     try ctx.enc.addRR64(.rax, .rcx);
     try ctx.storeRax(v);
+}
+
+pub fn lowerCheckNull(ctx: anytype, v: *Value) !void {
+    const ok = try ctx.newLabel();
+    try ctx.loadValueToReg(v.operands[0], .rax);
+    try ctx.enc.testRR64(.rax, .rax);
+    try ctx.emitJcc(.ne, ok);
+    try ctx.enc.ud2();
+    try ctx.bindLabel(ok);
+}
+
+pub fn lowerCheckBounds(ctx: anytype, v: *Value) !void {
+    const ok = try ctx.newLabel();
+    try ctx.loadValueToReg(v.operands[0], .rax);
+    try ctx.loadValueToReg(v.operands[1], .rcx);
+    try ctx.enc.cmpRR64(.rax, .rcx);
+    try ctx.emitJcc(.b, ok);
+    try ctx.enc.ud2();
+    try ctx.bindLabel(ok);
 }

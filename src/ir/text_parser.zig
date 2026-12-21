@@ -57,7 +57,9 @@ pub const Parser = struct {
     module: *ir.Module = undefined,
     value_map: std.StringHashMap(*ir.Value) = undefined,
     block_map: std.StringHashMap(*ir.Block) = undefined,
+    signatures: std.StringHashMap(*const Type) = undefined,
     pending_globals: std.ArrayList(PendingGlobal) = .empty,
+    allow_unassigned: bool = false,
 
     fn atEnd(self: *Parser) bool {
         return self.pos >= self.tokens.len;
@@ -116,6 +118,8 @@ pub const Parser = struct {
             self.module = try self.ctx.createModule("");
         }
 
+        try self.prescanSignatures();
+
         while (true) {
             if (self.atEnd()) break;
             if (wrapped and self.check(.rbrace)) {
@@ -132,6 +136,59 @@ pub const Parser = struct {
         try self.resolveGlobals();
         try self.resolveCalls();
         return self.module;
+    }
+
+    fn prescanSignatures(self: *Parser) Error!void {
+        var i: usize = 0;
+        while (i < self.tokens.len) : (i += 1) {
+            const tok = self.tokens[i];
+            if (tok.kind != .ident or !eq(tok.text, "func")) continue;
+
+            var j = i + 1;
+            if (j < self.tokens.len and self.tokens[j].kind == .ident and
+                parseCallingConvention(self.tokens[j].text) != null)
+            {
+                j += 1;
+            }
+            if (j >= self.tokens.len or self.tokens[j].kind != .global) continue;
+            const name = self.tokens[j].text;
+            j += 1;
+            if (j >= self.tokens.len or self.tokens[j].kind != .lparen) continue;
+
+            var depth: usize = 0;
+            while (j < self.tokens.len) : (j += 1) {
+                if (self.tokens[j].kind == .lparen) depth += 1;
+                if (self.tokens[j].kind == .rparen) {
+                    depth -= 1;
+                    if (depth == 0) {
+                        j += 1;
+                        break;
+                    }
+                }
+            }
+            if (j >= self.tokens.len or self.tokens[j].kind != .arrow) continue;
+            j += 1;
+
+            const saved = self.pos;
+            self.pos = j;
+            const ret_ty = try self.parseType();
+            self.pos = saved;
+            if (!self.signatures.contains(name)) {
+                try self.signatures.put(name, ret_ty);
+            }
+
+            while (j < self.tokens.len and self.tokens[j].kind != .lbrace) : (j += 1) {}
+            if (j >= self.tokens.len) continue;
+            var brace_depth: usize = 0;
+            while (j < self.tokens.len) : (j += 1) {
+                if (self.tokens[j].kind == .lbrace) brace_depth += 1;
+                if (self.tokens[j].kind == .rbrace) {
+                    brace_depth -= 1;
+                    if (brace_depth == 0) break;
+                }
+            }
+            i = j;
+        }
     }
 
     fn parseTopLevel(self: *Parser) Error!void {
@@ -161,7 +218,19 @@ pub const Parser = struct {
         return syntax.resolveType(self.ctx, text);
     }
 
-    fn parseType(self: *Parser) Error!*const Type {
+    pub fn parseType(self: *Parser) Error!*const Type {
+        if (self.match(.lparen)) {
+            var elems: std.ArrayList(*const Type) = .empty;
+            defer elems.deinit(self.gpa);
+            if (self.check(.rparen)) return error.InvalidType;
+            while (true) {
+                const elem = try self.parseType();
+                try elems.append(self.gpa, elem);
+                if (!self.match(.comma)) break;
+            }
+            _ = try self.expect(.rparen);
+            return self.ctx.typeTuple(elems.items);
+        }
         const tok = try self.expect(.ident);
         return self.resolveType(tok.text);
     }
@@ -360,7 +429,7 @@ pub const Parser = struct {
     ) Error!*ir.Value {
         if (ty.isVoid()) {
             if (lhs != null) return error.InvalidAssignment;
-        } else if (lhs == null) {
+        } else if (lhs == null and !self.allow_unassigned) {
             return error.MissingAssignment;
         }
 
@@ -373,9 +442,20 @@ pub const Parser = struct {
         return value;
     }
 
+    pub fn commaStartsKeyword(self: *Parser, keyword: []const u8) bool {
+        if (self.pos + 1 >= self.tokens.len) return false;
+        if (self.tokens[self.pos].kind != .comma) return false;
+        const tok = self.tokens[self.pos + 1];
+        if (tok.kind != .ident) return false;
+        return eq(tok.text, keyword);
+    }
+
     pub fn parseFlags(self: *Parser) Error!ir.Flags {
         var flags: ir.Flags = .{};
-        while (self.match(.comma)) {
+        while (self.check(.comma)) {
+            if (self.commaStartsKeyword("frame_state")) break;
+            if (self.commaStartsKeyword("trap")) break;
+            self.pos += 1;
             const tok = try self.expect(.ident);
             try setFlag(&flags, tok.text);
         }
@@ -455,7 +535,7 @@ pub const Parser = struct {
         if (ty.isFloat()) {
             if (tok.kind != .int and tok.kind != .ident) return error.InvalidGlobal;
             raw = try parseFloatBits(ty, tok.text);
-        } else if (ty.isPtr()) {
+        } else if (ty.isPointer()) {
             if (tok.kind == .ident) {
                 if (!eq(tok.text, "null")) return error.InvalidGlobal;
                 raw = 0;
@@ -510,8 +590,10 @@ pub fn parseModule(gpa: std.mem.Allocator, ctx: *ir.Context, source: []const u8)
         .gpa = gpa,
         .ctx = ctx,
         .tokens = tokens,
+        .signatures = std.StringHashMap(*const Type).init(gpa),
     };
     defer parser.pending_globals.deinit(gpa);
+    defer parser.signatures.deinit();
     const module = try parser.parse();
     try verifier.verifyModule(gpa, module);
     return module;

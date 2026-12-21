@@ -105,7 +105,7 @@ const all_ops_source =
     \\      %r = call.i64 @callee(%a, %p)
     \\      call.void @void_callee(%a)
     \\      %s = call.i64 fast @unknown_symbol(%a)
-    \\      %t = call.i64 tail @callee(%a, %p)
+    \\      %t = call.i64 preserve_none @callee(%a, %p)
     \\      %c = call.i64 cold @callee(%a, %p)
     \\      %pm = call.i64 preserve_most @callee(%a, %p)
     \\      %ind = call.i64 %fn(%r, %a)
@@ -192,7 +192,7 @@ test "binary round-trip empty module" {
     defer alloc.free(bytes);
     try std.testing.expect(bytes.len > 12);
     try std.testing.expectEqualSlices(u8, bytes[0..4], &format.magic);
-    try std.testing.expectEqual(@as(u8, 2), bytes[4]);
+    try std.testing.expectEqual(@as(u8, 3), bytes[4]);
     try std.testing.expectEqual(@as(u8, 0), bytes[5]);
     try std.testing.expectEqual(@as(u8, 0), bytes[6]);
     try std.testing.expectEqual(@as(u8, 0), bytes[7]);
@@ -502,6 +502,8 @@ fn buildRawModule(gpa: std.mem.Allocator, spec: RawModule) ![]u8 {
             try writer.writeU8(value.op_tag);
             try writer.writeOptionalString(value.name);
             try writer.writeU16(value.flags);
+            try writer.writeU16(0);
+            try writer.writeBool(false);
             try writer.writeU8(value.block_tag);
             if (value.block_tag == 1) {
                 try writer.writeU32(value.block_id);
@@ -513,6 +515,7 @@ fn buildRawModule(gpa: std.mem.Allocator, spec: RawModule) ![]u8 {
                     try writer.writeU32(operand_id);
                 }
             }
+            try writer.writeU32(0);
             try writer.writeU8(value.extra_tag);
             try writer.writeBytes(value.extra_payload);
         }
@@ -557,7 +560,7 @@ test "binary corrupt header and truncation" {
 
     const bad_version = try alloc.dupe(u8, bytes);
     defer alloc.free(bad_version);
-    bad_version[4] = 3;
+    bad_version[4] = 2;
     try std.testing.expectError(error.UnsupportedVersion, binary.decodeModule(alloc, &ctx, bad_version));
 
     const trailing = try alloc.alloc(u8, bytes.len + 1);
@@ -568,7 +571,7 @@ test "binary corrupt header and truncation" {
 }
 
 test "binary rejects unknown tags and invalid types" {
-    const unknown_op = @as(u8, @intCast(@backingInt(ir.Op.unreachable_) + 1));
+    const unknown_op = @as(u8, @intCast(@backingInt(ir.Op.extract) + 1));
     try expectRawError(error.InvalidOpTag, .{ .values = &.{.{ .op_tag = unknown_op }} });
     try expectRawError(error.InvalidExtraTag, .{ .values = &.{.{ .extra_tag = 200 }} });
 
@@ -593,7 +596,7 @@ test "binary rejects unknown tags and invalid types" {
     const bad_pred = [_]u8{200};
     try expectRawError(error.InvalidCmpPred, .{ .values = &.{.{ .extra_tag = 3, .extra_payload = &bad_pred }} });
 
-    const bad_callee = [_]u8{ 0, 200 };
+    const bad_callee = [_]u8{ 0, 0, 200 };
     try expectRawError(error.InvalidCalleeTag, .{ .values = &.{.{ .op_tag = @backingInt(ir.Op.call), .extra_tag = 6, .extra_payload = &bad_callee }} });
 
     var type_writer = format.Writer.init(alloc);

@@ -45,7 +45,7 @@ typedef enum ig_cc {
     IG_CC_FAST = 1,
     IG_CC_COLD = 2,
     IG_CC_PRESERVE_MOST = 3,
-    IG_CC_TAIL = 4
+    IG_CC_PRESERVE_NONE = 4
 } ig_cc;
 
 typedef enum ig_cmp_pred {
@@ -109,8 +109,11 @@ IG_API ig_status ig_module_verify(ig_module *module);
 IG_API ig_type *ig_type_void(ig_context *ctx);
 IG_API ig_type *ig_type_int(ig_context *ctx, uint32_t bits);
 IG_API ig_type *ig_type_float(ig_context *ctx, uint32_t bits);
+IG_API ig_type *ig_type_bf16(ig_context *ctx);
 IG_API ig_type *ig_type_ptr(ig_context *ctx);
+IG_API ig_type *ig_type_ref(ig_context *ctx);
 IG_API ig_type *ig_type_vector(ig_context *ctx, uint32_t lanes, ig_type *elem, int scalable);
+IG_API ig_type *ig_type_tuple(ig_context *ctx, ig_type **elems, size_t count);
 
 IG_API ig_builder *ig_builder_new(ig_func *func);
 IG_API void ig_builder_at(ig_builder *builder, ig_block *block);
@@ -146,6 +149,7 @@ IG_API ig_status ig_builder_brif_args(
     size_t else_arg_count
 );
 IG_API ig_status ig_builder_ret(ig_builder *builder, ig_value *value);
+IG_API ig_status ig_builder_ret_multi(ig_builder *builder, ig_value **values, size_t count);
 IG_API ig_status ig_builder_unreachable(ig_builder *builder);
 
 IG_API ig_value *ig_const_int(ig_builder *builder, ig_type *ty, int64_t value);
@@ -232,6 +236,47 @@ IG_API ig_value *ig_call_indirect(
     ig_type *ret_type,
     ig_cc cc
 );
+IG_API ig_value *ig_call_symbol_ex(
+    ig_builder *b,
+    const char *symbol,
+    ig_type *ret_type,
+    ig_value **args,
+    size_t arg_count,
+    ig_cc cc,
+    int tail
+);
+IG_API ig_value *ig_call_indirect_ex(
+    ig_builder *b,
+    ig_value *callee,
+    ig_value **args,
+    size_t arg_count,
+    ig_type *ret_type,
+    ig_cc cc,
+    int tail
+);
+
+IG_API ig_value *ig_extract(ig_builder *b, ig_value *tuple, uint32_t index);
+IG_API ig_value *ig_add_ovf_s(ig_builder *b, ig_value *a, ig_value *c);
+IG_API ig_value *ig_add_ovf_u(ig_builder *b, ig_value *a, ig_value *c);
+IG_API ig_value *ig_sub_ovf_s(ig_builder *b, ig_value *a, ig_value *c);
+IG_API ig_value *ig_sub_ovf_u(ig_builder *b, ig_value *a, ig_value *c);
+IG_API ig_value *ig_mul_ovf_s(ig_builder *b, ig_value *a, ig_value *c);
+IG_API ig_value *ig_mul_ovf_u(ig_builder *b, ig_value *a, ig_value *c);
+IG_API ig_value *ig_add_trap_s(ig_builder *b, ig_value *a, ig_value *c, uint16_t trap_code);
+IG_API ig_value *ig_add_trap_u(ig_builder *b, ig_value *a, ig_value *c, uint16_t trap_code);
+IG_API ig_value *ig_sub_trap_s(ig_builder *b, ig_value *a, ig_value *c, uint16_t trap_code);
+IG_API ig_value *ig_sub_trap_u(ig_builder *b, ig_value *a, ig_value *c, uint16_t trap_code);
+IG_API ig_value *ig_mul_trap_s(ig_builder *b, ig_value *a, ig_value *c, uint16_t trap_code);
+IG_API ig_value *ig_mul_trap_u(ig_builder *b, ig_value *a, ig_value *c, uint16_t trap_code);
+IG_API ig_value *ig_udiv_safe(ig_builder *b, ig_value *a, ig_value *c, uint32_t flags);
+IG_API ig_value *ig_sdiv_safe(ig_builder *b, ig_value *a, ig_value *c, uint32_t flags);
+IG_API ig_value *ig_urem_safe(ig_builder *b, ig_value *a, ig_value *c, uint32_t flags);
+IG_API ig_value *ig_srem_safe(ig_builder *b, ig_value *a, ig_value *c, uint32_t flags);
+IG_API ig_value *ig_check_bounds(ig_builder *b, ig_value *index, ig_value *len, uint16_t trap_code);
+IG_API ig_value *ig_check_null(ig_builder *b, ig_value *ptr, uint16_t trap_code);
+IG_API ig_status ig_trap(ig_builder *b, uint16_t trap_code);
+IG_API ig_status ig_mark_secret(ig_builder *b, ig_value *v);
+IG_API ig_status ig_set_frame_state(ig_builder *b, ig_value *v, ig_value **values, size_t count);
 
 IG_API ig_target *ig_target_host(ig_context *ctx);
 IG_API void ig_target_free(ig_target *target);

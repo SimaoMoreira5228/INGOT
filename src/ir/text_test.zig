@@ -150,7 +150,7 @@ const all_ops_source =
     \\      %r = call.i64 @callee(%a, %p)
     \\      call.void @void_callee(%a)
     \\      %s = call.i64 fast @unknown_symbol(%a)
-    \\      %t = call.i64 tail @callee(%a, %p)
+    \\      %t = call.i64 preserve_none @callee(%a, %p)
     \\      %c = call.i64 cold @callee(%a, %p)
     \\      %pm = call.i64 preserve_most @callee(%a, %p)
     \\      %ind = call.i64 %fn(%r, %a)

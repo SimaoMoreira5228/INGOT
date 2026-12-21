@@ -79,8 +79,8 @@ fn typeSupported(ty: *const Type) bool {
         .void => true,
         .int => ty.bits == 1 or ty.bits == 8 or ty.bits == 16 or ty.bits == 32 or ty.bits == 64,
         .float => ty.bits == 32 or ty.bits == 64,
-        .ptr => true,
-        .vector => false,
+        .ptr, .ref => true,
+        .vector, .bf16, .tuple => false,
     };
 }
 
@@ -88,7 +88,7 @@ fn typeSize(ty: *const Type) u64 {
     return switch (ty.kind) {
         .int => (@as(u64, ty.bits) + 7) / 8,
         .float => ty.bits / 8,
-        .ptr => 8,
+        .ptr, .ref => 8,
         else => 0,
     };
 }
@@ -198,7 +198,7 @@ fn compileFunction(
                 float_params += 1;
                 if (float_params > 8) return error.Unsupported;
             },
-            .int, .ptr => {
+            .int, .ptr, .ref => {
                 int_params += 1;
                 if (int_params > 6) return error.Unsupported;
             },
@@ -429,7 +429,7 @@ const FnCompiler = struct {
                     }
                     try self.enc.movMR64(.rbp, disp, .rax);
                 },
-                .ptr => {
+                .ptr, .ref => {
                     const reg = int_arg_regs[int_i];
                     int_i += 1;
                     try self.enc.movMR64(.rbp, disp, reg);
@@ -579,6 +579,24 @@ const FnCompiler = struct {
             .brif => try self.lowerBrIf(v),
             .ret => try self.lowerRet(v),
             .unreachable_ => try self.enc.ud2(),
+            .trap => try self.enc.ud2(),
+            .check_null => try lower.lowerCheckNull(self, v),
+            .check_bounds => try lower.lowerCheckBounds(self, v),
+            .udiv_safe, .sdiv_safe, .urem_safe, .srem_safe => try lower.lowerScalar(self, v),
+            .add_ovf_s,
+            .add_ovf_u,
+            .sub_ovf_s,
+            .sub_ovf_u,
+            .mul_ovf_s,
+            .mul_ovf_u,
+            .add_trap_s,
+            .add_trap_u,
+            .sub_trap_s,
+            .sub_trap_u,
+            .mul_trap_s,
+            .mul_trap_u,
+            .extract,
+            => return error.Unsupported,
         }
     }
 
@@ -604,7 +622,7 @@ const FnCompiler = struct {
                 64 => try self.enc.movRM64(.rax, .rcx, 0),
                 else => return error.Unsupported,
             },
-            .ptr => try self.enc.movRM64(.rax, .rcx, 0),
+            .ptr, .ref => try self.enc.movRM64(.rax, .rcx, 0),
             .float => switch (v.ty.bits) {
                 32 => try self.enc.movRM32(.rax, .rcx, 0),
                 64 => try self.enc.movRM64(.rax, .rcx, 0),
@@ -629,7 +647,7 @@ const FnCompiler = struct {
                 64 => try self.enc.movMR64(.rcx, 0, .rax),
                 else => return error.Unsupported,
             },
-            .ptr => try self.enc.movMR64(.rcx, 0, .rax),
+            .ptr, .ref => try self.enc.movMR64(.rcx, 0, .rax),
             .float => switch (value.ty.bits) {
                 32 => try self.enc.movMR32(.rcx, 0, .rax),
                 64 => try self.enc.movMR64(.rcx, 0, .rax),
@@ -655,7 +673,7 @@ const FnCompiler = struct {
                     float_count += 1;
                     if (float_count > 8) return error.Unsupported;
                 },
-                .int, .ptr => {
+                .int, .ptr, .ref => {
                     int_count += 1;
                     if (int_count > 6) return error.Unsupported;
                 },
@@ -677,7 +695,7 @@ const FnCompiler = struct {
                         try self.enc.movsdLoad(xmm, .rbp, disp);
                     }
                 },
-                .int, .ptr => {
+                .int, .ptr, .ref => {
                     const reg = int_arg_regs[int_i];
                     int_i += 1;
                     try self.enc.movRM64(reg, .rbp, disp);
@@ -715,7 +733,7 @@ const FnCompiler = struct {
                     try self.canonicalizeRax(v.ty.bits);
                     try self.storeRax(v);
                 },
-                .ptr => try self.storeRax(v),
+                .ptr, .ref => try self.storeRax(v),
                 else => return error.Unsupported,
             }
         }

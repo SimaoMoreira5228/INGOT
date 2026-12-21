@@ -20,14 +20,105 @@ const unaryFloatOp = syntax.unaryFloatOp;
 const conversionOp = syntax.conversionOp;
 
 pub fn parseInstruction(p: *Parser, func: *ir.Function, block: *ir.Block) Error!*ir.Value {
-    var lhs: ?[]const u8 = null;
-    if (p.check(.value)) {
-        const name_tok = p.next();
-        if (p.value_map.contains(name_tok.text)) return error.DuplicateValue;
-        _ = try p.expect(.equal);
-        lhs = name_tok.text;
+    var secret = false;
+    if (p.peek().kind == .ident and eq(p.peek().text, "secret")) {
+        p.pos += 1;
+        secret = true;
     }
 
+    var names: std.ArrayList([]const u8) = .empty;
+    defer names.deinit(p.gpa);
+    if (p.check(.value)) {
+        while (true) {
+            const name_tok = p.next();
+            if (p.value_map.contains(name_tok.text)) return error.DuplicateValue;
+            try names.append(p.gpa, name_tok.text);
+            if (!p.match(.comma)) break;
+            if (!p.check(.value)) return error.UnexpectedToken;
+        }
+        _ = try p.expect(.equal);
+    }
+
+    if (p.peek().kind == .ident and eq(p.peek().text, "secret")) {
+        p.pos += 1;
+        secret = true;
+    }
+
+    const multi = names.items.len > 1;
+    const lhs: ?[]const u8 = if (names.items.len == 1) names.items[0] else null;
+    if (multi) p.allow_unassigned = true;
+    const value = parseInstructionBody(p, func, block, lhs) catch |err| {
+        if (multi) p.allow_unassigned = false;
+        return err;
+    };
+    if (multi) p.allow_unassigned = false;
+
+    const frame_state = try parseFrameStateClause(p);
+    if (frame_state.len > 0) value.frame_state = frame_state;
+    if (secret) value.secret = true;
+
+    if (multi) {
+        if (!value.ty.isTuple()) return error.TypeMismatch;
+        if (names.items.len != value.ty.elems.len) return error.TypeMismatch;
+        for (names.items, 0..) |name, i| {
+            const ops = [_]*ir.Value{value};
+            _ = try p.finishValue(
+                func,
+                block,
+                name,
+                .extract,
+                value.ty.elems[i],
+                &ops,
+                .{},
+                .{ .extract_index = @intCast(i) },
+            );
+        }
+    }
+
+    return value;
+}
+
+fn parseFrameStateClause(p: *Parser) Error![]const *ir.Value {
+    var has_comma = false;
+    if (p.check(.comma)) {
+        if (!p.commaStartsKeyword("frame_state")) return &.{};
+        has_comma = true;
+    } else if (!(p.peek().kind == .ident and eq(p.peek().text, "frame_state"))) {
+        return &.{};
+    }
+
+    if (has_comma) p.pos += 1;
+    p.pos += 1;
+    _ = try p.expect(.lparen);
+
+    var values: std.ArrayList(*ir.Value) = .empty;
+    defer values.deinit(p.gpa);
+    if (!p.check(.rparen)) {
+        while (true) {
+            const operand = try p.parseOperand();
+            try values.append(p.gpa, operand);
+            if (!p.match(.comma)) break;
+        }
+    }
+    _ = try p.expect(.rparen);
+    if (values.items.len == 0) return &.{};
+    return try p.ctx.alloc.dupe(*ir.Value, values.items);
+}
+
+fn parseTrapClause(p: *Parser) Error!u16 {
+    if (!p.commaStartsKeyword("trap")) return 0;
+    p.pos += 1;
+    p.pos += 1;
+    const tok = try p.expect(.int);
+    return parseUnsigned(u16, tok.text) catch return error.InvalidNumber;
+}
+
+fn parseInstructionBody(
+    p: *Parser,
+    func: *ir.Function,
+    block: *ir.Block,
+    lhs: ?[]const u8,
+) Error!*ir.Value {
     const op_tok = try p.expect(.ident);
     const mnemonic = op_tok.text;
     const dot = std.mem.indexOfScalar(u8, mnemonic, '.');
@@ -36,6 +127,19 @@ pub fn parseInstruction(p: *Parser, func: *ir.Function, block: *ir.Block) Error!
 
     if (eq(root, "const")) return parseConst(p, func, block, lhs, rest);
 
+    if (eq(root, "add") or eq(root, "sub") or eq(root, "mul")) {
+        if (std.mem.startsWith(u8, rest, "ovf.")) {
+            return parseOvfArithmetic(p, func, block, lhs, root, rest[4..]);
+        }
+        if (std.mem.startsWith(u8, rest, "trap.")) {
+            return parseTrapArithmetic(p, func, block, lhs, root, rest[5..]);
+        }
+    }
+    if (eq(root, "udiv") or eq(root, "sdiv") or eq(root, "urem") or eq(root, "srem")) {
+        if (std.mem.startsWith(u8, rest, "safe.")) {
+            return parseSafeDiv(p, func, block, lhs, root, rest[5..]);
+        }
+    }
     if (binaryIntOp(root)) |op| {
         if (rest.len == 0) return error.InvalidType;
         const ty = try p.resolveType(rest);
@@ -78,6 +182,9 @@ pub fn parseInstruction(p: *Parser, func: *ir.Function, block: *ir.Block) Error!
     if (eq(root, "load")) return parseLoad(p, func, block, lhs, rest);
     if (eq(root, "store")) return parseStore(p, func, block, lhs, rest);
     if (eq(root, "call")) return parseCall(p, func, block, lhs, rest);
+    if (eq(root, "check")) return parseCheck(p, func, block, lhs, rest);
+    if (eq(root, "trap")) return parseTrap(p, func, block, lhs, rest);
+    if (eq(root, "extract")) return parseExtract(p, func, block, lhs, rest);
     if (eq(root, "global")) {
         if (!eq(rest, "addr")) return error.UnknownOp;
         const name_tok = try p.expect(.global);
@@ -113,13 +220,19 @@ pub fn parseInstruction(p: *Parser, func: *ir.Function, block: *ir.Block) Error!
     }
     if (eq(root, "ret")) {
         if (rest.len != 0) return error.UnexpectedToken;
-        const void_ty = try p.ctx.typeVoid();
+        var operands: std.ArrayList(*ir.Value) = .empty;
+        defer operands.deinit(p.gpa);
         if (p.check(.value)) {
-            const x = try p.parseOperand();
-            const ops = [_]*ir.Value{x};
-            return p.finishValue(func, block, lhs, .ret, void_ty, &ops, .{}, .none);
+            while (true) {
+                const x = try p.parseOperand();
+                try operands.append(p.gpa, x);
+                if (!p.check(.comma)) break;
+                if (p.commaStartsKeyword("frame_state")) break;
+                p.pos += 1;
+            }
         }
-        return p.finishValue(func, block, lhs, .ret, void_ty, &.{}, .{}, .none);
+        const void_ty = try p.ctx.typeVoid();
+        return p.finishValue(func, block, lhs, .ret, void_ty, operands.items, .{}, .none);
     }
     if (eq(root, "unreachable")) {
         if (rest.len != 0) return error.UnexpectedToken;
@@ -127,6 +240,180 @@ pub fn parseInstruction(p: *Parser, func: *ir.Function, block: *ir.Block) Error!
         return p.finishValue(func, block, lhs, .unreachable_, void_ty, &.{}, .{}, .none);
     }
     return error.UnknownOp;
+}
+
+fn parseOvfArithmetic(
+    p: *Parser,
+    func: *ir.Function,
+    block: *ir.Block,
+    lhs: ?[]const u8,
+    root: []const u8,
+    rest: []const u8,
+) Error!*ir.Value {
+    const dot = std.mem.indexOfScalar(u8, rest, '.') orelse return error.InvalidType;
+    const signed_text = rest[0..dot];
+    const ty_text = rest[dot + 1 ..];
+    if (ty_text.len == 0) return error.InvalidType;
+    const op = ovfOp(root, signed_text) orelse return error.InvalidType;
+    const ty = try p.resolveType(ty_text);
+    const a = try p.parseTypedOperand(func, block, ty);
+    _ = try p.expect(.comma);
+    const b = try p.parseTypedOperand(func, block, ty);
+    const flags = try p.parseFlags();
+    const i1_ty = try p.ctx.typeInt(1);
+    const elems = [_]*const Type{ ty, i1_ty };
+    const result_ty = try p.ctx.typeTuple(&elems);
+    const ops = [_]*ir.Value{ a, b };
+    return p.finishValue(func, block, lhs, op, result_ty, &ops, flags, .none);
+}
+
+fn parseTrapArithmetic(
+    p: *Parser,
+    func: *ir.Function,
+    block: *ir.Block,
+    lhs: ?[]const u8,
+    root: []const u8,
+    rest: []const u8,
+) Error!*ir.Value {
+    const dot = std.mem.indexOfScalar(u8, rest, '.') orelse return error.InvalidType;
+    const signed_text = rest[0..dot];
+    const ty_text = rest[dot + 1 ..];
+    if (ty_text.len == 0) return error.InvalidType;
+    const op = trapOp(root, signed_text) orelse return error.InvalidType;
+    const ty = try p.resolveType(ty_text);
+    const a = try p.parseTypedOperand(func, block, ty);
+    _ = try p.expect(.comma);
+    const b = try p.parseTypedOperand(func, block, ty);
+    const flags = try p.parseFlags();
+    const trap_code = try parseTrapClause(p);
+    const ops = [_]*ir.Value{ a, b };
+    const value = try p.finishValue(func, block, lhs, op, ty, &ops, flags, .none);
+    value.trap_code = trap_code;
+    return value;
+}
+
+fn parseSafeDiv(
+    p: *Parser,
+    func: *ir.Function,
+    block: *ir.Block,
+    lhs: ?[]const u8,
+    root: []const u8,
+    ty_text: []const u8,
+) Error!*ir.Value {
+    if (ty_text.len == 0) return error.InvalidType;
+    const op = safeDivOp(root) orelse return error.UnknownOp;
+    const ty = try p.resolveType(ty_text);
+    const a = try p.parseTypedOperand(func, block, ty);
+    _ = try p.expect(.comma);
+    const b = try p.parseTypedOperand(func, block, ty);
+    const flags = try p.parseFlags();
+    const ops = [_]*ir.Value{ a, b };
+    return p.finishValue(func, block, lhs, op, ty, &ops, flags, .none);
+}
+
+fn ovfOp(root: []const u8, signed_text: []const u8) ?ir.Op {
+    if (eq(root, "add")) {
+        if (eq(signed_text, "s")) return .add_ovf_s;
+        if (eq(signed_text, "u")) return .add_ovf_u;
+    }
+    if (eq(root, "sub")) {
+        if (eq(signed_text, "s")) return .sub_ovf_s;
+        if (eq(signed_text, "u")) return .sub_ovf_u;
+    }
+    if (eq(root, "mul")) {
+        if (eq(signed_text, "s")) return .mul_ovf_s;
+        if (eq(signed_text, "u")) return .mul_ovf_u;
+    }
+    return null;
+}
+
+fn trapOp(root: []const u8, signed_text: []const u8) ?ir.Op {
+    if (eq(root, "add")) {
+        if (eq(signed_text, "s")) return .add_trap_s;
+        if (eq(signed_text, "u")) return .add_trap_u;
+    }
+    if (eq(root, "sub")) {
+        if (eq(signed_text, "s")) return .sub_trap_s;
+        if (eq(signed_text, "u")) return .sub_trap_u;
+    }
+    if (eq(root, "mul")) {
+        if (eq(signed_text, "s")) return .mul_trap_s;
+        if (eq(signed_text, "u")) return .mul_trap_u;
+    }
+    return null;
+}
+
+fn safeDivOp(root: []const u8) ?ir.Op {
+    if (eq(root, "udiv")) return .udiv_safe;
+    if (eq(root, "sdiv")) return .sdiv_safe;
+    if (eq(root, "urem")) return .urem_safe;
+    if (eq(root, "srem")) return .srem_safe;
+    return null;
+}
+
+fn parseCheck(
+    p: *Parser,
+    func: *ir.Function,
+    block: *ir.Block,
+    lhs: ?[]const u8,
+    rest: []const u8,
+) Error!*ir.Value {
+    if (eq(rest, "bounds")) {
+        const index = try p.parseOperand();
+        _ = try p.expect(.comma);
+        const len = try p.parseOperand();
+        const trap_code = try parseTrapClause(p);
+        const void_ty = try p.ctx.typeVoid();
+        const ops = [_]*ir.Value{ index, len };
+        const value = try p.finishValue(func, block, lhs, .check_bounds, void_ty, &ops, .{}, .none);
+        value.trap_code = trap_code;
+        return value;
+    }
+    if (eq(rest, "null")) {
+        const ptr = try p.parseOperand();
+        const trap_code = try parseTrapClause(p);
+        const void_ty = try p.ctx.typeVoid();
+        const ops = [_]*ir.Value{ptr};
+        const value = try p.finishValue(func, block, lhs, .check_null, void_ty, &ops, .{}, .none);
+        value.trap_code = trap_code;
+        return value;
+    }
+    return error.UnknownOp;
+}
+
+fn parseTrap(
+    p: *Parser,
+    func: *ir.Function,
+    block: *ir.Block,
+    lhs: ?[]const u8,
+    rest: []const u8,
+) Error!*ir.Value {
+    if (rest.len != 0) return error.UnexpectedToken;
+    var trap_code: u16 = 0;
+    if (p.check(.int)) {
+        const tok = p.next();
+        trap_code = parseUnsigned(u16, tok.text) catch return error.InvalidNumber;
+    }
+    const void_ty = try p.ctx.typeVoid();
+    const value = try p.finishValue(func, block, lhs, .trap, void_ty, &.{}, .{}, .none);
+    value.trap_code = trap_code;
+    return value;
+}
+
+fn parseExtract(
+    p: *Parser,
+    func: *ir.Function,
+    block: *ir.Block,
+    lhs: ?[]const u8,
+    rest: []const u8,
+) Error!*ir.Value {
+    if (rest.len == 0) return error.InvalidType;
+    const index = parseUnsigned(u32, rest) catch return error.InvalidNumber;
+    const tuple = try p.parseOperand();
+    if (!tuple.ty.isTuple()) return error.TypeMismatch;
+    if (index >= tuple.ty.elems.len) return error.InvalidType;
+    const ops = [_]*ir.Value{tuple};
+    return p.finishValue(func, block, lhs, .extract, tuple.ty.elems[index], &ops, .{}, .{ .extract_index = index });
 }
 
 fn parseConst(p: *Parser, func: *ir.Function, block: *ir.Block, lhs: ?[]const u8, rest: []const u8) Error!*ir.Value {
@@ -138,7 +425,7 @@ fn parseConst(p: *Parser, func: *ir.Function, block: *ir.Block, lhs: ?[]const u8
             const ty_tok = p.next();
             ty = try p.resolveType(ty_tok.text);
         }
-        if (!ty.isPtr()) return error.InvalidConst;
+        if (!ty.isPointer()) return error.InvalidConst;
         return p.finishValue(func, block, lhs, .const_null, ty, &.{}, .{}, .none);
     }
 
@@ -161,7 +448,10 @@ fn parseConst(p: *Parser, func: *ir.Function, block: *ir.Block, lhs: ?[]const u8
 }
 
 fn looksLikePtrType(text: []const u8) bool {
-    return eq(text, "ptr") or std.mem.startsWith(u8, text, "ptr.address_space");
+    return eq(text, "ptr") or
+        eq(text, "ref") or
+        std.mem.startsWith(u8, text, "ptr.address_space") or
+        std.mem.startsWith(u8, text, "ref.address_space");
 }
 
 fn parseConversion(
@@ -264,7 +554,9 @@ fn parseAlloca(p: *Parser, func: *ir.Function, block: *ir.Block, lhs: ?[]const u
     }
 
     var alignment: u32 = 1;
-    while (p.match(.comma)) {
+    while (p.check(.comma)) {
+        if (p.commaStartsKeyword("frame_state")) break;
+        p.pos += 1;
         const attr = try p.expect(.ident);
         if (!eq(attr.text, "align")) return error.InvalidAttribute;
         const num = try p.expect(.int);
@@ -283,7 +575,9 @@ fn parseAlloca(p: *Parser, func: *ir.Function, block: *ir.Block, lhs: ?[]const u
 fn parseMemoryInfo(p: *Parser) Error!ir.MemoryInfo {
     var info: ir.MemoryInfo = .{};
     while (true) {
-        if (p.match(.comma)) {
+        if (p.check(.comma)) {
+            if (p.commaStartsKeyword("frame_state")) break;
+            p.pos += 1;
             const attr = try p.expect(.ident);
             if (eq(attr.text, "align")) {
                 const num = try p.expect(.int);
@@ -332,8 +626,12 @@ fn parseStore(p: *Parser, func: *ir.Function, block: *ir.Block, lhs: ?[]const u8
 }
 
 fn parseCall(p: *Parser, func: *ir.Function, block: *ir.Block, lhs: ?[]const u8, rest: []const u8) Error!*ir.Value {
-    if (rest.len == 0) return error.InvalidType;
-    const ret_ty = try p.resolveType(rest);
+    var explicit_ret: ?*const Type = null;
+    if (rest.len > 0) {
+        explicit_ret = try p.resolveType(rest);
+    } else if (p.check(.lparen)) {
+        explicit_ret = try p.parseType();
+    }
 
     var cc: ir.CallingConvention = .c;
     if (p.peek().kind == .ident) {
@@ -341,6 +639,11 @@ fn parseCall(p: *Parser, func: *ir.Function, block: *ir.Block, lhs: ?[]const u8,
             cc = parsed;
             p.pos += 1;
         }
+    }
+    var tail = false;
+    if (p.peek().kind == .ident and eq(p.peek().text, "tail")) {
+        p.pos += 1;
+        tail = true;
     }
 
     var operands: std.ArrayList(*ir.Value) = .empty;
@@ -367,8 +670,25 @@ fn parseCall(p: *Parser, func: *ir.Function, block: *ir.Block, lhs: ?[]const u8,
     }
     _ = try p.expect(.rparen);
 
-    const extra: ir.Extra = .{ .call = .{ .cc = cc, .callee = callee } };
-    return p.finishValue(func, block, lhs, .call, ret_ty, operands.items, .{}, extra);
+    var ret_ty = explicit_ret;
+    if (ret_ty == null) {
+        switch (callee) {
+            .symbol => |name| {
+                if (p.signatures.get(name)) |sig| {
+                    ret_ty = sig;
+                } else if (p.module.findFunction(name)) |target| {
+                    ret_ty = target.ret_type;
+                } else {
+                    return error.InvalidType;
+                }
+            },
+            .indirect => return error.InvalidType,
+            .function => |target| ret_ty = target.ret_type,
+        }
+    }
+
+    const extra: ir.Extra = .{ .call = .{ .cc = cc, .callee = callee, .tail = tail } };
+    return p.finishValue(func, block, lhs, .call, ret_ty.?, operands.items, .{}, extra);
 }
 
 fn parseEdge(p: *Parser) Error!ir.Edge {

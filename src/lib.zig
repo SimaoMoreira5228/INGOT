@@ -13,10 +13,12 @@ pub const elf = @import("emit/elf.zig");
 pub const object = @import("emit/object.zig");
 pub const jit = @import("jit/jit.zig");
 pub const capi = @import("capi/ingot_c.zig");
+pub const capi_v02 = @import("capi/v02.zig");
 pub const capi_compile = @import("capi/compile.zig");
 
 comptime {
     _ = capi;
+    _ = capi_v02;
     _ = capi_compile;
 }
 
@@ -24,8 +26,10 @@ test {
     _ = @import("ir/ir_test.zig");
     _ = @import("ir/text_test.zig");
     _ = @import("ir/binary_test.zig");
+    _ = @import("ir/features_test.zig");
     _ = @import("interp/interp_test.zig");
     _ = @import("interp/wide_test.zig");
+    _ = @import("interp/feature_test.zig");
     _ = @import("integration_test.zig");
     _ = @import("differential_test.zig");
     _ = @import("target/x86_64/codegen_test.zig");
@@ -33,5 +37,6 @@ test {
     _ = @import("jit/jit_test.zig");
     _ = @import("jit/jit_call_test.zig");
     _ = @import("jit/jit_float_test.zig");
+    _ = @import("jit/jit_v02_test.zig");
     _ = @import("qbe_test.zig");
 }

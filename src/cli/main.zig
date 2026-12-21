@@ -390,6 +390,10 @@ fn parseScalar(alloc: Allocator, ty: *const types.Type, s: []const u8) !interp.R
     }
     if (ty.isFloat()) {
         const value = try std.fmt.parseFloat(f64, s);
+        if (ty.isBf16()) {
+            const narrowed: f32 = @floatCast(value);
+            return .{ .ty = ty, .bits = types.f32ToBf16Bits(@bitCast(narrowed)) };
+        }
         const bits: u64 = switch (ty.bits) {
             16 => @as(u16, @bitCast(@as(f16, @floatCast(value)))),
             32 => @as(u32, @bitCast(@as(f32, @floatCast(value)))),
@@ -398,7 +402,7 @@ fn parseScalar(alloc: Allocator, ty: *const types.Type, s: []const u8) !interp.R
         };
         return .{ .ty = ty, .bits = bits };
     }
-    if (ty.isPtr()) {
+    if (ty.isPointer()) {
         const value = if (std.mem.startsWith(u8, s, "0x"))
             try std.fmt.parseInt(u64, s[2..], 16)
         else
@@ -426,7 +430,7 @@ fn runJit(gpa: Allocator, module: *ir.Module, func: *ir.Function, args: []const 
 
     const all_int = blk: {
         for (func.params.items) |p| {
-            if (!p.ty.isInt() and !p.ty.isPtr()) break :blk false;
+            if (!p.ty.isInt() and !p.ty.isPointer()) break :blk false;
         }
         break :blk true;
     };
@@ -467,7 +471,7 @@ fn callIntAbi(addr: *anyopaque, ret: *const types.Type, regs: *const [6]u64) !in
     }
     const f: *const fn (u64, u64, u64, u64, u64, u64) callconv(.c) u64 = @ptrCast(@alignCast(addr));
     const value = f(regs[0], regs[1], regs[2], regs[3], regs[4], regs[5]);
-    return .{ .ty = ret, .bits = if (ret.isPtr()) value else value & maskFor(ret.bits) };
+    return .{ .ty = ret, .bits = if (ret.isPointer()) value else value & maskFor(ret.bits) };
 }
 
 fn callFloatAbi(addr: *anyopaque, ret: *const types.Type, regs: *const [8]f64) !interp.Result {
@@ -485,21 +489,21 @@ fn callFloatAbi(addr: *anyopaque, ret: *const types.Type, regs: *const [8]f64) !
     }
     const f: *const fn (f64, f64, f64, f64, f64, f64, f64, f64) callconv(.c) u64 = @ptrCast(@alignCast(addr));
     const value = f(regs[0], regs[1], regs[2], regs[3], regs[4], regs[5], regs[6], regs[7]);
-    return .{ .ty = ret, .bits = if (ret.isPtr()) value else value & maskFor(ret.bits) };
+    return .{ .ty = ret, .bits = if (ret.isPointer()) value else value & maskFor(ret.bits) };
 }
 
-fn printResult(alloc: Allocator, io: Io, result: interp.Result) !void {
-    var buf: [512]u8 = undefined;
-    var fw: Io.File.Writer = .init(.stdout(), io, &buf);
-    const w = &fw.interface;
+fn writeResultValue(w: anytype, alloc: Allocator, result: interp.Result) !void {
     const ty = result.ty;
-    if (ty.isVoid()) {
-        try w.flush();
+    if (ty.isVoid()) return;
+    if (result.poison) {
+        try w.writeAll("poison");
         return;
     }
-    if (result.poison) {
-        try w.writeAll("poison\n");
-        try w.flush();
+    if (ty.isTuple()) {
+        for (result.elements, 0..) |element, i| {
+            if (i > 0) try w.writeAll(", ");
+            try writeResultValue(w, alloc, element);
+        }
         return;
     }
     if (ty.isInt()) {
@@ -508,40 +512,57 @@ fn printResult(alloc: Allocator, io: Io, result: interp.Result) !void {
             const decimal = try interp.wide.formatDecimal(alloc, ty, limbs);
             defer alloc.free(decimal);
             try w.writeAll(decimal);
-            try w.writeAll("\n");
         } else if (ty.bits == 1) {
-            try w.print("{d}\n", .{result.bits & 1});
+            try w.print("{d}", .{result.bits & 1});
         } else if (ty.bits >= 128) {
             const signed: i128 = @bitCast(result.bits);
-            try w.print("{d}\n", .{signed});
+            try w.print("{d}", .{signed});
         } else {
             const shift: u7 = @intCast(@as(u16, 128) - ty.bits);
             const signed: i128 = @as(i128, @bitCast(result.bits << shift)) >> shift;
-            try w.print("{d}\n", .{signed});
+            try w.print("{d}", .{signed});
         }
     } else if (ty.isFloat()) {
+        if (ty.isBf16()) {
+            const bits: u16 = @truncate(result.bits);
+            const value: f32 = @bitCast(types.bf16ToF32Bits(bits));
+            try w.print("{d}", .{@as(f64, value)});
+            return;
+        }
         switch (ty.bits) {
             16 => {
                 const bits: u16 = @truncate(result.bits);
                 const value: f16 = @bitCast(bits);
-                try w.print("{d}\n", .{@as(f64, value)});
+                try w.print("{d}", .{@as(f64, value)});
             },
             32 => {
                 const bits: u32 = @truncate(result.bits);
                 const value: f32 = @bitCast(bits);
-                try w.print("{d}\n", .{@as(f64, value)});
+                try w.print("{d}", .{@as(f64, value)});
             },
             64 => {
                 const bits: u64 = @truncate(result.bits);
                 const value: f64 = @bitCast(bits);
-                try w.print("{d}\n", .{value});
+                try w.print("{d}", .{value});
             },
             else => return error.UnsupportedType,
         }
-    } else if (ty.isPtr()) {
-        try w.print("0x{x}\n", .{@as(u64, @truncate(result.bits))});
+    } else if (ty.isPointer()) {
+        try w.print("0x{x}", .{@as(u64, @truncate(result.bits))});
     } else {
         return error.UnsupportedType;
     }
+}
+
+fn printResult(alloc: Allocator, io: Io, result: interp.Result) !void {
+    var buf: [512]u8 = undefined;
+    var fw: Io.File.Writer = .init(.stdout(), io, &buf);
+    const w = &fw.interface;
+    if (result.ty.isVoid()) {
+        try w.flush();
+        return;
+    }
+    try writeResultValue(w, alloc, result);
+    try w.writeAll("\n");
     try w.flush();
 }
