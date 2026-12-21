@@ -1,6 +1,6 @@
 const std = @import("std");
 const mir = @import("../../mir/mir.zig");
-const encode = @import("encode.zig");
+const encode = @import("x86_64_gen");
 const custom_calls = @import("custom_calls.zig");
 
 const int_arg_regs = [_]encode.Reg{ .rdi, .rsi, .rdx, .rcx, .r8, .r9 };
@@ -34,15 +34,15 @@ pub fn emitCall(ctx: anytype, inst: mir.Inst) !void {
     }
 
     if (float_count == 0) {
-        try ctx.enc.xorRR32(.rax, .rax);
+        try encode.encode_XOR32rr(ctx.enc, .rax, .rax);
     } else {
-        try ctx.enc.movRI32(.rax, @intCast(float_count));
+        try encode.encode_MOV32ri(ctx.enc, .rax, @intCast(float_count));
     }
     switch (target) {
         .symbol => |symbol| try custom_calls.emitCallSymbol(ctx, symbol),
         .indirect => |callee| {
             try ctx.loadRaw(callee, .r11);
-            try ctx.enc.callReg(.r11);
+            try encode.encode_CALL64r(ctx.enc, .r11);
         },
     }
 

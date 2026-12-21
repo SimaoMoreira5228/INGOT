@@ -1,7 +1,7 @@
 const std = @import("std");
 const ir = @import("../../ir/ir.zig");
 const types = @import("../../ir/types.zig");
-const encode = @import("encode.zig");
+const encode = @import("x86_64_gen");
 
 const Reg = encode.Reg;
 const Type = types.Type;

@@ -22,6 +22,9 @@ pub const Error = error{
     InvalidBlock,
     UnboundLabel,
     InvalidImmediate,
+    InvalidRegister,
+    UnsupportedScale,
+    InvalidOperand,
 } || verifier.Error || std.mem.Allocator.Error;
 
 pub const no_slot: u32 = std.math.maxInt(u32);

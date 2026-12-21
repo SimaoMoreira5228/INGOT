@@ -1,6 +1,6 @@
 const std = @import("std");
 const ir = @import("../../ir/ir.zig");
-const encode = @import("encode.zig");
+const encode = @import("x86_64_gen");
 const abi = @import("abi.zig");
 const custom_calls = @import("custom_calls.zig");
 
@@ -14,7 +14,7 @@ pub fn lowerScalar(ctx: anytype, v: *Value) !void {
         .const_int => try lowerConstInt(ctx, v),
         .const_float => try lowerConstFloat(ctx, v),
         .const_null => {
-            try ctx.enc.movRI64(.rax, 0);
+            try encode.encode_MOV64ri(ctx.enc, .rax, 0);
             try ctx.storeRax(v);
         },
         .add,
@@ -58,7 +58,7 @@ fn lowerConstInt(ctx: anytype, v: *Value) !void {
     };
     const raw = ir.intConstToU64(bytes) orelse return error.Unsupported;
     const masked: u64 = if (bits == 64) raw else raw & ((@as(u64, 1) << @intCast(bits)) - 1);
-    try ctx.enc.movRI64(.rax, masked);
+    try encode.encode_MOV64ri(ctx.enc, .rax, masked);
     try ctx.storeRax(v);
 }
 
@@ -69,7 +69,7 @@ fn lowerConstFloat(ctx: anytype, v: *Value) !void {
         else => return error.Unsupported,
     };
     const value: u64 = if (v.ty.bits == 32) @as(u32, @truncate(bits)) else bits;
-    try ctx.enc.movRI64(.rax, value);
+    try encode.encode_MOV64ri(ctx.enc, .rax, value);
     try ctx.storeRax(v);
 }
 
@@ -83,12 +83,12 @@ fn lowerIntBinary(ctx: anytype, v: *Value) !void {
         .add, .sub, .mul, .and_, .or_, .xor => {
             try ctx.loadValueToReg(rhs, .rcx);
             switch (v.op) {
-                .add => try ctx.enc.addRR64(.rax, .rcx),
-                .sub => try ctx.enc.subRR64(.rax, .rcx),
-                .mul => try ctx.enc.imulRR64(.rax, .rcx),
-                .and_ => try ctx.enc.andRR64(.rax, .rcx),
-                .or_ => try ctx.enc.orRR64(.rax, .rcx),
-                .xor => try ctx.enc.xorRR64(.rax, .rcx),
+                .add => try encode.encode_ADD64rr(ctx.enc, .rax, .rcx),
+                .sub => try encode.encode_SUB64rr(ctx.enc, .rax, .rcx),
+                .mul => try encode.encode_IMUL64rr(ctx.enc, .rax, .rcx),
+                .and_ => try encode.encode_AND64rr(ctx.enc, .rax, .rcx),
+                .or_ => try encode.encode_OR64rr(ctx.enc, .rax, .rcx),
+                .xor => try encode.encode_XOR64rr(ctx.enc, .rax, .rcx),
                 else => return error.Unsupported,
             }
             try ctx.canonicalizeRax(bits);
@@ -97,41 +97,41 @@ fn lowerIntBinary(ctx: anytype, v: *Value) !void {
             if (v.op == .ashr) try ctx.signExtend64(.rax, bits);
             try ctx.loadValueToReg(rhs, .rcx);
             switch (v.op) {
-                .shl => try ctx.enc.shlRaxCl(),
-                .lshr => try ctx.enc.shrRaxCl(),
-                .ashr => try ctx.enc.sarRaxCl(),
+                .shl => try encode.encode_SHL64rCL(ctx.enc, .rax),
+                .lshr => try encode.encode_SHR64rCL(ctx.enc, .rax),
+                .ashr => try encode.encode_SAR64rCL(ctx.enc, .rax),
                 else => return error.Unsupported,
             }
             try ctx.canonicalizeRax(bits);
         },
         .udiv, .urem => {
             try ctx.loadValueToReg(rhs, .rcx);
-            try ctx.enc.xorRR32(.rdx, .rdx);
-            try ctx.enc.divRR64(.rcx);
-            if (v.op == .urem) try ctx.enc.movRR64(.rax, .rdx);
+            try encode.encode_XOR32rr(ctx.enc, .rdx, .rdx);
+            try encode.encode_DIV64r(ctx.enc, .rcx);
+            if (v.op == .urem) try encode.encode_MOV64rr(ctx.enc, .rax, .rdx);
             try ctx.canonicalizeRax(bits);
         },
         .sdiv, .srem => {
             try ctx.signExtend64(.rax, bits);
             try ctx.loadValueToReg(rhs, .rcx);
             try ctx.signExtend64(.rcx, bits);
-            try ctx.enc.cqo();
-            try ctx.enc.idivRR64(.rcx);
-            if (v.op == .srem) try ctx.enc.movRR64(.rax, .rdx);
+            try encode.encode_CQO(ctx.enc);
+            try encode.encode_IDIV64r(ctx.enc, .rcx);
+            if (v.op == .srem) try encode.encode_MOV64rr(ctx.enc, .rax, .rdx);
             try ctx.canonicalizeRax(bits);
         },
         .udiv_safe, .urem_safe => {
             try ctx.loadValueToReg(rhs, .rcx);
             const do_div = try ctx.newLabel();
             const done = try ctx.newLabel();
-            try ctx.enc.testRR64(.rcx, .rcx);
+            try encode.encode_TEST64rr(ctx.enc, .rcx, .rcx);
             try ctx.emitJcc(.ne, do_div);
-            try ctx.enc.xorRR32(.rax, .rax);
+            try encode.encode_XOR32rr(ctx.enc, .rax, .rax);
             try ctx.emitJmp(done);
             try ctx.bindLabel(do_div);
-            try ctx.enc.xorRR32(.rdx, .rdx);
-            try ctx.enc.divRR64(.rcx);
-            if (v.op == .urem_safe) try ctx.enc.movRR64(.rax, .rdx);
+            try encode.encode_XOR32rr(ctx.enc, .rdx, .rdx);
+            try encode.encode_DIV64r(ctx.enc, .rcx);
+            if (v.op == .urem_safe) try encode.encode_MOV64rr(ctx.enc, .rax, .rdx);
             try ctx.canonicalizeRax(bits);
             try ctx.bindLabel(done);
         },
@@ -140,9 +140,9 @@ fn lowerIntBinary(ctx: anytype, v: *Value) !void {
             const do_div = try ctx.newLabel();
             const real_div = try ctx.newLabel();
             const done = try ctx.newLabel();
-            try ctx.enc.testRR64(.rcx, .rcx);
+            try encode.encode_TEST64rr(ctx.enc, .rcx, .rcx);
             try ctx.emitJcc(.ne, do_div);
-            try ctx.enc.xorRR32(.rax, .rax);
+            try encode.encode_XOR32rr(ctx.enc, .rax, .rax);
             try ctx.emitJmp(done);
             try ctx.bindLabel(do_div);
             try ctx.signExtend64(.rax, bits);
@@ -151,18 +151,18 @@ fn lowerIntBinary(ctx: anytype, v: *Value) !void {
                 0x8000000000000000
             else
                 @as(u64, 1) << @intCast(bits - 1);
-            try ctx.enc.movRI64(.rdx, min_value);
-            try ctx.enc.cmpRR64(.rax, .rdx);
+            try encode.encode_MOV64ri(ctx.enc, .rdx, min_value);
+            try encode.encode_CMP64rr(ctx.enc, .rax, .rdx);
             try ctx.emitJcc(.ne, real_div);
-            try ctx.enc.movRI64(.rdx, std.math.maxInt(u64));
-            try ctx.enc.cmpRR64(.rcx, .rdx);
+            try encode.encode_MOV64ri(ctx.enc, .rdx, std.math.maxInt(u64));
+            try encode.encode_CMP64rr(ctx.enc, .rcx, .rdx);
             try ctx.emitJcc(.ne, real_div);
-            try ctx.enc.xorRR32(.rax, .rax);
+            try encode.encode_XOR32rr(ctx.enc, .rax, .rax);
             try ctx.emitJmp(done);
             try ctx.bindLabel(real_div);
-            try ctx.enc.cqo();
-            try ctx.enc.idivRR64(.rcx);
-            if (v.op == .srem_safe) try ctx.enc.movRR64(.rax, .rdx);
+            try encode.encode_CQO(ctx.enc);
+            try encode.encode_IDIV64r(ctx.enc, .rcx);
+            if (v.op == .srem_safe) try encode.encode_MOV64rr(ctx.enc, .rax, .rdx);
             try ctx.canonicalizeRax(bits);
             try ctx.bindLabel(done);
         },
@@ -178,14 +178,23 @@ fn lowerFloatBinary(ctx: anytype, v: *Value) !void {
     const is_f32 = v.ty.bits == 32;
     try ctx.loadFloatToXmm(lhs, 0);
     try ctx.loadFloatToXmm(rhs, 1);
-    const op: encode.SseBinaryOp = switch (v.op) {
-        .fadd => .add,
-        .fsub => .sub,
-        .fmul => .mul,
-        .fdiv => .div,
-        else => return error.Unsupported,
-    };
-    try ctx.enc.sseArith(is_f32, op, 0, 1);
+    if (is_f32) {
+        switch (v.op) {
+            .fadd => try encode.encode_ADDSSrr(ctx.enc, 0, 1),
+            .fsub => try encode.encode_SUBSSrr(ctx.enc, 0, 1),
+            .fmul => try encode.encode_MULSSrr(ctx.enc, 0, 1),
+            .fdiv => try encode.encode_DIVSSrr(ctx.enc, 0, 1),
+            else => return error.Unsupported,
+        }
+    } else {
+        switch (v.op) {
+            .fadd => try encode.encode_ADDSDrr(ctx.enc, 0, 1),
+            .fsub => try encode.encode_SUBSDrr(ctx.enc, 0, 1),
+            .fmul => try encode.encode_MULSDrr(ctx.enc, 0, 1),
+            .fdiv => try encode.encode_DIVSDrr(ctx.enc, 0, 1),
+            else => return error.Unsupported,
+        }
+    }
     try ctx.storeXmm0To(v);
 }
 
@@ -195,25 +204,25 @@ fn lowerFloatUnary(ctx: anytype, v: *Value) !void {
     const src_disp = try ctx.dispOf(src);
     const dst_disp = try ctx.dispOf(v);
     if (v.ty.bits == 32) {
-        try ctx.enc.movRM32(.rax, .rbp, src_disp);
+        try encode.encode_MOV32rm(ctx.enc, .rax, .{ .base = .rbp, .disp = src_disp });
         const mask: u64 = if (v.op == .fneg) 0x80000000 else 0x7FFFFFFF;
-        try ctx.enc.movRI64(.rcx, mask);
+        try encode.encode_MOV64ri(ctx.enc, .rcx, mask);
         if (v.op == .fneg) {
-            try ctx.enc.xorRR64(.rax, .rcx);
+            try encode.encode_XOR64rr(ctx.enc, .rax, .rcx);
         } else {
-            try ctx.enc.andRR64(.rax, .rcx);
+            try encode.encode_AND64rr(ctx.enc, .rax, .rcx);
         }
     } else {
-        try ctx.enc.movRM64(.rax, .rbp, src_disp);
+        try encode.encode_MOV64rm(ctx.enc, .rax, .{ .base = .rbp, .disp = src_disp });
         const mask: u64 = if (v.op == .fneg) 0x8000000000000000 else 0x7FFFFFFFFFFFFFFF;
-        try ctx.enc.movRI64(.rcx, mask);
+        try encode.encode_MOV64ri(ctx.enc, .rcx, mask);
         if (v.op == .fneg) {
-            try ctx.enc.xorRR64(.rax, .rcx);
+            try encode.encode_XOR64rr(ctx.enc, .rax, .rcx);
         } else {
-            try ctx.enc.andRR64(.rax, .rcx);
+            try encode.encode_AND64rr(ctx.enc, .rax, .rcx);
         }
     }
-    try ctx.enc.movMR64(.rbp, dst_disp, .rax);
+    try encode.encode_MOV64mr(ctx.enc, .rax, .{ .base = .rbp, .disp = dst_disp });
 }
 
 fn lowerIcmp(ctx: anytype, v: *Value) !void {
@@ -232,7 +241,7 @@ fn lowerIcmp(ctx: anytype, v: *Value) !void {
         try ctx.signExtend64(.rcx, rhs.ty.bits);
     }
 
-    try ctx.enc.cmpRR64(.rax, .rcx);
+    try encode.encode_CMP64rr(ctx.enc, .rax, .rcx);
     const cond: Condition = switch (pred) {
         .eq => .e,
         .ne => .ne,
@@ -246,8 +255,8 @@ fn lowerIcmp(ctx: anytype, v: *Value) !void {
         .sge => .ge,
         else => return error.Unsupported,
     };
-    try ctx.enc.setccAl(cond);
-    try ctx.enc.movzxRR8(.rax, .rax);
+    try encode.encode_SETccReg(ctx.enc, cond, .rax);
+    try encode.encode_MOVZX32r8(ctx.enc, .rax, .rax);
     try ctx.storeRax(v);
 }
 
@@ -261,56 +270,60 @@ fn lowerFcmp(ctx: anytype, v: *Value) !void {
     const is_f32 = lhs.ty.bits == 32;
     try ctx.loadFloatToXmm(lhs, 0);
     try ctx.loadFloatToXmm(rhs, 1);
-    try ctx.enc.ucomis(is_f32, 0, 1);
+    if (is_f32) {
+        try encode.encode_UCOMISSrr(ctx.enc, 0, 1);
+    } else {
+        try encode.encode_UCOMISDrr(ctx.enc, 0, 1);
+    }
 
     switch (pred) {
         .eq, .oeq => {
-            try ctx.enc.setccReg(.e, .rax);
-            try ctx.enc.movzxRR8(.rax, .rax);
-            try ctx.enc.setccReg(.np, .rcx);
-            try ctx.enc.movzxRR8(.rcx, .rcx);
-            try ctx.enc.andRR64(.rax, .rcx);
+            try encode.encode_SETccReg(ctx.enc, .e, .rax);
+            try encode.encode_MOVZX32r8(ctx.enc, .rax, .rax);
+            try encode.encode_SETccReg(ctx.enc, .np, .rcx);
+            try encode.encode_MOVZX32r8(ctx.enc, .rcx, .rcx);
+            try encode.encode_AND64rr(ctx.enc, .rax, .rcx);
         },
         .one => {
-            try ctx.enc.setccReg(.ne, .rax);
-            try ctx.enc.movzxRR8(.rax, .rax);
+            try encode.encode_SETccReg(ctx.enc, .ne, .rax);
+            try encode.encode_MOVZX32r8(ctx.enc, .rax, .rax);
         },
         .ne => {
-            try ctx.enc.setccReg(.ne, .rax);
-            try ctx.enc.movzxRR8(.rax, .rax);
-            try ctx.enc.setccReg(.p, .rcx);
-            try ctx.enc.movzxRR8(.rcx, .rcx);
-            try ctx.enc.orRR64(.rax, .rcx);
+            try encode.encode_SETccReg(ctx.enc, .ne, .rax);
+            try encode.encode_MOVZX32r8(ctx.enc, .rax, .rax);
+            try encode.encode_SETccReg(ctx.enc, .p, .rcx);
+            try encode.encode_MOVZX32r8(ctx.enc, .rcx, .rcx);
+            try encode.encode_OR64rr(ctx.enc, .rax, .rcx);
         },
         .olt => {
-            try ctx.enc.setccReg(.b, .rax);
-            try ctx.enc.movzxRR8(.rax, .rax);
-            try ctx.enc.setccReg(.np, .rcx);
-            try ctx.enc.movzxRR8(.rcx, .rcx);
-            try ctx.enc.andRR64(.rax, .rcx);
+            try encode.encode_SETccReg(ctx.enc, .b, .rax);
+            try encode.encode_MOVZX32r8(ctx.enc, .rax, .rax);
+            try encode.encode_SETccReg(ctx.enc, .np, .rcx);
+            try encode.encode_MOVZX32r8(ctx.enc, .rcx, .rcx);
+            try encode.encode_AND64rr(ctx.enc, .rax, .rcx);
         },
         .ole => {
-            try ctx.enc.setccReg(.be, .rax);
-            try ctx.enc.movzxRR8(.rax, .rax);
-            try ctx.enc.setccReg(.np, .rcx);
-            try ctx.enc.movzxRR8(.rcx, .rcx);
-            try ctx.enc.andRR64(.rax, .rcx);
+            try encode.encode_SETccReg(ctx.enc, .be, .rax);
+            try encode.encode_MOVZX32r8(ctx.enc, .rax, .rax);
+            try encode.encode_SETccReg(ctx.enc, .np, .rcx);
+            try encode.encode_MOVZX32r8(ctx.enc, .rcx, .rcx);
+            try encode.encode_AND64rr(ctx.enc, .rax, .rcx);
         },
         .ogt => {
-            try ctx.enc.setccReg(.a, .rax);
-            try ctx.enc.movzxRR8(.rax, .rax);
+            try encode.encode_SETccReg(ctx.enc, .a, .rax);
+            try encode.encode_MOVZX32r8(ctx.enc, .rax, .rax);
         },
         .oge => {
-            try ctx.enc.setccReg(.ae, .rax);
-            try ctx.enc.movzxRR8(.rax, .rax);
+            try encode.encode_SETccReg(ctx.enc, .ae, .rax);
+            try encode.encode_MOVZX32r8(ctx.enc, .rax, .rax);
         },
         .ord => {
-            try ctx.enc.setccReg(.np, .rax);
-            try ctx.enc.movzxRR8(.rax, .rax);
+            try encode.encode_SETccReg(ctx.enc, .np, .rax);
+            try encode.encode_MOVZX32r8(ctx.enc, .rax, .rax);
         },
         .uno => {
-            try ctx.enc.setccReg(.p, .rax);
-            try ctx.enc.movzxRR8(.rax, .rax);
+            try encode.encode_SETccReg(ctx.enc, .p, .rax);
+            try encode.encode_MOVZX32r8(ctx.enc, .rax, .rax);
         },
         else => return error.Unsupported,
     }
@@ -337,9 +350,9 @@ fn lowerBitcast(ctx: anytype, v: *Value) !void {
     if (src.ty.totalBits() != total_bits) return error.Unsupported;
     const src_disp = try ctx.dispOf(src);
     if (total_bits == 32) {
-        try ctx.enc.movRM32(.rax, .rbp, src_disp);
+        try encode.encode_MOV32rm(ctx.enc, .rax, .{ .base = .rbp, .disp = src_disp });
     } else {
-        try ctx.enc.movRM64(.rax, .rbp, src_disp);
+        try encode.encode_MOV64rm(ctx.enc, .rax, .{ .base = .rbp, .disp = src_disp });
     }
     try ctx.storeRax(v);
 }
@@ -354,26 +367,43 @@ fn lowerIntToFloat(ctx: anytype, v: *Value) !void {
     switch (v.op) {
         .sitofp => {
             try ctx.signExtend64(.rax, src.ty.bits);
-            try ctx.enc.cvtsi2f(dest_f32, 0, .rax);
+            if (dest_f32) {
+                try encode.encode_CVTSI2SS64(ctx.enc, 0, .rax);
+            } else {
+                try encode.encode_CVTSI2SD64(ctx.enc, 0, .rax);
+            }
         },
         .uitofp => {
             if (src.ty.bits == 64) {
                 const big = try ctx.newLabel();
                 const done = try ctx.newLabel();
-                try ctx.enc.testRR64(.rax, .rax);
+                try encode.encode_TEST64rr(ctx.enc, .rax, .rax);
                 try ctx.emitJcc(.s, big);
-                try ctx.enc.cvtsi2f(dest_f32, 0, .rax);
+                if (dest_f32) {
+                    try encode.encode_CVTSI2SS64(ctx.enc, 0, .rax);
+                } else {
+                    try encode.encode_CVTSI2SD64(ctx.enc, 0, .rax);
+                }
                 try ctx.emitJmp(done);
                 try ctx.bindLabel(big);
-                try ctx.enc.movRR64(.rcx, .rax);
-                try ctx.enc.shrImm64(.rax, 1);
-                try ctx.enc.andRegImm32(.rcx, 1);
-                try ctx.enc.orRR64(.rax, .rcx);
-                try ctx.enc.cvtsi2f(dest_f32, 0, .rax);
-                try ctx.enc.sseArith(dest_f32, .add, 0, 0);
+                try encode.encode_MOV64rr(ctx.enc, .rcx, .rax);
+                try encode.encode_SHR64ri8(ctx.enc, .rax, 1);
+                try encode.encode_AND32ri8(ctx.enc, .rcx, 1);
+                try encode.encode_OR64rr(ctx.enc, .rax, .rcx);
+                if (dest_f32) {
+                    try encode.encode_CVTSI2SS64(ctx.enc, 0, .rax);
+                    try encode.encode_ADDSSrr(ctx.enc, 0, 0);
+                } else {
+                    try encode.encode_CVTSI2SD64(ctx.enc, 0, .rax);
+                    try encode.encode_ADDSDrr(ctx.enc, 0, 0);
+                }
                 try ctx.bindLabel(done);
             } else {
-                try ctx.enc.cvtsi2f(dest_f32, 0, .rax);
+                if (dest_f32) {
+                    try encode.encode_CVTSI2SS64(ctx.enc, 0, .rax);
+                } else {
+                    try encode.encode_CVTSI2SD64(ctx.enc, 0, .rax);
+                }
             }
         },
         else => return error.Unsupported,
@@ -392,7 +422,11 @@ fn lowerFloatToInt(ctx: anytype, v: *Value) !void {
 
     switch (v.op) {
         .fptosi => {
-            try ctx.enc.cvttf2si(src_f32, .rax, 0);
+            if (src_f32) {
+                try encode.encode_CVTTSS2SI64(ctx.enc, .rax, 0);
+            } else {
+                try encode.encode_CVTTSD2SI64(ctx.enc, .rax, 0);
+            }
             try ctx.canonicalizeRax(dst_bits);
         },
         .fptoui => {
@@ -400,24 +434,41 @@ fn lowerFloatToInt(ctx: anytype, v: *Value) !void {
                 const below = try ctx.newLabel();
                 const done = try ctx.newLabel();
                 if (src_f32) {
-                    try ctx.enc.movRI64(.rax, 0x5F000000);
-                    try ctx.enc.movdGprToXmm32(1, .rax);
+                    try encode.encode_MOV64ri(ctx.enc, .rax, 0x5F000000);
+                    try encode.encode_MOVDGprXmm32(ctx.enc, 1, .rax);
                 } else {
-                    try ctx.enc.movRI64(.rax, 0x43E0000000000000);
-                    try ctx.enc.movqGprToXmm64(1, .rax);
+                    try encode.encode_MOV64ri(ctx.enc, .rax, 0x43E0000000000000);
+                    try encode.encode_MOVQGprXmm64(ctx.enc, 1, .rax);
                 }
-                try ctx.enc.ucomis(src_f32, 0, 1);
+                if (src_f32) {
+                    try encode.encode_UCOMISSrr(ctx.enc, 0, 1);
+                } else {
+                    try encode.encode_UCOMISDrr(ctx.enc, 0, 1);
+                }
                 try ctx.emitJcc(.b, below);
-                try ctx.enc.sseArith(src_f32, .sub, 0, 1);
-                try ctx.enc.cvttf2si(src_f32, .rax, 0);
-                try ctx.enc.movRI64(.rcx, 0x8000000000000000);
-                try ctx.enc.addRR64(.rax, .rcx);
+                if (src_f32) {
+                    try encode.encode_SUBSSrr(ctx.enc, 0, 1);
+                    try encode.encode_CVTTSS2SI64(ctx.enc, .rax, 0);
+                } else {
+                    try encode.encode_SUBSDrr(ctx.enc, 0, 1);
+                    try encode.encode_CVTTSD2SI64(ctx.enc, .rax, 0);
+                }
+                try encode.encode_MOV64ri(ctx.enc, .rcx, 0x8000000000000000);
+                try encode.encode_ADD64rr(ctx.enc, .rax, .rcx);
                 try ctx.emitJmp(done);
                 try ctx.bindLabel(below);
-                try ctx.enc.cvttf2si(src_f32, .rax, 0);
+                if (src_f32) {
+                    try encode.encode_CVTTSS2SI64(ctx.enc, .rax, 0);
+                } else {
+                    try encode.encode_CVTTSD2SI64(ctx.enc, .rax, 0);
+                }
                 try ctx.bindLabel(done);
             } else {
-                try ctx.enc.cvttf2si(src_f32, .rax, 0);
+                if (src_f32) {
+                    try encode.encode_CVTTSS2SI64(ctx.enc, .rax, 0);
+                } else {
+                    try encode.encode_CVTTSD2SI64(ctx.enc, .rax, 0);
+                }
                 try ctx.canonicalizeRax(dst_bits);
             }
         },
@@ -434,7 +485,11 @@ fn lowerFloatCast(ctx: anytype, v: *Value) !void {
     const dst_f32 = v.ty.bits == 32;
     if (src_f32 == dst_f32) return error.Unsupported;
     try ctx.loadFloatToXmm(src, 0);
-    try ctx.enc.cvtFloatWidth(!dst_f32, 0, 0);
+    if (!dst_f32) {
+        try encode.encode_CVTSS2SDrr(ctx.enc, 0, 0);
+    } else {
+        try encode.encode_CVTSD2SSrr(ctx.enc, 0, 0);
+    }
     try ctx.storeXmm0To(v);
 }
 
@@ -446,8 +501,8 @@ fn lowerSelect(ctx: anytype, v: *Value) !void {
     try ctx.loadValueToReg(if_false, .rax);
     try ctx.loadValueToReg(if_true, .rcx);
     try ctx.loadValueToReg(cond, .rdx);
-    try ctx.enc.testRR64(.rdx, .rdx);
-    try ctx.enc.cmovCondition64(.ne, .rax, .rcx);
+    try encode.encode_TEST64rr(ctx.enc, .rdx, .rdx);
+    try encode.encode_CMOV64rr(ctx.enc, .ne, .rax, .rcx);
     try ctx.storeRax(v);
 }
 
@@ -464,14 +519,14 @@ fn lowerPtrAdd(ctx: anytype, v: *Value) !void {
     try ctx.loadValueToReg(base, .rax);
     try ctx.loadValueToReg(offset, .rcx);
     try ctx.signExtend64(.rcx, offset.ty.bits);
-    try ctx.enc.addRR64(.rax, .rcx);
+    try encode.encode_ADD64rr(ctx.enc, .rax, .rcx);
     try ctx.storeRax(v);
 }
 
 pub fn lowerCheckNull(ctx: anytype, v: *Value) !void {
     const ok = try ctx.newLabel();
     try ctx.loadValueToReg(v.operands[0], .rax);
-    try ctx.enc.testRR64(.rax, .rax);
+    try encode.encode_TEST64rr(ctx.enc, .rax, .rax);
     try ctx.emitJcc(.ne, ok);
     try ctx.emitTrap(v.trap_code);
     try ctx.bindLabel(ok);
@@ -481,7 +536,7 @@ pub fn lowerCheckBounds(ctx: anytype, v: *Value) !void {
     const ok = try ctx.newLabel();
     try ctx.loadValueToReg(v.operands[0], .rax);
     try ctx.loadValueToReg(v.operands[1], .rcx);
-    try ctx.enc.cmpRR64(.rax, .rcx);
+    try encode.encode_CMP64rr(ctx.enc, .rax, .rcx);
     try ctx.emitJcc(.b, ok);
     try ctx.emitTrap(v.trap_code);
     try ctx.bindLabel(ok);
@@ -521,15 +576,15 @@ fn loadCallArgs(ctx: anytype, arg_values: []*Value) !void {
                 const xmm: u8 = @intCast(float_i);
                 float_i += 1;
                 if (arg.ty.bits == 32) {
-                    try ctx.enc.movssLoad(xmm, .rbp, disp);
+                    try encode.encode_MOVSSrm(ctx.enc, xmm, .{ .base = .rbp, .disp = disp });
                 } else {
-                    try ctx.enc.movsdLoad(xmm, .rbp, disp);
+                    try encode.encode_MOVSDrm(ctx.enc, xmm, .{ .base = .rbp, .disp = disp });
                 }
             },
             .int, .ptr, .ref => {
                 const reg = int_arg_regs[int_i];
                 int_i += 1;
-                try ctx.enc.movRM64(reg, .rbp, disp);
+                try encode.encode_MOV64rm(ctx.enc, reg, .{ .base = .rbp, .disp = disp });
             },
             else => return error.Unsupported,
         }
@@ -578,7 +633,7 @@ fn lowerTailCall(ctx: anytype, v: *Value, info: ir.CallInfo) !void {
     try validateCTailPreserved(ctx, info, arg_values);
     try ctx.restorePreserved();
     try loadCallArgs(ctx, arg_values);
-    try ctx.enc.movRI32(.rax, @intCast(counts.float_count));
+    try encode.encode_MOV32ri(ctx.enc, .rax, @intCast(counts.float_count));
 
     switch (info.callee) {
         .function => |callee| {
@@ -594,7 +649,7 @@ fn lowerTailCall(ctx: anytype, v: *Value, info: ir.CallInfo) !void {
             const callee = v.operands[0];
             try ctx.loadValueToReg(callee, .r11);
             try custom_calls.leaveFrame(ctx);
-            try ctx.enc.jmpReg(.r11);
+            try encode.encode_JMP64r(ctx.enc, .r11);
         },
     }
 }
@@ -623,7 +678,7 @@ pub fn lowerCall(ctx: anytype, v: *Value) !void {
     const arg_values: []*Value = if (info.callee == .indirect) v.operands[1..] else v.operands;
     const counts = try countCallArgs(arg_values);
     try loadCallArgs(ctx, arg_values);
-    try ctx.enc.movRI32(.rax, @intCast(counts.float_count));
+    try encode.encode_MOV32ri(ctx.enc, .rax, @intCast(counts.float_count));
 
     switch (info.callee) {
         .function => |callee| try custom_calls.emitCallSymbol(ctx, callee.name),
@@ -634,7 +689,7 @@ pub fn lowerCall(ctx: anytype, v: *Value) !void {
         .indirect => {
             const callee = v.operands[0];
             try ctx.loadValueToReg(callee, .r11);
-            try ctx.enc.callReg(.r11);
+            try encode.encode_CALL64r(ctx.enc, .r11);
         },
     }
 
@@ -642,9 +697,9 @@ pub fn lowerCall(ctx: anytype, v: *Value) !void {
     switch (v.ty.kind) {
         .float => {
             if (v.ty.bits == 32) {
-                try ctx.enc.movdXmmToGpr32(.rax, 0);
+                try encode.encode_MOVDXmmGpr32(ctx.enc, .rax, 0);
             } else {
-                try ctx.enc.movqXmmToGpr64(.rax, 0);
+                try encode.encode_MOVQXmmGpr64(ctx.enc, .rax, 0);
             }
             try ctx.storeRax(v);
         },

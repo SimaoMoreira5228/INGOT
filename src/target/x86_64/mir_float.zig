@@ -1,50 +1,128 @@
 const std = @import("std");
 const mir = @import("../../mir/mir.zig");
-const encode = @import("encode.zig");
+const encode = @import("x86_64_gen");
 
 pub fn emitFloatBinary(ctx: anytype, inst: mir.Inst) !void {
     const dst = inst.dst orelse return error.MissingSlot;
     const lhs = inst.operands[0];
     const rhs = inst.operands[1];
     const is_f32 = inst.ty.bits == 32;
-    const op: encode.SseBinaryOp = switch (inst.op) {
-        .fadd => .add,
-        .fsub => .sub,
-        .fmul => .mul,
-        .fdiv => .div,
-        else => return error.Unsupported,
-    };
 
     if (try ctx.xmmLocation(dst)) |xdst| {
         const rhs_xmm = try ctx.xmmLocation(rhs);
         if (rhs_xmm != null and rhs_xmm.? == xdst) {
             if (inst.op == .fadd or inst.op == .fmul) {
                 if (try ctx.xmmLocation(lhs)) |lhs_xmm| {
-                    try ctx.enc.sseArith(is_f32, op, xdst, lhs_xmm);
+                    if (is_f32) {
+                        switch (inst.op) {
+                            .fadd => try encode.encode_ADDSSrr(ctx.enc, xdst, lhs_xmm),
+                            .fmul => try encode.encode_MULSSrr(ctx.enc, xdst, lhs_xmm),
+                            else => return error.Unsupported,
+                        }
+                    } else {
+                        switch (inst.op) {
+                            .fadd => try encode.encode_ADDSDrr(ctx.enc, xdst, lhs_xmm),
+                            .fmul => try encode.encode_MULSDrr(ctx.enc, xdst, lhs_xmm),
+                            else => return error.Unsupported,
+                        }
+                    }
                 } else {
                     try ctx.loadFloat(lhs, 1);
-                    try ctx.enc.sseArith(is_f32, op, xdst, 1);
+                    if (is_f32) {
+                        switch (inst.op) {
+                            .fadd => try encode.encode_ADDSSrr(ctx.enc, xdst, 1),
+                            .fmul => try encode.encode_MULSSrr(ctx.enc, xdst, 1),
+                            else => return error.Unsupported,
+                        }
+                    } else {
+                        switch (inst.op) {
+                            .fadd => try encode.encode_ADDSDrr(ctx.enc, xdst, 1),
+                            .fmul => try encode.encode_MULSDrr(ctx.enc, xdst, 1),
+                            else => return error.Unsupported,
+                        }
+                    }
                 }
                 return;
             }
             try ctx.loadFloat(lhs, 1);
-            try ctx.enc.sseArith(is_f32, op, 1, xdst);
-            try ctx.enc.sseMov(is_f32, xdst, 1);
+            if (is_f32) {
+                switch (inst.op) {
+                    .fsub => try encode.encode_SUBSSrr(ctx.enc, 1, xdst),
+                    .fdiv => try encode.encode_DIVSSrr(ctx.enc, 1, xdst),
+                    else => return error.Unsupported,
+                }
+                try encode.encode_MOVSSrr(ctx.enc, xdst, 1);
+            } else {
+                switch (inst.op) {
+                    .fsub => try encode.encode_SUBSDrr(ctx.enc, 1, xdst),
+                    .fdiv => try encode.encode_DIVSDrr(ctx.enc, 1, xdst),
+                    else => return error.Unsupported,
+                }
+                try encode.encode_MOVSDrr(ctx.enc, xdst, 1);
+            }
             return;
         }
         try ctx.loadFloat(lhs, xdst);
         if (rhs_xmm) |xrhs| {
-            try ctx.enc.sseArith(is_f32, op, xdst, xrhs);
+            if (is_f32) {
+                switch (inst.op) {
+                    .fadd => try encode.encode_ADDSSrr(ctx.enc, xdst, xrhs),
+                    .fsub => try encode.encode_SUBSSrr(ctx.enc, xdst, xrhs),
+                    .fmul => try encode.encode_MULSSrr(ctx.enc, xdst, xrhs),
+                    .fdiv => try encode.encode_DIVSSrr(ctx.enc, xdst, xrhs),
+                    else => return error.Unsupported,
+                }
+            } else {
+                switch (inst.op) {
+                    .fadd => try encode.encode_ADDSDrr(ctx.enc, xdst, xrhs),
+                    .fsub => try encode.encode_SUBSDrr(ctx.enc, xdst, xrhs),
+                    .fmul => try encode.encode_MULSDrr(ctx.enc, xdst, xrhs),
+                    .fdiv => try encode.encode_DIVSDrr(ctx.enc, xdst, xrhs),
+                    else => return error.Unsupported,
+                }
+            }
         } else {
             try ctx.loadFloat(rhs, 1);
-            try ctx.enc.sseArith(is_f32, op, xdst, 1);
+            if (is_f32) {
+                switch (inst.op) {
+                    .fadd => try encode.encode_ADDSSrr(ctx.enc, xdst, 1),
+                    .fsub => try encode.encode_SUBSSrr(ctx.enc, xdst, 1),
+                    .fmul => try encode.encode_MULSSrr(ctx.enc, xdst, 1),
+                    .fdiv => try encode.encode_DIVSSrr(ctx.enc, xdst, 1),
+                    else => return error.Unsupported,
+                }
+            } else {
+                switch (inst.op) {
+                    .fadd => try encode.encode_ADDSDrr(ctx.enc, xdst, 1),
+                    .fsub => try encode.encode_SUBSDrr(ctx.enc, xdst, 1),
+                    .fmul => try encode.encode_MULSDrr(ctx.enc, xdst, 1),
+                    .fdiv => try encode.encode_DIVSDrr(ctx.enc, xdst, 1),
+                    else => return error.Unsupported,
+                }
+            }
         }
         return;
     }
 
     try ctx.loadFloat(lhs, 0);
     try ctx.loadFloat(rhs, 1);
-    try ctx.enc.sseArith(is_f32, op, 0, 1);
+    if (is_f32) {
+        switch (inst.op) {
+            .fadd => try encode.encode_ADDSSrr(ctx.enc, 0, 1),
+            .fsub => try encode.encode_SUBSSrr(ctx.enc, 0, 1),
+            .fmul => try encode.encode_MULSSrr(ctx.enc, 0, 1),
+            .fdiv => try encode.encode_DIVSSrr(ctx.enc, 0, 1),
+            else => return error.Unsupported,
+        }
+    } else {
+        switch (inst.op) {
+            .fadd => try encode.encode_ADDSDrr(ctx.enc, 0, 1),
+            .fsub => try encode.encode_SUBSDrr(ctx.enc, 0, 1),
+            .fmul => try encode.encode_MULSDrr(ctx.enc, 0, 1),
+            .fdiv => try encode.encode_DIVSDrr(ctx.enc, 0, 1),
+            else => return error.Unsupported,
+        }
+    }
     try ctx.storeXmm(dst, 0);
 }
 
@@ -56,11 +134,11 @@ pub fn emitFloatUnary(ctx: anytype, inst: mir.Inst) !void {
     const mask: u64 = if (inst.op == .fneg)
         if (is_f32) 0x80000000 else 0x8000000000000000
     else if (is_f32) 0x7FFFFFFF else 0x7FFFFFFFFFFFFFFF;
-    try ctx.enc.movRI64(.rcx, mask);
+    try encode.encode_MOV64ri(ctx.enc, .rcx, mask);
     if (inst.op == .fneg) {
-        try ctx.enc.xorRR64(.rax, .rcx);
+        try encode.encode_XOR64rr(ctx.enc, .rax, .rcx);
     } else {
-        try ctx.enc.andRR64(.rax, .rcx);
+        try encode.encode_AND64rr(ctx.enc, .rax, .rcx);
     }
     try ctx.storeRaw(dst, .rax);
 }
@@ -76,59 +154,63 @@ pub fn emitFcmp(ctx: anytype, inst: mir.Inst) !void {
     const is_f32 = ctx.func.vregs[lhs].ty.bits == 32;
     try ctx.loadFloat(lhs, 0);
     try ctx.loadFloat(rhs, 1);
-    try ctx.enc.ucomis(is_f32, 0, 1);
+    if (is_f32) {
+        try encode.encode_UCOMISSrr(ctx.enc, 0, 1);
+    } else {
+        try encode.encode_UCOMISDrr(ctx.enc, 0, 1);
+    }
 
     const dst_gpr = try ctx.gprLocation(dst);
     const out_reg: encode.Reg = dst_gpr orelse .rax;
 
     switch (pred) {
         .eq, .oeq => {
-            try ctx.enc.setccReg(.e, out_reg);
-            try ctx.enc.movzxRR8(out_reg, out_reg);
-            try ctx.enc.setccReg(.np, .rcx);
-            try ctx.enc.movzxRR8(.rcx, .rcx);
-            try ctx.enc.andRR64(out_reg, .rcx);
+            try encode.encode_SETccReg(ctx.enc, .e, out_reg);
+            try encode.encode_MOVZX32r8(ctx.enc, out_reg, out_reg);
+            try encode.encode_SETccReg(ctx.enc, .np, .rcx);
+            try encode.encode_MOVZX32r8(ctx.enc, .rcx, .rcx);
+            try encode.encode_AND64rr(ctx.enc, out_reg, .rcx);
         },
         .one => {
-            try ctx.enc.setccReg(.ne, out_reg);
-            try ctx.enc.movzxRR8(out_reg, out_reg);
+            try encode.encode_SETccReg(ctx.enc, .ne, out_reg);
+            try encode.encode_MOVZX32r8(ctx.enc, out_reg, out_reg);
         },
         .ne => {
-            try ctx.enc.setccReg(.ne, out_reg);
-            try ctx.enc.movzxRR8(out_reg, out_reg);
-            try ctx.enc.setccReg(.p, .rcx);
-            try ctx.enc.movzxRR8(.rcx, .rcx);
-            try ctx.enc.orRR64(out_reg, .rcx);
+            try encode.encode_SETccReg(ctx.enc, .ne, out_reg);
+            try encode.encode_MOVZX32r8(ctx.enc, out_reg, out_reg);
+            try encode.encode_SETccReg(ctx.enc, .p, .rcx);
+            try encode.encode_MOVZX32r8(ctx.enc, .rcx, .rcx);
+            try encode.encode_OR64rr(ctx.enc, out_reg, .rcx);
         },
         .olt => {
-            try ctx.enc.setccReg(.b, out_reg);
-            try ctx.enc.movzxRR8(out_reg, out_reg);
-            try ctx.enc.setccReg(.np, .rcx);
-            try ctx.enc.movzxRR8(.rcx, .rcx);
-            try ctx.enc.andRR64(out_reg, .rcx);
+            try encode.encode_SETccReg(ctx.enc, .b, out_reg);
+            try encode.encode_MOVZX32r8(ctx.enc, out_reg, out_reg);
+            try encode.encode_SETccReg(ctx.enc, .np, .rcx);
+            try encode.encode_MOVZX32r8(ctx.enc, .rcx, .rcx);
+            try encode.encode_AND64rr(ctx.enc, out_reg, .rcx);
         },
         .ole => {
-            try ctx.enc.setccReg(.be, out_reg);
-            try ctx.enc.movzxRR8(out_reg, out_reg);
-            try ctx.enc.setccReg(.np, .rcx);
-            try ctx.enc.movzxRR8(.rcx, .rcx);
-            try ctx.enc.andRR64(out_reg, .rcx);
+            try encode.encode_SETccReg(ctx.enc, .be, out_reg);
+            try encode.encode_MOVZX32r8(ctx.enc, out_reg, out_reg);
+            try encode.encode_SETccReg(ctx.enc, .np, .rcx);
+            try encode.encode_MOVZX32r8(ctx.enc, .rcx, .rcx);
+            try encode.encode_AND64rr(ctx.enc, out_reg, .rcx);
         },
         .ogt => {
-            try ctx.enc.setccReg(.a, out_reg);
-            try ctx.enc.movzxRR8(out_reg, out_reg);
+            try encode.encode_SETccReg(ctx.enc, .a, out_reg);
+            try encode.encode_MOVZX32r8(ctx.enc, out_reg, out_reg);
         },
         .oge => {
-            try ctx.enc.setccReg(.ae, out_reg);
-            try ctx.enc.movzxRR8(out_reg, out_reg);
+            try encode.encode_SETccReg(ctx.enc, .ae, out_reg);
+            try encode.encode_MOVZX32r8(ctx.enc, out_reg, out_reg);
         },
         .ord => {
-            try ctx.enc.setccReg(.np, out_reg);
-            try ctx.enc.movzxRR8(out_reg, out_reg);
+            try encode.encode_SETccReg(ctx.enc, .np, out_reg);
+            try encode.encode_MOVZX32r8(ctx.enc, out_reg, out_reg);
         },
         .uno => {
-            try ctx.enc.setccReg(.p, out_reg);
-            try ctx.enc.movzxRR8(out_reg, out_reg);
+            try encode.encode_SETccReg(ctx.enc, .p, out_reg);
+            try encode.encode_MOVZX32r8(ctx.enc, out_reg, out_reg);
         },
         else => return error.Unsupported,
     }
@@ -151,26 +233,43 @@ pub fn emitIntToFloat(ctx: anytype, inst: mir.Inst) !void {
     switch (inst.op) {
         .sitofp => {
             try ctx.signExtend64(.rax, src_ty.bits);
-            try ctx.enc.cvtsi2f(dest_f32, out_xmm, .rax);
+            if (dest_f32) {
+                try encode.encode_CVTSI2SS64(ctx.enc, out_xmm, .rax);
+            } else {
+                try encode.encode_CVTSI2SD64(ctx.enc, out_xmm, .rax);
+            }
         },
         .uitofp => {
             if (src_ty.bits == 64) {
                 const big = try ctx.newLabel();
                 const done = try ctx.newLabel();
-                try ctx.enc.testRR64(.rax, .rax);
+                try encode.encode_TEST64rr(ctx.enc, .rax, .rax);
                 try ctx.emitJcc(.s, big);
-                try ctx.enc.cvtsi2f(dest_f32, out_xmm, .rax);
+                if (dest_f32) {
+                    try encode.encode_CVTSI2SS64(ctx.enc, out_xmm, .rax);
+                } else {
+                    try encode.encode_CVTSI2SD64(ctx.enc, out_xmm, .rax);
+                }
                 try ctx.emitJmp(done);
                 try ctx.bindLabel(big);
-                try ctx.enc.movRR64(.rcx, .rax);
-                try ctx.enc.shrImm64(.rax, 1);
-                try ctx.enc.andRegImm32(.rcx, 1);
-                try ctx.enc.orRR64(.rax, .rcx);
-                try ctx.enc.cvtsi2f(dest_f32, out_xmm, .rax);
-                try ctx.enc.sseArith(dest_f32, .add, out_xmm, out_xmm);
+                try encode.encode_MOV64rr(ctx.enc, .rcx, .rax);
+                try encode.encode_SHR64ri8(ctx.enc, .rax, 1);
+                try encode.encode_AND32ri8(ctx.enc, .rcx, 1);
+                try encode.encode_OR64rr(ctx.enc, .rax, .rcx);
+                if (dest_f32) {
+                    try encode.encode_CVTSI2SS64(ctx.enc, out_xmm, .rax);
+                    try encode.encode_ADDSSrr(ctx.enc, out_xmm, out_xmm);
+                } else {
+                    try encode.encode_CVTSI2SD64(ctx.enc, out_xmm, .rax);
+                    try encode.encode_ADDSDrr(ctx.enc, out_xmm, out_xmm);
+                }
                 try ctx.bindLabel(done);
             } else {
-                try ctx.enc.cvtsi2f(dest_f32, out_xmm, .rax);
+                if (dest_f32) {
+                    try encode.encode_CVTSI2SS64(ctx.enc, out_xmm, .rax);
+                } else {
+                    try encode.encode_CVTSI2SD64(ctx.enc, out_xmm, .rax);
+                }
             }
         },
         else => return error.Unsupported,
@@ -194,11 +293,19 @@ pub fn emitFloatToInt(ctx: anytype, inst: mir.Inst) !void {
     switch (inst.op) {
         .fptosi => {
             if (dst_gpr) |dreg| {
-                try ctx.enc.cvttf2si(src_f32, dreg, 0);
+                if (src_f32) {
+                    try encode.encode_CVTTSS2SI64(ctx.enc, dreg, 0);
+                } else {
+                    try encode.encode_CVTTSD2SI64(ctx.enc, dreg, 0);
+                }
                 try ctx.canonicalizeReg(dreg, dst_bits);
                 return;
             }
-            try ctx.enc.cvttf2si(src_f32, .rax, 0);
+            if (src_f32) {
+                try encode.encode_CVTTSS2SI64(ctx.enc, .rax, 0);
+            } else {
+                try encode.encode_CVTTSD2SI64(ctx.enc, .rax, 0);
+            }
             try ctx.canonicalizeRax(dst_bits);
         },
         .fptoui => {
@@ -206,28 +313,49 @@ pub fn emitFloatToInt(ctx: anytype, inst: mir.Inst) !void {
                 const below = try ctx.newLabel();
                 const done = try ctx.newLabel();
                 if (src_f32) {
-                    try ctx.enc.movRI64(.rax, 0x5F000000);
-                    try ctx.enc.movdGprToXmm32(1, .rax);
+                    try encode.encode_MOV64ri(ctx.enc, .rax, 0x5F000000);
+                    try encode.encode_MOVDGprXmm32(ctx.enc, 1, .rax);
                 } else {
-                    try ctx.enc.movRI64(.rax, 0x43E0000000000000);
-                    try ctx.enc.movqGprToXmm64(1, .rax);
+                    try encode.encode_MOV64ri(ctx.enc, .rax, 0x43E0000000000000);
+                    try encode.encode_MOVQGprXmm64(ctx.enc, 1, .rax);
                 }
-                try ctx.enc.ucomis(src_f32, 0, 1);
+                if (src_f32) {
+                    try encode.encode_UCOMISSrr(ctx.enc, 0, 1);
+                } else {
+                    try encode.encode_UCOMISDrr(ctx.enc, 0, 1);
+                }
                 try ctx.emitJcc(.b, below);
-                try ctx.enc.sseArith(src_f32, .sub, 0, 1);
-                try ctx.enc.cvttf2si(src_f32, .rax, 0);
-                try ctx.enc.movRI64(.rcx, 0x8000000000000000);
-                try ctx.enc.addRR64(.rax, .rcx);
+                if (src_f32) {
+                    try encode.encode_SUBSSrr(ctx.enc, 0, 1);
+                    try encode.encode_CVTTSS2SI64(ctx.enc, .rax, 0);
+                } else {
+                    try encode.encode_SUBSDrr(ctx.enc, 0, 1);
+                    try encode.encode_CVTTSD2SI64(ctx.enc, .rax, 0);
+                }
+                try encode.encode_MOV64ri(ctx.enc, .rcx, 0x8000000000000000);
+                try encode.encode_ADD64rr(ctx.enc, .rax, .rcx);
                 try ctx.emitJmp(done);
                 try ctx.bindLabel(below);
-                try ctx.enc.cvttf2si(src_f32, .rax, 0);
+                if (src_f32) {
+                    try encode.encode_CVTTSS2SI64(ctx.enc, .rax, 0);
+                } else {
+                    try encode.encode_CVTTSD2SI64(ctx.enc, .rax, 0);
+                }
                 try ctx.bindLabel(done);
             } else if (dst_gpr) |dreg| {
-                try ctx.enc.cvttf2si(src_f32, dreg, 0);
+                if (src_f32) {
+                    try encode.encode_CVTTSS2SI64(ctx.enc, dreg, 0);
+                } else {
+                    try encode.encode_CVTTSD2SI64(ctx.enc, dreg, 0);
+                }
                 try ctx.canonicalizeReg(dreg, dst_bits);
                 return;
             } else {
-                try ctx.enc.cvttf2si(src_f32, .rax, 0);
+                if (src_f32) {
+                    try encode.encode_CVTTSS2SI64(ctx.enc, .rax, 0);
+                } else {
+                    try encode.encode_CVTTSD2SI64(ctx.enc, .rax, 0);
+                }
                 try ctx.canonicalizeRax(dst_bits);
             }
         },
@@ -247,11 +375,19 @@ pub fn emitFloatCast(ctx: anytype, inst: mir.Inst) !void {
 
     if (try ctx.xmmLocation(dst)) |xdst| {
         try ctx.loadFloat(src, xdst);
-        try ctx.enc.cvtFloatWidth(!dst_f32, xdst, xdst);
+        if (!dst_f32) {
+            try encode.encode_CVTSS2SDrr(ctx.enc, xdst, xdst);
+        } else {
+            try encode.encode_CVTSD2SSrr(ctx.enc, xdst, xdst);
+        }
         return;
     }
 
     try ctx.loadFloat(src, 0);
-    try ctx.enc.cvtFloatWidth(!dst_f32, 0, 0);
+    if (!dst_f32) {
+        try encode.encode_CVTSS2SDrr(ctx.enc, 0, 0);
+    } else {
+        try encode.encode_CVTSD2SSrr(ctx.enc, 0, 0);
+    }
     try ctx.storeXmm(dst, 0);
 }

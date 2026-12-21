@@ -2,7 +2,7 @@ const std = @import("std");
 const ir = @import("../../ir/ir.zig");
 const types = @import("../../ir/types.zig");
 const callconv_mod = @import("../../ir/callconv.zig");
-const encode = @import("encode.zig");
+const encode = @import("aarch64_gen");
 const ct = @import("codegen_types.zig");
 
 const Reg = encode.Reg;
