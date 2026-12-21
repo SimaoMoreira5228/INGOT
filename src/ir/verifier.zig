@@ -283,9 +283,7 @@ fn verifyValue(func: *Function, v: *Value) Error!void {
                         if (!arg.ty.eql(p.ty)) return error.TypeMismatch;
                     }
                 },
-                .symbol => {
-                    if (v.ty.isVoid() and v.operands.len == 0) return error.InvalidCall;
-                },
+                .symbol => {},
                 .indirect => {
                     if (v.operands.len == 0) return error.InvalidCall;
                     if (!v.operands[0].ty.isPtr()) return error.InvalidCall;
