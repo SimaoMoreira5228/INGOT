@@ -4,8 +4,9 @@ const const_fold = @import("const_fold.zig");
 const cse = @import("cse.zig");
 const dce = @import("dce.zig");
 const cfg = @import("cfg.zig");
+const mem2reg = @import("mem2reg.zig");
 
-const max_iterations: usize = 4;
+const max_iterations: usize = 8;
 
 pub fn optimizeModule(gpa: std.mem.Allocator, module: *ir.Module, opt_level: u8) !void {
     if (opt_level == 0) return;
@@ -25,6 +26,9 @@ pub fn optimizeFunction(gpa: std.mem.Allocator, func: *ir.Function, opt_level: u
     while (iteration < max_iterations) : (iteration += 1) {
         var changed = false;
 
+        const promoted = try mem2reg.promoteScalarAllocas(temp, func);
+        changed = changed or promoted;
+
         const folded = try const_fold.foldConstants(temp, func);
         changed = changed or folded;
 
@@ -36,6 +40,9 @@ pub fn optimizeFunction(gpa: std.mem.Allocator, func: *ir.Function, opt_level: u
 
         const simplified = try cfg.simplifyCfg(temp, func);
         changed = changed or simplified;
+
+        const promoted_after = try mem2reg.promoteScalarAllocas(temp, func);
+        changed = changed or promoted_after;
 
         if (!changed) break;
     }
