@@ -5,24 +5,20 @@ const ct = @import("codegen_types.zig");
 const encode = @import("encode.zig");
 const mir_lower = @import("mir_lower.zig");
 const mir_ops = @import("mir_ops.zig");
+const mir_opt = @import("mir_opt.zig");
 const regalloc = @import("mir_regalloc.zig");
+const mir_frame = @import("mir_frame.zig");
+const mir_analysis = @import("mir_analysis.zig");
 
 const Error = ct.Error;
 const FunctionInfo = ct.FunctionInfo;
-const no_disp: i32 = std.math.minInt(i32);
+const no_disp = mir_frame.no_disp;
+const FrameInfo = mir_frame.FrameInfo;
 const int_arg_regs = [_]encode.Reg{ .rdi, .rsi, .rdx, .rcx, .r8, .r9 };
 
 const Fixup = struct {
     patch: usize,
     label: u32,
-};
-
-const FrameInfo = struct {
-    value_disp: []i32,
-    alloca_disp: []i32,
-    temp_disp: []i32,
-    callee_disp: [regalloc.callee_gprs.len]i32,
-    frame_size: u32,
 };
 
 pub const Emitter = struct {
@@ -35,6 +31,8 @@ pub const Emitter = struct {
     frame: FrameInfo,
     labels: std.ArrayList(usize),
     fixups: std.ArrayList(Fixup),
+    use_counts: []const u32,
+    fallthrough_block: ?u32 = null,
 
     pub fn allocaDisp(self: *const Emitter, vreg: mir.VReg) Error!i32 {
         if (vreg >= self.frame.alloca_disp.len) return error.MissingSlot;
@@ -43,9 +41,21 @@ pub const Emitter = struct {
         return disp;
     }
 
+    pub fn maybeAllocaDisp(self: *const Emitter, vreg: mir.VReg) ?i32 {
+        if (vreg >= self.frame.alloca_disp.len) return null;
+        const disp = self.frame.alloca_disp[vreg];
+        if (disp == no_disp) return null;
+        return disp;
+    }
+
     pub fn locationOf(self: *const Emitter, vreg: mir.VReg) Error!regalloc.Location {
         if (vreg >= self.alloc.locations.len) return error.MissingSlot;
-        return self.alloc.locations[vreg];
+        const location = self.alloc.locations[vreg];
+        switch (location) {
+            .unused => return error.MissingSlot,
+            else => {},
+        }
+        return location;
     }
 
     pub fn gprLocation(self: *Emitter, vreg: mir.VReg) Error!?encode.Reg {
@@ -66,14 +76,16 @@ pub const Emitter = struct {
 
     fn valueDisp(self: *const Emitter, vreg: mir.VReg) Error!i32 {
         if (vreg >= self.frame.value_disp.len) return error.MissingSlot;
-        return self.frame.value_disp[vreg];
+        const disp = self.frame.value_disp[vreg];
+        if (disp == no_disp) return error.MissingSlot;
+        return disp;
     }
 
     pub fn loadRaw(self: *Emitter, vreg: mir.VReg, dst: encode.Reg) Error!void {
         const location = try self.locationOf(vreg);
         const ty = self.func.vregs[vreg].ty;
         switch (location) {
-            .gpr => |reg| try self.enc.movRR64(dst, reg),
+            .gpr => |reg| if (reg != dst) try self.enc.movRR64(dst, reg),
             .xmm => |xmm| {
                 if (ty.bits == 32) {
                     try self.enc.movdXmmToGpr32(dst, xmm);
@@ -89,6 +101,7 @@ pub const Emitter = struct {
                     try self.enc.movRM64(dst, .rbp, disp);
                 }
             },
+            .unused => return error.MissingSlot,
         }
     }
 
@@ -96,7 +109,7 @@ pub const Emitter = struct {
         const location = try self.locationOf(vreg);
         const ty = self.func.vregs[vreg].ty;
         switch (location) {
-            .gpr => |reg| try self.enc.movRR64(reg, src),
+            .gpr => |reg| if (reg != src) try self.enc.movRR64(reg, src),
             .xmm => |xmm| {
                 if (ty.bits == 32) {
                     try self.enc.movdGprToXmm32(xmm, src);
@@ -108,6 +121,7 @@ pub const Emitter = struct {
                 const disp = try self.valueDisp(vreg);
                 try self.enc.movMR64(.rbp, disp, src);
             },
+            .unused => return error.MissingSlot,
         }
     }
 
@@ -116,7 +130,7 @@ pub const Emitter = struct {
         const ty = self.func.vregs[vreg].ty;
         const is_f32 = ty.bits == 32;
         switch (location) {
-            .xmm => |xmm| try self.enc.sseMov(is_f32, dst_xmm, xmm),
+            .xmm => |xmm| if (xmm != dst_xmm) try self.enc.sseMov(is_f32, dst_xmm, xmm),
             .slot => {
                 const disp = try self.valueDisp(vreg);
                 if (is_f32) {
@@ -126,6 +140,7 @@ pub const Emitter = struct {
                 }
             },
             .gpr => return error.Unsupported,
+            .unused => return error.MissingSlot,
         }
     }
 
@@ -134,7 +149,7 @@ pub const Emitter = struct {
         const ty = self.func.vregs[vreg].ty;
         const is_f32 = ty.bits == 32;
         switch (location) {
-            .xmm => |xmm| try self.enc.sseMov(is_f32, xmm, src_xmm),
+            .xmm => |xmm| if (xmm != src_xmm) try self.enc.sseMov(is_f32, xmm, src_xmm),
             .slot => {
                 const disp = try self.valueDisp(vreg);
                 if (is_f32) {
@@ -144,6 +159,7 @@ pub const Emitter = struct {
                 }
             },
             .gpr => return error.Unsupported,
+            .unused => return error.MissingSlot,
         }
     }
 
@@ -236,7 +252,7 @@ pub const Emitter = struct {
                     float_index += 1;
                     const is_f32 = ty.bits == 32;
                     switch (location) {
-                        .xmm => |dst| try self.enc.sseMov(is_f32, dst, xmm),
+                        .xmm => |dst| if (dst != xmm) try self.enc.sseMov(is_f32, dst, xmm),
                         .slot => {
                             const disp = try self.valueDisp(vreg);
                             if (is_f32) {
@@ -246,6 +262,7 @@ pub const Emitter = struct {
                             }
                         },
                         .gpr => return error.Unsupported,
+                        .unused => return error.MissingSlot,
                     }
                 },
                 .ptr, .ref => {
@@ -253,12 +270,13 @@ pub const Emitter = struct {
                     const src = int_arg_regs[int_index];
                     int_index += 1;
                     switch (location) {
-                        .gpr => |dst| try self.enc.movRR64(dst, src),
+                        .gpr => |dst| if (dst != src) try self.enc.movRR64(dst, src),
                         .slot => {
                             const disp = try self.valueDisp(vreg);
                             try self.enc.movMR64(.rbp, disp, src);
                         },
                         .xmm => return error.Unsupported,
+                        .unused => return error.MissingSlot,
                     }
                 },
                 .int => {
@@ -267,7 +285,7 @@ pub const Emitter = struct {
                     int_index += 1;
                     switch (location) {
                         .gpr => |dst| {
-                            try self.enc.movRR64(dst, src);
+                            if (dst != src) try self.enc.movRR64(dst, src);
                             try self.canonicalizeReg(dst, ty.bits);
                         },
                         .slot => {
@@ -281,6 +299,7 @@ pub const Emitter = struct {
                             }
                         },
                         .xmm => return error.Unsupported,
+                        .unused => return error.MissingSlot,
                     }
                 },
                 else => return error.Unsupported,
@@ -349,6 +368,7 @@ pub const Emitter = struct {
             .gpr => |reg| .{ .gpr = reg },
             .xmm => |xmm| .{ .xmm = xmm },
             .slot => .{ .disp = try self.valueDisp(vreg) },
+            .unused => return error.MissingSlot,
         };
     }
 
@@ -496,6 +516,64 @@ pub const Emitter = struct {
         try self.enc.ret();
     }
 
+    fn invertCondition(cond: encode.Condition) encode.Condition {
+        return switch (cond) {
+            .e => .ne,
+            .ne => .e,
+            .b => .ae,
+            .ae => .b,
+            .be => .a,
+            .a => .be,
+            .l => .ge,
+            .ge => .l,
+            .le => .g,
+            .g => .le,
+            .o => .no,
+            .no => .o,
+            .s => .ns,
+            .ns => .s,
+            .p => .np,
+            .np => .p,
+        };
+    }
+
+    fn emitFusedBranch(
+        self: *Emitter,
+        cond: encode.Condition,
+        info: mir.BrIfInfo,
+    ) Error!void {
+        const then_label = try self.edgeTargetLabel(info.then_edge);
+        const else_target = try self.edgeTargetLabel(info.else_edge);
+
+        if (self.fallthrough_block != null and self.fallthrough_block.? == else_target) {
+            const else_label = try self.newLabel();
+            try self.emitJcc(invertCondition(cond), else_label);
+            try self.emitEdgeCopies(info.then_edge);
+            try self.emitJmp(then_label);
+            try self.bindLabel(else_label);
+            try self.emitEdgeCopies(info.else_edge);
+            return;
+        }
+
+        if (self.fallthrough_block != null and self.fallthrough_block.? == then_label) {
+            const then_local = try self.newLabel();
+            try self.emitJcc(cond, then_local);
+            try self.emitEdgeCopies(info.else_edge);
+            try self.emitJmp(else_target);
+            try self.bindLabel(then_local);
+            try self.emitEdgeCopies(info.then_edge);
+            return;
+        }
+
+        const else_label = try self.newLabel();
+        try self.emitJcc(invertCondition(cond), else_label);
+        try self.emitEdgeCopies(info.then_edge);
+        try self.emitJmp(then_label);
+        try self.bindLabel(else_label);
+        try self.emitEdgeCopies(info.else_edge);
+        try self.emitJmp(else_target);
+    }
+
     fn emitTerminator(self: *Emitter, inst: mir.Inst) Error!void {
         switch (inst.op) {
             .br => {
@@ -505,25 +583,23 @@ pub const Emitter = struct {
                 };
                 const label = try self.edgeTargetLabel(edge);
                 try self.emitEdgeCopies(edge);
-                try self.emitJmp(label);
+                if (self.fallthrough_block == null or self.fallthrough_block.? != label) {
+                    try self.emitJmp(label);
+                }
             },
             .brif => {
                 const info = switch (inst.extra) {
                     .brif => |b| b,
                     else => return error.Unsupported,
                 };
-                const then_label = try self.edgeTargetLabel(info.then_edge);
-                const else_target = try self.edgeTargetLabel(info.else_edge);
                 const cond = inst.operands[0];
-                try self.loadRaw(cond, .rax);
-                try self.enc.testRR64(.rax, .rax);
-                const else_label = try self.newLabel();
-                try self.emitJcc(.e, else_label);
-                try self.emitEdgeCopies(info.then_edge);
-                try self.emitJmp(then_label);
-                try self.bindLabel(else_label);
-                try self.emitEdgeCopies(info.else_edge);
-                try self.emitJmp(else_target);
+                if (try self.gprLocation(cond)) |reg| {
+                    try self.enc.testRR64(reg, reg);
+                } else {
+                    try self.loadRaw(cond, .rax);
+                    try self.enc.testRR64(.rax, .rax);
+                }
+                try self.emitFusedBranch(.ne, info);
             },
             .ret => try self.emitRet(inst),
             .unreachable_ => try self.enc.ud2(),
@@ -537,13 +613,33 @@ pub const Emitter = struct {
         try self.bindBlock(block_index);
 
         var terminated = false;
-        for (block.insts) |inst| {
+        var index: usize = 0;
+        while (index < block.insts.len) {
+            const inst = block.insts[index];
             if (inst.op.isTerminator()) {
                 try self.emitTerminator(inst);
                 terminated = true;
                 break;
             }
+            if (inst.op == .icmp) {
+                if (inst.dst) |dst| {
+                    if (dst < self.use_counts.len and self.use_counts[dst] == 1 and index + 1 < block.insts.len) {
+                        const next = block.insts[index + 1];
+                        if (next.op == .brif and next.operands.len > 0 and next.operands[0] == dst) {
+                            const info = switch (next.extra) {
+                                .brif => |b| b,
+                                else => return error.Unsupported,
+                            };
+                            const cond = try mir_ops.emitIcmpFlags(self, inst);
+                            try self.emitFusedBranch(cond, info);
+                            terminated = true;
+                            break;
+                        }
+                    }
+                }
+            }
             try mir_ops.emitInst(self, inst);
+            index += 1;
         }
         if (!terminated) return error.MissingTerminator;
     }
@@ -551,10 +647,17 @@ pub const Emitter = struct {
     fn emitBlocks(self: *Emitter) Error!void {
         const entry = self.func.entry;
         if (entry >= self.func.blocks.len) return error.InvalidBlock;
-        try self.emitBlock(entry);
+
+        var order: std.ArrayList(u32) = .empty;
+        try order.append(self.arena, entry);
         for (self.func.blocks, 0..) |_, block_index| {
             if (block_index == entry) continue;
-            try self.emitBlock(@intCast(block_index));
+            try order.append(self.arena, @intCast(block_index));
+        }
+
+        for (order.items, 0..) |block_index, order_index| {
+            self.fallthrough_block = if (order_index + 1 < order.items.len) order.items[order_index + 1] else null;
+            try self.emitBlock(block_index);
         }
     }
 };
@@ -563,70 +666,15 @@ pub fn supports(func: *const ir.Function) bool {
     return mir_lower.supports(func);
 }
 
-fn layoutFrame(
-    arena: std.mem.Allocator,
-    func: *const mir.Function,
-    alloc: *const regalloc.Alloc,
-    max_params: usize,
-) Error!FrameInfo {
-    const vcount = func.vregs.len;
-    const value_disp = try arena.alloc(i32, vcount);
-    @memset(value_disp, no_disp);
-    const alloca_disp = try arena.alloc(i32, vcount);
-    @memset(alloca_disp, no_disp);
-
-    var cursor: u64 = 0;
-    for (func.vregs, 0..) |info, vreg| {
-        if (info.ty.kind == .void) continue;
-        cursor = ct.alignUpU64(cursor, 8);
-        cursor += 8;
-        if (cursor > ct.max_frame_size) return error.OutputTooLarge;
-        value_disp[vreg] = -@as(i32, @intCast(cursor));
-    }
-
-    const temp_disp = try arena.alloc(i32, max_params);
-    for (temp_disp) |*disp| {
-        cursor = ct.alignUpU64(cursor, 8);
-        cursor += 8;
-        if (cursor > ct.max_frame_size) return error.OutputTooLarge;
-        disp.* = -@as(i32, @intCast(cursor));
-    }
-
+fn computeUseCounts(arena: std.mem.Allocator, func: *const mir.Function) ![]u32 {
+    const counts = try arena.alloc(u32, func.vregs.len);
+    @memset(counts, 0);
     for (func.blocks) |block| {
         for (block.insts) |inst| {
-            if (inst.op != .alloca) continue;
-            const dst = inst.dst orelse return error.MissingSlot;
-            if (dst >= alloca_disp.len) return error.MissingSlot;
-            const info = switch (inst.extra) {
-                .alloca => |a| a,
-                else => return error.Unsupported,
-            };
-            cursor = std.math.add(u64, cursor, info.bytes) catch return error.OutputTooLarge;
-            cursor = ct.alignUpU64(cursor, info.alignment);
-            if (cursor > ct.max_frame_size) return error.OutputTooLarge;
-            alloca_disp[dst] = -@as(i32, @intCast(cursor));
+            mir_analysis.addInstUses(counts, inst);
         }
     }
-
-    var callee_disp: [regalloc.callee_gprs.len]i32 = @splat(no_disp);
-    for (alloc.callee_used, 0..) |used, i| {
-        if (!used) continue;
-        cursor = ct.alignUpU64(cursor, 8);
-        cursor += 8;
-        if (cursor > ct.max_frame_size) return error.OutputTooLarge;
-        callee_disp[i] = -@as(i32, @intCast(cursor));
-    }
-
-    const frame = ct.alignUpU64(cursor, 16);
-    if (frame > ct.max_frame_size) return error.OutputTooLarge;
-
-    return .{
-        .value_disp = value_disp,
-        .alloca_disp = alloca_disp,
-        .temp_disp = temp_disp,
-        .callee_disp = callee_disp,
-        .frame_size = @intCast(frame),
-    };
+    return counts;
 }
 
 pub fn compileFunction(
@@ -637,13 +685,15 @@ pub fn compileFunction(
     relocs: *std.ArrayList(ct.Reloc),
 ) Error!FunctionInfo {
     const mir_func = try mir_lower.lower(arena, func);
+    try mir_opt.optimize(arena, mir_func);
     const alloc = try regalloc.allocate(arena, mir_func);
 
     var max_params: usize = 0;
     for (mir_func.blocks) |block| {
         max_params = @max(max_params, block.params.len);
     }
-    const frame = try layoutFrame(arena, mir_func, &alloc, max_params);
+    const frame = try mir_frame.layoutFrame(arena, mir_func, &alloc, max_params);
+    const use_counts = try computeUseCounts(arena, mir_func);
 
     try enc.padTo(16);
     const start = enc.len();
@@ -659,6 +709,7 @@ pub fn compileFunction(
         .frame = frame,
         .labels = .empty,
         .fixups = .empty,
+        .use_counts = use_counts,
     };
     for (mir_func.blocks) |_| {
         try self.labels.append(arena, ct.no_label);

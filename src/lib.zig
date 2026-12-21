@@ -52,6 +52,8 @@ test {
     _ = @import("target/x86_64/codegen_test.zig");
     _ = @import("target/x86_64/mir_test.zig");
     _ = @import("target/x86_64/mir_global_test.zig");
+    _ = @import("target/x86_64/mir_alloc_test.zig");
+    _ = @import("target/x86_64/mir_opt_test.zig");
     _ = @import("target/aarch64/encode_test.zig");
     _ = @import("target/aarch64/codegen_test.zig");
     _ = @import("emit/elf_test.zig");

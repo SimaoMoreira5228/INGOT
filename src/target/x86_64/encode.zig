@@ -92,12 +92,21 @@ pub const Encoder = struct {
         try self.code.appendSlice(self.gpa, &bytes);
     }
 
-    fn rex(self: *Encoder, w: bool, r: bool, b: bool) !void {
+    fn rexFull(self: *Encoder, w: bool, r: bool, x: bool, b: bool, force: bool) !void {
         var value: u8 = 0x40;
         if (w) value |= 0x08;
         if (r) value |= 0x04;
+        if (x) value |= 0x02;
         if (b) value |= 0x01;
-        if (value != 0x40) try self.byte(value);
+        if (value != 0x40 or force) try self.byte(value);
+    }
+
+    fn rexX(self: *Encoder, w: bool, r: bool, x: bool, b: bool) !void {
+        try self.rexFull(w, r, x, b, false);
+    }
+
+    fn rex(self: *Encoder, w: bool, r: bool, b: bool) !void {
+        try self.rexX(w, r, false, b);
     }
 
     fn modrmReg(reg_field: u8, rm: u8) u8 {
@@ -107,7 +116,50 @@ pub const Encoder = struct {
     fn modrmDisp(self: *Encoder, reg_field: u8, base: Reg, disp: i32) !void {
         const b = @backingInt(base);
         try self.byte(0x80 | ((reg_field & 0x07) << 3) | (b & 0x07));
+        if ((b & 0x07) == 4) try self.byte(0x24);
         try self.imm32(disp);
+    }
+
+    fn modrmMem(self: *Encoder, reg_field: u8, base: Reg, index: ?Reg, scale: u8, disp: i32) !void {
+        if (index) |idx| {
+            const b = @backingInt(base);
+            const x = @backingInt(idx);
+            const scale_bits: u8 = switch (scale) {
+                1 => 0,
+                2 => 1,
+                4 => 2,
+                8 => 3,
+                else => return error.Unsupported,
+            };
+            try self.byte(0x80 | ((reg_field & 0x07) << 3) | 0x04);
+            try self.byte((scale_bits << 6) | ((x & 0x07) << 3) | (b & 0x07));
+            try self.imm32(disp);
+            return;
+        }
+        try self.modrmDisp(reg_field, base, disp);
+    }
+
+    fn emitMemOp(
+        self: *Encoder,
+        prefix: u8,
+        opcode0: u8,
+        opcode1: ?u8,
+        rex_w: bool,
+        force_rex: bool,
+        reg_field: u8,
+        base: Reg,
+        index: ?Reg,
+        scale: u8,
+        disp: i32,
+    ) !void {
+        if (prefix != 0) try self.byte(prefix);
+        const b = @backingInt(base);
+        const x = if (index) |idx| @backingInt(idx) else 0;
+        const x_high = index != null and x >= 8;
+        try self.rexFull(rex_w, reg_field >= 8, x_high, b >= 8, force_rex);
+        try self.byte(opcode0);
+        if (opcode1) |second| try self.byte(second);
+        try self.modrmMem(reg_field, base, index, scale, disp);
     }
 
     pub fn leaRipRel32Placeholder(self: *Encoder, dst: Reg) !usize {
@@ -178,57 +230,53 @@ pub const Encoder = struct {
     }
 
     pub fn movRM64(self: *Encoder, dst: Reg, base: Reg, disp: i32) !void {
-        const d = @backingInt(dst);
-        const b = @backingInt(base);
-        try self.rex(true, d >= 8, b >= 8);
-        try self.byte(0x8B);
-        try self.modrmDisp(d, base, disp);
+        try self.emitMemOp(0, 0x8B, null, true, false, @backingInt(dst), base, null, 1, disp);
+    }
+
+    pub fn movRM64Sib(self: *Encoder, dst: Reg, base: Reg, index: Reg, scale: u8, disp: i32) !void {
+        try self.emitMemOp(0, 0x8B, null, true, false, @backingInt(dst), base, index, scale, disp);
     }
 
     pub fn movMR64(self: *Encoder, base: Reg, disp: i32, src: Reg) !void {
-        const s = @backingInt(src);
-        const b = @backingInt(base);
-        try self.rex(true, s >= 8, b >= 8);
-        try self.byte(0x89);
-        try self.modrmDisp(s, base, disp);
+        try self.emitMemOp(0, 0x89, null, true, false, @backingInt(src), base, null, 1, disp);
+    }
+
+    pub fn movMR64Sib(self: *Encoder, base: Reg, index: Reg, scale: u8, disp: i32, src: Reg) !void {
+        try self.emitMemOp(0, 0x89, null, true, false, @backingInt(src), base, index, scale, disp);
     }
 
     pub fn movRM32(self: *Encoder, dst: Reg, base: Reg, disp: i32) !void {
-        const d = @backingInt(dst);
-        const b = @backingInt(base);
-        try self.rex(false, d >= 8, b >= 8);
-        try self.byte(0x8B);
-        try self.modrmDisp(d, base, disp);
+        try self.emitMemOp(0, 0x8B, null, false, false, @backingInt(dst), base, null, 1, disp);
+    }
+
+    pub fn movRM32Sib(self: *Encoder, dst: Reg, base: Reg, index: Reg, scale: u8, disp: i32) !void {
+        try self.emitMemOp(0, 0x8B, null, false, false, @backingInt(dst), base, index, scale, disp);
     }
 
     pub fn movMR32(self: *Encoder, base: Reg, disp: i32, src: Reg) !void {
-        const s = @backingInt(src);
-        const b = @backingInt(base);
-        try self.rex(false, s >= 8, b >= 8);
-        try self.byte(0x89);
-        try self.modrmDisp(s, base, disp);
+        try self.emitMemOp(0, 0x89, null, false, false, @backingInt(src), base, null, 1, disp);
+    }
+
+    pub fn movMR32Sib(self: *Encoder, base: Reg, index: Reg, scale: u8, disp: i32, src: Reg) !void {
+        try self.emitMemOp(0, 0x89, null, false, false, @backingInt(src), base, index, scale, disp);
     }
 
     pub fn movMR16(self: *Encoder, base: Reg, disp: i32, src: Reg) !void {
-        const s = @backingInt(src);
-        const b = @backingInt(base);
-        try self.byte(0x66);
-        try self.rex(false, s >= 8, b >= 8);
-        try self.byte(0x89);
-        try self.modrmDisp(s, base, disp);
+        try self.emitMemOp(0x66, 0x89, null, false, false, @backingInt(src), base, null, 1, disp);
+    }
+
+    pub fn movMR16Sib(self: *Encoder, base: Reg, index: Reg, scale: u8, disp: i32, src: Reg) !void {
+        try self.emitMemOp(0x66, 0x89, null, false, false, @backingInt(src), base, index, scale, disp);
     }
 
     pub fn movMR8(self: *Encoder, base: Reg, disp: i32, src: Reg) !void {
         const s = @backingInt(src);
-        const b = @backingInt(base);
-        if (s >= 4 or b >= 8) {
-            var value: u8 = 0x40;
-            if (s >= 8) value |= 0x04;
-            if (b >= 8) value |= 0x01;
-            try self.byte(value);
-        }
-        try self.byte(0x88);
-        try self.modrmDisp(s, base, disp);
+        try self.emitMemOp(0, 0x88, null, false, s >= 4, s, base, null, 1, disp);
+    }
+
+    pub fn movMR8Sib(self: *Encoder, base: Reg, index: Reg, scale: u8, disp: i32, src: Reg) !void {
+        const s = @backingInt(src);
+        try self.emitMemOp(0, 0x88, null, false, s >= 4, s, base, index, scale, disp);
     }
 
     pub fn movzxRR8(self: *Encoder, dst: Reg, src: Reg) !void {
@@ -255,21 +303,19 @@ pub const Encoder = struct {
     }
 
     pub fn movzxRM8(self: *Encoder, dst: Reg, base: Reg, disp: i32) !void {
-        const d = @backingInt(dst);
-        const b = @backingInt(base);
-        try self.rex(false, d >= 8, b >= 8);
-        try self.byte(0x0F);
-        try self.byte(0xB6);
-        try self.modrmDisp(d, base, disp);
+        try self.emitMemOp(0, 0x0F, 0xB6, false, false, @backingInt(dst), base, null, 1, disp);
+    }
+
+    pub fn movzxRM8Sib(self: *Encoder, dst: Reg, base: Reg, index: Reg, scale: u8, disp: i32) !void {
+        try self.emitMemOp(0, 0x0F, 0xB6, false, false, @backingInt(dst), base, index, scale, disp);
     }
 
     pub fn movzxRM16(self: *Encoder, dst: Reg, base: Reg, disp: i32) !void {
-        const d = @backingInt(dst);
-        const b = @backingInt(base);
-        try self.rex(false, d >= 8, b >= 8);
-        try self.byte(0x0F);
-        try self.byte(0xB7);
-        try self.modrmDisp(d, base, disp);
+        try self.emitMemOp(0, 0x0F, 0xB7, false, false, @backingInt(dst), base, null, 1, disp);
+    }
+
+    pub fn movzxRM16Sib(self: *Encoder, dst: Reg, base: Reg, index: Reg, scale: u8, disp: i32) !void {
+        try self.emitMemOp(0, 0x0F, 0xB7, false, false, @backingInt(dst), base, index, scale, disp);
     }
 
     pub fn leaRM64(self: *Encoder, dst: Reg, base: Reg, disp: i32) !void {
@@ -278,6 +324,10 @@ pub const Encoder = struct {
         try self.rex(true, d >= 8, b >= 8);
         try self.byte(0x8D);
         try self.modrmDisp(d, base, disp);
+    }
+
+    pub fn leaRM64Sib(self: *Encoder, dst: Reg, base: Reg, index: Reg, scale: u8, disp: i32) !void {
+        try self.emitMemOp(0, 0x8D, null, true, false, @backingInt(dst), base, index, scale, disp);
     }
 
     fn binOpRR64(self: *Encoder, opcode: u8, dst: Reg, src: Reg) !void {
@@ -323,6 +373,15 @@ pub const Encoder = struct {
         try self.byte(0x0F);
         try self.byte(0xAF);
         try self.byte(modrmReg(d, s));
+    }
+
+    pub fn imulRRImm32(self: *Encoder, dst: Reg, src: Reg, value: i32) !void {
+        const d = @backingInt(dst);
+        const s = @backingInt(src);
+        try self.rex(true, d >= 8, s >= 8);
+        try self.byte(0x69);
+        try self.byte(modrmReg(d, s));
+        try self.imm32(value);
     }
 
     pub fn cmpRR64(self: *Encoder, lhs: Reg, rhs: Reg) !void {
@@ -427,12 +486,36 @@ pub const Encoder = struct {
         try self.imm32u(value);
     }
 
-    pub fn andRegImm64(self: *Encoder, reg: Reg, value: i32) !void {
+    fn aluRegImm64(self: *Encoder, extension: u8, reg: Reg, value: i32) !void {
         const r = @backingInt(reg);
         try self.rex(true, false, r >= 8);
         try self.byte(0x81);
-        try self.byte(modrmReg(4, r));
+        try self.byte(modrmReg(extension, r));
         try self.imm32(value);
+    }
+
+    pub fn addRegImm64(self: *Encoder, reg: Reg, value: i32) !void {
+        try self.aluRegImm64(0, reg, value);
+    }
+
+    pub fn subRegImm64(self: *Encoder, reg: Reg, value: i32) !void {
+        try self.aluRegImm64(5, reg, value);
+    }
+
+    pub fn andRegImm64(self: *Encoder, reg: Reg, value: i32) !void {
+        try self.aluRegImm64(4, reg, value);
+    }
+
+    pub fn orRegImm64(self: *Encoder, reg: Reg, value: i32) !void {
+        try self.aluRegImm64(1, reg, value);
+    }
+
+    pub fn xorRegImm64(self: *Encoder, reg: Reg, value: i32) !void {
+        try self.aluRegImm64(6, reg, value);
+    }
+
+    pub fn cmpRegImm64(self: *Encoder, reg: Reg, value: i32) !void {
+        try self.aluRegImm64(7, reg, value);
     }
 
     pub fn divRR64(self: *Encoder, divisor: Reg) !void {
@@ -488,57 +571,43 @@ pub const Encoder = struct {
     }
 
     pub fn movssLoad(self: *Encoder, xmm: u8, base: Reg, disp: i32) !void {
-        const b = @backingInt(base);
-        try self.byte(0xF3);
-        try self.rex(false, xmm >= 8, b >= 8);
-        try self.byte(0x0F);
-        try self.byte(0x10);
-        try self.modrmDisp(xmm, base, disp);
+        try self.emitMemOp(0xF3, 0x0F, 0x10, false, false, xmm, base, null, 1, disp);
+    }
+
+    pub fn movssLoadSib(self: *Encoder, xmm: u8, base: Reg, index: Reg, scale: u8, disp: i32) !void {
+        try self.emitMemOp(0xF3, 0x0F, 0x10, false, false, xmm, base, index, scale, disp);
     }
 
     pub fn movsdLoad(self: *Encoder, xmm: u8, base: Reg, disp: i32) !void {
-        const b = @backingInt(base);
-        try self.byte(0xF2);
-        try self.rex(false, xmm >= 8, b >= 8);
-        try self.byte(0x0F);
-        try self.byte(0x10);
-        try self.modrmDisp(xmm, base, disp);
+        try self.emitMemOp(0xF2, 0x0F, 0x10, false, false, xmm, base, null, 1, disp);
+    }
+
+    pub fn movsdLoadSib(self: *Encoder, xmm: u8, base: Reg, index: Reg, scale: u8, disp: i32) !void {
+        try self.emitMemOp(0xF2, 0x0F, 0x10, false, false, xmm, base, index, scale, disp);
     }
 
     pub fn movssStore(self: *Encoder, xmm: u8, base: Reg, disp: i32) !void {
-        const b = @backingInt(base);
-        try self.byte(0xF3);
-        try self.rex(false, xmm >= 8, b >= 8);
-        try self.byte(0x0F);
-        try self.byte(0x11);
-        try self.modrmDisp(xmm, base, disp);
+        try self.emitMemOp(0xF3, 0x0F, 0x11, false, false, xmm, base, null, 1, disp);
+    }
+
+    pub fn movssStoreSib(self: *Encoder, xmm: u8, base: Reg, index: Reg, scale: u8, disp: i32) !void {
+        try self.emitMemOp(0xF3, 0x0F, 0x11, false, false, xmm, base, index, scale, disp);
     }
 
     pub fn movsdStore(self: *Encoder, xmm: u8, base: Reg, disp: i32) !void {
-        const b = @backingInt(base);
-        try self.byte(0xF2);
-        try self.rex(false, xmm >= 8, b >= 8);
-        try self.byte(0x0F);
-        try self.byte(0x11);
-        try self.modrmDisp(xmm, base, disp);
+        try self.emitMemOp(0xF2, 0x0F, 0x11, false, false, xmm, base, null, 1, disp);
+    }
+
+    pub fn movsdStoreSib(self: *Encoder, xmm: u8, base: Reg, index: Reg, scale: u8, disp: i32) !void {
+        try self.emitMemOp(0xF2, 0x0F, 0x11, false, false, xmm, base, index, scale, disp);
     }
 
     pub fn movdquLoad(self: *Encoder, xmm: u8, base: Reg, disp: i32) !void {
-        const b = @backingInt(base);
-        try self.byte(0xF3);
-        try self.rex(false, xmm >= 8, b >= 8);
-        try self.byte(0x0F);
-        try self.byte(0x6F);
-        try self.modrmDisp(xmm, base, disp);
+        try self.emitMemOp(0xF3, 0x0F, 0x6F, false, false, xmm, base, null, 1, disp);
     }
 
     pub fn movdquStore(self: *Encoder, xmm: u8, base: Reg, disp: i32) !void {
-        const b = @backingInt(base);
-        try self.byte(0xF3);
-        try self.rex(false, xmm >= 8, b >= 8);
-        try self.byte(0x0F);
-        try self.byte(0x7F);
-        try self.modrmDisp(xmm, base, disp);
+        try self.emitMemOp(0xF3, 0x0F, 0x7F, false, false, xmm, base, null, 1, disp);
     }
 
     pub fn sseArith(self: *Encoder, is_f32: bool, op: SseBinaryOp, dst_xmm: u8, src_xmm: u8) !void {
