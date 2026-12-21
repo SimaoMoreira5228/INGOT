@@ -86,11 +86,11 @@ int main(void) {
     assert(tuple_ty != NULL);
     assert(ig_type_tuple(ctx, tuple_elems, 0) == NULL);
 
-    ig_module *v02_mod = ig_module_new(ctx, "capi_v02");
-    assert(v02_mod != NULL);
+    ig_module *checked_mod = ig_module_new(ctx, "capi_builder_ops");
+    assert(checked_mod != NULL);
 
     ig_type *pair_params[2] = {i64, i1};
-    ig_func *pair = ig_func_new(v02_mod, "pair", IG_CC_C, pair_params, 2, tuple_ty);
+    ig_func *pair = ig_func_new(checked_mod, "pair", IG_CC_C, pair_params, 2, tuple_ty);
     assert(pair != NULL);
     ig_builder *pb = ig_builder_new(pair);
     assert(pb != NULL);
@@ -99,7 +99,7 @@ int main(void) {
     ig_value *pair_vals[2] = {pair_a, pair_b};
     assert(ig_builder_ret_multi(pb, pair_vals, 2) == IG_OK);
 
-    ig_func *caller = ig_func_new(v02_mod, "caller", IG_CC_C, pair_params, 2, i64);
+    ig_func *caller = ig_func_new(checked_mod, "caller", IG_CC_C, pair_params, 2, i64);
     assert(caller != NULL);
     ig_builder *cb = ig_builder_new(caller);
     assert(cb != NULL);
@@ -121,7 +121,7 @@ int main(void) {
     assert(ig_builder_ret(cb, caller_sum) == IG_OK);
 
     ig_type *checked_params[2] = {i64, i64};
-    ig_func *checked = ig_func_new(v02_mod, "checked", IG_CC_C, checked_params, 2, i64);
+    ig_func *checked = ig_func_new(checked_mod, "checked", IG_CC_C, checked_params, 2, i64);
     assert(checked != NULL);
     ig_builder *kb = ig_builder_new(checked);
     assert(kb != NULL);
@@ -146,13 +146,13 @@ int main(void) {
     assert(ig_check_null(kb, null_ref, 5) != NULL);
     assert(ig_builder_ret(kb, safe) == IG_OK);
 
-    ig_func *trap_fn = ig_func_new(v02_mod, "trapfn", IG_CC_C, NULL, 0, ig_type_void(ctx));
+    ig_func *trap_fn = ig_func_new(checked_mod, "trapfn", IG_CC_C, NULL, 0, ig_type_void(ctx));
     assert(trap_fn != NULL);
     ig_builder *tb = ig_builder_new(trap_fn);
     assert(tb != NULL);
     assert(ig_trap(tb, 99) == IG_OK);
 
-    ig_func *bf_fn = ig_func_new(v02_mod, "bfconst", IG_CC_C, NULL, 0, bf16);
+    ig_func *bf_fn = ig_func_new(checked_mod, "bfconst", IG_CC_C, NULL, 0, bf16);
     assert(bf_fn != NULL);
     ig_builder *bb = ig_builder_new(bf_fn);
     assert(bb != NULL);
@@ -160,7 +160,7 @@ int main(void) {
     assert(bf_const != NULL);
     assert(ig_builder_ret(bb, bf_const) == IG_OK);
 
-    ig_func *tail_fn = ig_func_new(v02_mod, "tailcall", IG_CC_C, &i64, 1, i64);
+    ig_func *tail_fn = ig_func_new(checked_mod, "tailcall", IG_CC_C, &i64, 1, i64);
     assert(tail_fn != NULL);
     ig_builder *tlb = ig_builder_new(tail_fn);
     assert(tlb != NULL);
@@ -170,7 +170,7 @@ int main(void) {
     assert(tail_call != NULL);
     assert(ig_builder_ret(tlb, tail_call) == IG_OK);
 
-    assert(ig_module_verify(v02_mod) == IG_OK);
+    assert(ig_module_verify(checked_mod) == IG_OK);
 
     ig_context_free(ctx);
     return 0;
