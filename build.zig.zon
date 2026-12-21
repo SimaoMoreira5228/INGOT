@@ -1,7 +1,7 @@
 .{
     .name = .ingot,
     .version = "0.1.0",
-    .fingerprint = 0x4f9a3c2d1e8b7a65,
+    .fingerprint = 0x716c7df9f5045885,
     .minimum_zig_version = "0.17.1",
     .dependencies = .{},
     .paths = .{

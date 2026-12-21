@@ -1,0 +1,63 @@
+const std = @import("std");
+
+pub fn build(b: *std.Build) void {
+    const target = b.standardTargetOptions(.{});
+    const optimize = b.standardOptimizeOption(.{});
+
+    const static_mod = b.createModule(.{
+        .root_source_file = b.path("src/lib.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    const static_lib = b.addLibrary(.{
+        .name = "ingot",
+        .linkage = .static,
+        .root_module = static_mod,
+    });
+    static_lib.installHeader(b.path("include/ingot.h"), "ingot.h");
+    b.installArtifact(static_lib);
+
+    const shared_mod = b.createModule(.{
+        .root_source_file = b.path("src/lib.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    const shared_lib = b.addLibrary(.{
+        .name = "ingot",
+        .linkage = .dynamic,
+        .root_module = shared_mod,
+    });
+    shared_lib.installHeader(b.path("include/ingot.h"), "ingot.h");
+    b.installArtifact(shared_lib);
+
+    const test_mod = b.createModule(.{
+        .root_source_file = b.path("src/lib.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    const unit_tests = b.addTest(.{ .root_module = test_mod });
+    const run_unit_tests = b.addRunArtifact(unit_tests);
+    const test_step = b.step("test", "Run unit tests");
+    test_step.dependOn(&run_unit_tests.step);
+
+    const capi_mod = b.createModule(.{
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    capi_mod.addIncludePath(b.path("include"));
+    capi_mod.addCSourceFile(.{
+        .file = b.path("tests/capi_test.c"),
+        .flags = &.{ "-std=c11", "-Wall", "-Wextra" },
+    });
+    capi_mod.linkLibrary(static_lib);
+    const capi_test = b.addExecutable(.{
+        .name = "capi_test",
+        .root_module = capi_mod,
+    });
+    const run_capi_test = b.addRunArtifact(capi_test);
+    test_step.dependOn(&run_capi_test.step);
+}

@@ -1,0 +1,255 @@
+#ifndef INGOT_H
+#define INGOT_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#if defined(_WIN32)
+#define IG_API __declspec(dllexport)
+#else
+#define IG_API __attribute__((visibility("default")))
+#endif
+
+typedef struct ig_context ig_context;
+typedef struct ig_module ig_module;
+typedef struct ig_func ig_func;
+typedef struct ig_builder ig_builder;
+typedef struct ig_var ig_var;
+typedef struct ig_block ig_block;
+typedef struct ig_value ig_value;
+typedef struct ig_type ig_type;
+typedef struct ig_global ig_global;
+typedef struct ig_target ig_target;
+typedef struct ig_jit ig_jit;
+
+typedef enum ig_status {
+    IG_OK = 0,
+    IG_ERROR_INVALID_ARGUMENT = 1,
+    IG_ERROR_OUT_OF_MEMORY = 2,
+    IG_ERROR_VERIFY = 3,
+    IG_ERROR_PARSE = 4,
+    IG_ERROR_COMPILE = 5,
+    IG_ERROR_TARGET = 6,
+    IG_ERROR_UNSUPPORTED = 7,
+    IG_ERROR_IO = 8,
+    IG_ERROR_UNDEFINED_BEHAVIOR = 9,
+    IG_ERROR_NOT_FOUND = 10
+} ig_status;
+
+typedef enum ig_cc {
+    IG_CC_C = 0,
+    IG_CC_FAST = 1,
+    IG_CC_COLD = 2,
+    IG_CC_PRESERVE_MOST = 3,
+    IG_CC_TAIL = 4
+} ig_cc;
+
+typedef enum ig_cmp_pred {
+    IG_CMP_EQ = 0,
+    IG_CMP_NE = 1,
+    IG_CMP_ULT = 2,
+    IG_CMP_ULE = 3,
+    IG_CMP_UGT = 4,
+    IG_CMP_UGE = 5,
+    IG_CMP_SLT = 6,
+    IG_CMP_SLE = 7,
+    IG_CMP_SGT = 8,
+    IG_CMP_SGE = 9,
+    IG_CMP_OEQ = 10,
+    IG_CMP_ONE = 11,
+    IG_CMP_OLT = 12,
+    IG_CMP_OLE = 13,
+    IG_CMP_OGT = 14,
+    IG_CMP_OGE = 15,
+    IG_CMP_ORD = 16,
+    IG_CMP_UNO = 17
+} ig_cmp_pred;
+
+enum {
+    IG_FLAG_NSW = 1u << 0,
+    IG_FLAG_NUW = 1u << 1,
+    IG_FLAG_EXACT = 1u << 2,
+    IG_FLAG_INBOUNDS = 1u << 3,
+    IG_FLAG_NNAN = 1u << 4,
+    IG_FLAG_NINF = 1u << 5,
+    IG_FLAG_NSZ = 1u << 6,
+    IG_FLAG_REASSOC = 1u << 7,
+    IG_FLAG_CONTRACT = 1u << 8,
+    IG_FLAG_ARCP = 1u << 9,
+    IG_FLAG_VOLATILE = 1u << 10
+};
+
+typedef struct ig_options {
+    int32_t opt_level;
+    int32_t debug_info;
+} ig_options;
+
+IG_API const char *ig_status_string(ig_status status);
+
+IG_API ig_context *ig_context_new(void);
+IG_API void ig_context_free(ig_context *ctx);
+
+IG_API ig_module *ig_module_new(ig_context *ctx, const char *name);
+IG_API ig_func *ig_func_new(
+    ig_module *module,
+    const char *name,
+    ig_cc cc,
+    ig_type **param_types,
+    size_t param_count,
+    ig_type *ret_type
+);
+IG_API ig_func *ig_module_find_func(ig_module *module, const char *name);
+IG_API ig_global *ig_global_new(ig_module *module, const char *name, ig_type *ty, int is_extern);
+IG_API ig_status ig_module_verify(ig_module *module);
+
+IG_API ig_type *ig_type_void(ig_context *ctx);
+IG_API ig_type *ig_type_int(ig_context *ctx, uint32_t bits);
+IG_API ig_type *ig_type_float(ig_context *ctx, uint32_t bits);
+IG_API ig_type *ig_type_ptr(ig_context *ctx);
+IG_API ig_type *ig_type_vector(ig_context *ctx, uint32_t lanes, ig_type *elem, int scalable);
+
+IG_API ig_builder *ig_builder_new(ig_func *func);
+IG_API void ig_builder_at(ig_builder *builder, ig_block *block);
+IG_API ig_block *ig_block_new(ig_builder *builder);
+IG_API ig_block *ig_block_new_named(ig_builder *builder, const char *name);
+IG_API ig_var *ig_builder_var(ig_builder *builder, ig_type *ty);
+IG_API ig_var *ig_builder_param_var(ig_builder *builder, uint32_t index);
+IG_API ig_status ig_builder_def(ig_builder *builder, ig_var *var, ig_value *value);
+IG_API ig_value *ig_builder_use(ig_builder *builder, ig_var *var);
+IG_API ig_status ig_builder_seal(ig_builder *builder, ig_block *block);
+
+IG_API ig_status ig_builder_br(ig_builder *builder, ig_block *target);
+IG_API ig_status ig_builder_br_args(
+    ig_builder *builder,
+    ig_block *target,
+    ig_value **args,
+    size_t arg_count
+);
+IG_API ig_status ig_builder_brif(
+    ig_builder *builder,
+    ig_value *cond,
+    ig_block *then_block,
+    ig_block *else_block
+);
+IG_API ig_status ig_builder_brif_args(
+    ig_builder *builder,
+    ig_value *cond,
+    ig_block *then_block,
+    ig_value **then_args,
+    size_t then_arg_count,
+    ig_block *else_block,
+    ig_value **else_args,
+    size_t else_arg_count
+);
+IG_API ig_status ig_builder_ret(ig_builder *builder, ig_value *value);
+IG_API ig_status ig_builder_unreachable(ig_builder *builder);
+
+IG_API ig_value *ig_const_int(ig_builder *builder, ig_type *ty, int64_t value);
+IG_API ig_value *ig_const_uint(ig_builder *builder, ig_type *ty, uint64_t value);
+IG_API ig_value *ig_const_float(ig_builder *builder, ig_type *ty, double value);
+IG_API ig_value *ig_const_null(ig_builder *builder, ig_type *ty);
+
+IG_API ig_value *ig_add(ig_builder *b, ig_value *a, ig_value *c, uint32_t flags);
+IG_API ig_value *ig_sub(ig_builder *b, ig_value *a, ig_value *c, uint32_t flags);
+IG_API ig_value *ig_mul(ig_builder *b, ig_value *a, ig_value *c, uint32_t flags);
+IG_API ig_value *ig_udiv(ig_builder *b, ig_value *a, ig_value *c, uint32_t flags);
+IG_API ig_value *ig_sdiv(ig_builder *b, ig_value *a, ig_value *c, uint32_t flags);
+IG_API ig_value *ig_urem(ig_builder *b, ig_value *a, ig_value *c, uint32_t flags);
+IG_API ig_value *ig_srem(ig_builder *b, ig_value *a, ig_value *c, uint32_t flags);
+IG_API ig_value *ig_and(ig_builder *b, ig_value *a, ig_value *c, uint32_t flags);
+IG_API ig_value *ig_or(ig_builder *b, ig_value *a, ig_value *c, uint32_t flags);
+IG_API ig_value *ig_xor(ig_builder *b, ig_value *a, ig_value *c, uint32_t flags);
+IG_API ig_value *ig_shl(ig_builder *b, ig_value *a, ig_value *c, uint32_t flags);
+IG_API ig_value *ig_lshr(ig_builder *b, ig_value *a, ig_value *c, uint32_t flags);
+IG_API ig_value *ig_ashr(ig_builder *b, ig_value *a, ig_value *c, uint32_t flags);
+
+IG_API ig_value *ig_fadd(ig_builder *b, ig_value *a, ig_value *c, uint32_t flags);
+IG_API ig_value *ig_fsub(ig_builder *b, ig_value *a, ig_value *c, uint32_t flags);
+IG_API ig_value *ig_fmul(ig_builder *b, ig_value *a, ig_value *c, uint32_t flags);
+IG_API ig_value *ig_fdiv(ig_builder *b, ig_value *a, ig_value *c, uint32_t flags);
+IG_API ig_value *ig_fneg(ig_builder *b, ig_value *a, uint32_t flags);
+IG_API ig_value *ig_fabs(ig_builder *b, ig_value *a, uint32_t flags);
+
+IG_API ig_value *ig_icmp(ig_builder *b, ig_cmp_pred pred, ig_value *a, ig_value *c);
+IG_API ig_value *ig_fcmp(ig_builder *b, ig_cmp_pred pred, ig_value *a, ig_value *c);
+
+IG_API ig_value *ig_sext(ig_builder *b, ig_value *v, ig_type *to);
+IG_API ig_value *ig_zext(ig_builder *b, ig_value *v, ig_type *to);
+IG_API ig_value *ig_trunc(ig_builder *b, ig_value *v, ig_type *to);
+IG_API ig_value *ig_bitcast(ig_builder *b, ig_value *v, ig_type *to);
+IG_API ig_value *ig_sitofp(ig_builder *b, ig_value *v, ig_type *to);
+IG_API ig_value *ig_uitofp(ig_builder *b, ig_value *v, ig_type *to);
+IG_API ig_value *ig_fptosi(ig_builder *b, ig_value *v, ig_type *to);
+IG_API ig_value *ig_fptoui(ig_builder *b, ig_value *v, ig_type *to);
+IG_API ig_value *ig_fpext(ig_builder *b, ig_value *v, ig_type *to);
+IG_API ig_value *ig_fptrunc(ig_builder *b, ig_value *v, ig_type *to);
+
+IG_API ig_value *ig_select(ig_builder *b, ig_value *cond, ig_value *if_true, ig_value *if_false);
+IG_API ig_value *ig_freeze(ig_builder *b, ig_value *v);
+IG_API ig_value *ig_ptradd(ig_builder *b, ig_value *base, ig_value *offset, uint32_t flags);
+
+IG_API ig_value *ig_alloca(ig_builder *b, ig_type *elem_ty, ig_value *count, uint32_t alignment);
+IG_API ig_value *ig_load(
+    ig_builder *b,
+    ig_type *ty,
+    ig_value *ptr,
+    uint32_t alignment,
+    uint32_t flags
+);
+IG_API ig_value *ig_store(
+    ig_builder *b,
+    ig_value *ptr,
+    ig_value *value,
+    uint32_t alignment,
+    uint32_t flags
+);
+
+IG_API ig_value *ig_call(ig_builder *b, ig_func *callee, ig_value **args, size_t arg_count);
+IG_API ig_value *ig_call_symbol(
+    ig_builder *b,
+    const char *symbol,
+    ig_type *ret_type,
+    ig_value **args,
+    size_t arg_count,
+    ig_cc cc
+);
+IG_API ig_value *ig_call_indirect(
+    ig_builder *b,
+    ig_value *callee,
+    ig_value **args,
+    size_t arg_count,
+    ig_type *ret_type,
+    ig_cc cc
+);
+
+IG_API ig_target *ig_target_host(ig_context *ctx);
+IG_API void ig_target_free(ig_target *target);
+IG_API ig_status ig_compile_object(
+    ig_module *module,
+    ig_target *target,
+    const ig_options *options,
+    const char *path
+);
+IG_API ig_status ig_compile_object_mem(
+    ig_module *module,
+    ig_target *target,
+    const ig_options *options,
+    uint8_t **out_data,
+    size_t *out_size
+);
+IG_API void ig_free(void *ptr);
+
+IG_API ig_jit *ig_jit_new(ig_context *ctx, ig_target *target);
+IG_API void ig_jit_free(ig_jit *jit);
+IG_API ig_status ig_jit_add_module(ig_jit *jit, ig_module *module, const ig_options *options);
+IG_API void *ig_jit_lookup(ig_jit *jit, const char *name);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

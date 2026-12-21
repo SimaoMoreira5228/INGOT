@@ -94,4 +94,3 @@ pub const TypeKey = struct {
     elem_kind: Type.Kind = .void,
     elem_bits: u16 = 0,
 };
-
