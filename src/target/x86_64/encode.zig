@@ -407,6 +407,18 @@ pub const Encoder = struct {
         try self.shiftCl64(.rax, 7);
     }
 
+    pub fn shlRegCl(self: *Encoder, reg: Reg) !void {
+        try self.shiftCl64(reg, 4);
+    }
+
+    pub fn shrRegCl(self: *Encoder, reg: Reg) !void {
+        try self.shiftCl64(reg, 5);
+    }
+
+    pub fn sarRegCl(self: *Encoder, reg: Reg) !void {
+        try self.shiftCl64(reg, 7);
+    }
+
     pub fn andRegImm32(self: *Encoder, reg: Reg, value: u32) !void {
         const r = @backingInt(reg);
         try self.rex(false, false, r >= 8);
@@ -534,6 +546,14 @@ pub const Encoder = struct {
         try self.rex(false, dst_xmm >= 8, src_xmm >= 8);
         try self.byte(0x0F);
         try self.byte(op.opcode());
+        try self.byte(modrmReg(dst_xmm, src_xmm));
+    }
+
+    pub fn sseMov(self: *Encoder, is_f32: bool, dst_xmm: u8, src_xmm: u8) !void {
+        try self.byte(if (is_f32) 0xF3 else 0xF2);
+        try self.rex(false, dst_xmm >= 8, src_xmm >= 8);
+        try self.byte(0x0F);
+        try self.byte(0x10);
         try self.byte(modrmReg(dst_xmm, src_xmm));
     }
 
