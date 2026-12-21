@@ -192,4 +192,19 @@ pub fn build(b: *std.Build) void {
     cli_compile_aarch64.addArg("-o");
     _ = cli_compile_aarch64.addOutputFileArg("sum_aarch64.o");
     test_step.dependOn(&cli_compile_aarch64.step);
+
+    const bench_mod = b.createModule(.{
+        .root_source_file = b.path("bench/main.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    const bench = b.addExecutable(.{
+        .name = "bench",
+        .root_module = bench_mod,
+    });
+    const bench_run = b.addRunArtifact(bench);
+    bench_run.addArtifactArg2(cli, .{});
+    bench_run.stdio = .inherit;
+    const bench_step = b.step("bench", "Benchmark INGOT against gcc -O2");
+    bench_step.dependOn(&bench_run.step);
 }
