@@ -7,6 +7,7 @@ const encode = @import("encode.zig");
 const abi = @import("abi.zig");
 const ct = @import("codegen_types.zig");
 const fn_compile = @import("fn_compile.zig");
+const mir_codegen = @import("mir_codegen.zig");
 
 const Type = types.Type;
 const Function = ir.Function;
@@ -121,6 +122,10 @@ fn compileFunction(
     enc: *encode.Encoder,
     relocs: *std.ArrayList(Reloc),
 ) Error!FunctionInfo {
+    if (mir_codegen.supports(func)) {
+        return mir_codegen.compileFunction(gpa, arena, func, enc, relocs);
+    }
+
     var custom: ?abi.Convention = null;
     switch (func.cc) {
         .c => {},
