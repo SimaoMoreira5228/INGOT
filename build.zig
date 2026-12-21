@@ -99,4 +99,22 @@ pub fn build(b: *std.Build) void {
     });
     const run_capi_compile_test = b.addRunArtifact(capi_compile_test);
     test_step.dependOn(&run_capi_compile_test.step);
+
+    const cli_diff_sum = b.addRunArtifact(cli);
+    cli_diff_sum.addArgs(&.{ "diff", "--func", "sum" });
+    cli_diff_sum.addFileArg(b.path("tests/ir/sum.ig"));
+    cli_diff_sum.addArgs(&.{ "--", "10" });
+    test_step.dependOn(&cli_diff_sum.step);
+
+    const cli_diff_fact = b.addRunArtifact(cli);
+    cli_diff_fact.addArgs(&.{ "diff", "--func", "fact" });
+    cli_diff_fact.addFileArg(b.path("tests/ir/fact.ig"));
+    cli_diff_fact.addArgs(&.{ "--", "10" });
+    test_step.dependOn(&cli_diff_fact.step);
+
+    const cli_diff_globals = b.addRunArtifact(cli);
+    cli_diff_globals.addArgs(&.{ "diff", "--func", "inc" });
+    cli_diff_globals.addFileArg(b.path("tests/ir/globals.ig"));
+    cli_diff_globals.addArgs(&.{ "--", "5" });
+    test_step.dependOn(&cli_diff_globals.step);
 }
