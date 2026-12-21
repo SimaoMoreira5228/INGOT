@@ -11,6 +11,7 @@ pub const FunctionInfo = object_types.FunctionInfo;
 pub const RelocKind = object_types.RelocKind;
 pub const Reloc = object_types.Reloc;
 pub const GlobalInfo = object_types.GlobalInfo;
+pub const TrapInfo = object_types.TrapInfo;
 pub const CompiledModule = object_types.CompiledModule;
 
 pub const Error = error{

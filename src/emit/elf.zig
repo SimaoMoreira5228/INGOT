@@ -5,6 +5,7 @@ const Arch = object_types.Arch;
 const FunctionInfo = object_types.FunctionInfo;
 const Reloc = object_types.Reloc;
 const GlobalInfo = object_types.GlobalInfo;
+const TrapInfo = object_types.TrapInfo;
 
 pub const Error = error{
     DuplicateSymbol,
@@ -25,19 +26,26 @@ const elf_header_size: usize = 64;
 const section_header_size: usize = 64;
 const symbol_size: usize = 24;
 const rela_size: usize = 24;
-const section_count: usize = 7;
+const trap_entry_size: usize = 24;
+const section_count: usize = 9;
+const text_section_symbol: u32 = 1;
+const first_global_symbol: u32 = 2;
 
 const section_index = struct {
     const text: u16 = 1;
     const rela_text: u16 = 2;
     const data: u16 = 3;
-    const symtab: u16 = 4;
-    const strtab: u16 = 5;
-    const shstrtab: u16 = 6;
+    const traps: u16 = 4;
+    const rela_traps: u16 = 5;
+    const symtab: u16 = 6;
+    const strtab: u16 = 7;
+    const shstrtab: u16 = 8;
 };
 
+const r_x86_64_64: u32 = 1;
 const r_x86_64_pc32: u32 = 2;
 const r_x86_64_plt32: u32 = 4;
+const r_aarch64_abs64: u32 = 257;
 const r_aarch64_adr_prel_pg_hi21: u32 = 275;
 const r_aarch64_add_abs_lo12_nc: u32 = 277;
 const r_aarch64_jump26: u32 = 282;
@@ -140,6 +148,13 @@ fn relocType(arch: Arch, kind: object_types.RelocKind) Error!u32 {
     };
 }
 
+fn trapRelocType(arch: Arch) u32 {
+    return switch (arch) {
+        .x86_64 => r_x86_64_64,
+        .aarch64 => r_aarch64_abs64,
+    };
+}
+
 fn machineFor(arch: Arch) u16 {
     return switch (arch) {
         .x86_64 => em_x86_64,
@@ -154,8 +169,9 @@ pub fn emitElf64(
     relocs: []const Reloc,
     data: []const u8,
     globals: []const GlobalInfo,
+    traps: []const TrapInfo,
 ) Error![]u8 {
-    return emitElf64ForArch(gpa, .x86_64, text, functions, relocs, data, globals);
+    return emitElf64ForArch(gpa, .x86_64, text, functions, relocs, data, globals, traps);
 }
 
 pub fn emitElf64ForArch(
@@ -166,6 +182,7 @@ pub fn emitElf64ForArch(
     relocs: []const Reloc,
     data: []const u8,
     globals: []const GlobalInfo,
+    traps: []const TrapInfo,
 ) Error![]u8 {
     for (relocs) |reloc| {
         _ = try relocType(arch, reloc.kind);
@@ -180,6 +197,13 @@ pub fn emitElf64ForArch(
         .name = "",
         .info = 0,
         .shndx = 0,
+        .value = 0,
+        .size = 0,
+    });
+    try symbols.append(arena, .{
+        .name = "",
+        .info = 0x03,
+        .shndx = section_index.text,
         .value = 0,
         .size = 0,
     });
@@ -239,6 +263,7 @@ pub fn emitElf64ForArch(
     var strtab: std.ArrayList(u8) = .empty;
     try strtab.append(arena, 0);
     for (symbols.items[1..]) |*symbol| {
+        if (symbol.name.len == 0) continue;
         if (strtab.items.len > std.math.maxInt(u32)) return error.OutputTooLarge;
         symbol.name_off = @intCast(strtab.items.len);
         try strtab.appendSlice(arena, symbol.name);
@@ -248,17 +273,23 @@ pub fn emitElf64ForArch(
     var shstrtab: std.ArrayList(u8) = .empty;
     try shstrtab.append(arena, 0);
     const text_name_off = try appendName(&shstrtab, arena, ".text");
-    const rela_name_off = try appendName(&shstrtab, arena, ".rela.text");
+    const rela_text_name_off = try appendName(&shstrtab, arena, ".rela.text");
     const data_name_off = try appendName(&shstrtab, arena, ".data");
+    const traps_name_off = try appendName(&shstrtab, arena, ".ingot_traps");
+    const rela_traps_name_off = try appendName(&shstrtab, arena, ".rela.ingot_traps");
     const symtab_name_off = try appendName(&shstrtab, arena, ".symtab");
     const strtab_name_off = try appendName(&shstrtab, arena, ".strtab");
     const shstrtab_name_off = try appendName(&shstrtab, arena, ".shstrtab");
 
     const text_offset = try alignUp(elf_header_size, 16);
-    const rela_offset = try alignUp(try addSize(text_offset, text.len), 8);
-    const rela_bytes = try mulSize(relocs.len, rela_size);
-    const data_offset = try alignUp(try addSize(rela_offset, rela_bytes), 16);
-    const symtab_offset = try alignUp(try addSize(data_offset, data.len), 8);
+    const rela_text_offset = try alignUp(try addSize(text_offset, text.len), 8);
+    const rela_text_bytes = try mulSize(relocs.len, rela_size);
+    const data_offset = try alignUp(try addSize(rela_text_offset, rela_text_bytes), 16);
+    const traps_offset = try alignUp(try addSize(data_offset, data.len), 8);
+    const traps_bytes = try mulSize(traps.len, trap_entry_size);
+    const rela_traps_offset = try alignUp(try addSize(traps_offset, traps_bytes), 8);
+    const rela_traps_bytes = try mulSize(traps.len, rela_size);
+    const symtab_offset = try alignUp(try addSize(rela_traps_offset, rela_traps_bytes), 8);
     const symtab_bytes = try mulSize(symbols.items.len, symbol_size);
     const strtab_offset = try addSize(symtab_offset, symtab_bytes);
     const shstrtab_offset = try addSize(strtab_offset, strtab.items.len);
@@ -298,13 +329,32 @@ pub fn emitElf64ForArch(
         @memcpy(out[data_offset..][0..data.len], data);
     }
 
+    for (traps, 0..) |trap, i| {
+        const base = traps_offset + i * trap_entry_size;
+        putU64(out, base + 0, 0);
+        putU16(out, base + 8, trap.code);
+        putU16(out, base + 10, 0);
+        putU32(out, base + 12, trap.line);
+        putU32(out, base + 16, trap.column);
+        putU32(out, base + 20, 0);
+    }
+
     for (relocs, 0..) |reloc, i| {
-        const base = rela_offset + i * rela_size;
+        const base = rela_text_offset + i * rela_size;
         putU64(out, base + 0, reloc.offset);
         const rel_type = try relocType(arch, reloc.kind);
         const info = (@as(u64, reloc_symbol_indices[i]) << 32) | @as(u64, rel_type);
         putU64(out, base + 8, info);
         putI64(out, base + 16, reloc.addend);
+    }
+
+    const trap_rel_type = trapRelocType(arch);
+    for (traps, 0..) |trap, i| {
+        const base = rela_traps_offset + i * rela_size;
+        putU64(out, base + 0, i * trap_entry_size);
+        const info = (@as(u64, text_section_symbol) << 32) | @as(u64, trap_rel_type);
+        putU64(out, base + 8, info);
+        putI64(out, base + 16, @intCast(trap.offset));
     }
 
     for (symbols.items, 0..) |symbol, i| {
@@ -343,11 +393,11 @@ pub fn emitElf64ForArch(
     try putSectionHeader(
         out,
         rela_header,
-        rela_name_off,
+        rela_text_name_off,
         4,
         shf_info_link,
-        rela_offset,
-        rela_bytes,
+        rela_text_offset,
+        rela_text_bytes,
         section_index.symtab,
         section_index.text,
         8,
@@ -369,6 +419,36 @@ pub fn emitElf64ForArch(
         0,
     );
 
+    const traps_header = section_headers_offset + section_index.traps * section_header_size;
+    try putSectionHeader(
+        out,
+        traps_header,
+        traps_name_off,
+        1,
+        shf_alloc,
+        traps_offset,
+        traps_bytes,
+        0,
+        0,
+        8,
+        trap_entry_size,
+    );
+
+    const rela_traps_header = section_headers_offset + section_index.rela_traps * section_header_size;
+    try putSectionHeader(
+        out,
+        rela_traps_header,
+        rela_traps_name_off,
+        4,
+        shf_info_link,
+        rela_traps_offset,
+        rela_traps_bytes,
+        section_index.symtab,
+        section_index.traps,
+        8,
+        rela_size,
+    );
+
     const symtab_header = section_headers_offset + section_index.symtab * section_header_size;
     try putSectionHeader(
         out,
@@ -379,7 +459,7 @@ pub fn emitElf64ForArch(
         symtab_offset,
         symtab_bytes,
         section_index.strtab,
-        1,
+        first_global_symbol,
         8,
         symbol_size,
     );

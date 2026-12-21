@@ -34,6 +34,7 @@ pub const FnCompiler = struct {
     func: *Function,
     enc: *encode.Encoder,
     relocs: *std.ArrayList(Reloc),
+    traps: *std.ArrayList(ct.TrapInfo),
     slots: []u32,
     alloca_offsets: []u32,
     temp_slots: []u32,
@@ -341,6 +342,16 @@ pub const FnCompiler = struct {
         self.labels.items[label] = self.enc.len();
     }
 
+    pub fn emitTrap(self: *FnCompiler, code: u16) Error!void {
+        const offset = self.enc.len();
+        if (offset > std.math.maxInt(u32)) return error.OutputTooLarge;
+        try self.traps.append(self.gpa, .{
+            .offset = @intCast(offset),
+            .code = code,
+        });
+        try self.enc.ud2();
+    }
+
     fn blockLabel(self: *const FnCompiler, block: *const Block) Error!u32 {
         if (block.id >= self.block_labels.len) return error.InvalidBlock;
         const label = self.block_labels[block.id];
@@ -457,8 +468,8 @@ pub const FnCompiler = struct {
             .br => try self.lowerBr(v),
             .brif => try self.lowerBrIf(v),
             .ret => try self.lowerRet(v),
-            .unreachable_ => try self.enc.ud2(),
-            .trap => try self.enc.ud2(),
+            .unreachable_ => try self.emitTrap(v.trap_code),
+            .trap => try self.emitTrap(v.trap_code),
             .check_null => try lower.lowerCheckNull(self, v),
             .check_bounds => try lower.lowerCheckBounds(self, v),
             .udiv_safe, .sdiv_safe, .urem_safe, .srem_safe => try lower.lowerScalar(self, v),

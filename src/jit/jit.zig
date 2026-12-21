@@ -70,6 +70,7 @@ pub const Jit = struct {
             self.gpa.free(compiled.relocs);
             self.gpa.free(compiled.data);
             self.gpa.free(compiled.globals);
+            self.gpa.free(compiled.traps);
         }
 
         if (compiled.text.len == 0 and compiled.data.len == 0 and

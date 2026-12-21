@@ -455,6 +455,7 @@ test "ELF custom convention calls link and run with a C harness" {
         alloc.free(compiled.relocs);
         alloc.free(compiled.data);
         alloc.free(compiled.globals);
+        alloc.free(compiled.traps);
     }
 
     try std.testing.expectEqual(@as(usize, 3), compiled.relocs.len);
@@ -477,6 +478,7 @@ test "ELF custom convention calls link and run with a C harness" {
         compiled.relocs,
         compiled.data,
         compiled.globals,
+        compiled.traps,
     );
     defer alloc.free(object_bytes);
 

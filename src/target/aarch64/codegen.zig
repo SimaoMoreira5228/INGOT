@@ -22,6 +22,7 @@ pub const FunctionInfo = ct.FunctionInfo;
 pub const RelocKind = ct.RelocKind;
 pub const Reloc = ct.Reloc;
 pub const GlobalInfo = ct.GlobalInfo;
+pub const TrapInfo = ct.TrapInfo;
 pub const CompiledModule = ct.CompiledModule;
 pub const Error = ct.Error;
 
@@ -45,8 +46,11 @@ pub fn compileModule(gpa: std.mem.Allocator, module: *ir.Module, options: Compil
     var relocs: std.ArrayList(Reloc) = .empty;
     errdefer relocs.deinit(gpa);
 
+    var traps: std.ArrayList(TrapInfo) = .empty;
+    errdefer traps.deinit(gpa);
+
     for (module.functions.items) |func| {
-        const info = try compileFunction(gpa, arena, func, &enc, &relocs);
+        const info = try compileFunction(gpa, arena, func, &enc, &relocs, &traps);
         try functions.append(gpa, info);
     }
 
@@ -62,9 +66,12 @@ pub fn compileModule(gpa: std.mem.Allocator, module: *ir.Module, options: Compil
     errdefer gpa.free(func_slice);
     const reloc_slice = try relocs.toOwnedSlice(gpa);
     errdefer gpa.free(reloc_slice);
+    const trap_slice = try traps.toOwnedSlice(gpa);
+    errdefer gpa.free(trap_slice);
     const data_slice = try data.toOwnedSlice(gpa);
     errdefer gpa.free(data_slice);
     const global_slice = try globals.toOwnedSlice(gpa);
+    errdefer gpa.free(global_slice);
 
     return .{
         .text = text,
@@ -72,6 +79,7 @@ pub fn compileModule(gpa: std.mem.Allocator, module: *ir.Module, options: Compil
         .relocs = reloc_slice,
         .data = data_slice,
         .globals = global_slice,
+        .traps = trap_slice,
     };
 }
 
@@ -115,6 +123,7 @@ fn compileFunction(
     func: *Function,
     enc: *encode.Encoder,
     relocs: *std.ArrayList(Reloc),
+    traps: *std.ArrayList(TrapInfo),
 ) Error!FunctionInfo {
     var custom = try abi.resolveConvention(arena, func);
     var preserved: []abi.Preserved = &.{};
@@ -159,6 +168,7 @@ fn compileFunction(
         .func = func,
         .enc = enc,
         .relocs = relocs,
+        .traps = traps,
         .slots = slots,
         .alloca_offsets = alloca_offsets,
         .temp_slots = temp_slots,

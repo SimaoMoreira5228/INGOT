@@ -38,10 +38,18 @@ pub const GlobalInfo = struct {
     alignment: u32,
 };
 
+pub const TrapInfo = struct {
+    offset: u32,
+    code: u16,
+    line: u32 = 0,
+    column: u32 = 0,
+};
+
 pub const CompiledModule = struct {
     text: []u8,
     functions: []FunctionInfo,
     relocs: []Reloc,
     data: []u8,
     globals: []GlobalInfo,
+    traps: []TrapInfo,
 };

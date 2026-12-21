@@ -554,7 +554,7 @@ pub fn lowerCheckNull(ctx: anytype, v: *Value) !void {
     const ok = try ctx.newLabel();
     try ctx.loadValueToReg(v.operands[0], R.x9);
     try ctx.emitCbnz(R.x9, ok);
-    try ctx.enc.brk(v.trap_code);
+    try ctx.emitTrap(v.trap_code);
     try ctx.bindLabel(ok);
 }
 
@@ -564,7 +564,7 @@ pub fn lowerCheckBounds(ctx: anytype, v: *Value) !void {
     try ctx.loadValueToReg(v.operands[1], R.x10);
     try ctx.enc.cmpReg64(R.x9, R.x10);
     try ctx.emitBcc(.cc, ok);
-    try ctx.enc.brk(v.trap_code);
+    try ctx.emitTrap(v.trap_code);
     try ctx.bindLabel(ok);
 }
 
