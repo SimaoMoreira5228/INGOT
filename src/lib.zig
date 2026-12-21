@@ -5,6 +5,7 @@ pub const verifier = @import("ir/verifier.zig");
 pub const text = @import("ir/text.zig");
 pub const binary = @import("ir/binary.zig");
 pub const interp = @import("interp/interp.zig");
+pub const qbe = @import("frontend/qbe.zig");
 pub const codegen = @import("target/x86_64/codegen.zig");
 pub const encode = @import("target/x86_64/encode.zig");
 pub const elf = @import("emit/elf.zig");

@@ -6,6 +6,7 @@ const verifier = ingot.verifier;
 const text = ingot.text;
 const binary = ingot.binary;
 const interp = ingot.interp;
+const qbe = ingot.qbe;
 const object = ingot.object;
 const jit_mod = ingot.jit;
 
@@ -23,6 +24,7 @@ const Command = enum {
     diff,
     compile,
     encode,
+    from_qbe,
     dump,
 };
 
@@ -55,6 +57,7 @@ fn run(init: std.process.Init) !void {
         .diff => try cmdDiff(init, args[2..]),
         .compile => try cmdCompile(init, args[2..]),
         .encode => try cmdEncode(init, args[2..]),
+        .from_qbe => try cmdFromQbe(init, args[2..]),
         .dump => try cmdDump(init, args[2..]),
     }
 }
@@ -68,6 +71,7 @@ fn parseCommand(s: []const u8) ?Command {
     if (std.mem.eql(u8, s, "diff")) return .diff;
     if (std.mem.eql(u8, s, "compile")) return .compile;
     if (std.mem.eql(u8, s, "encode")) return .encode;
+    if (std.mem.eql(u8, s, "from-qbe")) return .from_qbe;
     if (std.mem.eql(u8, s, "dump")) return .dump;
     return null;
 }
@@ -84,6 +88,7 @@ fn printUsage(io: Io) !void {
         \\  diff [--func name] <file.ig> [-- args...]
         \\  compile [-O0|-O1|-O2|-O3|-Os] [--target t] <file.ig|.igb> -o <out.o>
         \\  encode <file.ig> -o <out.igb>
+        \\  from-qbe <file.ssa> -o <out.ig|out.igb>
         \\  dump <file.ig|.igb>
         \\  version
         \\
@@ -166,6 +171,46 @@ fn cmdEncode(init: std.process.Init, args: []const []const u8) !void {
     defer destroyModuleContext(moduleContext(module));
 
     const bytes = try binary.encodeModule(init.gpa, module);
+    defer init.gpa.free(bytes);
+    try Io.Dir.cwd().writeFile(init.io, .{ .sub_path = out_path, .data = bytes });
+}
+
+fn cmdFromQbe(init: std.process.Init, args: []const []const u8) !void {
+    var input: ?[]const u8 = null;
+    var output: ?[]const u8 = null;
+    var i: usize = 0;
+    while (i < args.len) : (i += 1) {
+        const arg = args[i];
+        if (std.mem.eql(u8, arg, "-o")) {
+            i += 1;
+            if (i >= args.len) return error.MissingOutput;
+            output = args[i];
+        } else if (std.mem.startsWith(u8, arg, "-")) {
+            return error.UnknownOption;
+        } else if (input == null) {
+            input = arg;
+        } else {
+            return error.TooManyInputs;
+        }
+    }
+
+    const in_path = input orelse return error.MissingInput;
+    const out_path = output orelse return error.MissingOutput;
+
+    const ctx = try init.gpa.create(ir.Context);
+    ctx.* = try ir.Context.init(init.gpa);
+    defer {
+        ctx.deinit();
+        init.gpa.destroy(ctx);
+    }
+
+    const source = try Io.Dir.cwd().readFileAlloc(init.io, in_path, ctx.alloc, .limited(64 * 1024 * 1024));
+    const module = try qbe.importModule(init.gpa, ctx, source);
+
+    const bytes = if (std.mem.endsWith(u8, out_path, ".igb"))
+        try binary.encodeModule(init.gpa, module)
+    else
+        try text.printModule(init.gpa, module);
     defer init.gpa.free(bytes);
     try Io.Dir.cwd().writeFile(init.io, .{ .sub_path = out_path, .data = bytes });
 }

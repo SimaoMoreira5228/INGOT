@@ -341,6 +341,13 @@ const Printer = struct {
             try self.print("0x{x}", .{@as(u64, @truncate(raw))});
         } else if (ty.isPtr()) {
             try self.print("0x{x}", .{@as(u64, @truncate(raw))});
+        } else if (ty.isVector()) {
+            try self.write("{ ");
+            for (init, 0..) |byte, i| {
+                if (i > 0) try self.write(", ");
+                try self.print("0x{x}", .{byte});
+            }
+            try self.write(" }");
         } else {
             try self.write("zeroinitializer");
         }

@@ -56,6 +56,9 @@ pub fn verifyModule(gpa: std.mem.Allocator, module: *Module) Error!void {
         try seen_globals.put(g.name, {});
         if (g.ty.isVoid()) return error.InvalidGlobalType;
         if (g.alignment == 0 or !std.math.isPowerOfTwo(g.alignment)) return error.InvalidGlobalType;
+        if (g.init) |init| {
+            if (init.len > g.ty.sizeBytes()) return error.InvalidGlobalType;
+        }
     }
 
     for (module.functions.items) |f| {

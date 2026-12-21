@@ -404,13 +404,17 @@ pub const Parser = struct {
                 got_align = true;
             } else if (self.match(.equal)) {
                 if (got_init) return error.InvalidGlobal;
-                const val = self.peek();
-                if (val.kind != .int and val.kind != .ident) return error.InvalidGlobal;
-                self.pos += 1;
-                if (val.kind == .ident and eq(val.text, "zeroinitializer")) {
-                    init = null;
+                if (ty.isVector()) {
+                    init = try self.parseVectorInit();
                 } else {
-                    init = try self.encodeGlobalInit(ty, val);
+                    const val = self.peek();
+                    if (val.kind != .int and val.kind != .ident) return error.InvalidGlobal;
+                    self.pos += 1;
+                    if (val.kind == .ident and eq(val.text, "zeroinitializer")) {
+                        init = null;
+                    } else {
+                        init = try self.encodeGlobalInit(ty, val);
+                    }
                 }
                 got_init = true;
             } else {
@@ -420,6 +424,22 @@ pub const Parser = struct {
 
         global.alignment = alignment;
         global.init = init;
+    }
+
+    fn parseVectorInit(self: *Parser) Error![]const u8 {
+        _ = try self.expect(.lbrace);
+        var bytes: std.ArrayList(u8) = .empty;
+        defer bytes.deinit(self.gpa);
+        if (!self.check(.rbrace)) {
+            while (true) {
+                const tok = try self.expect(.int);
+                const value = parseUnsigned(u8, tok.text) catch return error.InvalidNumber;
+                try bytes.append(self.gpa, value);
+                if (!self.match(.comma)) break;
+            }
+        }
+        _ = try self.expect(.rbrace);
+        return self.ctx.alloc.dupe(u8, bytes.items);
     }
 
     fn encodeGlobalInit(self: *Parser, ty: *const Type, tok: Token) Error![]const u8 {
