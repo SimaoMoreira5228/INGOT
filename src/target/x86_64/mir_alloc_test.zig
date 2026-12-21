@@ -10,6 +10,7 @@ const mir_codegen = @import("mir_codegen.zig");
 const mir_lower = @import("mir_lower.zig");
 const mir_opt = @import("mir_opt.zig");
 const mir_regalloc = @import("mir_regalloc.zig");
+const mir_frame = @import("mir_frame.zig");
 
 const Jit = jit_mod.Jit;
 const FunctionBuilder = builder_mod.FunctionBuilder;
@@ -59,24 +60,31 @@ fn callDsts(allocator: std.mem.Allocator, func: *const mir.Function) ![]mir.VReg
     return dsts.toOwnedSlice(allocator);
 }
 
-fn frameSizeOf(func: *const ir.Function) !u32 {
+const FrameLayoutResult = struct {
+    frame_size: u32,
+    callee_count: usize,
+};
+
+fn frameSizeOf(func: *const ir.Function) !FrameLayoutResult {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
-    var enc = encode.Encoder.init(std.testing.allocator);
-    defer enc.deinit();
-    var relocs: std.ArrayList(ct.Reloc) = .empty;
-    defer relocs.deinit(std.testing.allocator);
-    var traps: std.ArrayList(ct.TrapInfo) = .empty;
-    defer traps.deinit(std.testing.allocator);
-
-    const info = try mir_codegen.compileFunction(std.testing.allocator, arena.allocator(), func, &enc, &relocs, &traps);
-    const bytes = enc.code.items[info.offset..][0..info.size];
-    try std.testing.expect(bytes.len >= 4);
-    try std.testing.expectEqualSlices(u8, &.{ 0x55, 0x48, 0x89, 0xe5 }, bytes[0..4]);
-    if (bytes.len >= 11 and bytes[4] == 0x48 and bytes[5] == 0x81 and bytes[6] == 0xec) {
-        return std.mem.readInt(u32, bytes[7..][0..4], .little);
+    const allocator = arena.allocator();
+    const mir_func = try mir_lower.lower(allocator, func);
+    try mir_opt.optimize(allocator, mir_func);
+    const alloc = try mir_regalloc.allocate(allocator, mir_func);
+    var max_params: usize = 0;
+    for (mir_func.blocks) |block| {
+        max_params = @max(max_params, block.params.len);
     }
-    return 0;
+    const frame = try mir_frame.layoutFrame(allocator, mir_func, &alloc, max_params);
+    var callee_count: usize = 0;
+    for (alloc.callee_used) |used| {
+        if (used) callee_count += 1;
+    }
+    return .{
+        .frame_size = frame.frame_size,
+        .callee_count = callee_count,
+    };
 }
 
 test "mir allocator places call-crossing integers in callee-saved registers" {
@@ -226,8 +234,8 @@ test "mir allocator places call-crossing integers in callee-saved registers" {
         }
     }
     try std.testing.expectEqual(@as(usize, 6), crossing_count);
-    try std.testing.expectEqual(@as(usize, 5), callee_count);
-    try std.testing.expectEqual(@as(usize, 1), slot_count);
+    try std.testing.expectEqual(@as(usize, 6), callee_count);
+    try std.testing.expectEqual(@as(usize, 0), slot_count);
 
     const lowered_loop = try lowerAlloc(loop_call);
     defer lowered_loop.arena.deinit();
@@ -319,16 +327,18 @@ test "mir frame layout reserves slots only for spilled values" {
         _ = try fb.ret(value);
     }
 
-    try std.testing.expectEqual(@as(u32, 0), try frameSizeOf(id));
-    try std.testing.expectEqual(@as(u32, 0), try frameSizeOf(add_one));
+    const id_frame = try frameSizeOf(id);
+    try std.testing.expectEqual(@as(u32, 0), id_frame.frame_size);
+    const add_frame = try frameSizeOf(add_one);
+    try std.testing.expectEqual(@as(u32, 0), add_frame.frame_size);
 
     const call_frame = try frameSizeOf(with_call);
-    try std.testing.expect(call_frame > 0);
-    try std.testing.expectEqual(@as(u32, 0), call_frame % 16);
+    try std.testing.expect(call_frame.frame_size > 0);
+    try std.testing.expectEqual(@as(u32, 8), (@as(u32, @intCast(call_frame.callee_count * 8)) + call_frame.frame_size) % 16);
 
     const alloca_frame = try frameSizeOf(with_alloca);
-    try std.testing.expect(alloca_frame > 0);
-    try std.testing.expectEqual(@as(u32, 0), alloca_frame % 16);
+    try std.testing.expect(alloca_frame.frame_size > 0);
+    try std.testing.expectEqual(@as(u32, 0), alloca_frame.frame_size % 8);
 
     var jit = Jit.init(std.testing.allocator);
     defer jit.deinit();

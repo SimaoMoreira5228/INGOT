@@ -482,17 +482,17 @@ test "mir folds alloca and pointer offsets into memory addressing" {
         const body = try fb.newBlock("body");
         const exit = try fb.newBlock("exit");
         const idx = try loop.addParam(i64_ty, "idx");
-        var sums: [7]*ir.Value = undefined;
-        for (0..7) |i| {
+        var sums: [12]*ir.Value = undefined;
+        for (0..12) |i| {
             sums[i] = try loop.addParam(i64_ty, "s");
         }
-        var exits: [7]*ir.Value = undefined;
-        for (0..7) |i| {
+        var exits: [12]*ir.Value = undefined;
+        for (0..12) |i| {
             exits[i] = try exit.addParam(i64_ty, "e");
         }
-        var init_args: [8]*ir.Value = undefined;
+        var init_args: [13]*ir.Value = undefined;
         init_args[0] = zero;
-        for (0..7) |i| {
+        for (0..12) |i| {
             init_args[i + 1] = try fb.constInt(i64_ty, @intCast(i + 1));
         }
         _ = try fb.brArgs(loop, init_args[0..]);
@@ -504,9 +504,9 @@ test "mir folds alloca and pointer offsets into memory addressing" {
         const p = try fb.ptradd(buf, off, false);
         _ = try fb.store(p, idx, .{ .alignment = 8 });
         const loaded = try fb.load(i64_ty, p, .{ .alignment = 8 });
-        var next_args: [8]*ir.Value = undefined;
+        var next_args: [13]*ir.Value = undefined;
         next_args[0] = try fb.binary(.add, idx, one, .{});
-        for (0..7) |i| {
+        for (0..12) |i| {
             next_args[i + 1] = try fb.binary(.add, sums[i], loaded, .{});
         }
         _ = try fb.brArgs(loop, next_args[0..]);

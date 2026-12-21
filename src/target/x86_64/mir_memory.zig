@@ -20,7 +20,7 @@ fn resolveAddress(ctx: anytype, inst: mir.Inst, base_vreg: ?mir.VReg) !AddrOpera
             return error.OutputTooLarge;
         }
         disp = @intCast(combined);
-        base = .rbp;
+        base = .rsp;
     } else {
         const vreg = base_vreg orelse return error.MissingSlot;
         const location = try ctx.locationOf(vreg);
@@ -140,10 +140,10 @@ pub fn emitAlloca(ctx: anytype, inst: mir.Inst) !void {
     const dst = inst.dst orelse return error.MissingSlot;
     const disp = try ctx.allocaDisp(dst);
     if (try ctx.gprLocation(dst)) |dreg| {
-        try ctx.enc.leaRM64(dreg, .rbp, disp);
+        try ctx.enc.leaRM64(dreg, .rsp, disp);
         return;
     }
-    try ctx.enc.leaRM64(.rax, .rbp, disp);
+    try ctx.enc.leaRM64(.rax, .rsp, disp);
     try ctx.storeRaw(dst, .rax);
 }
 
