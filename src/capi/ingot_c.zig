@@ -52,6 +52,28 @@ pub const CallingConvention = enum(c_int) {
     cold = 2,
     preserve_most = 3,
     preserve_none = 4,
+    custom = 5,
+};
+
+pub const TargetArch = enum(c_int) {
+    x86_64 = 0,
+    aarch64 = 1,
+    riscv64 = 2,
+};
+
+pub const CallConvDesc = extern struct {
+    name: ?[*:0]const u8,
+    target: TargetArch,
+    args: ?[*]const ?[*:0]const u8,
+    arg_count: usize,
+    fp_args: ?[*]const ?[*:0]const u8,
+    fp_arg_count: usize,
+    returns: ?[*]const ?[*:0]const u8,
+    return_count: usize,
+    preserved: ?[*]const ?[*:0]const u8,
+    preserved_count: usize,
+    stack_align: u32,
+    red_zone: c_int,
 };
 
 pub const Options = extern struct {
@@ -93,6 +115,9 @@ pub fn statusFromError(err: anyerror) Status {
             error.InvalidGlobalType,
             error.DuplicateFunction,
             error.DuplicateGlobal,
+            error.DuplicateCallConv,
+            error.InvalidCallConv,
+            error.UndefinedCallConv,
             => .verify,
             else => .invalid_argument,
         },
@@ -132,14 +157,28 @@ fn mapPred(pred: CmpPred) ir.CmpPred {
     };
 }
 
-pub fn mapCC(cc: CallingConvention) ir.CallingConvention {
+pub fn mapCC(cc: CallingConvention) !ir.CallingConvention {
     return switch (cc) {
         .c => .c,
         .fast => .fast,
         .cold => .cold,
         .preserve_most => .preserve_most,
         .preserve_none => .preserve_none,
+        .custom => error.InvalidArgument,
     };
+}
+
+pub fn mapTarget(target: TargetArch) ?ir.TargetArch {
+    return switch (target) {
+        .x86_64 => .x86_64,
+        .aarch64 => .aarch64,
+        .riscv64 => .riscv64,
+    };
+}
+
+pub fn customCC(name: []const u8, alloc: std.mem.Allocator) !ir.CallingConvention {
+    if (name.len == 0) return error.InvalidArgument;
+    return .{ .custom = try alloc.dupe(u8, name) };
 }
 
 pub fn flagsFromU32(bits: u32) ir.Flags {
@@ -275,12 +314,13 @@ pub export fn ig_func_new(
     const m = module orelse return null;
     const n = cString(name) orelse return null;
     const ret = ret_type orelse return null;
+    const ir_cc = mapCC(cc) catch return null;
     var params: []const *const Type = &.{};
     if (param_count > 0) {
         const p = param_types orelse return null;
         params = p[0..param_count];
     }
-    return m.createFunction(n, mapCC(cc), params, ret) catch null;
+    return m.createFunction(n, ir_cc, params, ret) catch null;
 }
 
 pub export fn ig_module_find_func(module: ?*Module, name: ?[*:0]const u8) ?*Function {
@@ -687,8 +727,9 @@ pub export fn ig_call_symbol(
     const sym = cString(symbol) orelse return null;
     const ret = ret_type orelse return null;
     const vals = valueSlice(args, arg_count) catch return null;
+    const ir_cc = mapCC(cc) catch return null;
     const owned = b.fb.alloc.dupe(u8, sym) catch return null;
-    return b.fb.call(.{ .symbol = owned }, vals, ret, mapCC(cc)) catch null;
+    return b.fb.call(.{ .symbol = owned }, vals, ret, ir_cc) catch null;
 }
 
 pub export fn ig_call_indirect(
@@ -703,5 +744,6 @@ pub export fn ig_call_indirect(
     const fn_ptr = callee orelse return null;
     const ret = ret_type orelse return null;
     const vals = valueSlice(args, arg_count) catch return null;
-    return b.fb.callIndirect(fn_ptr, vals, ret, mapCC(cc)) catch null;
+    const ir_cc = mapCC(cc) catch return null;
+    return b.fb.callIndirect(fn_ptr, vals, ret, ir_cc) catch null;
 }

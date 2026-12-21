@@ -9,6 +9,26 @@ int main(void) {
     ig_module *m = ig_module_new(ctx, "capi_test");
     assert(m != NULL);
 
+    const char *cc_args[2] = { "r12", "r13" };
+    const char *cc_returns[1] = { "rax" };
+    ig_callconv_desc cc_desc = {0};
+    cc_desc.name = "vm";
+    cc_desc.target = IG_TARGET_X86_64;
+    cc_desc.args = cc_args;
+    cc_desc.arg_count = 2;
+    cc_desc.returns = cc_returns;
+    cc_desc.return_count = 1;
+    cc_desc.stack_align = 16;
+    cc_desc.red_zone = 0;
+    assert(ig_module_add_callconv(m, &cc_desc) == IG_OK);
+    assert(ig_module_has_callconv(m, "vm", IG_TARGET_X86_64) == 1);
+    assert(ig_module_has_callconv(m, "vm", IG_TARGET_AARCH64) == 0);
+    assert(ig_module_add_callconv(m, &cc_desc) != IG_OK);
+    ig_callconv_desc bad_desc = cc_desc;
+    bad_desc.stack_align = 3;
+    bad_desc.name = "bad";
+    assert(ig_module_add_callconv(m, &bad_desc) != IG_OK);
+
     ig_type *i64 = ig_type_int(ctx, 64);
     assert(i64 != NULL);
 

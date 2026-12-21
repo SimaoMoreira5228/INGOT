@@ -43,6 +43,50 @@ int main(void) {
     ig_value *next = ig_add(ib, old, ig_const_int(ib, i64, 1), 0);
     assert(ig_store(ib, ptr, next, 8, 0) != NULL);
     assert(ig_builder_ret(ib, next) == IG_OK);
+
+    const char *cc_args[2] = { "r12", "r13" };
+    const char *cc_returns[1] = { "rax" };
+    ig_callconv_desc cc_desc = {0};
+    cc_desc.name = "vm";
+    cc_desc.target = IG_TARGET_X86_64;
+    cc_desc.args = cc_args;
+    cc_desc.arg_count = 2;
+    cc_desc.returns = cc_returns;
+    cc_desc.return_count = 1;
+    cc_desc.stack_align = 16;
+    cc_desc.red_zone = 0;
+    assert(ig_module_add_callconv(m, &cc_desc) == IG_OK);
+
+    ig_type *custom_params[2] = {i64, i64};
+    ig_func *custom_add = ig_func_new_custom(m, "custom_add", "vm", custom_params, 2, i64);
+    assert(custom_add != NULL);
+    ig_builder *cab = ig_builder_new(custom_add);
+    assert(cab != NULL);
+    ig_value *ca = ig_builder_use(cab, ig_builder_param_var(cab, 0));
+    ig_value *cb = ig_builder_use(cab, ig_builder_param_var(cab, 1));
+    ig_value *csum = ig_add(cab, ca, cb, 0);
+    assert(csum != NULL);
+    assert(ig_builder_ret(cab, csum) == IG_OK);
+
+    ig_func *call_custom = ig_func_new(m, "call_custom", IG_CC_C, custom_params, 2, i64);
+    assert(call_custom != NULL);
+    ig_builder *ccb = ig_builder_new(call_custom);
+    assert(ccb != NULL);
+    ig_value *cca = ig_builder_use(ccb, ig_builder_param_var(ccb, 0));
+    ig_value *ccb_val = ig_builder_use(ccb, ig_builder_param_var(ccb, 1));
+    ig_value *custom_call_args[2] = {cca, ccb_val};
+    ig_value *custom_result = ig_call_symbol_custom(
+        ccb,
+        "custom_add",
+        i64,
+        custom_call_args,
+        2,
+        "vm",
+        0
+    );
+    assert(custom_result != NULL);
+    assert(ig_builder_ret(ccb, custom_result) == IG_OK);
+
     assert(ig_module_verify(m) == IG_OK);
 
     ig_target *target = ig_target_host(ctx);
@@ -81,6 +125,10 @@ int main(void) {
     int64_t *counter_addr = (int64_t *)ig_jit_lookup(jit, "counter");
     assert(counter_addr != NULL);
     assert(*counter_addr == 2);
+
+    void *call_custom_addr = ig_jit_lookup(jit, "call_custom");
+    assert(call_custom_addr != NULL);
+    assert(invoke_add(call_custom_addr, 20, 22) == 42);
 
     ig_jit_free(jit);
     ig_target_free(target);

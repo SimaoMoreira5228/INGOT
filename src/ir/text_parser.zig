@@ -1,5 +1,6 @@
 const std = @import("std");
 const ir = @import("ir.zig");
+const callconv_mod = @import("callconv.zig");
 const types = @import("types.zig");
 const verifier = @import("verifier.zig");
 const inst = @import("text_inst_parser.zig");
@@ -34,6 +35,8 @@ pub const Error = error{
     DuplicateBlock,
     DuplicateFunction,
     DuplicateGlobal,
+    DuplicateCallConv,
+    InvalidCallConv,
     UndefinedValue,
     UndefinedBlock,
     UndefinedGlobal,
@@ -145,7 +148,11 @@ pub const Parser = struct {
             if (tok.kind != .ident or !eq(tok.text, "func")) continue;
 
             var j = i + 1;
-            if (j < self.tokens.len and self.tokens[j].kind == .ident and
+            if (j + 1 < self.tokens.len and self.tokens[j].kind == .ident and
+                eq(self.tokens[j].text, "callconv") and self.tokens[j + 1].kind == .global)
+            {
+                j += 2;
+            } else if (j < self.tokens.len and self.tokens[j].kind == .ident and
                 parseCallingConvention(self.tokens[j].text) != null)
             {
                 j += 1;
@@ -196,6 +203,7 @@ pub const Parser = struct {
         if (tok.kind != .ident) return error.UnexpectedToken;
 
         if (eq(tok.text, "func")) return self.parseFunction();
+        if (eq(tok.text, "callconv")) return self.parseCallConv();
         if (eq(tok.text, "global")) {
             self.pos += 1;
             return self.parseGlobal(false, false);
@@ -235,12 +243,110 @@ pub const Parser = struct {
         return self.resolveType(tok.text);
     }
 
+    fn isClauseHeader(self: *Parser) bool {
+        if (self.pos + 1 >= self.tokens.len) return false;
+        if (self.tokens[self.pos].kind != .ident) return false;
+        if (self.tokens[self.pos + 1].kind != .colon) return false;
+        const text = self.tokens[self.pos].text;
+        return eq(text, "args") or eq(text, "fp_args") or eq(text, "returns") or
+            eq(text, "preserved") or eq(text, "stack");
+    }
+
+    fn parseRegisterList(self: *Parser, out: *std.ArrayList([]const u8)) Error!void {
+        while (!self.check(.rbrace) and !self.isClauseHeader()) {
+            const tok = self.peek();
+            if (tok.kind != .ident) return error.InvalidCallConv;
+            self.pos += 1;
+            try out.append(self.gpa, tok.text);
+        }
+    }
+
+    fn parseCallConv(self: *Parser) Error!void {
+        try self.expectWord("callconv");
+        const name_tok = try self.expect(.global);
+        try self.expectWord("on");
+        const target_tok = try self.expect(.ident);
+        const target = callconv_mod.TargetArch.parseName(target_tok.text) orelse return error.InvalidCallConv;
+        _ = try self.expect(.lbrace);
+
+        var args: std.ArrayList([]const u8) = .empty;
+        defer args.deinit(self.gpa);
+        var fp_args: std.ArrayList([]const u8) = .empty;
+        defer fp_args.deinit(self.gpa);
+        var returns: std.ArrayList([]const u8) = .empty;
+        defer returns.deinit(self.gpa);
+        var preserved: std.ArrayList([]const u8) = .empty;
+        defer preserved.deinit(self.gpa);
+        var stack_align: u32 = 16;
+        var red_zone = true;
+
+        while (!self.check(.rbrace)) {
+            const key_tok = try self.expect(.ident);
+            _ = try self.expect(.colon);
+            if (eq(key_tok.text, "args")) {
+                try self.parseRegisterList(&args);
+            } else if (eq(key_tok.text, "fp_args")) {
+                try self.parseRegisterList(&fp_args);
+            } else if (eq(key_tok.text, "returns")) {
+                try self.parseRegisterList(&returns);
+            } else if (eq(key_tok.text, "preserved")) {
+                try self.parseRegisterList(&preserved);
+                if (preserved.items.len == 1 and eq(preserved.items[0], "none")) {
+                    preserved.clearRetainingCapacity();
+                } else {
+                    for (preserved.items) |reg| {
+                        if (eq(reg, "none")) return error.InvalidCallConv;
+                    }
+                }
+            } else if (eq(key_tok.text, "stack")) {
+                const align_kw = try self.expect(.ident);
+                if (!eq(align_kw.text, "align")) return error.InvalidCallConv;
+                const align_tok = try self.expect(.int);
+                stack_align = parseUnsigned(u32, align_tok.text) catch return error.InvalidNumber;
+                if (self.match(.comma)) {
+                    const zone_kw = try self.expect(.ident);
+                    if (eq(zone_kw.text, "no")) {
+                        try self.expectWord("red");
+                        try self.expectWord("zone");
+                        red_zone = false;
+                    } else if (eq(zone_kw.text, "red")) {
+                        try self.expectWord("zone");
+                        red_zone = true;
+                    } else {
+                        return error.InvalidCallConv;
+                    }
+                }
+            } else {
+                return error.InvalidCallConv;
+            }
+        }
+        _ = try self.expect(.rbrace);
+
+        _ = self.module.addCallConv(.{
+            .name = name_tok.text,
+            .target = target,
+            .args = args.items,
+            .fp_args = fp_args.items,
+            .returns = returns.items,
+            .preserved = preserved.items,
+            .stack_align = stack_align,
+            .red_zone = red_zone,
+        }) catch |err| switch (err) {
+            error.DuplicateCallConv => return error.DuplicateCallConv,
+            error.OutOfMemory => return error.OutOfMemory,
+        };
+    }
+
     fn parseFunction(self: *Parser) Error!void {
         try self.expectWord("func");
 
         var cc: ir.CallingConvention = .c;
         if (self.peek().kind == .ident) {
-            if (parseCallingConvention(self.peek().text)) |parsed| {
+            if (eq(self.peek().text, "callconv")) {
+                self.pos += 1;
+                const cc_name = try self.expect(.global);
+                cc = .{ .custom = try self.ctx.alloc.dupe(u8, cc_name.text) };
+            } else if (parseCallingConvention(self.peek().text)) |parsed| {
                 cc = parsed;
                 self.pos += 1;
             }

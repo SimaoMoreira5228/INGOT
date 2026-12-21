@@ -1,6 +1,8 @@
 const std = @import("std");
 const ir = @import("../../ir/ir.zig");
 const encode = @import("encode.zig");
+const abi = @import("abi.zig");
+const custom_calls = @import("custom_calls.zig");
 
 const Value = ir.Value;
 const Condition = encode.Condition;
@@ -534,31 +536,28 @@ fn loadCallArgs(ctx: anytype, arg_values: []*Value) !void {
     }
 }
 
-fn emitCallSymbol(ctx: anytype, symbol: []const u8) !void {
-    const field = try ctx.enc.callRel32Placeholder();
-    if (field > std.math.maxInt(u32)) return error.OutputTooLarge;
-    try ctx.relocs.append(ctx.gpa, .{
-        .offset = @intCast(field),
-        .symbol = symbol,
-        .kind = .call32,
-        .addend = -4,
-    });
-}
-
-fn emitJumpSymbol(ctx: anytype, symbol: []const u8) !void {
-    const field = try ctx.enc.jmpRel32Placeholder();
-    if (field > std.math.maxInt(u32)) return error.OutputTooLarge;
-    try ctx.relocs.append(ctx.gpa, .{
-        .offset = @intCast(field),
-        .symbol = symbol,
-        .kind = .jump32,
-        .addend = -4,
-    });
-}
-
-fn leaveFrame(ctx: anytype) !void {
-    try ctx.enc.movRR64(.rsp, .rbp);
-    try ctx.enc.popReg(.rbp);
+fn validateCTailPreserved(ctx: anytype, info: ir.CallInfo, arg_values: []*Value) !void {
+    if (custom_calls.preservedHasGpr(ctx.preserved, .rax)) return error.Unsupported;
+    if (info.callee == .indirect and custom_calls.preservedHasGpr(ctx.preserved, .r11)) {
+        return error.Unsupported;
+    }
+    var int_i: usize = 0;
+    var float_i: usize = 0;
+    for (arg_values) |arg| {
+        switch (arg.ty.kind) {
+            .float => {
+                const xmm: u8 = @intCast(float_i);
+                float_i += 1;
+                if (custom_calls.preservedHasXmm(ctx.preserved, xmm)) return error.Unsupported;
+            },
+            .int, .ptr, .ref => {
+                const reg = int_arg_regs[int_i];
+                int_i += 1;
+                if (custom_calls.preservedHasGpr(ctx.preserved, reg)) return error.Unsupported;
+            },
+            else => return error.Unsupported,
+        }
+    }
 }
 
 fn lowerTailCall(ctx: anytype, v: *Value, info: ir.CallInfo) !void {
@@ -571,26 +570,30 @@ fn lowerTailCall(ctx: anytype, v: *Value, info: ir.CallInfo) !void {
         };
         if (!supported) return error.Unsupported;
     }
+    const callee_loc = try custom_calls.cReturnLocation(v.ty);
+    try custom_calls.validateTailReturn(ctx, callee_loc);
 
     const arg_values: []*Value = if (info.callee == .indirect) v.operands[1..] else v.operands;
     const counts = try countCallArgs(arg_values);
+    try validateCTailPreserved(ctx, info, arg_values);
+    try ctx.restorePreserved();
     try loadCallArgs(ctx, arg_values);
     try ctx.enc.movRI32(.rax, @intCast(counts.float_count));
 
     switch (info.callee) {
         .function => |callee| {
-            try leaveFrame(ctx);
-            try emitJumpSymbol(ctx, callee.name);
+            try custom_calls.leaveFrame(ctx);
+            try custom_calls.emitJumpSymbol(ctx, callee.name);
         },
         .symbol => |name| {
             if (name.len == 0) return error.Unsupported;
-            try leaveFrame(ctx);
-            try emitJumpSymbol(ctx, name);
+            try custom_calls.leaveFrame(ctx);
+            try custom_calls.emitJumpSymbol(ctx, name);
         },
         .indirect => {
             const callee = v.operands[0];
             try ctx.loadValueToReg(callee, .r11);
-            try leaveFrame(ctx);
+            try custom_calls.leaveFrame(ctx);
             try ctx.enc.jmpReg(.r11);
         },
     }
@@ -601,8 +604,16 @@ pub fn lowerCall(ctx: anytype, v: *Value) !void {
         .call => |c| c,
         else => return error.Unsupported,
     };
-    // NOTE: non-C conventions stay verifier-valid until callee-popped argument areas exist.
-    if (info.cc != .c) return error.Unsupported;
+    // NOTE: non-C built-in conventions stay verifier-valid until callee-popped argument areas exist.
+    switch (info.cc) {
+        .custom => {
+            const conv = try abi.resolve(ctx.arena, ctx.func.module, info.cc);
+            try custom_calls.lowerCustomCall(ctx, v, info, conv);
+            return;
+        },
+        .c => {},
+        else => return error.Unsupported,
+    }
 
     if (info.tail) {
         try lowerTailCall(ctx, v, info);
@@ -615,10 +626,10 @@ pub fn lowerCall(ctx: anytype, v: *Value) !void {
     try ctx.enc.movRI32(.rax, @intCast(counts.float_count));
 
     switch (info.callee) {
-        .function => |callee| try emitCallSymbol(ctx, callee.name),
+        .function => |callee| try custom_calls.emitCallSymbol(ctx, callee.name),
         .symbol => |name| {
             if (name.len == 0) return error.Unsupported;
-            try emitCallSymbol(ctx, name);
+            try custom_calls.emitCallSymbol(ctx, name);
         },
         .indirect => {
             const callee = v.operands[0];

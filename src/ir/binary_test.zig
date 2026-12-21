@@ -192,7 +192,7 @@ test "binary round-trip empty module" {
     defer alloc.free(bytes);
     try std.testing.expect(bytes.len > 12);
     try std.testing.expectEqualSlices(u8, bytes[0..4], &format.magic);
-    try std.testing.expectEqual(@as(u8, 3), bytes[4]);
+    try std.testing.expectEqual(@as(u8, 4), bytes[4]);
     try std.testing.expectEqual(@as(u8, 0), bytes[5]);
     try std.testing.expectEqual(@as(u8, 0), bytes[6]);
     try std.testing.expectEqual(@as(u8, 0), bytes[7]);
@@ -442,6 +442,10 @@ fn buildRawModule(gpa: std.mem.Allocator, spec: RawModule) ![]u8 {
     const body_pos = try writer.beginSection();
     try writer.writeString(spec.name);
 
+    const callconv_pos = try writer.beginSection();
+    try writer.writeU32(0);
+    try writer.endSection(callconv_pos);
+
     const alias_pos = try writer.beginSection();
     const alias_count = spec.alias_count_override orelse @as(u32, @intCast(spec.alias_names.len));
     try writer.writeU32(alias_count);
@@ -461,7 +465,7 @@ fn buildRawModule(gpa: std.mem.Allocator, spec: RawModule) ![]u8 {
     const func_pos = try writer.beginSection();
     try writer.writeU32(0);
     try writer.writeString("f");
-    try writer.writeU8(@backingInt(ir.CallingConvention.c));
+    try writer.writeU8(0);
     try writeRawVoidType(&writer);
     try writer.writeU8(spec.entry_tag);
     if (spec.entry_tag == 1) {
@@ -560,7 +564,7 @@ test "binary corrupt header and truncation" {
 
     const bad_version = try alloc.dupe(u8, bytes);
     defer alloc.free(bad_version);
-    bad_version[4] = 2;
+    bad_version[4] = 3;
     try std.testing.expectError(error.UnsupportedVersion, binary.decodeModule(alloc, &ctx, bad_version));
 
     const trailing = try alloc.alloc(u8, bytes.len + 1);

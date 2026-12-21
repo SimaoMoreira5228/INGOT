@@ -17,11 +17,13 @@ pub const jit = @import("jit/jit.zig");
 pub const capi = @import("capi/ingot_c.zig");
 pub const capi_builder_ops = @import("capi/builder_ops.zig");
 pub const capi_compile = @import("capi/compile.zig");
+pub const capi_callconv = @import("capi/callconv_ops.zig");
 
 comptime {
     _ = capi;
     _ = capi_builder_ops;
     _ = capi_compile;
+    _ = capi_callconv;
 }
 
 test {
@@ -31,6 +33,7 @@ test {
     _ = @import("ir/text_test.zig");
     _ = @import("ir/binary_test.zig");
     _ = @import("ir/features_test.zig");
+    _ = @import("ir/callconv_test.zig");
     _ = @import("opt/opt_test.zig");
     _ = @import("opt/rewrite_test.zig");
     _ = @import("opt/sccp_test.zig");
@@ -50,5 +53,6 @@ test {
     _ = @import("jit/jit_float_test.zig");
     _ = @import("jit/jit_checked_test.zig");
     _ = @import("jit/jit_tail_test.zig");
+    _ = @import("jit/jit_callconv_test.zig");
     _ = @import("qbe_test.zig");
 }

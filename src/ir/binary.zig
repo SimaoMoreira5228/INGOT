@@ -31,11 +31,76 @@ pub fn encodeModule(gpa: std.mem.Allocator, module: *ir.Module) ![]u8 {
     try writer.writeU32(format.version);
     const body_pos = try writer.beginSection();
     try writer.writeString(module.name);
+    try encodeCallConvs(&writer, module);
     try encodeAliases(&writer, module);
     try encodeGlobals(&writer, module);
     try encodeFunctions(&writer, module, &tables);
     try writer.endSection(body_pos);
     return writer.toOwnedSlice();
+}
+
+fn writeStringList(writer: *format.Writer, list: []const []const u8) !void {
+    try writer.writeCount(list.len);
+    for (list) |item| {
+        try writer.writeString(item);
+    }
+}
+
+fn encodeCallConvs(writer: *format.Writer, module: *ir.Module) !void {
+    const section_pos = try writer.beginSection();
+    try writer.writeCount(module.callconvs.items.len);
+    for (module.callconvs.items) |desc| {
+        try writer.writeString(desc.name);
+        try writer.writeU8(@backingInt(desc.target));
+        try writeStringList(writer, desc.args);
+        try writeStringList(writer, desc.fp_args);
+        try writeStringList(writer, desc.returns);
+        try writeStringList(writer, desc.preserved);
+        try writer.writeU32(desc.stack_align);
+        try writer.writeBool(desc.red_zone);
+    }
+    try writer.endSection(section_pos);
+}
+
+fn readStringList(reader: *format.Reader, tmp: std.mem.Allocator) ![]const []const u8 {
+    const count = try reader.readCount(4);
+    if (count == 0) return &.{};
+    const list = try tmp.alloc([]const u8, @as(usize, count));
+    for (list) |*slot| {
+        slot.* = try reader.readString();
+    }
+    return list;
+}
+
+fn decodeCallConvs(
+    reader: *format.Reader,
+    module: *ir.Module,
+    tmp: std.mem.Allocator,
+) !void {
+    const count = try reader.readCount(26);
+    var i: u32 = 0;
+    while (i < count) : (i += 1) {
+        const name = try reader.readString();
+        const target_tag = try reader.readU8();
+        if (target_tag > @backingInt(ir.TargetArch.riscv64)) return error.InvalidTargetArch;
+        const target: ir.TargetArch = @fromBackingInt(@intCast(target_tag));
+        const args = try readStringList(reader, tmp);
+        const fp_args = try readStringList(reader, tmp);
+        const returns = try readStringList(reader, tmp);
+        const preserved = try readStringList(reader, tmp);
+        const stack_align = try reader.readU32();
+        const red_zone = try reader.readBool();
+        _ = try module.addCallConv(.{
+            .name = name,
+            .target = target,
+            .args = args,
+            .fp_args = fp_args,
+            .returns = returns,
+            .preserved = preserved,
+            .stack_align = stack_align,
+            .red_zone = red_zone,
+        });
+    }
 }
 
 fn encodeAliases(writer: *format.Writer, module: *ir.Module) !void {
@@ -110,6 +175,10 @@ pub fn decodeModule(
 
     const module_name = try body_reader.readString();
     const module = try ctx.createModule(module_name);
+
+    var cc_reader = try body_reader.readSection();
+    try decodeCallConvs(&cc_reader, module, tmp);
+    try cc_reader.expectEnd();
 
     var alias_reader = try body_reader.readSection();
     try decodeAliases(&alias_reader, module);

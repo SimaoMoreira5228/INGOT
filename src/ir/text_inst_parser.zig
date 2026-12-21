@@ -635,7 +635,11 @@ fn parseCall(p: *Parser, func: *ir.Function, block: *ir.Block, lhs: ?[]const u8,
 
     var cc: ir.CallingConvention = .c;
     if (p.peek().kind == .ident) {
-        if (parseCallingConvention(p.peek().text)) |parsed| {
+        if (eq(p.peek().text, "callconv")) {
+            p.pos += 1;
+            const cc_name = try p.expect(.global);
+            cc = .{ .custom = try p.ctx.alloc.dupe(u8, cc_name.text) };
+        } else if (parseCallingConvention(p.peek().text)) |parsed| {
             cc = parsed;
             p.pos += 1;
         }
