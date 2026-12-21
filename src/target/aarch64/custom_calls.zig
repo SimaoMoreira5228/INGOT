@@ -1,7 +1,7 @@
 const std = @import("std");
 const ir = @import("../../ir/ir.zig");
 const types = @import("../../ir/types.zig");
-const encode = @import("encode.zig");
+const encode = @import("aarch64_gen");
 const abi = @import("abi.zig");
 
 const Reg = encode.Reg;
@@ -9,7 +9,8 @@ const FReg = encode.FReg;
 const R = encode.Regs;
 
 pub fn emitCallSymbol(ctx: anytype, symbol: []const u8) !void {
-    const offset = try ctx.enc.blPlaceholder();
+    const offset = ctx.enc.len();
+    try encode.encode_BL(ctx.enc, 0);
     if (offset > std.math.maxInt(u32)) return error.OutputTooLarge;
     try ctx.relocs.append(ctx.gpa, .{
         .offset = @intCast(offset),
@@ -20,7 +21,8 @@ pub fn emitCallSymbol(ctx: anytype, symbol: []const u8) !void {
 }
 
 pub fn emitJumpSymbol(ctx: anytype, symbol: []const u8) !void {
-    const offset = try ctx.enc.bPlaceholder();
+    const offset = ctx.enc.len();
+    try encode.encode_B(ctx.enc, 0);
     if (offset > std.math.maxInt(u32)) return error.OutputTooLarge;
     try ctx.relocs.append(ctx.gpa, .{
         .offset = @intCast(offset),
@@ -31,8 +33,8 @@ pub fn emitJumpSymbol(ctx: anytype, symbol: []const u8) !void {
 }
 
 pub fn leaveFrame(ctx: anytype) !void {
-    try ctx.enc.addImm64(R.sp, R.x29, 0);
-    try ctx.enc.restoreFrame();
+    try encode.encode_ADD64ri(ctx.enc, R.sp, R.x29, 0);
+    try encode.encode_LDP64post(ctx.enc, R.x29, R.x30, R.sp, 16);
 }
 
 fn usesArgGpr(arg_regs: []const Reg, reg: Reg) bool {
@@ -236,7 +238,7 @@ fn lowerTailCallGeneric(
             const callee = v.operands[0];
             try ctx.loadValueToRegScratch(callee, indirect_reg, R.x30);
             try leaveFrame(ctx);
-            try ctx.enc.br(indirect_reg);
+            try encode.encode_BR(ctx.enc, indirect_reg);
         },
     }
 }
@@ -291,7 +293,7 @@ pub fn lowerCustomCall(
             const callee = v.operands[0];
             const target = try selectIndirectReg(conv.args, ctx.preserved, false);
             try ctx.loadValueToRegScratch(callee, target, R.x30);
-            try ctx.enc.blr(target);
+            try encode.encode_BLR(ctx.enc, target);
         },
     }
 

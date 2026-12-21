@@ -1,0 +1,488 @@
+target aarch64 {
+  regclass gpr = [x0..x30 sp] caller [x0..x18] callee [x19..x28 x29 x30]
+  regclass gpr32 = [w0..w30 wsp]
+  regclass fpr32 = [s0..s31]
+  regclass fpr64 = [d0..d31]
+  regclass fpr128 = [v0..v31]
+
+  enum cond = [eq ne cs cc mi pl vs vc hi ls ge lt gt le al nv]
+
+  alias xzr = sp
+
+  inst NOP() {
+    encode: 0xD503201F
+    sched: alu, lat 1
+  }
+  inst RET() {
+    encode: 0xD65F03C0
+    sched: control, lat 1
+    pattern: (ret)
+  }
+  inst BRK(imm: u16) {
+    encode: 0xD4200000 | imm@5:16
+    sched: control, lat 1
+  }
+  inst MOVZ64(rd: gpr, imm16: u16, shift: u6) {
+    encode: 0xD2800000 | rd@0:5 | imm16@5:16 | shift@21:2:16
+    sched: alu, lat 1
+    pattern: (const.i64 imm16)
+  }
+  inst MOVK64(rd: gpr, imm16: u16, shift: u6) {
+    encode: 0xF2800000 | rd@0:5 | imm16@5:16 | shift@21:2:16
+    sched: alu, lat 1
+  }
+  inst MOVN64(rd: gpr, imm16: u16, shift: u6) {
+    encode: 0x92800000 | rd@0:5 | imm16@5:16 | shift@21:2:16
+    sched: alu, lat 1
+  }
+  inst ADD64rr(rd: gpr, rn: gpr, rm: gpr) {
+    encode: 0x8B000000 | rd@0:5 | rn@5:5 | rm@16:5
+    flags: writes [NZCV]
+    sched: alu, lat 1
+    pattern: (add.i64 rn rm)
+  }
+  inst ADD32rr(rd: gpr32, rn: gpr32, rm: gpr32) {
+    encode: 0x0B000000 | rd@0:5 | rn@5:5 | rm@16:5
+    flags: writes [NZCV]
+    sched: alu, lat 1
+    pattern: (add.i32 rn rm)
+  }
+  inst SUB64rr(rd: gpr, rn: gpr, rm: gpr) {
+    encode: 0xCB000000 | rd@0:5 | rn@5:5 | rm@16:5
+    flags: writes [NZCV]
+    sched: alu, lat 1
+    pattern: (sub.i64 rn rm)
+  }
+  inst SUB32rr(rd: gpr32, rn: gpr32, rm: gpr32) {
+    encode: 0x4B000000 | rd@0:5 | rn@5:5 | rm@16:5
+    flags: writes [NZCV]
+    sched: alu, lat 1
+    pattern: (sub.i32 rn rm)
+  }
+  inst ADD64ri(rd: gpr, rn: gpr, imm12: u12) {
+    encode: 0x91000000 | rd@0:5 | rn@5:5 | imm12@10:12
+    flags: writes [NZCV]
+    sched: alu, lat 1
+    pattern: (add.i64 rn imm12)
+  }
+  inst SUB64ri(rd: gpr, rn: gpr, imm12: u12) {
+    encode: 0xD1000000 | rd@0:5 | rn@5:5 | imm12@10:12
+    flags: writes [NZCV]
+    sched: alu, lat 1
+    pattern: (sub.i64 rn imm12)
+  }
+  inst ADD64riLsl12(rd: gpr, rn: gpr, imm12: u12) {
+    encode: 0x91400000 | rd@0:5 | rn@5:5 | imm12@10:12
+    flags: writes [NZCV]
+    sched: alu, lat 1
+  }
+  inst SUB64riLsl12(rd: gpr, rn: gpr, imm12: u12) {
+    encode: 0xD1400000 | rd@0:5 | rn@5:5 | imm12@10:12
+    flags: writes [NZCV]
+    sched: alu, lat 1
+  }
+  inst AND64rr(rd: gpr, rn: gpr, rm: gpr) {
+    encode: 0x8A000000 | rd@0:5 | rn@5:5 | rm@16:5
+    flags: writes [NZCV]
+    sched: alu, lat 1
+    pattern: (and.i64 rn rm)
+  }
+  inst AND32rr(rd: gpr32, rn: gpr32, rm: gpr32) {
+    encode: 0x0A000000 | rd@0:5 | rn@5:5 | rm@16:5
+    flags: writes [NZCV]
+    sched: alu, lat 1
+    pattern: (and.i32 rn rm)
+  }
+  inst ORR64rr(rd: gpr, rn: gpr, rm: gpr) {
+    encode: 0xAA000000 | rd@0:5 | rn@5:5 | rm@16:5
+    flags: writes [NZCV]
+    sched: alu, lat 1
+    pattern: (or.i64 rn rm)
+  }
+  inst ORR32rr(rd: gpr32, rn: gpr32, rm: gpr32) {
+    encode: 0x2A000000 | rd@0:5 | rn@5:5 | rm@16:5
+    flags: writes [NZCV]
+    sched: alu, lat 1
+    pattern: (or.i32 rn rm)
+  }
+  inst EOR64rr(rd: gpr, rn: gpr, rm: gpr) {
+    encode: 0xCA000000 | rd@0:5 | rn@5:5 | rm@16:5
+    flags: writes [NZCV]
+    sched: alu, lat 1
+    pattern: (xor.i64 rn rm)
+  }
+  inst EOR32rr(rd: gpr32, rn: gpr32, rm: gpr32) {
+    encode: 0x4A000000 | rd@0:5 | rn@5:5 | rm@16:5
+    flags: writes [NZCV]
+    sched: alu, lat 1
+    pattern: (xor.i32 rn rm)
+  }
+  inst MUL64rr(rd: gpr, rn: gpr, rm: gpr) {
+    encode: 0x9B007C00 | rd@0:5 | rn@5:5 | rm@16:5
+    sched: alu, lat 3
+    pattern: (mul.i64 rn rm)
+  }
+  inst MUL32rr(rd: gpr32, rn: gpr32, rm: gpr32) {
+    encode: 0x1B007C00 | rd@0:5 | rn@5:5 | rm@16:5
+    sched: alu, lat 3
+    pattern: (mul.i32 rn rm)
+  }
+  inst SDIV64rr(rd: gpr, rn: gpr, rm: gpr) {
+    encode: 0x9AC00C00 | rd@0:5 | rn@5:5 | rm@16:5
+    sched: alu, lat 20
+    pattern: (sdiv.i64 rn rm)
+  }
+  inst SDIV32rr(rd: gpr32, rn: gpr32, rm: gpr32) {
+    encode: 0x1AC00C00 | rd@0:5 | rn@5:5 | rm@16:5
+    sched: alu, lat 20
+    pattern: (sdiv.i32 rn rm)
+  }
+  inst UDIV64rr(rd: gpr, rn: gpr, rm: gpr) {
+    encode: 0x9AC00800 | rd@0:5 | rn@5:5 | rm@16:5
+    sched: alu, lat 20
+    pattern: (udiv.i64 rn rm)
+  }
+  inst UDIV32rr(rd: gpr32, rn: gpr32, rm: gpr32) {
+    encode: 0x1AC00800 | rd@0:5 | rn@5:5 | rm@16:5
+    sched: alu, lat 20
+    pattern: (udiv.i32 rn rm)
+  }
+  inst MSUB64rr(rd: gpr, rn: gpr, rm: gpr, ra: gpr) {
+    encode: 0x9B008000 | rd@0:5 | rn@5:5 | ra@10:5 | rm@16:5
+    sched: alu, lat 3
+  }
+  inst MSUB32rr(rd: gpr32, rn: gpr32, rm: gpr32, ra: gpr32) {
+    encode: 0x1B008000 | rd@0:5 | rn@5:5 | ra@10:5 | rm@16:5
+    sched: alu, lat 3
+  }
+  inst LSL64rr(rd: gpr, rn: gpr, rm: gpr) {
+    encode: 0x9AC02000 | rd@0:5 | rn@5:5 | rm@16:5
+    sched: alu, lat 1
+    pattern: (shl.i64 rn rm)
+  }
+  inst LSL32rr(rd: gpr32, rn: gpr32, rm: gpr32) {
+    encode: 0x1AC02000 | rd@0:5 | rn@5:5 | rm@16:5
+    sched: alu, lat 1
+    pattern: (shl.i32 rn rm)
+  }
+  inst LSR64rr(rd: gpr, rn: gpr, rm: gpr) {
+    encode: 0x9AC02400 | rd@0:5 | rn@5:5 | rm@16:5
+    sched: alu, lat 1
+    pattern: (lshr.i64 rn rm)
+  }
+  inst LSR32rr(rd: gpr32, rn: gpr32, rm: gpr32) {
+    encode: 0x1AC02400 | rd@0:5 | rn@5:5 | rm@16:5
+    sched: alu, lat 1
+    pattern: (lshr.i32 rn rm)
+  }
+  inst ASR64rr(rd: gpr, rn: gpr, rm: gpr) {
+    encode: 0x9AC02800 | rd@0:5 | rn@5:5 | rm@16:5
+    sched: alu, lat 1
+    pattern: (ashr.i64 rn rm)
+  }
+  inst ASR32rr(rd: gpr32, rn: gpr32, rm: gpr32) {
+    encode: 0x1AC02800 | rd@0:5 | rn@5:5 | rm@16:5
+    sched: alu, lat 1
+    pattern: (ashr.i32 rn rm)
+  }
+  inst UBFM32(rd: gpr32, rn: gpr32, immr: u6, imms: u6) {
+    encode: 0x53000000 | rd@0:5 | rn@5:5 | imms@10:6 | immr@16:6
+    sched: alu, lat 1
+  }
+  inst SBFM64(rd: gpr, rn: gpr, immr: u6, imms: u6) {
+    encode: 0x93400000 | rd@0:5 | rn@5:5 | imms@10:6 | immr@16:6
+    sched: alu, lat 1
+  }
+  inst AND64bitmask(rd: gpr, rn: gpr, immr: u6, imms: u6) {
+    encode: 0x92400000 | rd@0:5 | rn@5:5 | imms@10:6 | immr@16:6
+    sched: alu, lat 1
+  }
+  inst CMP64rr(rn: gpr, rm: gpr) {
+    encode: 0xEB00001F | rn@5:5 | rm@16:5
+    flags: writes [NZCV]
+    sched: alu, lat 1
+    pattern: (icmp.eq.i64 rn rm)
+  }
+  inst CMP32rr(rn: gpr32, rm: gpr32) {
+    encode: 0x6B00001F | rn@5:5 | rm@16:5
+    flags: writes [NZCV]
+    sched: alu, lat 1
+    pattern: (icmp.eq.i32 rn rm)
+  }
+  inst CSEL64rr(rd: gpr, rn: gpr, rm: gpr, cond: cond) {
+    encode: 0x9A800000 | rd@0:5 | rn@5:5 | cond@12:4 | rm@16:5
+    sched: alu, lat 1
+    pattern: (select.i64 cond rn rm)
+  }
+  inst CSEL32rr(rd: gpr32, rn: gpr32, rm: gpr32, cond: cond) {
+    encode: 0x1A800000 | rd@0:5 | rn@5:5 | cond@12:4 | rm@16:5
+    sched: alu, lat 1
+    pattern: (select.i32 cond rn rm)
+  }
+  inst CSET64(rd: gpr, cond_inv: cond) {
+    encode: 0x9A9F07E0 | rd@0:5 | cond_inv@12:4
+    sched: alu, lat 1
+  }
+  inst LDR64rt(rt: gpr, rn: gpr, offset: u32) {
+    encode: 0xF9400000 | rt@0:5 | rn@5:5 | offset@10:12:8
+    sched: mem, lat 4
+    pattern: (load.i64 rn)
+  }
+  inst STR64rt(rt: gpr, rn: gpr, offset: u32) {
+    encode: 0xF9000000 | rt@0:5 | rn@5:5 | offset@10:12:8
+    sched: mem, lat 1
+    pattern: (store.i64 rn rt)
+  }
+  inst LDR32rt(rt: gpr32, rn: gpr, offset: u32) {
+    encode: 0xB9400000 | rt@0:5 | rn@5:5 | offset@10:12:4
+    sched: mem, lat 4
+    pattern: (load.i32 rn)
+  }
+  inst STR32rt(rt: gpr32, rn: gpr, offset: u32) {
+    encode: 0xB9000000 | rt@0:5 | rn@5:5 | offset@10:12:4
+    sched: mem, lat 1
+    pattern: (store.i32 rn rt)
+  }
+  inst LDR16rt(rt: gpr32, rn: gpr, offset: u32) {
+    encode: 0x79400000 | rt@0:5 | rn@5:5 | offset@10:12:2
+    sched: mem, lat 4
+    pattern: (load.i16 rn)
+  }
+  inst STR16rt(rt: gpr32, rn: gpr, offset: u32) {
+    encode: 0x79000000 | rt@0:5 | rn@5:5 | offset@10:12:2
+    sched: mem, lat 1
+    pattern: (store.i16 rn rt)
+  }
+  inst LDR8rt(rt: gpr32, rn: gpr, offset: u32) {
+    encode: 0x39400000 | rt@0:5 | rn@5:5 | offset@10:12
+    sched: mem, lat 4
+    pattern: (load.i8 rn)
+  }
+  inst STR8rt(rt: gpr32, rn: gpr, offset: u32) {
+    encode: 0x39000000 | rt@0:5 | rn@5:5 | offset@10:12
+    sched: mem, lat 1
+    pattern: (store.i8 rn rt)
+  }
+  inst LDRSWrt(rt: gpr, rn: gpr, offset: u32) {
+    encode: 0xB9800000 | rt@0:5 | rn@5:5 | offset@10:12:4
+    sched: mem, lat 4
+  }
+  inst LDRSrt(rt: fpr32, rn: gpr, offset: u32) {
+    encode: 0xBD400000 | rt@0:5 | rn@5:5 | offset@10:12:4
+    sched: mem, lat 4
+    pattern: (load.f32 rn)
+  }
+  inst STRSrt(rt: fpr32, rn: gpr, offset: u32) {
+    encode: 0xBD000000 | rt@0:5 | rn@5:5 | offset@10:12:4
+    sched: mem, lat 1
+    pattern: (store.f32 rn rt)
+  }
+  inst LDRDrt(rt: fpr64, rn: gpr, offset: u32) {
+    encode: 0xFD400000 | rt@0:5 | rn@5:5 | offset@10:12:8
+    sched: mem, lat 4
+    pattern: (load.f64 rn)
+  }
+  inst STRDrt(rt: fpr64, rn: gpr, offset: u32) {
+    encode: 0xFD000000 | rt@0:5 | rn@5:5 | offset@10:12:8
+    sched: mem, lat 1
+    pattern: (store.f64 rn rt)
+  }
+  inst LDRQrt(rt: fpr128, rn: gpr, offset: u32) {
+    encode: 0x3DC00000 | rt@0:5 | rn@5:5 | offset@10:12:16
+    sched: mem, lat 4
+  }
+  inst STRQrt(rt: fpr128, rn: gpr, offset: u32) {
+    encode: 0x3D800000 | rt@0:5 | rn@5:5 | offset@10:12:16
+    sched: mem, lat 1
+  }
+  inst STP64pre(rt: gpr, rt2: gpr, rn: gpr, offset: i32) {
+    encode: 0xA9800000 | rt@0:5 | rn@5:5 | rt2@10:5 | offset@15:7:8
+    sched: mem, lat 2
+  }
+  inst LDP64post(rt: gpr, rt2: gpr, rn: gpr, offset: i32) {
+    encode: 0xA8C00000 | rt@0:5 | rn@5:5 | rt2@10:5 | offset@15:7:8
+    sched: mem, lat 2
+  }
+  inst B(imm: i32) {
+    encode: 0x14000000 | imm@0:26
+    sched: control, lat 1
+    pattern: (br imm)
+  }
+  inst BL(imm: i32) {
+    encode: 0x94000000 | imm@0:26
+    sched: control, lat 2
+    pattern: (call imm)
+  }
+  inst BCC(cond: cond, imm: i32) {
+    encode: 0x54000000 | cond@0:4 | imm@5:19
+    flags: reads [NZCV]
+    sched: control, lat 1
+    pattern: (brif cond imm)
+  }
+  inst CBZ(rt: gpr, imm: i32) {
+    encode: 0xB4000000 | rt@0:5 | imm@5:19
+    sched: control, lat 1
+    pattern: (brif rt imm)
+  }
+  inst CBNZ(rt: gpr, imm: i32) {
+    encode: 0xB5000000 | rt@0:5 | imm@5:19
+    sched: control, lat 1
+    pattern: (brif rt imm)
+  }
+  inst ADRP(rd: gpr, imm_lo: u32, imm_hi: u32) {
+    encode: 0x90000000 | rd@0:5 | imm_hi@5:19 | imm_lo@29:2
+    sched: agu, lat 1
+    pattern: (global_addr rd)
+  }
+  inst BLR(rt: gpr) {
+    encode: 0xD63F0000 | rt@5:5
+    sched: control, lat 2
+    pattern: (call rt)
+  }
+  inst BR(rt: gpr) {
+    encode: 0xD61F0000 | rt@5:5
+    sched: control, lat 1
+  }
+  inst FADD64rr(rd: fpr64, rn: fpr64, rm: fpr64) {
+    encode: 0x1E602800 | rd@0:5 | rn@5:5 | rm@16:5
+    sched: fpu, lat 3
+    pattern: (fadd.f64 rn rm)
+  }
+  inst FADD32rr(rd: fpr32, rn: fpr32, rm: fpr32) {
+    encode: 0x1E202800 | rd@0:5 | rn@5:5 | rm@16:5
+    sched: fpu, lat 3
+    pattern: (fadd.f32 rn rm)
+  }
+  inst FSUB64rr(rd: fpr64, rn: fpr64, rm: fpr64) {
+    encode: 0x1E603800 | rd@0:5 | rn@5:5 | rm@16:5
+    sched: fpu, lat 3
+    pattern: (fsub.f64 rn rm)
+  }
+  inst FSUB32rr(rd: fpr32, rn: fpr32, rm: fpr32) {
+    encode: 0x1E203800 | rd@0:5 | rn@5:5 | rm@16:5
+    sched: fpu, lat 3
+    pattern: (fsub.f32 rn rm)
+  }
+  inst FMUL64rr(rd: fpr64, rn: fpr64, rm: fpr64) {
+    encode: 0x1E600800 | rd@0:5 | rn@5:5 | rm@16:5
+    sched: fpu, lat 3
+    pattern: (fmul.f64 rn rm)
+  }
+  inst FMUL32rr(rd: fpr32, rn: fpr32, rm: fpr32) {
+    encode: 0x1E200800 | rd@0:5 | rn@5:5 | rm@16:5
+    sched: fpu, lat 3
+    pattern: (fmul.f32 rn rm)
+  }
+  inst FDIV64rr(rd: fpr64, rn: fpr64, rm: fpr64) {
+    encode: 0x1E601800 | rd@0:5 | rn@5:5 | rm@16:5
+    sched: fpu, lat 10
+    pattern: (fdiv.f64 rn rm)
+  }
+  inst FDIV32rr(rd: fpr32, rn: fpr32, rm: fpr32) {
+    encode: 0x1E201800 | rd@0:5 | rn@5:5 | rm@16:5
+    sched: fpu, lat 10
+    pattern: (fdiv.f32 rn rm)
+  }
+  inst FNEG64(rd: fpr64, rn: fpr64) {
+    encode: 0x1E614000 | rd@0:5 | rn@5:5
+    sched: fpu, lat 1
+    pattern: (fneg.f64 rn)
+  }
+  inst FNEG32(rd: fpr32, rn: fpr32) {
+    encode: 0x1E214000 | rd@0:5 | rn@5:5
+    sched: fpu, lat 1
+    pattern: (fneg.f32 rn)
+  }
+  inst FABS64(rd: fpr64, rn: fpr64) {
+    encode: 0x1E60C000 | rd@0:5 | rn@5:5
+    sched: fpu, lat 1
+    pattern: (fabs.f64 rn)
+  }
+  inst FABS32(rd: fpr32, rn: fpr32) {
+    encode: 0x1E20C000 | rd@0:5 | rn@5:5
+    sched: fpu, lat 1
+    pattern: (fabs.f32 rn)
+  }
+  inst FCMP64(rn: fpr64, rm: fpr64) {
+    encode: 0x1E602000 | rn@5:5 | rm@16:5
+    flags: writes [NZCV]
+    sched: fpu, lat 2
+    pattern: (fcmp.f64 rn rm)
+  }
+  inst FCMP32(rn: fpr32, rm: fpr32) {
+    encode: 0x1E202000 | rn@5:5 | rm@16:5
+    flags: writes [NZCV]
+    sched: fpu, lat 2
+    pattern: (fcmp.f32 rn rm)
+  }
+  inst SCVTF64(rd: fpr64, rn: gpr) {
+    encode: 0x9E620000 | rd@0:5 | rn@5:5
+    sched: fpu, lat 4
+    pattern: (sitofp.f64 rn)
+  }
+  inst SCVTF32(rd: fpr32, rn: gpr) {
+    encode: 0x9E220000 | rd@0:5 | rn@5:5
+    sched: fpu, lat 4
+    pattern: (sitofp.f32 rn)
+  }
+  inst UCVTF64(rd: fpr64, rn: gpr) {
+    encode: 0x9E630000 | rd@0:5 | rn@5:5
+    sched: fpu, lat 4
+    pattern: (uitofp.f64 rn)
+  }
+  inst UCVTF32(rd: fpr32, rn: gpr) {
+    encode: 0x9E230000 | rd@0:5 | rn@5:5
+    sched: fpu, lat 4
+    pattern: (uitofp.f32 rn)
+  }
+  inst FCVTZSD(rd: gpr, rn: fpr64) {
+    encode: 0x9E780000 | rd@0:5 | rn@5:5
+    sched: fpu, lat 4
+    pattern: (fptosi.f64 rn)
+  }
+  inst FCVTZSS(rd: gpr, rn: fpr32) {
+    encode: 0x9E380000 | rd@0:5 | rn@5:5
+    sched: fpu, lat 4
+    pattern: (fptosi.f32 rn)
+  }
+  inst FCVTZUD(rd: gpr, rn: fpr64) {
+    encode: 0x9E790000 | rd@0:5 | rn@5:5
+    sched: fpu, lat 4
+    pattern: (fptoui.f64 rn)
+  }
+  inst FCVTZUS(rd: gpr, rn: fpr32) {
+    encode: 0x9E390000 | rd@0:5 | rn@5:5
+    sched: fpu, lat 4
+    pattern: (fptoui.f32 rn)
+  }
+  inst FCVTS2D(rd: fpr64, rn: fpr32) {
+    encode: 0x1E22C000 | rd@0:5 | rn@5:5
+    sched: fpu, lat 4
+    pattern: (fpext.f32 rn)
+  }
+  inst FCVTD2S(rd: fpr32, rn: fpr64) {
+    encode: 0x1E624000 | rd@0:5 | rn@5:5
+    sched: fpu, lat 4
+    pattern: (fptrunc.f64 rn)
+  }
+  inst FMOVSGpr(rd: fpr32, rn: gpr) {
+    encode: 0x1E270000 | rd@0:5 | rn@5:5
+    sched: fpu, lat 1
+    pattern: (bitcast.f32 rn)
+  }
+  inst FMOVGprS(rd: gpr, rn: fpr32) {
+    encode: 0x1E260000 | rd@0:5 | rn@5:5
+    sched: fpu, lat 1
+    pattern: (bitcast.i32 rn)
+  }
+  inst FMOVDGpr(rd: fpr64, rn: gpr) {
+    encode: 0x9E670000 | rd@0:5 | rn@5:5
+    sched: fpu, lat 1
+    pattern: (bitcast.f64 rn)
+  }
+  inst FMOVGprD(rd: gpr, rn: fpr64) {
+    encode: 0x9E660000 | rd@0:5 | rn@5:5
+    sched: fpu, lat 1
+    pattern: (bitcast.i64 rn)
+  }
+}

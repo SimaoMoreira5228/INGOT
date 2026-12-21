@@ -1,6 +1,6 @@
 const std = @import("std");
 const mir = @import("../../mir/mir.zig");
-const encode = @import("encode.zig");
+const encode = @import("x86_64_gen");
 const mir_analysis = @import("mir_analysis.zig");
 const mir_coalesce = @import("mir_coalesce.zig");
 

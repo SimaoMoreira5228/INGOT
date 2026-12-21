@@ -1,0 +1,604 @@
+target x86_64 {
+  regclass gpr64 = [rax rcx rdx rbx rsp rbp rsi rdi r8..r15] caller [rax rcx rdx rsi rdi r8..r11] callee [rbx rbp rsp r12..r15]
+  regclass gpr32 = [eax ecx edx ebx esp ebp esi edi r8d..r15d] caller [eax ecx edx esi edi r8d..r11d] callee [ebx ebp esp r12d..r15d]
+  regclass gpr16 = [ax cx dx bx sp bp si di r8w..r15w]
+  regclass gpr8 = [al cl dl bl spl bpl sil dil r8b..r15b]
+  regclass xmm = [xmm0..xmm15]
+
+  enum cond = [o no b ae e ne be a s ns p np l ge le g]
+
+  addrmode base_index_scale_disp {
+    base: gpr64
+    index: gpr64?
+    scale: [1 2 4 8]
+    disp: i32
+  }
+
+  inst MOV64rr(dst: gpr64, src: gpr64) {
+    encode: REX.W 89 /r(src, dst)
+    sched: alu, lat 1
+  }
+  inst MOV32rr(dst: gpr32, src: gpr32) {
+    encode: REX 89 /r(src, dst)
+    sched: alu, lat 1
+  }
+  inst MOV64ri(dst: gpr64, value: u64) {
+    encode: REX.W B8+r(dst) imm64(value)
+    sched: alu, lat 1
+  }
+  inst MOV32ri(dst: gpr32, value: u32) {
+    encode: REX B8+r(dst) imm32(value)
+    sched: alu, lat 1
+  }
+  inst MOV64rm(dst: gpr64, m: base_index_scale_disp) {
+    encode: REX.W 8B /r(dst, m)
+    flags: reads [CF OF SF ZF PF AF]
+    sched: mem, lat 4
+    pattern: (load.i64 m)
+  }
+  inst MOV64mr(src: gpr64, m: base_index_scale_disp) {
+    encode: REX.W 89 /r(src, m)
+    sched: mem, lat 1
+    pattern: (store.i64 m src)
+  }
+  inst MOV32rm(dst: gpr32, m: base_index_scale_disp) {
+    encode: REX 8B /r(dst, m)
+    sched: mem, lat 4
+    pattern: (load.i32 m)
+  }
+  inst MOV32mr(src: gpr32, m: base_index_scale_disp) {
+    encode: REX 89 /r(src, m)
+    sched: mem, lat 1
+    pattern: (store.i32 m src)
+  }
+  inst MOV16rm(dst: gpr16, m: base_index_scale_disp) {
+    encode: prefix 66 REX 8B /r(dst, m)
+    sched: mem, lat 4
+    pattern: (load.i16 m)
+  }
+  inst MOV16mr(src: gpr16, m: base_index_scale_disp) {
+    encode: prefix 66 REX 89 /r(src, m)
+    sched: mem, lat 1
+    pattern: (store.i16 m src)
+  }
+  inst MOV8rm(dst: gpr8, m: base_index_scale_disp) {
+    encode: REX 8A /r(dst, m)
+    sched: mem, lat 4
+    pattern: (load.i8 m)
+  }
+  inst MOV8mr(src: gpr8, m: base_index_scale_disp) {
+    encode: REX 88 /r(src, m)
+    sched: mem, lat 1
+    pattern: (store.i8 m src)
+  }
+  inst MOVZX32r8(dst: gpr32, src: gpr8) {
+    encode: REX 0F B6 /r(dst, src)
+    sched: alu, lat 1
+    pattern: (zext.i8.i32 src)
+  }
+  inst MOVZX32r16(dst: gpr32, src: gpr16) {
+    encode: REX 0F B7 /r(dst, src)
+    sched: alu, lat 1
+    pattern: (zext.i16.i32 src)
+  }
+  inst MOVZX32m8(dst: gpr32, m: base_index_scale_disp) {
+    encode: REX 0F B6 /r(dst, m)
+    sched: mem, lat 4
+  }
+  inst MOVZX32m16(dst: gpr32, m: base_index_scale_disp) {
+    encode: REX 0F B7 /r(dst, m)
+    sched: mem, lat 4
+  }
+  inst MOVSX64r8(dst: gpr64, src: gpr8) {
+    encode: REX.W 0F BE /r(dst, src)
+    sched: alu, lat 1
+    pattern: (sext.i8.i64 src)
+  }
+  inst MOVSX64r16(dst: gpr64, src: gpr16) {
+    encode: REX.W 0F BF /r(dst, src)
+    sched: alu, lat 1
+    pattern: (sext.i16.i64 src)
+  }
+  inst MOVSXD64(dst: gpr64, src: gpr32) {
+    encode: REX.W 63 /r(dst, src)
+    sched: alu, lat 1
+    pattern: (sext.i32.i64 src)
+  }
+  inst LEA64rm(dst: gpr64, m: base_index_scale_disp) {
+    encode: REX.W 8D /r(dst, m)
+    sched: agu, lat 1
+    pattern: (ptradd.i64 m)
+  }
+  inst LEA32rm(dst: gpr32, m: base_index_scale_disp) {
+    encode: REX 8D /r(dst, m)
+    sched: agu, lat 1
+  }
+  inst LEA64rip(dst: gpr64, disp: i32) {
+    encode: REX.W 8D RIP(dst) imm32(disp)
+    sched: agu, lat 1
+  }
+  inst ADD64rr(dst: gpr64 = src1, src2: gpr64) {
+    encode: REX.W 01 /r(src2, dst)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: alu, lat 1
+    pattern: (add.i64 src1 src2)
+  }
+  inst ADD32rr(dst: gpr32 = src1, src2: gpr32) {
+    encode: REX 01 /r(src2, dst)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: alu, lat 1
+    pattern: (add.i32 src1 src2)
+  }
+  inst SUB64rr(dst: gpr64 = src1, src2: gpr64) {
+    encode: REX.W 29 /r(src2, dst)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: alu, lat 1
+    pattern: (sub.i64 src1 src2)
+  }
+  inst SUB32rr(dst: gpr32 = src1, src2: gpr32) {
+    encode: REX 29 /r(src2, dst)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: alu, lat 1
+    pattern: (sub.i32 src1 src2)
+  }
+  inst AND64rr(dst: gpr64 = src1, src2: gpr64) {
+    encode: REX.W 21 /r(src2, dst)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: alu, lat 1
+    pattern: (and.i64 src1 src2)
+  }
+  inst AND32rr(dst: gpr32 = src1, src2: gpr32) {
+    encode: REX 21 /r(src2, dst)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: alu, lat 1
+    pattern: (and.i32 src1 src2)
+  }
+  inst OR64rr(dst: gpr64 = src1, src2: gpr64) {
+    encode: REX.W 09 /r(src2, dst)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: alu, lat 1
+    pattern: (or.i64 src1 src2)
+  }
+  inst OR32rr(dst: gpr32 = src1, src2: gpr32) {
+    encode: REX 09 /r(src2, dst)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: alu, lat 1
+    pattern: (or.i32 src1 src2)
+  }
+  inst XOR64rr(dst: gpr64 = src1, src2: gpr64) {
+    encode: REX.W 31 /r(src2, dst)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: alu, lat 1
+    pattern: (xor.i64 src1 src2)
+  }
+  inst XOR32rr(dst: gpr32 = src1, src2: gpr32) {
+    encode: REX 31 /r(src2, dst)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: alu, lat 1
+    pattern: (xor.i32 src1 src2)
+  }
+  inst IMUL64rr(dst: gpr64 = src1, src2: gpr64) {
+    encode: REX.W 0F AF /r(dst, src2)
+    flags: writes [CF OF]
+    sched: alu, lat 3
+    pattern: (mul.i64 src1 src2)
+  }
+  inst IMUL32rr(dst: gpr32 = src1, src2: gpr32) {
+    encode: REX 0F AF /r(dst, src2)
+    flags: writes [CF OF]
+    sched: alu, lat 3
+    pattern: (mul.i32 src1 src2)
+  }
+  inst IMUL64rri(dst: gpr64, src: gpr64, imm: i32) {
+    encode: REX.W 69 /r(dst, src) imm32(imm)
+    flags: writes [CF OF]
+    sched: alu, lat 3
+  }
+  inst IMUL32rri(dst: gpr32, src: gpr32, imm: i32) {
+    encode: REX 69 /r(dst, src) imm32(imm)
+    flags: writes [CF OF]
+    sched: alu, lat 3
+  }
+  inst CMP64rr(lhs: gpr64, rhs: gpr64) {
+    encode: REX.W 39 /r(rhs, lhs)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: alu, lat 1
+    pattern: (icmp.eq.i64 lhs rhs)
+  }
+  inst CMP32rr(lhs: gpr32, rhs: gpr32) {
+    encode: REX 39 /r(rhs, lhs)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: alu, lat 1
+    pattern: (icmp.eq.i32 lhs rhs)
+  }
+  inst TEST64rr(lhs: gpr64, rhs: gpr64) {
+    encode: REX.W 85 /r(rhs, lhs)
+    flags: writes [CF OF SF ZF PF]
+    sched: alu, lat 1
+  }
+  inst CMOV64rr(cc: cond, dst: gpr64 = src1, src: gpr64) {
+    encode: REX.W 0F 40+cond cc /r(dst, src)
+    flags: reads [CF OF SF ZF PF AF]
+    sched: alu, lat 1
+    pattern: (select.i64 cc src1 src)
+  }
+  inst SETccReg(cc: cond, dst: gpr8) {
+    encode: REX 0F 90+cond cc /0(dst)
+    sched: alu, lat 1
+    pattern: (icmp.ne.i8 dst cc)
+  }
+  inst SHL64ri8(reg: gpr64 = src1, amount: u8) {
+    encode: REX.W C1 /4(reg) imm8(amount)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: alu, lat 1
+    pattern: (shl.i64 src1 amount)
+  }
+  inst SHR64ri8(reg: gpr64 = src1, amount: u8) {
+    encode: REX.W C1 /5(reg) imm8(amount)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: alu, lat 1
+    pattern: (lshr.i64 src1 amount)
+  }
+  inst SAR64ri8(reg: gpr64 = src1, amount: u8) {
+    encode: REX.W C1 /7(reg) imm8(amount)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: alu, lat 1
+    pattern: (ashr.i64 src1 amount)
+  }
+  inst SHL32ri8(reg: gpr32 = src1, amount: u8) {
+    encode: REX C1 /4(reg) imm8(amount)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: alu, lat 1
+    pattern: (shl.i32 src1 amount)
+  }
+  inst SHR32ri8(reg: gpr32 = src1, amount: u8) {
+    encode: REX C1 /5(reg) imm8(amount)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: alu, lat 1
+    pattern: (lshr.i32 src1 amount)
+  }
+  inst SAR32ri8(reg: gpr32 = src1, amount: u8) {
+    encode: REX C1 /7(reg) imm8(amount)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: alu, lat 1
+    pattern: (ashr.i32 src1 amount)
+  }
+  inst SHL64rCL(reg: gpr64 = src1) {
+    encode: REX.W D3 /4(reg)
+    flags: reads [CL], writes [CF OF SF ZF PF AF]
+    sched: alu, lat 1
+  }
+  inst SHR64rCL(reg: gpr64 = src1) {
+    encode: REX.W D3 /5(reg)
+    flags: reads [CL], writes [CF OF SF ZF PF AF]
+    sched: alu, lat 1
+  }
+  inst SAR64rCL(reg: gpr64 = src1) {
+    encode: REX.W D3 /7(reg)
+    flags: reads [CL], writes [CF OF SF ZF PF AF]
+    sched: alu, lat 1
+  }
+  inst SHL32rCL(reg: gpr32 = src1) {
+    encode: REX D3 /4(reg)
+    flags: reads [CL], writes [CF OF SF ZF PF AF]
+    sched: alu, lat 1
+  }
+  inst SHR32rCL(reg: gpr32 = src1) {
+    encode: REX D3 /5(reg)
+    flags: reads [CL], writes [CF OF SF ZF PF AF]
+    sched: alu, lat 1
+  }
+  inst SAR32rCL(reg: gpr32 = src1) {
+    encode: REX D3 /7(reg)
+    flags: reads [CL], writes [CF OF SF ZF PF AF]
+    sched: alu, lat 1
+  }
+  inst ADD64ri8(dst: gpr64 = src1, imm: i32) {
+    encode: REX.W 83 /0(dst) imm8(imm)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: alu, lat 1
+  }
+  inst SUB64ri8(dst: gpr64 = src1, imm: i32) {
+    encode: REX.W 83 /5(dst) imm8(imm)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: alu, lat 1
+  }
+  inst ADD64ri32(dst: gpr64 = src1, imm: i32) {
+    encode: REX.W 81 /0(dst) imm32(imm)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: alu, lat 1
+    pattern: (add.i64 src1 imm)
+  }
+  inst SUB64ri32(dst: gpr64 = src1, imm: i32) {
+    encode: REX.W 81 /5(dst) imm32(imm)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: alu, lat 1
+    pattern: (sub.i64 src1 imm)
+  }
+  inst AND64ri32(dst: gpr64 = src1, imm: i32) {
+    encode: REX.W 81 /4(dst) imm32(imm)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: alu, lat 1
+    pattern: (and.i64 src1 imm)
+  }
+  inst OR64ri32(dst: gpr64 = src1, imm: i32) {
+    encode: REX.W 81 /1(dst) imm32(imm)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: alu, lat 1
+    pattern: (or.i64 src1 imm)
+  }
+  inst XOR64ri32(dst: gpr64 = src1, imm: i32) {
+    encode: REX.W 81 /6(dst) imm32(imm)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: alu, lat 1
+    pattern: (xor.i64 src1 imm)
+  }
+  inst CMP64ri32(lhs: gpr64, imm: i32) {
+    encode: REX.W 81 /7(lhs) imm32(imm)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: alu, lat 1
+    pattern: (icmp.eq.i64 lhs imm)
+  }
+  inst ADD32ri8(dst: gpr32 = src1, imm: i32) {
+    encode: REX 83 /0(dst) imm8(imm)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: alu, lat 1
+    pattern: (add.i32 src1 imm)
+  }
+  inst SUB32ri8(dst: gpr32 = src1, imm: i32) {
+    encode: REX 83 /5(dst) imm8(imm)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: alu, lat 1
+    pattern: (sub.i32 src1 imm)
+  }
+  inst AND32ri8(dst: gpr32 = src1, imm: i32) {
+    encode: REX 83 /4(dst) imm8(imm)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: alu, lat 1
+    pattern: (and.i32 src1 imm)
+  }
+  inst OR32ri8(dst: gpr32 = src1, imm: i32) {
+    encode: REX 83 /1(dst) imm8(imm)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: alu, lat 1
+    pattern: (or.i32 src1 imm)
+  }
+  inst XOR32ri8(dst: gpr32 = src1, imm: i32) {
+    encode: REX 83 /6(dst) imm8(imm)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: alu, lat 1
+    pattern: (xor.i32 src1 imm)
+  }
+  inst ADD32ri32(dst: gpr32 = src1, imm: i32) {
+    encode: REX 81 /0(dst) imm32(imm)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: alu, lat 1
+    pattern: (add.i32 src1 imm)
+  }
+  inst SUB32ri32(dst: gpr32 = src1, imm: i32) {
+    encode: REX 81 /5(dst) imm32(imm)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: alu, lat 1
+    pattern: (sub.i32 src1 imm)
+  }
+  inst AND32ri32(dst: gpr32 = src1, imm: i32) {
+    encode: REX 81 /4(dst) imm32(imm)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: alu, lat 1
+    pattern: (and.i32 src1 imm)
+  }
+  inst OR32ri32(dst: gpr32 = src1, imm: i32) {
+    encode: REX 81 /1(dst) imm32(imm)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: alu, lat 1
+    pattern: (or.i32 src1 imm)
+  }
+  inst XOR32ri32(dst: gpr32 = src1, imm: i32) {
+    encode: REX 81 /6(dst) imm32(imm)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: alu, lat 1
+    pattern: (xor.i32 src1 imm)
+  }
+  inst DIV64r(divisor: gpr64) {
+    encode: REX.W F7 /6(divisor)
+    flags: reads [RAX RDX], writes [RAX RDX CF OF SF ZF PF AF]
+    sched: alu, lat 20
+  }
+  inst IDIV64r(divisor: gpr64) {
+    encode: REX.W F7 /7(divisor)
+    flags: reads [RAX RDX], writes [RAX RDX CF OF SF ZF PF AF]
+    sched: alu, lat 20
+  }
+  inst CQO() {
+    encode: REX.W 99
+    flags: reads [RAX], writes [RDX]
+    sched: alu, lat 1
+  }
+  inst PUSH64r(reg: gpr64) {
+    encode: REX 50+r(reg)
+    sched: mem, lat 1
+  }
+  inst POP64r(reg: gpr64) {
+    encode: REX 58+r(reg)
+    sched: mem, lat 1
+  }
+  inst RET64() {
+    encode: C3
+    sched: control, lat 1
+    pattern: (ret)
+  }
+  inst NOP() {
+    encode: 90
+    sched: alu, lat 1
+  }
+  inst UD2() {
+    encode: 0F 0B
+    sched: control, lat 1
+  }
+  inst CALL64r(reg: gpr64) {
+    encode: REX FF /2(reg)
+    sched: control, lat 2
+  }
+  inst JMP64r(reg: gpr64) {
+    encode: REX FF /4(reg)
+    sched: control, lat 1
+  }
+  inst CALLrel32(disp: i32) {
+    encode: E8 imm32(disp)
+    sched: control, lat 2
+    pattern: (call disp)
+  }
+  inst JMPrel32(disp: i32) {
+    encode: E9 imm32(disp)
+    sched: control, lat 1
+    pattern: (br disp)
+  }
+  inst JCCrel32(cc: cond, disp: i32) {
+    encode: 0F 80+cond cc imm32(disp)
+    flags: reads [CF OF SF ZF PF AF]
+    sched: control, lat 1
+    pattern: (brif cc disp)
+  }
+  inst MOVSSrm(dst: xmm, m: base_index_scale_disp) {
+    encode: prefix F3 REX 0F 10 /r(dst, m)
+    sched: mem, lat 5
+    pattern: (load.f32 m)
+  }
+  inst MOVSSmr(src: xmm, m: base_index_scale_disp) {
+    encode: prefix F3 REX 0F 11 /r(src, m)
+    sched: mem, lat 1
+    pattern: (store.f32 m src)
+  }
+  inst MOVSDrm(dst: xmm, m: base_index_scale_disp) {
+    encode: prefix F2 REX 0F 10 /r(dst, m)
+    sched: mem, lat 5
+    pattern: (load.f64 m)
+  }
+  inst MOVSDmr(src: xmm, m: base_index_scale_disp) {
+    encode: prefix F2 REX 0F 11 /r(src, m)
+    sched: mem, lat 1
+    pattern: (store.f32 m src)
+  }
+  inst MOVDQUrm(dst: xmm, m: base_index_scale_disp) {
+    encode: prefix F3 REX 0F 6F /r(dst, m)
+    sched: mem, lat 5
+  }
+  inst MOVDQUmr(src: xmm, m: base_index_scale_disp) {
+    encode: prefix F3 REX 0F 7F /r(src, m)
+    sched: mem, lat 1
+  }
+  inst MOVSSrr(dst: xmm, src: xmm) {
+    encode: prefix F3 REX 0F 10 /r(dst, src)
+    sched: alu, lat 1
+  }
+  inst MOVSDrr(dst: xmm, src: xmm) {
+    encode: prefix F2 REX 0F 10 /r(dst, src)
+    sched: alu, lat 1
+  }
+  inst ADDSSrr(dst: xmm = src1, src2: xmm) {
+    encode: prefix F3 REX 0F 58 /r(dst, src2)
+    sched: alu, lat 3
+    pattern: (fadd.f32 src1 src2)
+  }
+  inst SUBSSrr(dst: xmm = src1, src2: xmm) {
+    encode: prefix F3 REX 0F 5C /r(dst, src2)
+    sched: alu, lat 3
+    pattern: (fsub.f32 src1 src2)
+  }
+  inst MULSSrr(dst: xmm = src1, src2: xmm) {
+    encode: prefix F3 REX 0F 59 /r(dst, src2)
+    sched: alu, lat 3
+    pattern: (fmul.f32 src1 src2)
+  }
+  inst DIVSSrr(dst: xmm = src1, src2: xmm) {
+    encode: prefix F3 REX 0F 5E /r(dst, src2)
+    sched: alu, lat 10
+    pattern: (fdiv.f32 src1 src2)
+  }
+  inst ADDSDrr(dst: xmm = src1, src2: xmm) {
+    encode: prefix F2 REX 0F 58 /r(dst, src2)
+    sched: alu, lat 3
+    pattern: (fadd.f64 src1 src2)
+  }
+  inst SUBSDrr(dst: xmm = src1, src2: xmm) {
+    encode: prefix F2 REX 0F 5C /r(dst, src2)
+    sched: alu, lat 3
+    pattern: (fsub.f64 src1 src2)
+  }
+  inst MULSDrr(dst: xmm = src1, src2: xmm) {
+    encode: prefix F2 REX 0F 59 /r(dst, src2)
+    sched: alu, lat 3
+    pattern: (fmul.f64 src1 src2)
+  }
+  inst DIVSDrr(dst: xmm = src1, src2: xmm) {
+    encode: prefix F2 REX 0F 5E /r(dst, src2)
+    sched: alu, lat 10
+    pattern: (fdiv.f64 src1 src2)
+  }
+  inst XORPSrr(dst: xmm = src1, src2: xmm) {
+    encode: REX 0F 57 /r(dst, src2)
+    sched: alu, lat 1
+  }
+  inst ANDPDrr(dst: xmm = src1, src2: xmm) {
+    encode: prefix 66 REX 0F 54 /r(dst, src2)
+    sched: alu, lat 1
+  }
+  inst UCOMISSrr(lhs: xmm, rhs: xmm) {
+    encode: REX 0F 2E /r(lhs, rhs)
+    flags: writes [CF PF ZF OF SF AF]
+    sched: alu, lat 2
+    pattern: (fcmp.f32 lhs rhs)
+  }
+  inst UCOMISDrr(lhs: xmm, rhs: xmm) {
+    encode: prefix 66 REX 0F 2E /r(lhs, rhs)
+    flags: writes [CF PF ZF OF SF AF]
+    sched: alu, lat 2
+    pattern: (fcmp.f64 lhs rhs)
+  }
+  inst CVTSI2SS64(dst: xmm, src: gpr64) {
+    encode: prefix F3 REX.W 0F 2A /r(dst, src)
+    sched: alu, lat 4
+    pattern: (sitofp.f32 src)
+  }
+  inst CVTSI2SD64(dst: xmm, src: gpr64) {
+    encode: prefix F2 REX.W 0F 2A /r(dst, src)
+    sched: alu, lat 4
+    pattern: (sitofp.f64 src)
+  }
+  inst CVTTSS2SI64(dst: gpr64, src: xmm) {
+    encode: prefix F3 REX.W 0F 2C /r(dst, src)
+    sched: alu, lat 4
+    pattern: (fptosi.f32 src)
+  }
+  inst CVTTSD2SI64(dst: gpr64, src: xmm) {
+    encode: prefix F2 REX.W 0F 2C /r(dst, src)
+    sched: alu, lat 4
+    pattern: (fptosi.f64 src)
+  }
+  inst CVTSS2SDrr(dst: xmm, src: xmm) {
+    encode: prefix F3 REX 0F 5A /r(dst, src)
+    sched: alu, lat 4
+    pattern: (fpext.f32 src)
+  }
+  inst CVTSD2SSrr(dst: xmm, src: xmm) {
+    encode: prefix F2 REX 0F 5A /r(dst, src)
+    sched: alu, lat 4
+    pattern: (fptrunc.f64 src)
+  }
+  inst MOVDXmmGpr32(dst: gpr32, src: xmm) {
+    encode: prefix 66 REX 0F 7E /r(src, dst)
+    sched: alu, lat 1
+  }
+  inst MOVQXmmGpr64(dst: gpr64, src: xmm) {
+    encode: prefix 66 REX.W 0F 7E /r(src, dst)
+    sched: alu, lat 1
+  }
+  inst MOVQGprXmm64(dst: xmm, src: gpr64) {
+    encode: prefix 66 REX.W 0F 6E /r(dst, src)
+    sched: alu, lat 1
+  }
+  inst MOVDGprXmm32(dst: xmm, src: gpr32) {
+    encode: prefix 66 REX 0F 6E /r(dst, src)
+    sched: alu, lat 1
+  }
+}

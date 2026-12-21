@@ -2,7 +2,7 @@ const std = @import("std");
 const ir = @import("../../ir/ir.zig");
 const mir = @import("../../mir/mir.zig");
 const ct = @import("codegen_types.zig");
-const encode = @import("encode.zig");
+const encode = @import("x86_64_gen");
 const mir_lower = @import("mir_lower.zig");
 const mir_ops = @import("mir_ops.zig");
 const mir_opt = @import("mir_opt.zig");
@@ -93,20 +93,20 @@ pub const Emitter = struct {
         const location = try self.locationOf(vreg);
         const ty = self.func.vregs[vreg].ty;
         switch (location) {
-            .gpr => |reg| if (reg != dst) try self.enc.movRR64(dst, reg),
+            .gpr => |reg| if (reg != dst) try encode.encode_MOV64rr(self.enc, dst, reg),
             .xmm => |xmm| {
                 if (ty.bits == 32) {
-                    try self.enc.movdXmmToGpr32(dst, xmm);
+                    try encode.encode_MOVDXmmGpr32(self.enc, dst, xmm);
                 } else {
-                    try self.enc.movqXmmToGpr64(dst, xmm);
+                    try encode.encode_MOVQXmmGpr64(self.enc, dst, xmm);
                 }
             },
             .slot => {
                 const disp = try self.valueDisp(vreg);
                 if (ty.isFloat() and ty.bits == 32) {
-                    try self.enc.movRM32(dst, .rsp, disp);
+                    try encode.encode_MOV32rm(self.enc, dst, .{ .base = .rsp, .disp = disp });
                 } else {
-                    try self.enc.movRM64(dst, .rsp, disp);
+                    try encode.encode_MOV64rm(self.enc, dst, .{ .base = .rsp, .disp = disp });
                 }
             },
             .unused => return error.MissingSlot,
@@ -117,17 +117,17 @@ pub const Emitter = struct {
         const location = try self.locationOf(vreg);
         const ty = self.func.vregs[vreg].ty;
         switch (location) {
-            .gpr => |reg| if (reg != src) try self.enc.movRR64(reg, src),
+            .gpr => |reg| if (reg != src) try encode.encode_MOV64rr(self.enc, reg, src),
             .xmm => |xmm| {
                 if (ty.bits == 32) {
-                    try self.enc.movdGprToXmm32(xmm, src);
+                    try encode.encode_MOVDGprXmm32(self.enc, xmm, src);
                 } else {
-                    try self.enc.movqGprToXmm64(xmm, src);
+                    try encode.encode_MOVQGprXmm64(self.enc, xmm, src);
                 }
             },
             .slot => {
                 const disp = try self.valueDisp(vreg);
-                try self.enc.movMR64(.rsp, disp, src);
+                try encode.encode_MOV64mr(self.enc, src, .{ .base = .rsp, .disp = disp });
             },
             .unused => return error.MissingSlot,
         }
@@ -138,13 +138,19 @@ pub const Emitter = struct {
         const ty = self.func.vregs[vreg].ty;
         const is_f32 = ty.bits == 32;
         switch (location) {
-            .xmm => |xmm| if (xmm != dst_xmm) try self.enc.sseMov(is_f32, dst_xmm, xmm),
+            .xmm => |xmm| if (xmm != dst_xmm) {
+                if (is_f32) {
+                    try encode.encode_MOVSSrr(self.enc, dst_xmm, xmm);
+                } else {
+                    try encode.encode_MOVSDrr(self.enc, dst_xmm, xmm);
+                }
+            },
             .slot => {
                 const disp = try self.valueDisp(vreg);
                 if (is_f32) {
-                    try self.enc.movssLoad(dst_xmm, .rsp, disp);
+                    try encode.encode_MOVSSrm(self.enc, dst_xmm, .{ .base = .rsp, .disp = disp });
                 } else {
-                    try self.enc.movsdLoad(dst_xmm, .rsp, disp);
+                    try encode.encode_MOVSDrm(self.enc, dst_xmm, .{ .base = .rsp, .disp = disp });
                 }
             },
             .gpr => return error.Unsupported,
@@ -157,13 +163,19 @@ pub const Emitter = struct {
         const ty = self.func.vregs[vreg].ty;
         const is_f32 = ty.bits == 32;
         switch (location) {
-            .xmm => |xmm| if (xmm != src_xmm) try self.enc.sseMov(is_f32, xmm, src_xmm),
+            .xmm => |xmm| if (xmm != src_xmm) {
+                if (is_f32) {
+                    try encode.encode_MOVSSrr(self.enc, xmm, src_xmm);
+                } else {
+                    try encode.encode_MOVSDrr(self.enc, xmm, src_xmm);
+                }
+            },
             .slot => {
                 const disp = try self.valueDisp(vreg);
                 if (is_f32) {
-                    try self.enc.movssStore(src_xmm, .rsp, disp);
+                    try encode.encode_MOVSSmr(self.enc, src_xmm, .{ .base = .rsp, .disp = disp });
                 } else {
-                    try self.enc.movsdStore(src_xmm, .rsp, disp);
+                    try encode.encode_MOVSDmr(self.enc, src_xmm, .{ .base = .rsp, .disp = disp });
                 }
             },
             .gpr => return error.Unsupported,
@@ -173,10 +185,10 @@ pub const Emitter = struct {
 
     pub fn canonicalizeReg(self: *Emitter, reg: encode.Reg, bits: u16) Error!void {
         switch (bits) {
-            1 => try self.enc.andRegImm32(reg, 1),
-            8 => try self.enc.movzxRR8(reg, reg),
-            16 => try self.enc.movzxRR16(reg, reg),
-            32 => try self.enc.movRR32(reg, reg),
+            1 => try encode.encode_AND32ri8(self.enc, reg, 1),
+            8 => try encode.encode_MOVZX32r8(self.enc, reg, reg),
+            16 => try encode.encode_MOVZX32r16(self.enc, reg, reg),
+            32 => try encode.encode_MOV32rr(self.enc, reg, reg),
             64 => {},
             else => return error.Unsupported,
         }
@@ -189,12 +201,12 @@ pub const Emitter = struct {
     pub fn signExtend64(self: *Emitter, reg: encode.Reg, bits: u16) Error!void {
         switch (bits) {
             1 => {
-                try self.enc.shlImm64(reg, 63);
-                try self.enc.sarImm64(reg, 63);
+                try encode.encode_SHL64ri8(self.enc, reg, 63);
+                try encode.encode_SAR64ri8(self.enc, reg, 63);
             },
-            8 => try self.enc.movsx64From8(reg, reg),
-            16 => try self.enc.movsx64From16(reg, reg),
-            32 => try self.enc.movsxd64(reg, reg),
+            8 => try encode.encode_MOVSX64r8(self.enc, reg, reg),
+            16 => try encode.encode_MOVSX64r16(self.enc, reg, reg),
+            32 => try encode.encode_MOVSXD64(self.enc, reg, reg),
             64 => {},
             else => return error.Unsupported,
         }
@@ -219,7 +231,7 @@ pub const Emitter = struct {
             .offset = @intCast(offset),
             .code = code,
         });
-        try self.enc.ud2();
+        try encode.encode_UD2(self.enc);
     }
 
     fn bindBlock(self: *Emitter, block_index: u32) Error!void {
@@ -229,12 +241,14 @@ pub const Emitter = struct {
     }
 
     pub fn emitJmp(self: *Emitter, label: u32) Error!void {
-        const patch = try self.enc.jmpRel32Placeholder();
+        try encode.encode_JMPrel32(self.enc, 0);
+        const patch = self.enc.len() - 4;
         try self.fixups.append(self.arena, .{ .patch = patch, .label = label });
     }
 
     pub fn emitJcc(self: *Emitter, cond: encode.Condition, label: u32) Error!void {
-        const patch = try self.enc.jccRel32Placeholder(cond);
+        try encode.encode_JCCrel32(self.enc, cond, 0);
+        const patch = self.enc.len() - 4;
         try self.fixups.append(self.arena, .{ .patch = patch, .label = label });
     }
 
@@ -251,7 +265,7 @@ pub const Emitter = struct {
             if (disp < std.math.minInt(i32) or disp > std.math.maxInt(i32)) {
                 return error.OutputTooLarge;
             }
-            self.enc.patchRel32(fixup.patch, @intCast(disp));
+            encode.patchRel32(self.enc, fixup.patch, @intCast(disp));
         }
     }
 
@@ -270,13 +284,19 @@ pub const Emitter = struct {
                     float_index += 1;
                     const is_f32 = ty.bits == 32;
                     switch (location) {
-                        .xmm => |dst| if (dst != xmm) try self.enc.sseMov(is_f32, dst, xmm),
+                        .xmm => |dst| if (dst != xmm) {
+                            if (is_f32) {
+                                try encode.encode_MOVSSrr(self.enc, dst, xmm);
+                            } else {
+                                try encode.encode_MOVSDrr(self.enc, dst, xmm);
+                            }
+                        },
                         .slot => {
                             const disp = try self.valueDisp(vreg);
                             if (is_f32) {
-                                try self.enc.movssStore(xmm, .rsp, disp);
+                                try encode.encode_MOVSSmr(self.enc, xmm, .{ .base = .rsp, .disp = disp });
                             } else {
-                                try self.enc.movsdStore(xmm, .rsp, disp);
+                                try encode.encode_MOVSDmr(self.enc, xmm, .{ .base = .rsp, .disp = disp });
                             }
                         },
                         .gpr => return error.Unsupported,
@@ -288,10 +308,10 @@ pub const Emitter = struct {
                     const src = int_arg_regs[int_index];
                     int_index += 1;
                     switch (location) {
-                        .gpr => |dst| if (dst != src) try self.enc.movRR64(dst, src),
+                        .gpr => |dst| if (dst != src) try encode.encode_MOV64rr(self.enc, dst, src),
                         .slot => {
                             const disp = try self.valueDisp(vreg);
-                            try self.enc.movMR64(.rsp, disp, src);
+                            try encode.encode_MOV64mr(self.enc, src, .{ .base = .rsp, .disp = disp });
                         },
                         .xmm => return error.Unsupported,
                         .unused => return error.MissingSlot,
@@ -303,17 +323,17 @@ pub const Emitter = struct {
                     int_index += 1;
                     switch (location) {
                         .gpr => |dst| {
-                            if (dst != src) try self.enc.movRR64(dst, src);
+                            if (dst != src) try encode.encode_MOV64rr(self.enc, dst, src);
                             try self.canonicalizeReg(dst, ty.bits);
                         },
                         .slot => {
                             const disp = try self.valueDisp(vreg);
                             if (ty.bits == 64) {
-                                try self.enc.movMR64(.rsp, disp, src);
+                                try encode.encode_MOV64mr(self.enc, src, .{ .base = .rsp, .disp = disp });
                             } else {
-                                try self.enc.movRR64(.rax, src);
+                                try encode.encode_MOV64rr(self.enc, .rax, src);
                                 try self.canonicalizeRax(ty.bits);
-                                try self.enc.movMR64(.rsp, disp, .rax);
+                                try encode.encode_MOV64mr(self.enc, .rax, .{ .base = .rsp, .disp = disp });
                             }
                         },
                         .xmm => return error.Unsupported,
@@ -328,23 +348,31 @@ pub const Emitter = struct {
     fn emitPrologue(self: *Emitter) Error!void {
         for (regalloc.callee_gprs, 0..) |reg, i| {
             if (!self.alloc.callee_used[i]) continue;
-            try self.enc.pushReg(reg);
+            try encode.encode_PUSH64r(self.enc, reg);
         }
         if (self.frame.frame_size > 0) {
-            try self.enc.subRspImm32(self.frame.frame_size);
+            if (self.frame.frame_size <= 127) {
+                try encode.encode_SUB64ri8(self.enc, .rsp, @intCast(self.frame.frame_size));
+            } else {
+                try encode.encode_SUB64ri32(self.enc, .rsp, @bitCast(self.frame.frame_size));
+            }
         }
         try self.storeParams();
     }
 
     fn emitEpilogue(self: *Emitter) Error!void {
         if (self.frame.frame_size > 0) {
-            try self.enc.addRspImm32(self.frame.frame_size);
+            if (self.frame.frame_size <= 127) {
+                try encode.encode_ADD64ri8(self.enc, .rsp, @intCast(self.frame.frame_size));
+            } else {
+                try encode.encode_ADD64ri32(self.enc, .rsp, @bitCast(self.frame.frame_size));
+            }
         }
         var i = regalloc.callee_gprs.len;
         while (i > 0) {
             i -= 1;
             if (!self.alloc.callee_used[i]) continue;
-            try self.enc.popReg(regalloc.callee_gprs[i]);
+            try encode.encode_POP64r(self.enc, regalloc.callee_gprs[i]);
         }
     }
 
@@ -372,7 +400,7 @@ pub const Emitter = struct {
             }
         }
         try self.emitEpilogue();
-        try self.enc.ret();
+        try encode.encode_RET64(self.enc);
     }
 
     fn invertCondition(cond: encode.Condition) encode.Condition {
@@ -463,10 +491,10 @@ pub const Emitter = struct {
                 };
                 const cond = inst.operands[0];
                 if (try self.gprLocation(cond)) |reg| {
-                    try self.enc.testRR64(reg, reg);
+                    try encode.encode_TEST64rr(self.enc, reg, reg);
                 } else {
                     try self.loadRaw(cond, .rax);
-                    try self.enc.testRR64(.rax, .rax);
+                    try encode.encode_TEST64rr(self.enc, .rax, .rax);
                 }
                 try self.emitFusedBranch(.ne, info);
             },
@@ -629,7 +657,7 @@ pub fn compileFunction(
     const frame = try mir_frame.layoutFrame(arena, mir_func, &alloc, max_params);
     const use_counts = try computeUseCounts(arena, mir_func);
 
-    try enc.padTo(16);
+    try encode.padTo(enc, 16);
     const start = enc.len();
     if (start > std.math.maxInt(u32)) return error.OutputTooLarge;
 

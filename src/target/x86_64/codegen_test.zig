@@ -7,7 +7,7 @@ const FunctionBuilder = builder_mod.FunctionBuilder;
 const Type = types.Type;
 const RelocKind = codegen.RelocKind;
 const codegen = @import("codegen.zig");
-const encode = @import("encode.zig");
+const encode = @import("x86_64_gen");
 const elf = @import("../../emit/elf.zig");
 const object = @import("../../emit/object.zig");
 const text_mod = @import("../../ir/text.zig");
@@ -446,10 +446,11 @@ test "encoder emits direct and indirect jump bytes" {
     var enc = encode.Encoder.init(std.testing.allocator);
     defer enc.deinit();
 
-    const field = try enc.jmpRel32Placeholder();
-    try enc.jmpReg(.rax);
-    try enc.jmpReg(.r11);
-    enc.patchRel32(field, 7);
+    try encode.encode_JMPrel32(&enc, 0);
+    const field = enc.len() - 4;
+    try encode.encode_JMP64r(&enc, .rax);
+    try encode.encode_JMP64r(&enc, .r11);
+    encode.patchRel32(&enc, field, 7);
 
     const expected = [_]u8{ 0xE9, 7, 0, 0, 0, 0xFF, 0xE0, 0x41, 0xFF, 0xE3 };
     try std.testing.expectEqualSlices(u8, &expected, enc.code.items);

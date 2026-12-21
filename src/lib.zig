@@ -10,9 +10,9 @@ pub const interp = @import("interp/interp.zig");
 pub const qbe = @import("frontend/qbe.zig");
 pub const bigint = @import("ir/bigint.zig");
 pub const codegen = @import("target/x86_64/codegen.zig");
-pub const encode = @import("target/x86_64/encode.zig");
+pub const encode = @import("x86_64_gen");
 pub const aarch64 = @import("target/aarch64/codegen.zig");
-pub const aarch64_encode = @import("target/aarch64/encode.zig");
+pub const aarch64_encode = @import("aarch64_gen");
 pub const elf = @import("emit/elf.zig");
 pub const object = @import("emit/object.zig");
 pub const jit = @import("jit/jit.zig");
@@ -49,6 +49,7 @@ test {
     _ = @import("interp/feature_test.zig");
     _ = @import("integration_test.zig");
     _ = @import("differential_test.zig");
+    _ = @import("target/x86_64/encode_test.zig");
     _ = @import("target/x86_64/codegen_test.zig");
     _ = @import("target/x86_64/mir_test.zig");
     _ = @import("target/x86_64/mir_global_test.zig");
@@ -56,6 +57,7 @@ test {
     _ = @import("target/x86_64/mir_opt_test.zig");
     _ = @import("target/x86_64/mir_codegen_opt_test.zig");
     _ = @import("target/aarch64/encode_test.zig");
+    _ = @import("isel/pattern_table.zig");
     _ = @import("target/aarch64/codegen_test.zig");
     _ = @import("emit/elf_test.zig");
     _ = @import("emit/aarch64_test.zig");

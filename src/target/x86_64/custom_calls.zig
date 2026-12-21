@@ -1,12 +1,13 @@
 const std = @import("std");
 const ir = @import("../../ir/ir.zig");
-const encode = @import("encode.zig");
+const encode = @import("x86_64_gen");
 const abi = @import("abi.zig");
 
 const Reg = encode.Reg;
 
 pub fn emitCallSymbol(ctx: anytype, symbol: []const u8) !void {
-    const field = try ctx.enc.callRel32Placeholder();
+    try encode.encode_CALLrel32(ctx.enc, 0);
+    const field = ctx.enc.len() - 4;
     if (field > std.math.maxInt(u32)) return error.OutputTooLarge;
     try ctx.relocs.append(ctx.gpa, .{
         .offset = @intCast(field),
@@ -17,7 +18,8 @@ pub fn emitCallSymbol(ctx: anytype, symbol: []const u8) !void {
 }
 
 pub fn emitJumpSymbol(ctx: anytype, symbol: []const u8) !void {
-    const field = try ctx.enc.jmpRel32Placeholder();
+    try encode.encode_JMPrel32(ctx.enc, 0);
+    const field = ctx.enc.len() - 4;
     if (field > std.math.maxInt(u32)) return error.OutputTooLarge;
     try ctx.relocs.append(ctx.gpa, .{
         .offset = @intCast(field),
@@ -28,8 +30,8 @@ pub fn emitJumpSymbol(ctx: anytype, symbol: []const u8) !void {
 }
 
 pub fn leaveFrame(ctx: anytype) !void {
-    try ctx.enc.movRR64(.rsp, .rbp);
-    try ctx.enc.popReg(.rbp);
+    try encode.encode_MOV64rr(ctx.enc, .rsp, .rbp);
+    try encode.encode_POP64r(ctx.enc, .rbp);
 }
 
 pub fn preservedHasGpr(preserved: []const abi.Preserved, reg: Reg) bool {
@@ -81,16 +83,16 @@ fn loadCustomArgs(ctx: anytype, conv: abi.Convention, arg_values: []*ir.Value) !
                 const xmm = conv.fp_args[float_i];
                 float_i += 1;
                 if (arg.ty.bits == 32) {
-                    try ctx.enc.movssLoad(xmm, .rbp, disp);
+                    try encode.encode_MOVSSrm(ctx.enc, xmm, .{ .base = .rbp, .disp = disp });
                 } else {
-                    try ctx.enc.movsdLoad(xmm, .rbp, disp);
+                    try encode.encode_MOVSDrm(ctx.enc, xmm, .{ .base = .rbp, .disp = disp });
                 }
             },
             .int, .ptr, .ref => {
                 if (int_i >= conv.args.len) return error.Unsupported;
                 const reg = conv.args[int_i];
                 int_i += 1;
-                try ctx.enc.movRM64(reg, .rbp, disp);
+                try encode.encode_MOV64rm(ctx.enc, reg, .{ .base = .rbp, .disp = disp });
             },
             else => return error.Unsupported,
         }
@@ -126,7 +128,7 @@ fn storeCustomResult(ctx: anytype, v: *ir.Value, conv: abi.Convention) !void {
     switch (loc) {
         .void => {},
         .gpr => |reg| {
-            if (reg != .rax) try ctx.enc.movRR64(.rax, reg);
+            if (reg != .rax) try encode.encode_MOV64rr(ctx.enc, .rax, reg);
             if (v.ty.kind == .int) try ctx.canonicalizeRax(v.ty.bits);
             try ctx.storeRax(v);
         },
@@ -212,7 +214,7 @@ fn lowerCustomTailCall(
             const target = try selectIndirectReg(ctx, conv, true);
             try ctx.loadValueToReg(callee, target);
             try leaveFrame(ctx);
-            try ctx.enc.jmpReg(target);
+            try encode.encode_JMP64r(ctx.enc, target);
         },
     }
 }
@@ -238,7 +240,7 @@ pub fn lowerCustomCall(
             const callee = v.operands[0];
             const target = try selectIndirectReg(ctx, conv, false);
             try ctx.loadValueToReg(callee, target);
-            try ctx.enc.callReg(target);
+            try encode.encode_CALL64r(ctx.enc, target);
         },
     }
     try storeCustomResult(ctx, v, conv);

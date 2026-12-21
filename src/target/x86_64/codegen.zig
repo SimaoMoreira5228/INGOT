@@ -3,7 +3,7 @@ const ir = @import("../../ir/ir.zig");
 const types = @import("../../ir/types.zig");
 const verifier = @import("../../ir/verifier.zig");
 const opt = @import("../../opt/optimize.zig");
-const encode = @import("encode.zig");
+const encode = @import("x86_64_gen");
 const abi = @import("abi.zig");
 const ct = @import("codegen_types.zig");
 const fn_compile = @import("fn_compile.zig");
@@ -193,7 +193,7 @@ fn compileFunction(
         preserved = try cPreserved(arena);
     }
 
-    try enc.padTo(16);
+    try encode.padTo(enc, 16);
     const start = enc.len();
     if (start > std.math.maxInt(u32)) return error.OutputTooLarge;
 

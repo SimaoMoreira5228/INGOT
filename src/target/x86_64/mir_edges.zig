@@ -1,6 +1,6 @@
 const std = @import("std");
 const mir = @import("../../mir/mir.zig");
-const encode = @import("encode.zig");
+const encode = @import("x86_64_gen");
 
 const LocRef = union(enum) {
     gpr: encode.Reg,
@@ -48,12 +48,18 @@ fn emitLocMove(ctx: anytype, src: LocRef, dst: LocRef, ty: mir.MirType) !void {
     if (ty.isFloat()) {
         switch (src) {
             .xmm => |source| switch (dst) {
-                .xmm => |dest| try ctx.enc.sseMov(is_f32, dest, source),
+                .xmm => |dest| {
+                    if (is_f32) {
+                        try encode.encode_MOVSSrr(ctx.enc, dest, source);
+                    } else {
+                        try encode.encode_MOVSDrr(ctx.enc, dest, source);
+                    }
+                },
                 .disp => |dest| {
                     if (is_f32) {
-                        try ctx.enc.movssStore(source, .rsp, dest);
+                        try encode.encode_MOVSSmr(ctx.enc, source, .{ .base = .rsp, .disp = dest });
                     } else {
-                        try ctx.enc.movsdStore(source, .rsp, dest);
+                        try encode.encode_MOVSDmr(ctx.enc, source, .{ .base = .rsp, .disp = dest });
                     }
                 },
                 .gpr => return error.Unsupported,
@@ -61,18 +67,18 @@ fn emitLocMove(ctx: anytype, src: LocRef, dst: LocRef, ty: mir.MirType) !void {
             .disp => |source| switch (dst) {
                 .xmm => |dest| {
                     if (is_f32) {
-                        try ctx.enc.movssLoad(dest, .rsp, source);
+                        try encode.encode_MOVSSrm(ctx.enc, dest, .{ .base = .rsp, .disp = source });
                     } else {
-                        try ctx.enc.movsdLoad(dest, .rsp, source);
+                        try encode.encode_MOVSDrm(ctx.enc, dest, .{ .base = .rsp, .disp = source });
                     }
                 },
                 .disp => |dest| {
                     if (is_f32) {
-                        try ctx.enc.movssLoad(0, .rsp, source);
-                        try ctx.enc.movssStore(0, .rsp, dest);
+                        try encode.encode_MOVSSrm(ctx.enc, 0, .{ .base = .rsp, .disp = source });
+                        try encode.encode_MOVSSmr(ctx.enc, 0, .{ .base = .rsp, .disp = dest });
                     } else {
-                        try ctx.enc.movsdLoad(0, .rsp, source);
-                        try ctx.enc.movsdStore(0, .rsp, dest);
+                        try encode.encode_MOVSDrm(ctx.enc, 0, .{ .base = .rsp, .disp = source });
+                        try encode.encode_MOVSDmr(ctx.enc, 0, .{ .base = .rsp, .disp = dest });
                     }
                 },
                 .gpr => return error.Unsupported,
@@ -84,15 +90,15 @@ fn emitLocMove(ctx: anytype, src: LocRef, dst: LocRef, ty: mir.MirType) !void {
 
     switch (src) {
         .gpr => |source| switch (dst) {
-            .gpr => |dest| try ctx.enc.movRR64(dest, source),
-            .disp => |dest| try ctx.enc.movMR64(.rsp, dest, source),
+            .gpr => |dest| try encode.encode_MOV64rr(ctx.enc, dest, source),
+            .disp => |dest| try encode.encode_MOV64mr(ctx.enc, source, .{ .base = .rsp, .disp = dest }),
             .xmm => return error.Unsupported,
         },
         .disp => |source| switch (dst) {
-            .gpr => |dest| try ctx.enc.movRM64(dest, .rsp, source),
+            .gpr => |dest| try encode.encode_MOV64rm(ctx.enc, dest, .{ .base = .rsp, .disp = source }),
             .disp => |dest| {
-                try ctx.enc.movRM64(.rax, .rsp, source);
-                try ctx.enc.movMR64(.rsp, dest, .rax);
+                try encode.encode_MOV64rm(ctx.enc, .rax, .{ .base = .rsp, .disp = source });
+                try encode.encode_MOV64mr(ctx.enc, .rax, .{ .base = .rsp, .disp = dest });
             },
             .xmm => return error.Unsupported,
         },

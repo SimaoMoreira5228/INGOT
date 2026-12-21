@@ -26,8 +26,50 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
 
+    const igtgen_mod = b.createModule(.{
+        .root_source_file = b.path("tools/igtgen/main.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    const igtgen = b.addExecutable(.{
+        .name = "igtgen",
+        .root_module = igtgen_mod,
+    });
+    const igtgen_test_mod = b.createModule(.{
+        .root_source_file = b.path("tools/igtgen/tests.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    const igtgen_tests = b.addTest(.{ .root_module = igtgen_test_mod });
+    const run_igtgen_tests = b.addRunArtifact(igtgen_tests);
+
+    const x86_gen_run = b.addRunArtifact(igtgen);
+    x86_gen_run.addArg("--zig");
+    const x86_generated_file = x86_gen_run.addOutputFileArg("x86_64_gen.zig");
+    x86_gen_run.addFileArg(b.path("targets/x86_64/x86_64.igt"));
+
+    const aarch64_gen_run = b.addRunArtifact(igtgen);
+    aarch64_gen_run.addArg("--zig");
+    const aarch64_generated_file = aarch64_gen_run.addOutputFileArg("aarch64_gen.zig");
+    aarch64_gen_run.addFileArg(b.path("targets/aarch64/aarch64.igt"));
+
+    const x86_gen_mod = b.createModule(.{
+        .root_source_file = x86_generated_file,
+        .target = target,
+        .optimize = optimize,
+    });
+    const aarch64_gen_mod = b.createModule(.{
+        .root_source_file = aarch64_generated_file,
+        .target = target,
+        .optimize = optimize,
+    });
+
     const rule_imports = [_]std.Build.Module.Import{
         .{ .name = "rules_generated", .module = generated_mod },
+        .{ .name = "x86_64_gen", .module = x86_gen_mod },
+        .{ .name = "aarch64_gen", .module = aarch64_gen_mod },
     };
 
     const static_mod = b.createModule(.{
@@ -93,6 +135,7 @@ pub fn build(b: *std.Build) void {
     const run_unit_tests = b.addRunArtifact(unit_tests);
     const test_step = b.step("test", "Run unit tests");
     test_step.dependOn(&run_unit_tests.step);
+    test_step.dependOn(&run_igtgen_tests.step);
 
     const verify_run = b.addRunArtifact(igrc);
     verify_run.addArg("--smt");

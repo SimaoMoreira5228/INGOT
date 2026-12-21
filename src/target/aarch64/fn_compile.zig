@@ -1,6 +1,7 @@
 const std = @import("std");
 const ir = @import("../../ir/ir.zig");
-const encode = @import("encode.zig");
+const encode = @import("aarch64_gen");
+const move_imm = @import("move_imm.zig");
 const lower = @import("lower.zig");
 const abi = @import("abi.zig");
 const ct = @import("codegen_types.zig");
@@ -171,15 +172,15 @@ pub const FnCompiler = struct {
     }
 
     fn addSpOffset(self: *FnCompiler, scratch: Reg, offset: u32) Error!void {
-        try self.enc.addImm64(scratch, R.sp, 0);
+        try encode.encode_ADD64ri(self.enc, scratch, R.sp, 0);
         var remaining: u32 = offset;
         while (remaining >= 4096) {
             const chunk: u32 = @min(remaining >> 12, 4095);
-            try self.enc.addImm64Lsl12(scratch, scratch, @intCast(chunk));
+            try encode.encode_ADD64riLsl12(self.enc, scratch, scratch, @intCast(chunk));
             remaining -= chunk << 12;
         }
         if (remaining > 0) {
-            try self.enc.addImm64(scratch, scratch, @intCast(remaining));
+            try encode.encode_ADD64ri(self.enc, scratch, scratch, @intCast(remaining));
         }
     }
 
@@ -187,30 +188,30 @@ pub const FnCompiler = struct {
         var remaining: u32 = value;
         while (remaining >= 4096) {
             const chunk: u32 = @min(remaining >> 12, 4095);
-            try self.enc.subImm64Lsl12(reg, reg, @intCast(chunk));
+            try encode.encode_SUB64riLsl12(self.enc, reg, reg, @intCast(chunk));
             remaining -= chunk << 12;
         }
         if (remaining > 0) {
-            try self.enc.subImm64(reg, reg, @intCast(remaining));
+            try encode.encode_SUB64ri(self.enc, reg, reg, @intCast(remaining));
         }
     }
 
     fn loadSlotAtScratch(self: *FnCompiler, offset: u32, reg: Reg, scratch: Reg) Error!void {
         if (offset <= 32760) {
-            try self.enc.ldr64(reg, R.sp, offset);
+            try encode.encode_LDR64rt(self.enc, reg, R.sp, offset);
             return;
         }
         try self.addSpOffset(scratch, offset);
-        try self.enc.ldr64(reg, scratch, 0);
+        try encode.encode_LDR64rt(self.enc, reg, scratch, 0);
     }
 
     fn storeSlotAtScratch(self: *FnCompiler, offset: u32, reg: Reg, scratch: Reg) Error!void {
         if (offset <= 32760) {
-            try self.enc.str64(reg, R.sp, offset);
+            try encode.encode_STR64rt(self.enc, reg, R.sp, offset);
             return;
         }
         try self.addSpOffset(scratch, offset);
-        try self.enc.str64(reg, scratch, 0);
+        try encode.encode_STR64rt(self.enc, reg, scratch, 0);
     }
 
     fn loadSlotAt(self: *FnCompiler, offset: u32, reg: Reg) Error!void {
@@ -249,9 +250,9 @@ pub const FnCompiler = struct {
         if (v.ty.bits != 32 and v.ty.bits != 64) return error.Unsupported;
         try self.loadValueToRegScratch(v, scratch, scratch);
         if (v.ty.bits == 32) {
-            try self.enc.fmovToS(fpr, scratch);
+            try encode.encode_FMOVSGpr(self.enc, fpr, scratch);
         } else {
-            try self.enc.fmovToD(fpr, scratch);
+            try encode.encode_FMOVDGpr(self.enc, fpr, scratch);
         }
     }
 
@@ -262,20 +263,20 @@ pub const FnCompiler = struct {
     fn storeFloatSlotAt(self: *FnCompiler, offset: u32, fpr: encode.FReg, bits: u16) Error!void {
         if (bits == 32) {
             if (offset <= 16380) {
-                try self.enc.strS(fpr, R.sp, offset);
+                try encode.encode_STRSrt(self.enc, fpr, R.sp, offset);
                 return;
             }
             try self.addSpOffset(R.x30, offset);
-            try self.enc.strS(fpr, R.x30, 0);
+            try encode.encode_STRSrt(self.enc, fpr, R.x30, 0);
             return;
         }
         if (bits == 64) {
             if (offset <= 32760) {
-                try self.enc.strD(fpr, R.sp, offset);
+                try encode.encode_STRDrt(self.enc, fpr, R.sp, offset);
                 return;
             }
             try self.addSpOffset(R.x30, offset);
-            try self.enc.strD(fpr, R.x30, 0);
+            try encode.encode_STRDrt(self.enc, fpr, R.x30, 0);
             return;
         }
         return error.Unsupported;
@@ -288,10 +289,10 @@ pub const FnCompiler = struct {
                 .gpr => |reg| try self.storeSlotAtScratch(offset, reg, R.x30),
                 .fpr => |fpr| {
                     if (offset <= 65520) {
-                        try self.enc.strQ(fpr, R.sp, offset);
+                        try encode.encode_STRQrt(self.enc, fpr, R.sp, offset);
                     } else {
                         try self.addSpOffset(R.x30, offset);
-                        try self.enc.strQ(fpr, R.x30, 0);
+                        try encode.encode_STRQrt(self.enc, fpr, R.x30, 0);
                     }
                 },
             }
@@ -305,10 +306,10 @@ pub const FnCompiler = struct {
                 .gpr => |reg| try self.loadSlotAtScratch(offset, reg, R.x30),
                 .fpr => |fpr| {
                     if (offset <= 65520) {
-                        try self.enc.ldrQ(fpr, R.sp, offset);
+                        try encode.encode_LDRQrt(self.enc, fpr, R.sp, offset);
                     } else {
                         try self.addSpOffset(R.x30, offset);
-                        try self.enc.ldrQ(fpr, R.x30, 0);
+                        try encode.encode_LDRQrt(self.enc, fpr, R.x30, 0);
                     }
                 },
             }
@@ -319,9 +320,9 @@ pub const FnCompiler = struct {
         if (!v.ty.isFloat()) return error.Unsupported;
         if (v.ty.bits != 32 and v.ty.bits != 64) return error.Unsupported;
         if (v.ty.bits == 32) {
-            try self.enc.fmovFromS(R.x9, fpr);
+            try encode.encode_FMOVGprS(self.enc, R.x9, fpr);
         } else {
-            try self.enc.fmovFromD(R.x9, fpr);
+            try encode.encode_FMOVGprD(self.enc, R.x9, fpr);
         }
         try self.storeRegTo(v, R.x9);
     }
@@ -329,13 +330,13 @@ pub const FnCompiler = struct {
     pub fn zeroExtendReg(self: *FnCompiler, reg: Reg, bits: u16) Error!void {
         if (!ct.intWidthValid(bits)) return error.Unsupported;
         if (bits == 64) return;
-        try self.enc.ubfm32(reg, reg, 0, @intCast(bits - 1));
+        try encode.encode_UBFM32(self.enc, reg, reg, 0, @intCast(bits - 1));
     }
 
     pub fn signExtend64Reg(self: *FnCompiler, reg: Reg, bits: u16) Error!void {
         if (!ct.intWidthValid(bits)) return error.Unsupported;
         if (bits == 64) return;
-        try self.enc.sbfm64(reg, reg, 0, @intCast(bits - 1));
+        try encode.encode_SBFM64(self.enc, reg, reg, 0, @intCast(bits - 1));
     }
 
     fn spillParams(self: *FnCompiler) Error!void {
@@ -354,9 +355,9 @@ pub const FnCompiler = struct {
                     const fpr = abi.float_arg_regs[float_i];
                     float_i += 1;
                     if (param.ty.bits == 32) {
-                        try self.enc.fmovFromS(R.x9, fpr);
+                        try encode.encode_FMOVGprS(self.enc, R.x9, fpr);
                     } else {
-                        try self.enc.fmovFromD(R.x9, fpr);
+                        try encode.encode_FMOVGprD(self.enc, R.x9, fpr);
                     }
                     try self.storeRegTo(param, R.x9);
                 },
@@ -374,7 +375,7 @@ pub const FnCompiler = struct {
                     if (param.ty.bits == 64) {
                         try self.storeRegTo(param, reg);
                     } else {
-                        try self.enc.movReg64(R.x9, reg);
+                        try encode.encode_ORR64rr(self.enc, R.x9, 31, reg);
                         try self.zeroExtendReg(R.x9, param.ty.bits);
                         try self.storeRegTo(param, R.x9);
                     }
@@ -425,21 +426,24 @@ pub const FnCompiler = struct {
     }
 
     pub fn emitPrologue(self: *FnCompiler, frame: u32) Error!void {
-        try self.enc.saveFrame();
-        try self.enc.addImm64(R.x29, R.sp, 0);
+        try encode.encode_STP64pre(self.enc, R.x29, R.x30, R.sp, -16);
+        try encode.encode_ADD64ri(self.enc, R.x29, R.sp, 0);
         if (frame > 0 and frame <= 4095) {
-            try self.enc.subImm64(R.sp, R.sp, @intCast(frame));
+            try encode.encode_SUB64ri(self.enc, R.sp, R.sp, @intCast(frame));
         } else if (frame > 4095) {
-            try self.enc.addImm64(R.x30, R.sp, 0);
+            try encode.encode_ADD64ri(self.enc, R.x30, R.sp, 0);
             try self.subConstant(R.x30, frame);
-            try self.enc.addImm64(R.sp, R.x30, 0);
+            try encode.encode_ADD64ri(self.enc, R.sp, R.x30, 0);
         }
         if (self.custom) |conv| {
             if (conv.stack_align > 16) {
                 const shift: u6 = @intCast(std.math.log2_int(u32, conv.stack_align));
-                try self.enc.addImm64(R.x30, R.sp, 0);
-                try self.enc.andAlign64(R.x30, R.x30, shift);
-                try self.enc.addImm64(R.sp, R.x30, 0);
+                try encode.encode_ADD64ri(self.enc, R.x30, R.sp, 0);
+                if (shift < 1 or shift > 63) return error.InvalidImmediate;
+                const immr: u6 = @intCast((64 - @as(u32, shift)) & 0x3F);
+                const imms: u6 = @intCast((63 - @as(u32, shift)) & 0x3F);
+                try encode.encode_AND64bitmask(self.enc, R.x30, R.x30, immr, imms);
+                try encode.encode_ADD64ri(self.enc, R.sp, R.x30, 0);
             }
         }
         try self.savePreserved();
@@ -447,9 +451,9 @@ pub const FnCompiler = struct {
     }
 
     fn emitEpilogue(self: *FnCompiler) Error!void {
-        try self.enc.addImm64(R.sp, R.x29, 0);
-        try self.enc.restoreFrame();
-        try self.enc.ret();
+        try encode.encode_ADD64ri(self.enc, R.sp, R.x29, 0);
+        try encode.encode_LDP64post(self.enc, R.x29, R.x30, R.sp, 16);
+        try encode.encode_RET(self.enc);
     }
 
     pub fn newLabel(self: *FnCompiler) Error!u32 {
@@ -471,7 +475,7 @@ pub const FnCompiler = struct {
             .offset = @intCast(offset),
             .code = code,
         });
-        try self.enc.brk(code);
+        try encode.encode_BRK(self.enc, code);
     }
 
     fn blockLabel(self: *const FnCompiler, block: *const Block) Error!u32 {
@@ -492,23 +496,27 @@ pub const FnCompiler = struct {
     }
 
     pub fn emitJmp(self: *FnCompiler, label: u32) Error!void {
-        const patch = try self.enc.bPlaceholder();
+        const patch = self.enc.len();
+        try encode.encode_B(self.enc, 0);
         try self.addFixup(patch, label, 0x14000000, 0, 0x03FFFFFF);
     }
 
     pub fn emitBcc(self: *FnCompiler, cond: Condition, label: u32) Error!void {
-        const patch = try self.enc.bcondPlaceholder(cond);
+        const patch = self.enc.len();
+        try encode.encode_BCC(self.enc, cond, 0);
         const base = 0x54000000 | @as(u32, @backingInt(cond));
         try self.addFixup(patch, label, base, 5, 0x7FFFF);
     }
 
     pub fn emitCbz(self: *FnCompiler, reg: Reg, label: u32) Error!void {
-        const patch = try self.enc.cbzPlaceholder(reg);
+        const patch = self.enc.len();
+        try encode.encode_CBZ(self.enc, reg, 0);
         try self.addFixup(patch, label, 0xB4000000 | @as(u32, reg), 5, 0x7FFFF);
     }
 
     pub fn emitCbnz(self: *FnCompiler, reg: Reg, label: u32) Error!void {
-        const patch = try self.enc.cbnzPlaceholder(reg);
+        const patch = self.enc.len();
+        try encode.encode_CBNZ(self.enc, reg, 0);
         try self.addFixup(patch, label, 0xB5000000 | @as(u32, reg), 5, 0x7FFFF);
     }
 
@@ -530,7 +538,7 @@ pub const FnCompiler = struct {
             if (word_offset < -limit or word_offset > limit - 1) return error.OutputTooLarge;
             const encoded: u32 = @as(u32, @bitCast(@as(i32, @intCast(word_offset)))) & fixup.mask;
             const word = fixup.base | (encoded << fixup.shift);
-            self.enc.patchWord(fixup.patch, word);
+            encode.patchWord(self.enc, fixup.patch, word);
         }
     }
 
@@ -645,11 +653,11 @@ pub const FnCompiler = struct {
     fn lowerAlloca(self: *FnCompiler, v: *Value) Error!void {
         const offset = try self.allocaOffsetSp(v);
         if (offset <= 4095) {
-            try self.enc.addImm64(R.x9, R.sp, @intCast(offset));
+            try encode.encode_ADD64ri(self.enc, R.x9, R.sp, @intCast(offset));
         } else {
-            try self.enc.addImm64(R.x16, R.sp, 0);
-            try self.enc.movImm64(R.x17, offset);
-            try self.enc.addReg64(R.x9, R.x16, R.x17);
+            try encode.encode_ADD64ri(self.enc, R.x16, R.sp, 0);
+            try move_imm.emit(self.enc, R.x17, offset);
+            try encode.encode_ADD64rr(self.enc, R.x9, R.x16, R.x17);
         }
         try self.storeRegTo(v, R.x9);
     }
