@@ -415,6 +415,14 @@ pub const Encoder = struct {
         try self.imm32u(value);
     }
 
+    pub fn andRegImm64(self: *Encoder, reg: Reg, value: i32) !void {
+        const r = @backingInt(reg);
+        try self.rex(true, false, r >= 8);
+        try self.byte(0x81);
+        try self.byte(modrmReg(4, r));
+        try self.imm32(value);
+    }
+
     pub fn divRR64(self: *Encoder, divisor: Reg) !void {
         const r = @backingInt(divisor);
         try self.rex(true, false, r >= 8);
@@ -482,6 +490,42 @@ pub const Encoder = struct {
         try self.rex(false, xmm >= 8, b >= 8);
         try self.byte(0x0F);
         try self.byte(0x10);
+        try self.modrmDisp(xmm, base, disp);
+    }
+
+    pub fn movssStore(self: *Encoder, xmm: u8, base: Reg, disp: i32) !void {
+        const b = @backingInt(base);
+        try self.byte(0xF3);
+        try self.rex(false, xmm >= 8, b >= 8);
+        try self.byte(0x0F);
+        try self.byte(0x11);
+        try self.modrmDisp(xmm, base, disp);
+    }
+
+    pub fn movsdStore(self: *Encoder, xmm: u8, base: Reg, disp: i32) !void {
+        const b = @backingInt(base);
+        try self.byte(0xF2);
+        try self.rex(false, xmm >= 8, b >= 8);
+        try self.byte(0x0F);
+        try self.byte(0x11);
+        try self.modrmDisp(xmm, base, disp);
+    }
+
+    pub fn movdquLoad(self: *Encoder, xmm: u8, base: Reg, disp: i32) !void {
+        const b = @backingInt(base);
+        try self.byte(0xF3);
+        try self.rex(false, xmm >= 8, b >= 8);
+        try self.byte(0x0F);
+        try self.byte(0x6F);
+        try self.modrmDisp(xmm, base, disp);
+    }
+
+    pub fn movdquStore(self: *Encoder, xmm: u8, base: Reg, disp: i32) !void {
+        const b = @backingInt(base);
+        try self.byte(0xF3);
+        try self.rex(false, xmm >= 8, b >= 8);
+        try self.byte(0x0F);
+        try self.byte(0x7F);
         try self.modrmDisp(xmm, base, disp);
     }
 

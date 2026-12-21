@@ -28,8 +28,9 @@ pub export fn ig_call_symbol_ex(
     const sym = capi.cString(symbol) orelse return null;
     const ret = ret_type orelse return null;
     const vals = capi.valueSlice(args, arg_count) catch return null;
+    const ir_cc = capi.mapCC(cc) catch return null;
     const owned = b.fb.alloc.dupe(u8, sym) catch return null;
-    return b.fb.callWithTail(.{ .symbol = owned }, vals, ret, capi.mapCC(cc), tail != 0) catch null;
+    return b.fb.callWithTail(.{ .symbol = owned }, vals, ret, ir_cc, tail != 0) catch null;
 }
 
 pub export fn ig_call_indirect_ex(
@@ -45,7 +46,8 @@ pub export fn ig_call_indirect_ex(
     const fn_ptr = callee orelse return null;
     const ret = ret_type orelse return null;
     const vals = capi.valueSlice(args, arg_count) catch return null;
-    return b.fb.callIndirectWithTail(fn_ptr, vals, ret, capi.mapCC(cc), tail != 0) catch null;
+    const ir_cc = capi.mapCC(cc) catch return null;
+    return b.fb.callIndirectWithTail(fn_ptr, vals, ret, ir_cc, tail != 0) catch null;
 }
 
 pub export fn ig_extract(builder: ?*Builder, tuple: ?*Value, index: u32) ?*Value {

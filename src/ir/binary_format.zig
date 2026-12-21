@@ -3,7 +3,7 @@ const ir = @import("ir.zig");
 const types = @import("types.zig");
 
 pub const magic = [_]u8{ 'I', 'G', 'B', 0 };
-pub const version: u32 = 3;
+pub const version: u32 = 4;
 pub const max_type_depth: usize = 64;
 pub const max_tuple_elems: u32 = 1024;
 

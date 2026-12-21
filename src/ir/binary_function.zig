@@ -25,7 +25,7 @@ pub fn encodeFunction(
 ) !void {
     try writer.writeU32(func.id);
     try writer.writeString(func.name);
-    try writer.writeU8(@backingInt(func.cc));
+    try encodeCallingConvention(writer, func.cc);
     try writer.writeType(func.ret_type, 0);
 
     if (func.entry) |entry| {
@@ -148,7 +148,7 @@ fn encodeExtra(
         },
         .call => |info| {
             try writer.writeU8(6);
-            try writer.writeU8(@backingInt(info.cc));
+            try encodeCallingConvention(writer, info.cc);
             try writer.writeBool(info.tail);
             switch (info.callee) {
                 .function => |callee| {
@@ -204,8 +204,7 @@ fn encodeEdge(writer: *format.Writer, edge: ir.Edge) !void {
 pub fn readFunctionHeader(reader: *format.Reader, ctx: *ir.Context) !FunctionHeader {
     const id = try reader.readU32();
     const name = try reader.readString();
-    const cc_tag = try reader.readU8();
-    const cc = try decodeCallingConvention(cc_tag);
+    const cc = try decodeCallingConvention(reader, ctx);
     const ret_type = try format.readType(reader, ctx, 0);
 
     const entry_tag = try reader.readU8();
@@ -565,8 +564,7 @@ fn readExtra(
             return .{ .resolved = .{ .alloca = .{ .elem_ty = elem_ty, .alignment = alignment } } };
         },
         6 => {
-            const cc_tag = try reader.readU8();
-            const cc = try decodeCallingConvention(cc_tag);
+            const cc = try decodeCallingConvention(reader, ctx);
             const tail = try reader.readBool();
             const callee_tag = try reader.readU8();
             var callee: ir.Callee = undefined;
@@ -641,7 +639,33 @@ fn decodeCmpPred(tag: u8) !ir.CmpPred {
     return @fromBackingInt(@intCast(tag));
 }
 
-fn decodeCallingConvention(tag: u8) !ir.CallingConvention {
-    if (tag > @backingInt(ir.CallingConvention.preserve_none)) return error.InvalidCallingConvention;
-    return @fromBackingInt(@intCast(tag));
+fn encodeCallingConvention(writer: *format.Writer, cc: ir.CallingConvention) !void {
+    switch (cc) {
+        .c => try writer.writeU8(0),
+        .fast => try writer.writeU8(1),
+        .cold => try writer.writeU8(2),
+        .preserve_most => try writer.writeU8(3),
+        .preserve_none => try writer.writeU8(4),
+        .custom => |name| {
+            try writer.writeU8(5);
+            try writer.writeString(name);
+        },
+    }
+}
+
+fn decodeCallingConvention(reader: *format.Reader, ctx: *ir.Context) !ir.CallingConvention {
+    const tag = try reader.readU8();
+    return switch (tag) {
+        0 => .c,
+        1 => .fast,
+        2 => .cold,
+        3 => .preserve_most,
+        4 => .preserve_none,
+        5 => blk: {
+            const name = try reader.readString();
+            if (name.len == 0) return error.InvalidCallingConvention;
+            break :blk .{ .custom = try ctx.alloc.dupe(u8, name) };
+        },
+        else => error.InvalidCallingConvention,
+    };
 }

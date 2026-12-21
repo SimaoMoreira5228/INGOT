@@ -1,5 +1,6 @@
 const std = @import("std");
 const ir = @import("ir.zig");
+const callconv_mod = @import("callconv.zig");
 const types = @import("types.zig");
 
 const Value = ir.Value;
@@ -34,6 +35,9 @@ pub const Error = error{
     InvalidGlobalType,
     DuplicateFunction,
     DuplicateGlobal,
+    DuplicateCallConv,
+    InvalidCallConv,
+    UndefinedCallConv,
     OutOfMemory,
 };
 
@@ -43,6 +47,11 @@ const DefInfo = struct {
 };
 
 pub fn verifyModule(gpa: std.mem.Allocator, module: *Module) Error!void {
+    callconv_mod.verifyModuleCallConvs(module) catch |err| switch (err) {
+        error.DuplicateCallConv => return error.DuplicateCallConv,
+        error.InvalidCallConv => return error.InvalidCallConv,
+    };
+
     var seen_funcs = std.StringHashMap(void).init(gpa);
     defer seen_funcs.deinit();
     for (module.functions.items) |f| {
@@ -67,7 +76,26 @@ pub fn verifyModule(gpa: std.mem.Allocator, module: *Module) Error!void {
     }
 }
 
+pub fn verifyCallConv(desc: *const ir.CallConvDesc) Error!void {
+    callconv_mod.verifyCallConv(desc) catch |err| switch (err) {
+        error.DuplicateCallConv => return error.DuplicateCallConv,
+        error.InvalidCallConv => return error.InvalidCallConv,
+    };
+}
+
+fn verifyCallingConvention(module: *Module, cc: ir.CallingConvention) Error!void {
+    switch (cc) {
+        .custom => |name| {
+            if (name.len == 0 or !module.hasCallConvNamed(name)) {
+                return error.UndefinedCallConv;
+            }
+        },
+        else => {},
+    }
+}
+
 pub fn verifyFunction(gpa: std.mem.Allocator, func: *Function) Error!void {
+    try verifyCallingConvention(func.module, func.cc);
     if (func.ret_type.isVector() and func.ret_type.scalable) return error.InvalidFunctionType;
     if (func.ret_type.isTuple()) try validateTupleType(func.ret_type);
 
@@ -386,9 +414,13 @@ fn verifyValue(func: *Function, v: *Value) Error!void {
                 },
             }
             if (v.ty.isTuple()) try validateTupleType(v.ty);
+            try verifyCallingConvention(func.module, info.cc);
             if (info.tail) {
                 try verifyTailCall(v);
-                if (info.cc == .c) try verifyCTailSignature(func, v, info);
+                switch (info.cc) {
+                    .c => try verifyCTailSignature(func, v, info),
+                    else => {},
+                }
             }
         },
         .global_addr => {

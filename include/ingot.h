@@ -45,8 +45,30 @@ typedef enum ig_cc {
     IG_CC_FAST = 1,
     IG_CC_COLD = 2,
     IG_CC_PRESERVE_MOST = 3,
-    IG_CC_PRESERVE_NONE = 4
+    IG_CC_PRESERVE_NONE = 4,
+    IG_CC_CUSTOM = 5
 } ig_cc;
+
+typedef enum ig_target_arch {
+    IG_TARGET_X86_64 = 0,
+    IG_TARGET_AARCH64 = 1,
+    IG_TARGET_RISCV64 = 2
+} ig_target_arch;
+
+typedef struct ig_callconv_desc {
+    const char *name;
+    ig_target_arch target;
+    const char *const *args;
+    size_t arg_count;
+    const char *const *fp_args;
+    size_t fp_arg_count;
+    const char *const *returns;
+    size_t return_count;
+    const char *const *preserved;
+    size_t preserved_count;
+    uint32_t stack_align;
+    int red_zone;
+} ig_callconv_desc;
 
 typedef enum ig_cmp_pred {
     IG_CMP_EQ = 0,
@@ -102,6 +124,16 @@ IG_API ig_func *ig_func_new(
     size_t param_count,
     ig_type *ret_type
 );
+IG_API ig_func *ig_func_new_custom(
+    ig_module *module,
+    const char *name,
+    const char *convention,
+    ig_type **param_types,
+    size_t param_count,
+    ig_type *ret_type
+);
+IG_API ig_status ig_module_add_callconv(ig_module *module, const ig_callconv_desc *desc);
+IG_API int ig_module_has_callconv(ig_module *module, const char *name, ig_target_arch target);
 IG_API ig_func *ig_module_find_func(ig_module *module, const char *name);
 IG_API ig_global *ig_global_new(ig_module *module, const char *name, ig_type *ty, int is_extern);
 IG_API ig_status ig_module_verify(ig_module *module);
@@ -252,6 +284,24 @@ IG_API ig_value *ig_call_indirect_ex(
     size_t arg_count,
     ig_type *ret_type,
     ig_cc cc,
+    int tail
+);
+IG_API ig_value *ig_call_symbol_custom(
+    ig_builder *b,
+    const char *symbol,
+    ig_type *ret_type,
+    ig_value **args,
+    size_t arg_count,
+    const char *convention,
+    int tail
+);
+IG_API ig_value *ig_call_indirect_custom(
+    ig_builder *b,
+    ig_value *callee,
+    ig_value **args,
+    size_t arg_count,
+    ig_type *ret_type,
+    const char *convention,
     int tail
 );
 

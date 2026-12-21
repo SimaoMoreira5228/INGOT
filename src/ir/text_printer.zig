@@ -94,6 +94,9 @@ const Printer = struct {
         }
 
         const indent: usize = if (wrapped) 2 else 0;
+        for (self.module.callconvs.items) |desc| {
+            try self.writeCallConv(desc, indent);
+        }
         for (self.module.functions.items) |func| {
             try self.writeFunction(func, indent);
         }
@@ -104,10 +107,64 @@ const Printer = struct {
         if (wrapped) try self.write("}\n");
     }
 
+    fn writeRegList(self: *Printer, list: []const []const u8) !void {
+        for (list) |reg| {
+            try self.print(" {s}", .{reg});
+        }
+    }
+
+    fn writeCallConv(self: *Printer, desc: *const ir.CallConvDesc, indent: usize) !void {
+        try self.writeSpaces(indent);
+        try self.print("callconv @{s} on {s} {{\n", .{ desc.name, desc.target.name() });
+
+        const field_indent = indent + 2;
+        try self.writeSpaces(field_indent);
+        try self.write("args:");
+        try self.writeRegList(desc.args);
+        try self.write("\n");
+
+        try self.writeSpaces(field_indent);
+        try self.write("fp_args:");
+        try self.writeRegList(desc.fp_args);
+        try self.write("\n");
+
+        try self.writeSpaces(field_indent);
+        try self.write("returns:");
+        try self.writeRegList(desc.returns);
+        try self.write("\n");
+
+        try self.writeSpaces(field_indent);
+        try self.write("preserved:");
+        if (desc.preserved.len == 0) {
+            try self.write(" none");
+        } else {
+            try self.writeRegList(desc.preserved);
+        }
+        try self.write("\n");
+
+        try self.writeSpaces(field_indent);
+        if (desc.red_zone) {
+            try self.print("stack: align {d}, red zone\n", .{desc.stack_align});
+        } else {
+            try self.print("stack: align {d}, no red zone\n", .{desc.stack_align});
+        }
+
+        try self.writeSpaces(indent);
+        try self.write("}\n");
+    }
+
+    fn writeCallingConvention(self: *Printer, cc: ir.CallingConvention) !void {
+        switch (cc) {
+            .c => {},
+            .custom => |name| try self.print(" callconv @{s}", .{name}),
+            else => try self.print(" {s}", .{@tagName(cc)}),
+        }
+    }
+
     fn writeFunction(self: *Printer, func: *ir.Function, indent: usize) !void {
         try self.writeSpaces(indent);
         try self.write("func");
-        if (func.cc != .c) try self.print(" {s}", .{@tagName(func.cc)});
+        try self.writeCallingConvention(func.cc);
         try self.print(" @{s}(", .{func.name});
 
         for (func.params.items, 0..) |param, i| {
@@ -393,7 +450,7 @@ const Printer = struct {
         try self.writeType(value.ty);
 
         const info = value.extra.call;
-        if (info.cc != .c) try self.print(" {s}", .{@tagName(info.cc)});
+        try self.writeCallingConvention(info.cc);
         if (info.tail) try self.write(" tail");
         try self.write(" ");
 

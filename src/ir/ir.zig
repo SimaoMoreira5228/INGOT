@@ -1,8 +1,12 @@
 const std = @import("std");
 const types = @import("types.zig");
+const callconv_mod = @import("callconv.zig");
 
 pub const Type = types.Type;
 pub const TypeKey = types.TypeKey;
+pub const TargetArch = callconv_mod.TargetArch;
+pub const CallingConvention = callconv_mod.CallingConvention;
+pub const CallConvDesc = callconv_mod.CallConvDesc;
 
 pub const Flags = packed struct(u16) {
     nsw: bool = false,
@@ -195,14 +199,6 @@ pub const CmpPred = enum {
     oge,
     ord,
     uno,
-};
-
-pub const CallingConvention = enum {
-    c,
-    fast,
-    cold,
-    preserve_most,
-    preserve_none,
 };
 
 pub const MemoryInfo = struct {
@@ -472,8 +468,10 @@ pub const Module = struct {
     name: []const u8,
     functions: std.ArrayList(*Function) = .empty,
     globals: std.ArrayList(*Global) = .empty,
+    callconvs: std.ArrayList(*CallConvDesc) = .empty,
     func_map: std.StringHashMap(*Function),
     global_map: std.StringHashMap(*Global),
+    callconv_map: std.StringHashMap(*CallConvDesc),
     alias_names: std.ArrayList([]const u8) = .empty,
     alias_map: std.StringHashMap(u32),
 
@@ -522,6 +520,18 @@ pub const Module = struct {
         try self.globals.append(alloc, g);
         try self.global_map.put(g.name, g);
         return g;
+    }
+
+    pub fn findCallConv(self: *const Module, name: []const u8, target: TargetArch) ?*const CallConvDesc {
+        return callconv_mod.findCallConv(self, name, target);
+    }
+
+    pub fn hasCallConvNamed(self: *const Module, name: []const u8) bool {
+        return callconv_mod.hasCallConvNamed(self, name);
+    }
+
+    pub fn addCallConv(self: *Module, desc: CallConvDesc) !*CallConvDesc {
+        return callconv_mod.addCallConv(self, desc);
     }
 
     pub fn aliasClass(self: *Module, name: []const u8) !u32 {
@@ -641,6 +651,7 @@ pub const Context = struct {
             .name = try alloc.dupe(u8, name),
             .func_map = std.StringHashMap(*Function).init(alloc),
             .global_map = std.StringHashMap(*Global).init(alloc),
+            .callconv_map = std.StringHashMap(*CallConvDesc).init(alloc),
             .alias_map = std.StringHashMap(u32).init(alloc),
         };
         try m.alias_names.append(alloc, "");
