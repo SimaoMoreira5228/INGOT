@@ -3,6 +3,7 @@ const ir = @import("../../ir/ir.zig");
 const encode = @import("encode.zig");
 const abi = @import("abi.zig");
 const ct = @import("codegen_types.zig");
+const custom_calls = @import("custom_calls.zig");
 
 const Value = ir.Value;
 const Reg = encode.Reg;
@@ -473,6 +474,82 @@ fn lowerPtrAdd(ctx: anytype, v: *Value) !void {
     try ctx.storeRegTo(v, R.x9);
 }
 
+pub fn lowerLoad(ctx: anytype, v: *Value) !void {
+    if (v.ty.isVoid()) return error.Unsupported;
+    const ptr = v.operands[0];
+    try ctx.loadValueToReg(ptr, R.x9);
+    switch (v.ty.kind) {
+        .int => switch (v.ty.bits) {
+            1 => {
+                try ctx.enc.ldr8(R.x10, R.x9, 0);
+                try ctx.zeroExtendReg(R.x10, 1);
+            },
+            8 => try ctx.enc.ldr8(R.x10, R.x9, 0),
+            16 => try ctx.enc.ldr16(R.x10, R.x9, 0),
+            32 => try ctx.enc.ldr32(R.x10, R.x9, 0),
+            64 => try ctx.enc.ldr64(R.x10, R.x9, 0),
+            else => return error.Unsupported,
+        },
+        .ptr, .ref => try ctx.enc.ldr64(R.x10, R.x9, 0),
+        .float => switch (v.ty.bits) {
+            32 => try ctx.enc.ldr32(R.x10, R.x9, 0),
+            64 => try ctx.enc.ldr64(R.x10, R.x9, 0),
+            else => return error.Unsupported,
+        },
+        else => return error.Unsupported,
+    }
+    try ctx.storeRegTo(v, R.x10);
+}
+
+pub fn lowerStore(ctx: anytype, v: *Value) !void {
+    const ptr = v.operands[0];
+    const value = v.operands[1];
+    if (value.ty.isVoid()) return error.Unsupported;
+    try ctx.loadValueToReg(ptr, R.x9);
+    try ctx.loadValueToReg(value, R.x10);
+    switch (value.ty.kind) {
+        .int => switch (value.ty.bits) {
+            1, 8 => try ctx.enc.str8(R.x10, R.x9, 0),
+            16 => try ctx.enc.str16(R.x10, R.x9, 0),
+            32 => try ctx.enc.str32(R.x10, R.x9, 0),
+            64 => try ctx.enc.str64(R.x10, R.x9, 0),
+            else => return error.Unsupported,
+        },
+        .ptr, .ref => try ctx.enc.str64(R.x10, R.x9, 0),
+        .float => switch (value.ty.bits) {
+            32 => try ctx.enc.str32(R.x10, R.x9, 0),
+            64 => try ctx.enc.str64(R.x10, R.x9, 0),
+            else => return error.Unsupported,
+        },
+        else => return error.Unsupported,
+    }
+}
+
+pub fn lowerGlobalAddr(ctx: anytype, v: *Value) !void {
+    const global = switch (v.extra) {
+        .global => |g| g,
+        else => return error.Unsupported,
+    };
+    if (global.name.len == 0) return error.Unsupported;
+    const adrp_off = try ctx.enc.adrpPlaceholder(R.x9);
+    if (adrp_off > std.math.maxInt(u32)) return error.OutputTooLarge;
+    try ctx.relocs.append(ctx.gpa, .{
+        .offset = @intCast(adrp_off),
+        .symbol = global.name,
+        .kind = .adr_prel_pg_hi21,
+        .addend = 0,
+    });
+    const add_off = try ctx.enc.addLo12Placeholder(R.x9, R.x9);
+    if (add_off > std.math.maxInt(u32)) return error.OutputTooLarge;
+    try ctx.relocs.append(ctx.gpa, .{
+        .offset = @intCast(add_off),
+        .symbol = global.name,
+        .kind = .add_abs_lo12_nc,
+        .addend = 0,
+    });
+    try ctx.storeRegTo(v, R.x9);
+}
+
 pub fn lowerCheckNull(ctx: anytype, v: *Value) !void {
     const ok = try ctx.newLabel();
     try ctx.loadValueToReg(v.operands[0], R.x9);
@@ -491,61 +568,52 @@ pub fn lowerCheckBounds(ctx: anytype, v: *Value) !void {
     try ctx.bindLabel(ok);
 }
 
-fn emitCallSymbol(ctx: anytype, symbol: []const u8) !void {
-    const offset = try ctx.enc.blPlaceholder();
-    if (offset > std.math.maxInt(u32)) return error.OutputTooLarge;
-    try ctx.relocs.append(ctx.gpa, .{
-        .offset = @intCast(offset),
-        .symbol = symbol,
-        .kind = .call26,
-        .addend = 0,
-    });
-}
-
 pub fn lowerCall(ctx: anytype, v: *Value) !void {
     const info = switch (v.extra) {
         .call => |c| c,
         else => return error.Unsupported,
     };
-    const arg_values: []*Value = if (info.callee == .indirect) v.operands[1..] else v.operands;
-    try abi.validateCall(info, arg_values);
-
-    var int_i: usize = 0;
-    var float_i: usize = 0;
-    for (arg_values) |arg| {
-        switch (arg.ty.kind) {
-            .float => {
-                const fpr: encode.FReg = @intCast(float_i);
-                try ctx.loadFloatToReg(arg, fpr);
-                float_i += 1;
-            },
-            .int, .ptr, .ref => {
-                try ctx.loadValueToReg(arg, abi.int_arg_regs[int_i]);
-                int_i += 1;
-            },
-            else => return error.Unsupported,
-        }
-    }
-
-    switch (info.callee) {
-        .function => |callee| try emitCallSymbol(ctx, callee.name),
-        .symbol => |name| try emitCallSymbol(ctx, name),
-        .indirect => {
-            const callee = v.operands[0];
-            try ctx.loadValueToReg(callee, R.x12);
-            try ctx.enc.blr(R.x12);
+    switch (info.cc) {
+        .custom => {
+            const conv = try abi.resolve(ctx.arena, ctx.func.module, info.cc);
+            try custom_calls.lowerCustomCall(ctx, v, info, conv);
+            return;
         },
-    }
-
-    if (v.ty.isVoid()) return;
-
-    switch (v.ty.kind) {
-        .float => try ctx.storeFloatFromReg(v, 0),
-        .int => {
-            try ctx.zeroExtendReg(R.x0, v.ty.bits);
-            try ctx.storeRegTo(v, R.x0);
-        },
-        .ptr, .ref => try ctx.storeRegTo(v, R.x0),
+        .c => {},
         else => return error.Unsupported,
     }
+
+    if (info.tail) {
+        try custom_calls.lowerCTailCall(ctx, v, info);
+        return;
+    }
+
+    const arg_values: []*Value = if (info.callee == .indirect) blk: {
+        if (v.operands.len == 0) return error.Unsupported;
+        break :blk v.operands[1..];
+    } else v.operands;
+    try custom_calls.loadArgs(ctx, &abi.int_arg_regs, &abi.float_arg_regs, arg_values);
+
+    switch (info.callee) {
+        .function => |callee| {
+            if (callee.name.len == 0) return error.Unsupported;
+            try custom_calls.emitCallSymbol(ctx, callee.name);
+        },
+        .symbol => |name| {
+            if (name.len == 0) return error.Unsupported;
+            try custom_calls.emitCallSymbol(ctx, name);
+        },
+        .indirect => {
+            const callee = v.operands[0];
+            const target = try custom_calls.selectIndirectReg(
+                &abi.int_arg_regs,
+                ctx.preserved,
+                false,
+            );
+            try ctx.loadValueToRegScratch(callee, target, R.x30);
+            try ctx.enc.blr(target);
+        },
+    }
+
+    try custom_calls.storeCResult(ctx, v);
 }

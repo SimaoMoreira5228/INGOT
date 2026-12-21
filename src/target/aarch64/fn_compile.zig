@@ -40,22 +40,26 @@ pub const FnCompiler = struct {
     fixups: std.ArrayList(Fixup),
     block_labels: []u32,
     frame_size: u32,
+    custom: ?abi.Convention,
+    preserved: []abi.Preserved,
+    preserve_slots: []u32,
 
     pub fn layout(self: *FnCompiler) Error!u32 {
+        var has_alloca = false;
+        var has_tail_call = false;
         for (self.func.values.items) |v| {
             if (!ct.typeSupported(v.ty)) return error.Unsupported;
+            if (v.op == .alloca) has_alloca = true;
             if (v.op == .call) {
                 const info = switch (v.extra) {
                     .call => |c| c,
                     else => return error.Unsupported,
                 };
-                const args: []*Value = if (info.callee == .indirect) blk: {
-                    if (v.operands.len == 0) return error.Unsupported;
-                    break :blk v.operands[1..];
-                } else v.operands;
-                try abi.validateCall(info, args);
+                if (info.tail) has_tail_call = true;
             }
         }
+        // NOTE: pointers into an alloca frame cannot survive tail-call frame teardown.
+        if (has_alloca and has_tail_call) return error.Unsupported;
 
         var cursor: u64 = 0;
         for (self.func.values.items) |v| {
@@ -109,7 +113,25 @@ pub const FnCompiler = struct {
             self.alloca_offsets[v.id] = @intCast(cursor);
         }
 
-        const frame = alignUpU64(cursor, 16);
+        if (self.preserved.len > 0) {
+            self.preserve_slots = try self.arena.alloc(u32, self.preserved.len);
+            for (self.preserved, 0..) |item, i| {
+                const slot_size: u64 = switch (item) {
+                    .gpr => 8,
+                    .fpr => 16,
+                };
+                cursor = alignUpU64(cursor, slot_size);
+                cursor += slot_size;
+                if (cursor > max_frame_size) return error.OutputTooLarge;
+                self.preserve_slots[i] = @intCast(cursor);
+            }
+        }
+
+        const frame_align: u64 = if (self.custom) |conv|
+            @max(@as(u64, 16), @as(u64, conv.stack_align))
+        else
+            16;
+        const frame = alignUpU64(cursor, frame_align);
         if (frame > max_frame_size) return error.OutputTooLarge;
         self.frame_size = @intCast(frame);
         return self.frame_size;
@@ -139,46 +161,156 @@ pub const FnCompiler = struct {
         return self.frame_size - offset;
     }
 
-    fn loadSlotAt(self: *FnCompiler, offset: u32, reg: Reg) Error!void {
+    fn preserveOffsetSp(self: *const FnCompiler, index: usize) Error!u32 {
+        if (index >= self.preserve_slots.len) return error.MissingSlot;
+        const offset = self.preserve_slots[index];
+        if (offset == no_slot) return error.MissingSlot;
+        if (offset > self.frame_size) return error.MissingSlot;
+        return self.frame_size - offset;
+    }
+
+    fn addSpOffset(self: *FnCompiler, scratch: Reg, offset: u32) Error!void {
+        try self.enc.addImm64(scratch, R.sp, 0);
+        var remaining: u32 = offset;
+        while (remaining >= 4096) {
+            const chunk: u32 = @min(remaining >> 12, 4095);
+            try self.enc.addImm64Lsl12(scratch, scratch, @intCast(chunk));
+            remaining -= chunk << 12;
+        }
+        if (remaining > 0) {
+            try self.enc.addImm64(scratch, scratch, @intCast(remaining));
+        }
+    }
+
+    fn subConstant(self: *FnCompiler, reg: Reg, value: u32) Error!void {
+        var remaining: u32 = value;
+        while (remaining >= 4096) {
+            const chunk: u32 = @min(remaining >> 12, 4095);
+            try self.enc.subImm64Lsl12(reg, reg, @intCast(chunk));
+            remaining -= chunk << 12;
+        }
+        if (remaining > 0) {
+            try self.enc.subImm64(reg, reg, @intCast(remaining));
+        }
+    }
+
+    fn loadSlotAtScratch(self: *FnCompiler, offset: u32, reg: Reg, scratch: Reg) Error!void {
         if (offset <= 32760) {
             try self.enc.ldr64(reg, R.sp, offset);
             return;
         }
-        try self.enc.addImm64(R.x16, R.sp, 0);
-        try self.enc.movImm64(R.x17, offset);
-        try self.enc.addReg64(R.x16, R.x16, R.x17);
-        try self.enc.ldr64(reg, R.x16, 0);
+        try self.addSpOffset(scratch, offset);
+        try self.enc.ldr64(reg, scratch, 0);
     }
 
-    fn storeSlotAt(self: *FnCompiler, offset: u32, reg: Reg) Error!void {
+    fn storeSlotAtScratch(self: *FnCompiler, offset: u32, reg: Reg, scratch: Reg) Error!void {
         if (offset <= 32760) {
             try self.enc.str64(reg, R.sp, offset);
             return;
         }
-        try self.enc.addImm64(R.x16, R.sp, 0);
-        try self.enc.movImm64(R.x17, offset);
-        try self.enc.addReg64(R.x16, R.x16, R.x17);
-        try self.enc.str64(reg, R.x16, 0);
+        try self.addSpOffset(scratch, offset);
+        try self.enc.str64(reg, scratch, 0);
+    }
+
+    fn loadSlotAt(self: *FnCompiler, offset: u32, reg: Reg) Error!void {
+        try self.loadSlotAtScratch(offset, reg, R.x30);
+    }
+
+    fn storeSlotAt(self: *FnCompiler, offset: u32, reg: Reg) Error!void {
+        try self.storeSlotAtScratch(offset, reg, R.x30);
+    }
+
+    pub fn loadValueToRegScratch(self: *FnCompiler, v: *const Value, reg: Reg, scratch: Reg) Error!void {
+        const offset = try self.slotOffsetSp(v);
+        try self.loadSlotAtScratch(offset, reg, scratch);
     }
 
     pub fn loadValueToReg(self: *FnCompiler, v: *const Value, reg: Reg) Error!void {
+        try self.loadValueToRegScratch(v, reg, R.x30);
+    }
+
+    pub fn storeRegToScratch(self: *FnCompiler, v: *const Value, reg: Reg, scratch: Reg) Error!void {
         const offset = try self.slotOffsetSp(v);
-        try self.loadSlotAt(offset, reg);
+        try self.storeSlotAtScratch(offset, reg, scratch);
     }
 
     pub fn storeRegTo(self: *FnCompiler, v: *const Value, reg: Reg) Error!void {
-        const offset = try self.slotOffsetSp(v);
-        try self.storeSlotAt(offset, reg);
+        try self.storeRegToScratch(v, reg, R.x30);
+    }
+
+    pub fn loadFloatToRegScratch(
+        self: *FnCompiler,
+        v: *const Value,
+        fpr: encode.FReg,
+        scratch: Reg,
+    ) Error!void {
+        if (!v.ty.isFloat()) return error.Unsupported;
+        if (v.ty.bits != 32 and v.ty.bits != 64) return error.Unsupported;
+        try self.loadValueToRegScratch(v, scratch, scratch);
+        if (v.ty.bits == 32) {
+            try self.enc.fmovToS(fpr, scratch);
+        } else {
+            try self.enc.fmovToD(fpr, scratch);
+        }
     }
 
     pub fn loadFloatToReg(self: *FnCompiler, v: *const Value, fpr: encode.FReg) Error!void {
-        if (!v.ty.isFloat()) return error.Unsupported;
-        if (v.ty.bits != 32 and v.ty.bits != 64) return error.Unsupported;
-        try self.loadValueToReg(v, R.x9);
-        if (v.ty.bits == 32) {
-            try self.enc.fmovToS(fpr, R.x9);
-        } else {
-            try self.enc.fmovToD(fpr, R.x9);
+        try self.loadFloatToRegScratch(v, fpr, R.x9);
+    }
+
+    fn storeFloatSlotAt(self: *FnCompiler, offset: u32, fpr: encode.FReg, bits: u16) Error!void {
+        if (bits == 32) {
+            if (offset <= 16380) {
+                try self.enc.strS(fpr, R.sp, offset);
+                return;
+            }
+            try self.addSpOffset(R.x30, offset);
+            try self.enc.strS(fpr, R.x30, 0);
+            return;
+        }
+        if (bits == 64) {
+            if (offset <= 32760) {
+                try self.enc.strD(fpr, R.sp, offset);
+                return;
+            }
+            try self.addSpOffset(R.x30, offset);
+            try self.enc.strD(fpr, R.x30, 0);
+            return;
+        }
+        return error.Unsupported;
+    }
+
+    fn savePreserved(self: *FnCompiler) Error!void {
+        for (self.preserved, 0..) |item, i| {
+            const offset = try self.preserveOffsetSp(i);
+            switch (item) {
+                .gpr => |reg| try self.storeSlotAtScratch(offset, reg, R.x30),
+                .fpr => |fpr| {
+                    if (offset <= 65520) {
+                        try self.enc.strQ(fpr, R.sp, offset);
+                    } else {
+                        try self.addSpOffset(R.x30, offset);
+                        try self.enc.strQ(fpr, R.x30, 0);
+                    }
+                },
+            }
+        }
+    }
+
+    pub fn restorePreserved(self: *FnCompiler) Error!void {
+        for (self.preserved, 0..) |item, i| {
+            const offset = try self.preserveOffsetSp(i);
+            switch (item) {
+                .gpr => |reg| try self.loadSlotAtScratch(offset, reg, R.x30),
+                .fpr => |fpr| {
+                    if (offset <= 65520) {
+                        try self.enc.ldrQ(fpr, R.sp, offset);
+                    } else {
+                        try self.addSpOffset(R.x30, offset);
+                        try self.enc.ldrQ(fpr, R.x30, 0);
+                    }
+                },
+            }
         }
     }
 
@@ -206,6 +338,11 @@ pub const FnCompiler = struct {
     }
 
     fn spillParams(self: *FnCompiler) Error!void {
+        if (self.custom != null) return self.spillCustomParams();
+        return self.spillCParams();
+    }
+
+    fn spillCParams(self: *FnCompiler) Error!void {
         var int_i: usize = 0;
         var float_i: usize = 0;
         for (self.func.params.items) |param| {
@@ -246,17 +383,65 @@ pub const FnCompiler = struct {
         }
     }
 
+    fn spillCustomParams(self: *FnCompiler) Error!void {
+        const conv = self.custom.?;
+        var int_i: usize = 0;
+        var float_i: usize = 0;
+        for (self.func.params.items) |param| {
+            const offset = try self.slotOffsetSp(param);
+            switch (param.ty.kind) {
+                .float => {
+                    if (param.ty.bits != 32 and param.ty.bits != 64) return error.Unsupported;
+                    if (float_i >= conv.fp_args.len) return error.Unsupported;
+                    const fpr = conv.fp_args[float_i];
+                    float_i += 1;
+                    try self.storeFloatSlotAt(offset, fpr, param.ty.bits);
+                },
+                .ptr, .ref => {
+                    if (int_i >= conv.args.len) return error.Unsupported;
+                    const reg = conv.args[int_i];
+                    int_i += 1;
+                    try self.storeSlotAtScratch(offset, reg, R.x30);
+                },
+                .int => {
+                    if (!ct.intWidthValid(param.ty.bits)) return error.Unsupported;
+                    if (int_i >= conv.args.len) return error.Unsupported;
+                    const reg = conv.args[int_i];
+                    int_i += 1;
+                    try self.storeSlotAtScratch(offset, reg, R.x30);
+                },
+                else => return error.Unsupported,
+            }
+        }
+
+        for (self.func.params.items) |param| {
+            if (param.ty.kind != .int or param.ty.bits == 64) continue;
+            const offset = try self.slotOffsetSp(param);
+            try self.loadSlotAtScratch(offset, R.x9, R.x30);
+            try self.zeroExtendReg(R.x9, param.ty.bits);
+            try self.storeSlotAtScratch(offset, R.x9, R.x30);
+        }
+    }
+
     pub fn emitPrologue(self: *FnCompiler, frame: u32) Error!void {
         try self.enc.saveFrame();
         try self.enc.addImm64(R.x29, R.sp, 0);
         if (frame > 0 and frame <= 4095) {
             try self.enc.subImm64(R.sp, R.sp, @intCast(frame));
         } else if (frame > 4095) {
-            try self.enc.addImm64(R.x16, R.sp, 0);
-            try self.enc.movImm64(R.x17, frame);
-            try self.enc.subReg64(R.x16, R.x16, R.x17);
-            try self.enc.addImm64(R.sp, R.x16, 0);
+            try self.enc.addImm64(R.x30, R.sp, 0);
+            try self.subConstant(R.x30, frame);
+            try self.enc.addImm64(R.sp, R.x30, 0);
         }
+        if (self.custom) |conv| {
+            if (conv.stack_align > 16) {
+                const shift: u6 = @intCast(std.math.log2_int(u32, conv.stack_align));
+                try self.enc.addImm64(R.x30, R.sp, 0);
+                try self.enc.andAlign64(R.x30, R.x30, shift);
+                try self.enc.addImm64(R.sp, R.x30, 0);
+            }
+        }
+        try self.savePreserved();
         try self.spillParams();
     }
 
@@ -417,10 +602,10 @@ pub const FnCompiler = struct {
             .ptradd,
             => try lower.lowerScalar(self, v),
             .alloca => try self.lowerAlloca(v),
-            .load => try self.lowerLoad(v),
-            .store => try self.lowerStore(v),
+            .load => try lower.lowerLoad(self, v),
+            .store => try lower.lowerStore(self, v),
             .call => try lower.lowerCall(self, v),
-            .global_addr => try self.lowerGlobalAddr(v),
+            .global_addr => try lower.lowerGlobalAddr(self, v),
             .br => try self.lowerBr(v),
             .brif => try self.lowerBrIf(v),
             .ret => try self.lowerRet(v),
@@ -458,82 +643,6 @@ pub const FnCompiler = struct {
         try self.storeRegTo(v, R.x9);
     }
 
-    fn lowerLoad(self: *FnCompiler, v: *Value) Error!void {
-        if (v.ty.isVoid()) return error.Unsupported;
-        const ptr = v.operands[0];
-        try self.loadValueToReg(ptr, R.x9);
-        switch (v.ty.kind) {
-            .int => switch (v.ty.bits) {
-                1 => {
-                    try self.enc.ldr8(R.x10, R.x9, 0);
-                    try self.zeroExtendReg(R.x10, 1);
-                },
-                8 => try self.enc.ldr8(R.x10, R.x9, 0),
-                16 => try self.enc.ldr16(R.x10, R.x9, 0),
-                32 => try self.enc.ldr32(R.x10, R.x9, 0),
-                64 => try self.enc.ldr64(R.x10, R.x9, 0),
-                else => return error.Unsupported,
-            },
-            .ptr, .ref => try self.enc.ldr64(R.x10, R.x9, 0),
-            .float => switch (v.ty.bits) {
-                32 => try self.enc.ldr32(R.x10, R.x9, 0),
-                64 => try self.enc.ldr64(R.x10, R.x9, 0),
-                else => return error.Unsupported,
-            },
-            else => return error.Unsupported,
-        }
-        try self.storeRegTo(v, R.x10);
-    }
-
-    fn lowerStore(self: *FnCompiler, v: *Value) Error!void {
-        const ptr = v.operands[0];
-        const value = v.operands[1];
-        if (value.ty.isVoid()) return error.Unsupported;
-        try self.loadValueToReg(ptr, R.x9);
-        try self.loadValueToReg(value, R.x10);
-        switch (value.ty.kind) {
-            .int => switch (value.ty.bits) {
-                1, 8 => try self.enc.str8(R.x10, R.x9, 0),
-                16 => try self.enc.str16(R.x10, R.x9, 0),
-                32 => try self.enc.str32(R.x10, R.x9, 0),
-                64 => try self.enc.str64(R.x10, R.x9, 0),
-                else => return error.Unsupported,
-            },
-            .ptr, .ref => try self.enc.str64(R.x10, R.x9, 0),
-            .float => switch (value.ty.bits) {
-                32 => try self.enc.str32(R.x10, R.x9, 0),
-                64 => try self.enc.str64(R.x10, R.x9, 0),
-                else => return error.Unsupported,
-            },
-            else => return error.Unsupported,
-        }
-    }
-
-    fn lowerGlobalAddr(self: *FnCompiler, v: *Value) Error!void {
-        const global = switch (v.extra) {
-            .global => |g| g,
-            else => return error.Unsupported,
-        };
-        if (global.name.len == 0) return error.Unsupported;
-        const adrp_off = try self.enc.adrpPlaceholder(R.x9);
-        if (adrp_off > std.math.maxInt(u32)) return error.OutputTooLarge;
-        try self.relocs.append(self.gpa, .{
-            .offset = @intCast(adrp_off),
-            .symbol = global.name,
-            .kind = .adr_prel_pg_hi21,
-            .addend = 0,
-        });
-        const add_off = try self.enc.addLo12Placeholder(R.x9, R.x9);
-        if (add_off > std.math.maxInt(u32)) return error.OutputTooLarge;
-        try self.relocs.append(self.gpa, .{
-            .offset = @intCast(add_off),
-            .symbol = global.name,
-            .kind = .add_abs_lo12_nc,
-            .addend = 0,
-        });
-        try self.storeRegTo(v, R.x9);
-    }
-
     fn lowerBr(self: *FnCompiler, v: *Value) Error!void {
         const edge = switch (v.extra) {
             .br => |e| e,
@@ -560,8 +669,44 @@ pub const FnCompiler = struct {
     }
 
     fn lowerRet(self: *FnCompiler, v: *Value) Error!void {
+        if (v.prev) |prev| {
+            if (prev.op == .call) {
+                const info = switch (prev.extra) {
+                    .call => |c| c,
+                    else => return error.Unsupported,
+                };
+                if (info.tail) return;
+            }
+        }
+
         const ret_ty = self.func.ret_type;
-        if (!ret_ty.isVoid()) {
+        if (self.custom) |conv| {
+            const loc = try conv.returnLocation(ret_ty);
+            switch (loc) {
+                .void => {
+                    if (v.operands.len != 0) return error.Unsupported;
+                },
+                .gpr => |reg| {
+                    if (ret_ty.isVoid()) return error.Unsupported;
+                    if (v.operands.len != 1) return error.Unsupported;
+                    const value = v.operands[0];
+                    switch (ret_ty.kind) {
+                        .int => {
+                            if (!ct.intWidthValid(ret_ty.bits)) return error.Unsupported;
+                            try self.loadValueToReg(value, reg);
+                            try self.zeroExtendReg(reg, ret_ty.bits);
+                        },
+                        .ptr, .ref => try self.loadValueToReg(value, reg),
+                        else => return error.Unsupported,
+                    }
+                },
+                .fpr => |fpr| {
+                    if (ret_ty.isVoid()) return error.Unsupported;
+                    if (v.operands.len != 1) return error.Unsupported;
+                    try self.loadFloatToReg(v.operands[0], fpr);
+                },
+            }
+        } else if (!ret_ty.isVoid()) {
             if (!ct.typeSupported(ret_ty)) return error.Unsupported;
             if (v.operands.len != 1) return error.Unsupported;
             const value = v.operands[0];
@@ -572,6 +717,7 @@ pub const FnCompiler = struct {
                 else => return error.Unsupported,
             }
         }
+        try self.restorePreserved();
         try self.emitEpilogue();
     }
 };

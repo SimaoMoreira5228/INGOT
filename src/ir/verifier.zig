@@ -523,7 +523,7 @@ fn verifyCTailSignature(func: *Function, v: *Value, info: ir.CallInfo) Error!voi
             .int, .ptr, .ref => {
                 if (!tailScalarSupported(arg.ty)) return error.InvalidCall;
                 int_count += 1;
-                if (int_count > 6) return error.InvalidCall;
+                if (int_count > 8) return error.InvalidCall;
             },
             .float => {
                 if (!tailScalarSupported(arg.ty)) return error.InvalidCall;

@@ -298,12 +298,23 @@ fn expectInvalidTail(source: []const u8) !void {
 
 test "verifier enforces C tail call signature restrictions" {
     try expectInvalidTail(
-        \\func @too_many_int(%a: i64, %b: i64, %c: i64, %d: i64, %e: i64, %f: i64, %g: i64) -> i64 {
+        \\func @too_many_int(%a: i64, %b: i64, %c: i64, %d: i64, %e: i64, %f: i64, %g: i64, %h: i64, %i: i64) -> i64 {
         \\  entry:
-        \\    %r = call.i64 tail @ext(%a, %b, %c, %d, %e, %f, %g)
+        \\    %r = call.i64 tail @ext(%a, %b, %c, %d, %e, %f, %g, %h, %i)
         \\    ret %r
         \\}
     );
+
+    var eight_ctx = try ir.Context.init(alloc);
+    defer eight_ctx.deinit();
+    const eight_int =
+        \\func @eight_int(%a: i64, %b: i64, %c: i64, %d: i64, %e: i64, %f: i64, %g: i64, %h: i64) -> i64 {
+        \\  entry:
+        \\    %r = call.i64 tail @ext(%a, %b, %c, %d, %e, %f, %g, %h)
+        \\    ret %r
+        \\}
+    ;
+    _ = try text.parseModule(alloc, &eight_ctx, eight_int);
 
     try expectInvalidTail(
         \\func @too_many_float(%a: f64, %b: f64, %c: f64, %d: f64, %e: f64, %f: f64, %g: f64, %h: f64, %i: f64) -> f64 {

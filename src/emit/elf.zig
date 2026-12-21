@@ -40,6 +40,7 @@ const r_x86_64_pc32: u32 = 2;
 const r_x86_64_plt32: u32 = 4;
 const r_aarch64_adr_prel_pg_hi21: u32 = 275;
 const r_aarch64_add_abs_lo12_nc: u32 = 277;
+const r_aarch64_jump26: u32 = 282;
 const r_aarch64_call26: u32 = 283;
 const em_x86_64: u16 = 62;
 const em_aarch64: u16 = 183;
@@ -131,6 +132,7 @@ fn relocType(arch: Arch, kind: object_types.RelocKind) Error!u32 {
         },
         .aarch64 => switch (kind) {
             .call26 => r_aarch64_call26,
+            .jump26 => r_aarch64_jump26,
             .adr_prel_pg_hi21 => r_aarch64_adr_prel_pg_hi21,
             .add_abs_lo12_nc => r_aarch64_add_abs_lo12_nc,
             else => error.RelocationArchMismatch,
