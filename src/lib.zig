@@ -22,6 +22,7 @@ test {
     _ = @import("ir/text_test.zig");
     _ = @import("interp/interp_test.zig");
     _ = @import("integration_test.zig");
+    _ = @import("differential_test.zig");
     _ = @import("target/x86_64/codegen_test.zig");
     _ = @import("emit/elf_test.zig");
     _ = @import("jit/jit_test.zig");
