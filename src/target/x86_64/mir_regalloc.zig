@@ -1,10 +1,13 @@
 const std = @import("std");
 const mir = @import("../../mir/mir.zig");
 const encode = @import("encode.zig");
+const mir_analysis = @import("mir_analysis.zig");
+const mir_coalesce = @import("mir_coalesce.zig");
 
-pub const pool_gprs = [_]encode.Reg{ .r10, .r11, .rbx, .r12, .r13, .r14, .r15 };
+pub const pool_gprs = [_]encode.Reg{ .r10, .r11, .rbx, .rbp, .r12, .r13, .r14, .r15 };
+const leaf_pool_gprs = [_]encode.Reg{ .r10, .r11, .rdi, .rsi, .r8, .r9, .rbx, .rbp, .r12, .r13, .r14, .r15 };
 pub const pool_xmms = [_]u8{ 8, 9, 10, 11, 12, 13, 14, 15 };
-pub const callee_gprs = [_]encode.Reg{ .rbx, .r12, .r13, .r14, .r15 };
+pub const callee_gprs = [_]encode.Reg{ .rbx, .rbp, .r12, .r13, .r14, .r15 };
 
 pub const Location = union(enum) {
     gpr: encode.Reg,
@@ -24,6 +27,7 @@ pub const Alloc = struct {
     locations: []Location,
     entries: []Entry,
     callee_used: [callee_gprs.len]bool,
+    representative: []mir.VReg,
 };
 
 const BlockLayout = struct {
@@ -68,6 +72,34 @@ fn successorsOf(block: *const mir.Block) Successors {
         else => {},
     }
     return result;
+}
+
+fn collectFusedIcmpDsts(arena: std.mem.Allocator, func: *const mir.Function) ![]bool {
+    const vcount = func.vregs.len;
+    const skip = try arena.alloc(bool, vcount);
+    @memset(skip, false);
+    const counts = try arena.alloc(u32, vcount);
+    @memset(counts, 0);
+    for (func.blocks) |block| {
+        for (block.insts) |inst| {
+            mir_analysis.addInstUses(counts, inst);
+        }
+    }
+    for (func.blocks) |block| {
+        for (block.insts, 0..) |inst, index| {
+            if (inst.op != .icmp) continue;
+            const dst = inst.dst orelse continue;
+            if (dst >= vcount) continue;
+            if (func.vregs[dst].param != .none) continue;
+            if (counts[dst] != 1) continue;
+            if (index + 1 >= block.insts.len) continue;
+            const next = block.insts[index + 1];
+            if (next.op != .brif) continue;
+            if (next.operands.len == 0 or next.operands[0] != dst) continue;
+            skip[dst] = true;
+        }
+    }
+    return skip;
 }
 
 fn collectRpo(arena: std.mem.Allocator, func: *const mir.Function) ![]u32 {
@@ -340,17 +372,17 @@ fn sortEntries(entries: []Entry) void {
     }
 }
 
-fn gprPoolIndex(reg: encode.Reg) usize {
-    for (pool_gprs, 0..) |candidate, i| {
+fn gprPoolIndex(reg: encode.Reg, pool: []const encode.Reg) usize {
+    for (pool, 0..) |candidate, i| {
         if (candidate == reg) return i;
     }
     return 0;
 }
 
-fn markUsed(used: []bool, location: Location, comptime is_float: bool) void {
+fn markUsed(used: []bool, location: Location, pool: []const encode.Reg, comptime is_float: bool) void {
     switch (location) {
         .gpr => |reg| if (!is_float) {
-            used[gprPoolIndex(reg)] = true;
+            used[gprPoolIndex(reg, pool)] = true;
         },
         .xmm => |xmm| if (is_float) {
             used[xmm - 8] = true;
@@ -359,10 +391,10 @@ fn markUsed(used: []bool, location: Location, comptime is_float: bool) void {
     }
 }
 
-fn clearUsed(used: []bool, location: Location, comptime is_float: bool) void {
+fn clearUsed(used: []bool, location: Location, pool: []const encode.Reg, comptime is_float: bool) void {
     switch (location) {
         .gpr => |reg| if (!is_float) {
-            used[gprPoolIndex(reg)] = false;
+            used[gprPoolIndex(reg, pool)] = false;
         },
         .xmm => |xmm| if (is_float) {
             used[xmm - 8] = false;
@@ -379,6 +411,7 @@ fn crossesCall(start: u32, end: u32, call_positions: []const u32) bool {
 }
 
 const caller_gpr_count: usize = 2;
+const leaf_caller_gpr_count: usize = 6;
 
 fn locationIsCallee(location: Location) bool {
     return switch (location) {
@@ -392,18 +425,24 @@ fn locationIsCallee(location: Location) bool {
     };
 }
 
-fn poolLocation(pool_index: usize, comptime is_float: bool) Location {
+fn poolLocation(pool: []const encode.Reg, pool_index: usize, comptime is_float: bool) Location {
     if (is_float) {
         return .{ .xmm = pool_xmms[pool_index] };
     }
-    return .{ .gpr = pool_gprs[pool_index] };
+    return .{ .gpr = pool[pool_index] };
 }
 
-fn findFreePoolIndex(used: []const bool, crossing: bool, comptime is_float: bool) ?usize {
+fn findFreePoolIndex(
+    pool: []const encode.Reg,
+    used: []const bool,
+    crossing: bool,
+    caller_count: usize,
+    comptime is_float: bool,
+) ?usize {
     if (crossing) {
         if (is_float) return null;
-        var pool_index = caller_gpr_count;
-        while (pool_index < pool_gprs.len) : (pool_index += 1) {
+        var pool_index = caller_count;
+        while (pool_index < pool.len) : (pool_index += 1) {
             if (!used[pool_index]) return pool_index;
         }
         return null;
@@ -417,10 +456,10 @@ fn findFreePoolIndex(used: []const bool, crossing: bool, comptime is_float: bool
         return null;
     }
 
-    while (pool_index < caller_gpr_count) : (pool_index += 1) {
+    while (pool_index < caller_count) : (pool_index += 1) {
         if (!used[pool_index]) return pool_index;
     }
-    while (pool_index < pool_gprs.len) : (pool_index += 1) {
+    while (pool_index < pool.len) : (pool_index += 1) {
         if (!used[pool_index]) return pool_index;
     }
     return null;
@@ -431,10 +470,11 @@ fn allocateClass(
     scratch: []usize,
     func: *const mir.Function,
     call_positions: []const u32,
+    pool: []const encode.Reg,
+    caller_count: usize,
     comptime is_float: bool,
 ) void {
-    const pool_len = if (is_float) pool_xmms.len else pool_gprs.len;
-    var used: [pool_len]bool = @splat(false);
+    var used: [16]bool = @splat(false);
     var active_len: usize = 0;
 
     for (entries, 0..) |*entry, entry_index| {
@@ -445,7 +485,7 @@ fn allocateClass(
         while (j < active_len) {
             const active_index = scratch[j];
             if (entries[active_index].end < entry.start) {
-                clearUsed(&used, entries[active_index].location, is_float);
+                clearUsed(&used, entries[active_index].location, pool, is_float);
                 scratch[j] = scratch[active_len - 1];
                 active_len -= 1;
             } else {
@@ -459,9 +499,9 @@ fn allocateClass(
             continue;
         }
 
-        if (findFreePoolIndex(&used, crossing, is_float)) |pool_index| {
-            entry.location = poolLocation(pool_index, is_float);
-            markUsed(&used, entry.location, is_float);
+        if (findFreePoolIndex(pool, &used, crossing, caller_count, is_float)) |pool_index| {
+            entry.location = poolLocation(pool, pool_index, is_float);
+            markUsed(&used, entry.location, pool, is_float);
             scratch[active_len] = entry_index;
             active_len += 1;
             continue;
@@ -497,22 +537,44 @@ fn allocateClass(
         }
 
         const freed = candidate.location;
-        clearUsed(&used, freed, is_float);
+        clearUsed(&used, freed, pool, is_float);
         candidate.location = .slot;
         scratch[slot] = scratch[active_len - 1];
         active_len -= 1;
 
         entry.location = freed;
-        markUsed(&used, freed, is_float);
+        markUsed(&used, freed, pool, is_float);
         scratch[active_len] = entry_index;
         active_len += 1;
     }
 }
 
-pub fn allocate(arena: std.mem.Allocator, func: *const mir.Function) !Alloc {
+fn functionHasCall(func: *const mir.Function) bool {
+    for (func.blocks) |block| {
+        for (block.insts) |inst| {
+            if (inst.op == .call) return true;
+        }
+    }
+    return false;
+}
+
+fn intParamCount(func: *const mir.Function) usize {
+    var count: usize = 0;
+    for (func.params) |param| {
+        if (param >= func.vregs.len) continue;
+        const ty = func.vregs[param].ty;
+        if (ty.isFloat() or ty.isVoid()) continue;
+        count += 1;
+    }
+    return count;
+}
+
+pub fn allocate(arena: std.mem.Allocator, func: *mir.Function) !Alloc {
     const vcount = func.vregs.len;
     if (func.entry >= func.blocks.len and func.blocks.len != 0) return error.InvalidBlock;
 
+    const representative = try mir_coalesce.coalesce(arena, func);
+    const skip_alloc = try collectFusedIcmpDsts(arena, func);
     const order = try collectRpo(arena, func);
     const layouts = try arena.alloc(BlockLayout, func.blocks.len);
 
@@ -585,6 +647,7 @@ pub fn allocate(arena: std.mem.Allocator, func: *const mir.Function) !Alloc {
     for (func.vregs, 0..) |info, v| {
         if (info.ty.isVoid()) continue;
         if (!has_start[v]) continue;
+        if (skip_alloc[v]) continue;
         const end_pos = @max(end[v], start[v]);
         try entries_list.append(arena, .{
             .vreg = @intCast(v),
@@ -607,18 +670,27 @@ pub fn allocate(arena: std.mem.Allocator, func: *const mir.Function) !Alloc {
     }
 
     const scratch = try arena.alloc(usize, entries.len);
-    allocateClass(entries, scratch, func, call_positions.items, true);
-    allocateClass(entries, scratch, func, call_positions.items, false);
+    const use_leaf_pool = !functionHasCall(func) and intParamCount(func) <= 1;
+    const pool: []const encode.Reg = if (use_leaf_pool) &leaf_pool_gprs else &pool_gprs;
+    const caller_count: usize = if (use_leaf_pool) leaf_caller_gpr_count else caller_gpr_count;
+    allocateClass(entries, scratch, func, call_positions.items, pool, caller_count, true);
+    allocateClass(entries, scratch, func, call_positions.items, pool, caller_count, false);
 
     const locations = try arena.alloc(Location, vcount);
     @memset(locations, .unused);
     for (entries) |entry| {
         locations[entry.vreg] = entry.location;
     }
+    for (0..vcount) |v| {
+        const rep = representative[v];
+        if (rep != v) {
+            locations[v] = locations[rep];
+        }
+    }
 
     var callee_used: [callee_gprs.len]bool = @splat(false);
-    for (locations) |location| {
-        switch (location) {
+    for (entries) |entry| {
+        switch (entry.location) {
             .gpr => |reg| {
                 for (callee_gprs, 0..) |callee, callee_index| {
                     if (reg == callee) {
@@ -634,5 +706,6 @@ pub fn allocate(arena: std.mem.Allocator, func: *const mir.Function) !Alloc {
         .locations = locations,
         .entries = entries,
         .callee_used = callee_used,
+        .representative = representative,
     };
 }

@@ -1,6 +1,7 @@
 const std = @import("std");
 const mir = @import("../../mir/mir.zig");
 const mir_analysis = @import("mir_analysis.zig");
+const mir_cfg = @import("mir_cfg.zig");
 
 const DefRef = struct {
     block: u32,
@@ -717,5 +718,18 @@ pub fn optimize(arena: std.mem.Allocator, func: *mir.Function) !void {
     try eliminateDead(arena, func.vregs.len, lists);
     for (func.blocks, 0..) |*block, block_index| {
         block.insts = lists[block_index].items;
+    }
+    try mir_cfg.simplify(arena, func);
+
+    const final_lists = try arena.alloc(std.ArrayList(mir.Inst), func.blocks.len);
+    for (func.blocks, 0..) |block, block_index| {
+        final_lists[block_index] = .empty;
+        for (block.insts) |inst| {
+            try final_lists[block_index].append(arena, inst);
+        }
+    }
+    try eliminateDead(arena, func.vregs.len, final_lists);
+    for (func.blocks, 0..) |*block, block_index| {
+        block.insts = final_lists[block_index].items;
     }
 }

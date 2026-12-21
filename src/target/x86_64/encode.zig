@@ -330,6 +330,18 @@ pub const Encoder = struct {
         try self.emitMemOp(0, 0x8D, null, true, false, @backingInt(dst), base, index, scale, disp);
     }
 
+    pub fn leaRM32(self: *Encoder, dst: Reg, base: Reg, disp: i32) !void {
+        const d = @backingInt(dst);
+        const b = @backingInt(base);
+        try self.rex(false, d >= 8, b >= 8);
+        try self.byte(0x8D);
+        try self.modrmDisp(d, base, disp);
+    }
+
+    pub fn leaRM32Sib(self: *Encoder, dst: Reg, base: Reg, index: Reg, scale: u8, disp: i32) !void {
+        try self.emitMemOp(0, 0x8D, null, false, false, @backingInt(dst), base, index, scale, disp);
+    }
+
     fn binOpRR64(self: *Encoder, opcode: u8, dst: Reg, src: Reg) !void {
         const d = @backingInt(dst);
         const s = @backingInt(src);
@@ -338,20 +350,44 @@ pub const Encoder = struct {
         try self.byte(modrmReg(s, d));
     }
 
+    fn binOpRR32(self: *Encoder, opcode: u8, dst: Reg, src: Reg) !void {
+        const d = @backingInt(dst);
+        const s = @backingInt(src);
+        try self.rex(false, s >= 8, d >= 8);
+        try self.byte(opcode);
+        try self.byte(modrmReg(s, d));
+    }
+
     pub fn addRR64(self: *Encoder, dst: Reg, src: Reg) !void {
         try self.binOpRR64(0x01, dst, src);
+    }
+
+    pub fn addRR32(self: *Encoder, dst: Reg, src: Reg) !void {
+        try self.binOpRR32(0x01, dst, src);
     }
 
     pub fn subRR64(self: *Encoder, dst: Reg, src: Reg) !void {
         try self.binOpRR64(0x29, dst, src);
     }
 
+    pub fn subRR32(self: *Encoder, dst: Reg, src: Reg) !void {
+        try self.binOpRR32(0x29, dst, src);
+    }
+
     pub fn andRR64(self: *Encoder, dst: Reg, src: Reg) !void {
         try self.binOpRR64(0x21, dst, src);
     }
 
+    pub fn andRR32(self: *Encoder, dst: Reg, src: Reg) !void {
+        try self.binOpRR32(0x21, dst, src);
+    }
+
     pub fn orRR64(self: *Encoder, dst: Reg, src: Reg) !void {
         try self.binOpRR64(0x09, dst, src);
+    }
+
+    pub fn orRR32(self: *Encoder, dst: Reg, src: Reg) !void {
+        try self.binOpRR32(0x09, dst, src);
     }
 
     pub fn xorRR64(self: *Encoder, dst: Reg, src: Reg) !void {
@@ -359,11 +395,7 @@ pub const Encoder = struct {
     }
 
     pub fn xorRR32(self: *Encoder, dst: Reg, src: Reg) !void {
-        const d = @backingInt(dst);
-        const s = @backingInt(src);
-        try self.rex(false, s >= 8, d >= 8);
-        try self.byte(0x31);
-        try self.byte(modrmReg(s, d));
+        try self.binOpRR32(0x31, dst, src);
     }
 
     pub fn imulRR64(self: *Encoder, dst: Reg, src: Reg) !void {
@@ -375,10 +407,28 @@ pub const Encoder = struct {
         try self.byte(modrmReg(d, s));
     }
 
+    pub fn imulRR32(self: *Encoder, dst: Reg, src: Reg) !void {
+        const d = @backingInt(dst);
+        const s = @backingInt(src);
+        try self.rex(false, d >= 8, s >= 8);
+        try self.byte(0x0F);
+        try self.byte(0xAF);
+        try self.byte(modrmReg(d, s));
+    }
+
     pub fn imulRRImm32(self: *Encoder, dst: Reg, src: Reg, value: i32) !void {
         const d = @backingInt(dst);
         const s = @backingInt(src);
         try self.rex(true, d >= 8, s >= 8);
+        try self.byte(0x69);
+        try self.byte(modrmReg(d, s));
+        try self.imm32(value);
+    }
+
+    pub fn imulRR32Imm32(self: *Encoder, dst: Reg, src: Reg, value: i32) !void {
+        const d = @backingInt(dst);
+        const s = @backingInt(src);
+        try self.rex(false, d >= 8, s >= 8);
         try self.byte(0x69);
         try self.byte(modrmReg(d, s));
         try self.imm32(value);
@@ -427,63 +477,113 @@ pub const Encoder = struct {
         try self.byte(modrmReg(0, r));
     }
 
-    fn shiftImm64(self: *Encoder, reg: Reg, extension: u8, amount: u8) !void {
+    fn shiftImm(self: *Encoder, reg: Reg, extension: u8, amount: u8, wide: bool) !void {
         const r = @backingInt(reg);
-        try self.rex(true, false, r >= 8);
+        try self.rex(wide, false, r >= 8);
         try self.byte(0xC1);
         try self.byte(modrmReg(extension, r));
         try self.byte(amount);
     }
 
     pub fn shlImm64(self: *Encoder, reg: Reg, amount: u8) !void {
-        try self.shiftImm64(reg, 4, amount);
+        try self.shiftImm(reg, 4, amount, true);
     }
 
     pub fn shrImm64(self: *Encoder, reg: Reg, amount: u8) !void {
-        try self.shiftImm64(reg, 5, amount);
+        try self.shiftImm(reg, 5, amount, true);
     }
 
     pub fn sarImm64(self: *Encoder, reg: Reg, amount: u8) !void {
-        try self.shiftImm64(reg, 7, amount);
+        try self.shiftImm(reg, 7, amount, true);
     }
 
-    fn shiftCl64(self: *Encoder, reg: Reg, extension: u8) !void {
+    pub fn shlImm32(self: *Encoder, reg: Reg, amount: u8) !void {
+        try self.shiftImm(reg, 4, amount, false);
+    }
+
+    pub fn shrImm32(self: *Encoder, reg: Reg, amount: u8) !void {
+        try self.shiftImm(reg, 5, amount, false);
+    }
+
+    pub fn sarImm32(self: *Encoder, reg: Reg, amount: u8) !void {
+        try self.shiftImm(reg, 7, amount, false);
+    }
+
+    fn shiftCl(self: *Encoder, reg: Reg, extension: u8, wide: bool) !void {
         const r = @backingInt(reg);
-        try self.rex(true, false, r >= 8);
+        try self.rex(wide, false, r >= 8);
         try self.byte(0xD3);
         try self.byte(modrmReg(extension, r));
     }
 
     pub fn shlRaxCl(self: *Encoder) !void {
-        try self.shiftCl64(.rax, 4);
+        try self.shiftCl(.rax, 4, true);
     }
 
     pub fn shrRaxCl(self: *Encoder) !void {
-        try self.shiftCl64(.rax, 5);
+        try self.shiftCl(.rax, 5, true);
     }
 
     pub fn sarRaxCl(self: *Encoder) !void {
-        try self.shiftCl64(.rax, 7);
+        try self.shiftCl(.rax, 7, true);
     }
 
     pub fn shlRegCl(self: *Encoder, reg: Reg) !void {
-        try self.shiftCl64(reg, 4);
+        try self.shiftCl(reg, 4, true);
     }
 
     pub fn shrRegCl(self: *Encoder, reg: Reg) !void {
-        try self.shiftCl64(reg, 5);
+        try self.shiftCl(reg, 5, true);
     }
 
     pub fn sarRegCl(self: *Encoder, reg: Reg) !void {
-        try self.shiftCl64(reg, 7);
+        try self.shiftCl(reg, 7, true);
     }
 
-    pub fn andRegImm32(self: *Encoder, reg: Reg, value: u32) !void {
+    pub fn shlRegCl32(self: *Encoder, reg: Reg) !void {
+        try self.shiftCl(reg, 4, false);
+    }
+
+    pub fn shrRegCl32(self: *Encoder, reg: Reg) !void {
+        try self.shiftCl(reg, 5, false);
+    }
+
+    pub fn sarRegCl32(self: *Encoder, reg: Reg) !void {
+        try self.shiftCl(reg, 7, false);
+    }
+
+    pub fn andRegImm32(self: *Encoder, reg: Reg, value: i32) !void {
+        try self.aluRegImm32(4, reg, value);
+    }
+
+    fn aluRegImm32(self: *Encoder, extension: u8, reg: Reg, value: i32) !void {
         const r = @backingInt(reg);
         try self.rex(false, false, r >= 8);
+        if (value >= -128 and value <= 127) {
+            try self.byte(0x83);
+            try self.byte(modrmReg(extension, r));
+            try self.byte(@truncate(@as(u32, @bitCast(value))));
+            return;
+        }
         try self.byte(0x81);
-        try self.byte(modrmReg(4, r));
-        try self.imm32u(value);
+        try self.byte(modrmReg(extension, r));
+        try self.imm32(value);
+    }
+
+    pub fn addRegImm32(self: *Encoder, reg: Reg, value: i32) !void {
+        try self.aluRegImm32(0, reg, value);
+    }
+
+    pub fn subRegImm32(self: *Encoder, reg: Reg, value: i32) !void {
+        try self.aluRegImm32(5, reg, value);
+    }
+
+    pub fn orRegImm32(self: *Encoder, reg: Reg, value: i32) !void {
+        try self.aluRegImm32(1, reg, value);
+    }
+
+    pub fn xorRegImm32(self: *Encoder, reg: Reg, value: i32) !void {
+        try self.aluRegImm32(6, reg, value);
     }
 
     fn aluRegImm64(self: *Encoder, extension: u8, reg: Reg, value: i32) !void {
@@ -565,8 +665,27 @@ pub const Encoder = struct {
 
     pub fn subRspImm32(self: *Encoder, amount: u32) !void {
         try self.rex(true, false, false);
+        if (amount <= 127) {
+            try self.byte(0x83);
+            try self.byte(0xEC);
+            try self.byte(@intCast(amount));
+            return;
+        }
         try self.byte(0x81);
         try self.byte(0xEC);
+        try self.imm32u(amount);
+    }
+
+    pub fn addRspImm32(self: *Encoder, amount: u32) !void {
+        try self.rex(true, false, false);
+        if (amount <= 127) {
+            try self.byte(0x83);
+            try self.byte(0xC4);
+            try self.byte(@intCast(amount));
+            return;
+        }
+        try self.byte(0x81);
+        try self.byte(0xC4);
         try self.imm32u(amount);
     }
 

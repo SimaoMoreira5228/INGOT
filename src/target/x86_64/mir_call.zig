@@ -33,7 +33,11 @@ pub fn emitCall(ctx: anytype, inst: mir.Inst) !void {
         }
     }
 
-    try ctx.enc.movRI32(.rax, @intCast(float_count));
+    if (float_count == 0) {
+        try ctx.enc.xorRR32(.rax, .rax);
+    } else {
+        try ctx.enc.movRI32(.rax, @intCast(float_count));
+    }
     switch (target) {
         .symbol => |symbol| try custom_calls.emitCallSymbol(ctx, symbol),
         .indirect => |callee| {
