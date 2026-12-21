@@ -1,117 +1,12 @@
 const std = @import("std");
 const ast = @import("ast.zig");
+const lexer = @import("lexer.zig");
 
-pub const ParseError = error{
-    InvalidSyntax,
-    InvalidTarget,
-    InvalidNumber,
-    InvalidRange,
-    UnexpectedToken,
-    OutOfMemory,
-};
-
-const TokenKind = enum {
-    ident,
-    number,
-    lbrace,
-    rbrace,
-    lparen,
-    rparen,
-    lbracket,
-    rbracket,
-    comma,
-    colon,
-    equals,
-    question,
-    dot,
-    slash,
-    plus,
-    pipe,
-    at,
-    minus,
-    newline,
-    eof,
-};
-
-const Token = struct {
-    kind: TokenKind,
-    text: []const u8,
-    line: usize,
-};
-
-fn isAlpha(c: u8) bool {
-    return (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or c == '_';
-}
-
-fn isDigit(c: u8) bool {
-    return c >= '0' and c <= '9';
-}
-
-fn isAlnum(c: u8) bool {
-    return isAlpha(c) or isDigit(c);
-}
-
-fn lex(alloc: std.mem.Allocator, source: []const u8) ParseError![]Token {
-    var tokens: std.ArrayList(Token) = .empty;
-    var pos: usize = 0;
-    var line: usize = 1;
-    while (pos < source.len) {
-        const c = source[pos];
-        if (c == ' ' or c == '\t' or c == '\r') {
-            pos += 1;
-            continue;
-        }
-        if (c == '\n') {
-            try tokens.append(alloc, .{ .kind = .newline, .text = source[pos .. pos + 1], .line = line });
-            line += 1;
-            pos += 1;
-            continue;
-        }
-        if (c == ';' or c == '#') {
-            while (pos < source.len and source[pos] != '\n') pos += 1;
-            continue;
-        }
-        if (isAlpha(c)) {
-            const start = pos;
-            while (pos < source.len and isAlnum(source[pos])) pos += 1;
-            try tokens.append(alloc, .{ .kind = .ident, .text = source[start..pos], .line = line });
-            continue;
-        }
-        if (isDigit(c)) {
-            const start = pos;
-            while (pos < source.len and isAlnum(source[pos])) pos += 1;
-            try tokens.append(alloc, .{ .kind = .number, .text = source[start..pos], .line = line });
-            continue;
-        }
-        const punct: ?TokenKind = switch (c) {
-            '{' => .lbrace,
-            '}' => .rbrace,
-            '(' => .lparen,
-            ')' => .rparen,
-            '[' => .lbracket,
-            ']' => .rbracket,
-            ',' => .comma,
-            ':' => .colon,
-            '=' => .equals,
-            '?' => .question,
-            '.' => .dot,
-            '/' => .slash,
-            '+' => .plus,
-            '|' => .pipe,
-            '@' => .at,
-            '-' => .minus,
-            else => null,
-        };
-        if (punct) |kind| {
-            try tokens.append(alloc, .{ .kind = kind, .text = source[pos .. pos + 1], .line = line });
-            pos += 1;
-            continue;
-        }
-        return error.InvalidSyntax;
-    }
-    try tokens.append(alloc, .{ .kind = .eof, .text = "", .line = line });
-    return tokens.toOwnedSlice(alloc);
-}
+pub const ParseError = lexer.ParseError;
+const Token = lexer.Token;
+const TokenKind = lexer.TokenKind;
+const isAlpha = lexer.isAlpha;
+const isDigit = lexer.isDigit;
 
 const Parser = struct {
     alloc: std.mem.Allocator,
@@ -608,6 +503,23 @@ const Parser = struct {
         return node;
     }
 
+    fn parseStringLine(self: *Parser) ParseError![]const u8 {
+        const token = try self.expectKind(.string);
+        try self.expectLineEnd();
+        return token.text;
+    }
+
+    fn parsePatternDirective(self: *Parser) ParseError!struct { node: ast.PatNode, unverified: bool } {
+        const node = try self.parsePatternNode();
+        var unverified = false;
+        if (self.cur().kind == .ident and std.mem.eql(u8, self.cur().text, "unverified")) {
+            _ = self.advance();
+            unverified = true;
+        }
+        try self.expectLineEnd();
+        return .{ .node = node, .unverified = unverified };
+    }
+
     fn parseInst(self: *Parser) ParseError!ast.Inst {
         const line = self.cur().line;
         const name = try self.expectIdent();
@@ -619,6 +531,9 @@ const Parser = struct {
         var flags: ?ast.FlagList = null;
         var sched: ?ast.Sched = null;
         var pattern: ?ast.PatNode = null;
+        var pattern_unverified = false;
+        var semantics: ?ast.PatNode = null;
+        var asm_text: ?[]const u8 = null;
         while (true) {
             self.skipNewlines();
             if (self.cur().kind == .rbrace) {
@@ -639,7 +554,13 @@ const Parser = struct {
             } else if (std.mem.eql(u8, directive, "sched")) {
                 sched = try self.parseSchedLine();
             } else if (std.mem.eql(u8, directive, "pattern")) {
-                pattern = try self.parsePatternLine();
+                const parsed = try self.parsePatternDirective();
+                pattern = parsed.node;
+                pattern_unverified = parsed.unverified;
+            } else if (std.mem.eql(u8, directive, "semantics")) {
+                semantics = try self.parsePatternLine();
+            } else if (std.mem.eql(u8, directive, "asm")) {
+                asm_text = try self.parseStringLine();
             } else {
                 return error.InvalidSyntax;
             }
@@ -652,6 +573,9 @@ const Parser = struct {
             .flags = flags,
             .sched = sched,
             .pattern = pattern,
+            .pattern_unverified = pattern_unverified,
+            .semantics = semantics,
+            .asm_text = asm_text,
             .line = line,
         };
     }
@@ -737,7 +661,7 @@ fn splitRegisterToken(text: []const u8) ParseError!RegisterSplit {
 }
 
 pub fn parseSpec(alloc: std.mem.Allocator, source: []const u8) ParseError!ast.Spec {
-    const tokens = try lex(alloc, source);
+    const tokens = try lexer.lex(alloc, source);
     var parser = Parser{
         .alloc = alloc,
         .tokens = tokens,

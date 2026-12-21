@@ -172,3 +172,73 @@ pub fn isIdentifier(s: []const u8) bool {
     }
     return true;
 }
+
+pub const TypedKind = enum {
+    int,
+    float,
+};
+
+pub const TypedOp = enum {
+    add,
+    sub,
+    mul,
+    sdiv,
+    udiv,
+    srem,
+    urem,
+    and_,
+    or_,
+    xor,
+    shl,
+    lshr,
+    ashr,
+    fadd,
+    fsub,
+    fmul,
+    fdiv,
+    fneg,
+    fabs,
+    select,
+    icmp_eq,
+    icmp_ne,
+    icmp_ult,
+    icmp_ule,
+    icmp_ugt,
+    icmp_uge,
+    icmp_slt,
+    icmp_sle,
+    icmp_sgt,
+    icmp_sge,
+    sext,
+    zext,
+    trunc,
+    bitcast,
+    sitofp,
+    uitofp,
+    fptosi,
+    fptoui,
+    fpext,
+    fptrunc,
+};
+
+pub const TypedVar = struct {
+    name: []const u8,
+    width: u32,
+    kind: TypedKind,
+};
+
+pub const TypedOpNode = struct {
+    op: TypedOp,
+    operands: []const TypedNode,
+    width: u32,
+    flags: Flags = .{},
+};
+
+pub const TypedNode = union(enum) {
+    var_: []const u8,
+    int_lit: struct {
+        value: i128,
+        width: u32,
+    },
+    op: TypedOpNode,
+};

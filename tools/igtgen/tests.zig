@@ -2,6 +2,7 @@ const std = @import("std");
 const parser = @import("parser.zig");
 const analyze = @import("analyze.zig");
 const emit = @import("emit.zig");
+const verify = @import("verify.zig");
 
 test "igtgen parses analyzes and deterministically generates a spec" {
     const source =
@@ -17,10 +18,18 @@ test "igtgen parses analyzes and deterministically generates a spec" {
         \\  }
         \\  inst MOV64rr(dst: gpr64, src: gpr64) {
         \\    encode: REX.W 89 /r(src, dst)
+        \\    asm: "movq {src}, {dst}"
         \\  }
         \\  inst MOV64rm(dst: gpr64, m: base_index_scale_disp) {
         \\    encode: REX.W 8B /r(dst, m)
-        \\    pattern: (load.i64 m)
+        \\    pattern: (load.i64 m) unverified
+        \\    asm: "movq {m}, {dst}"
+        \\  }
+        \\  inst ADD64rr(dst: gpr64 = src1, src2: gpr64) {
+        \\    encode: REX.W 01 /r(src2, dst)
+        \\    pattern: (add.i64 src1 src2)
+        \\    semantics: (add.i64 src1 src2)
+        \\    asm: "addq {src2}, {dst}"
         \\  }
         \\}
         \\
@@ -36,6 +45,10 @@ test "igtgen parses analyzes and deterministically generates a spec" {
     try std.testing.expect(std.mem.indexOf(u8, first, "pub fn encode_MOV64rr") != null);
     try std.testing.expect(std.mem.indexOf(u8, first, "pub fn decode(bytes: []const u8) ?Decoded") != null);
     try std.testing.expect(std.mem.indexOf(u8, first, "pub fn matchOp") != null);
+    try std.testing.expect(std.mem.indexOf(u8, first, "fn appendAsm") != null);
+    try std.testing.expectEqualStrings("load.i64", spec.insts[1].pattern.?.op.name);
+    try std.testing.expect(spec.insts[1].pattern_unverified);
+    try std.testing.expect(spec.insts[2].semantics != null);
 }
 
 test "igtgen rejects malformed specs" {
@@ -77,9 +90,11 @@ test "igtgen rejects duplicate registers, instructions, unknown operands, and ov
             \\  regclass gpr64 = [rax rcx]
             \\  inst A(dst: gpr64, src: gpr64) {
             \\    encode: REX.W 89 /r(src, dst)
+            \\    asm: "movq {src}, {dst}"
             \\  }
             \\  inst A(dst: gpr64, src: gpr64) {
             \\    encode: REX.W 89 /r(src, dst)
+            \\    asm: "movq {src}, {dst}"
             \\  }
             \\}
             \\
@@ -92,6 +107,7 @@ test "igtgen rejects duplicate registers, instructions, unknown operands, and ov
             \\  regclass gpr64 = [rax rcx]
             \\  inst A(dst: gpr64) {
             \\    encode: REX.W 89 /r(src, dst)
+            \\    asm: "movq {dst}"
             \\  }
             \\}
             \\
@@ -104,13 +120,143 @@ test "igtgen rejects duplicate registers, instructions, unknown operands, and ov
             \\  regclass gpr64 = [rax rcx]
             \\  inst A(dst: gpr64, src: gpr64) {
             \\    encode: REX.W 89 /r(src, dst)
+            \\    asm: "movq {src}, {dst}"
             \\  }
             \\  inst B(dst: gpr64, src: gpr64) {
             \\    encode: REX.W 89 /r(src, dst)
+            \\    asm: "movq {src}, {dst}"
             \\  }
             \\}
             \\
         );
         try std.testing.expectError(error.AmbiguousEncoding, analyze.analyze(alloc, &spec));
+    }
+}
+
+test "igtgen validates semantics and unverified markers" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const alloc = arena_state.allocator();
+
+    {
+        const spec = try parser.parseSpec(alloc,
+            \\target x86_64 {
+            \\  regclass gpr64 = [rax rcx]
+            \\  inst A(dst: gpr64 = src1, src2: gpr64) {
+            \\    encode: REX.W 01 /r(src2, dst)
+            \\    pattern: (add.i64 src1 src2)
+            \\    asm: "addq {src2}, {dst}"
+            \\  }
+            \\}
+            \\
+        );
+        try std.testing.expectError(error.InvalidSemantics, analyze.analyze(alloc, &spec));
+    }
+    {
+        const spec = try parser.parseSpec(alloc,
+            \\target x86_64 {
+            \\  regclass gpr64 = [rax rcx]
+            \\  addrmode m {
+            \\    base: gpr64
+            \\    index: gpr64?
+            \\    scale: [1 2 4 8]
+            \\    disp: i32
+            \\  }
+            \\  inst A(dst: gpr64 = src1, src2: gpr64) {
+            \\    encode: REX.W 01 /r(src2, dst)
+            \\    pattern: (add.i64 src1 src2)
+            \\    semantics: (add.i64 src1 src2)
+            \\    asm: "addq {src2}, {dst}"
+            \\  }
+            \\  inst B(dst: gpr64, mem: m) {
+            \\    encode: REX.W 8B /r(dst, mem)
+            \\    pattern: (load.i64 mem) unverified
+            \\    semantics: (add.i64 dst dst)
+            \\    asm: "movq {mem}, {dst}"
+            \\  }
+            \\}
+            \\
+        );
+        try std.testing.expectError(error.InvalidSemantics, analyze.analyze(alloc, &spec));
+    }
+    {
+        const spec = try parser.parseSpec(alloc,
+            \\target x86_64 {
+            \\  regclass gpr64 = [rax rcx]
+            \\  inst A(dst: gpr64, src: gpr64) {
+            \\    encode: REX.W 89 /r(src, dst)
+            \\    asm: "movq {nope}, {dst}"
+            \\  }
+            \\}
+            \\
+        );
+        try std.testing.expectError(error.InvalidAsm, analyze.analyze(alloc, &spec));
+    }
+    {
+        const spec = try parser.parseSpec(alloc,
+            \\target x86_64 {
+            \\  regclass gpr64 = [rax rcx]
+            \\  inst A(dst: gpr64, src: gpr64) {
+            \\    encode: REX.W 89 /r(src, dst)
+            \\  }
+            \\}
+            \\
+        );
+        try std.testing.expectError(error.MissingAsm, analyze.analyze(alloc, &spec));
+    }
+}
+
+fn z3Available() bool {
+    const io = std.testing.io;
+    const result = std.process.run(std.testing.allocator, io, .{
+        .argv = &.{ "/usr/bin/z3", "--version" },
+    }) catch return false;
+    defer std.testing.allocator.free(result.stdout);
+    defer std.testing.allocator.free(result.stderr);
+    return result.term.success();
+}
+
+test "igtgen SMT verification accepts matching semantics and rejects swapped semantics" {
+    if (!z3Available()) return;
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const alloc = arena_state.allocator();
+    const io = std.testing.io;
+
+    {
+        const spec = try parser.parseSpec(alloc,
+            \\target x86_64 {
+            \\  regclass gpr64 = [rax rcx]
+            \\  inst ADD64rr(dst: gpr64 = src1, src2: gpr64) {
+            \\    encode: REX.W 01 /r(src2, dst)
+            \\    pattern: (add.i64 src1 src2)
+            \\    semantics: (add.i64 src1 src2)
+            \\    asm: "addq {src2}, {dst}"
+            \\  }
+            \\}
+            \\
+        );
+        const program = try analyze.analyze(alloc, &spec);
+        const summary = try verify.verifySpec(alloc, io, "/usr/bin/z3", &program);
+        try std.testing.expectEqual(@as(usize, 1), summary.verified);
+        try std.testing.expectEqual(@as(usize, 0), summary.failed);
+    }
+    {
+        const spec = try parser.parseSpec(alloc,
+            \\target x86_64 {
+            \\  regclass gpr64 = [rax rcx]
+            \\  inst SUB64rr(dst: gpr64 = src1, src2: gpr64) {
+            \\    encode: REX.W 29 /r(src2, dst)
+            \\    pattern: (sub.i64 src1 src2)
+            \\    semantics: (sub.i64 src2 src1)
+            \\    asm: "subq {src2}, {dst}"
+            \\  }
+            \\}
+            \\
+        );
+        const program = try analyze.analyze(alloc, &spec);
+        const summary = try verify.verifySpec(alloc, io, "/usr/bin/z3", &program);
+        try std.testing.expectEqual(@as(usize, 0), summary.verified);
+        try std.testing.expectEqual(@as(usize, 1), summary.failed);
     }
 }

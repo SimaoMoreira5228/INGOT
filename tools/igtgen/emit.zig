@@ -4,6 +4,8 @@ const analyze = @import("analyze.zig");
 const out_mod = @import("out.zig");
 const emit_x86 = @import("emit_x86.zig");
 const emit_aarch64 = @import("emit_aarch64.zig");
+const emit_x86_asm = @import("emit_x86_asm.zig");
+const emit_aarch64_asm = @import("emit_aarch64_asm.zig");
 
 const Out = out_mod.Out;
 const EmitError = out_mod.EmitError;
@@ -29,13 +31,13 @@ pub fn generate(alloc: std.mem.Allocator, program: *const analyze.Program) EmitE
             try emit_x86.emitEncoders(&out, program);
             try emit_x86.emitGenericEncoder(&out, program);
             try emit_x86.emitDecoder(&out, program);
-            try emit_x86.emitOperandFormatter(&out, program);
+            try emit_x86_asm.emit(&out, program);
         },
         .aarch64 => {
             try emit_aarch64.emitEncoders(&out, program);
             try emit_aarch64.emitGenericEncoder(&out, program);
             try emit_aarch64.emitDecoder(&out, program);
-            try emit_aarch64.emitOperandFormatter(&out, program);
+            try emit_aarch64_asm.emit(&out, program);
         },
     }
     try emitDisassemble(&out, program);
@@ -545,13 +547,7 @@ fn emitDisassemble(out: *Out, program: *const analyze.Program) EmitError!void {
         \\    const dec = decode(bytes) orelse return null;
         \\    var out: std.ArrayList(u8) = .empty;
         \\    errdefer out.deinit(alloc);
-        \\    try out.print(alloc, "{{s}}", .{{dec.name}});
-        \\    const desc = &insts[@intFromEnum(dec.inst)];
-        \\    var i: usize = 0;
-        \\    while (i < dec.operand_count) : (i += 1) {{
-        \\        if (i == 0) try out.print(alloc, " ", .{{}}) else try out.print(alloc, ", ", .{{}});
-        \\        try appendDecodedOperand(&out, alloc, &operands[desc.operand_start + i], dec.operands[i]);
-        \\    }}
+        \\    try appendAsm(&out, alloc, dec);
         \\    return try out.toOwnedSlice(alloc);
         \\}}
         \\

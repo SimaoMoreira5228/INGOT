@@ -50,6 +50,7 @@ test {
     _ = @import("integration_test.zig");
     _ = @import("differential_test.zig");
     _ = @import("target/x86_64/encode_test.zig");
+    _ = @import("target/asm_oracle_test.zig");
     _ = @import("target/x86_64/codegen_test.zig");
     _ = @import("target/x86_64/mir_test.zig");
     _ = @import("target/x86_64/mir_global_test.zig");

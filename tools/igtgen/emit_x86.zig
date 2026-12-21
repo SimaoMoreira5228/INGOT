@@ -682,30 +682,3 @@ pub fn emitGenericEncoder(out: *Out, program: *const analyze.Program) EmitError!
     }
     try out.print("    }}\n}}\n\n", .{});
 }
-
-pub fn emitOperandFormatter(out: *Out, program: *const analyze.Program) EmitError!void {
-    _ = program;
-    try out.print(
-        \\fn appendDecodedOperand(out: *std.ArrayList(u8), alloc: std.mem.Allocator, desc: *const OperandDesc, operand: DecodedOperand) std.mem.Allocator.Error!void {{
-        \\    switch (operand) {{
-        \\        .reg => |r| try out.print(alloc, "{{s}}", .{{registerName(desc.class_id, r)}}),
-        \\        .imm => |v| try out.print(alloc, "{{d}}", .{{v}}),
-        \\        .cond => |c| try out.print(alloc, "{{s}}", .{{conditionName(c)}}),
-        \\        .mem => |m| {{
-        \\            try out.print(alloc, "[{{s}}", .{{registerName(desc.class_id, @intFromEnum(m.base))}});
-        \\            if (m.index) |idx| {{
-        \\                try out.print(alloc, " + {{s}}*{{d}}", .{{ registerName(desc.class_id, @intFromEnum(idx)), m.scale }});
-        \\            }}
-        \\            if (m.disp > 0) {{
-        \\                try out.print(alloc, " + {{d}}", .{{m.disp}});
-        \\            }} else if (m.disp < 0) {{
-        \\                try out.print(alloc, " - {{d}}", .{{-@as(i64, m.disp)}});
-        \\            }}
-        \\            try out.print(alloc, "]", .{{}});
-        \\        }},
-        \\    }}
-        \\}}
-        \\
-        \\
-    , .{});
-}

@@ -67,11 +67,13 @@ pub const Sched = struct {
     latency: u16 = 1,
 };
 
+pub const PatOp = struct {
+    name: []const u8,
+    args: []const PatNode,
+};
+
 pub const PatNode = union(enum) {
-    op: struct {
-        name: []const u8,
-        args: []const PatNode,
-    },
+    op: PatOp,
     leaf: []const u8,
     int: i64,
 };
@@ -83,6 +85,9 @@ pub const Inst = struct {
     flags: ?FlagList = null,
     sched: ?Sched = null,
     pattern: ?PatNode = null,
+    pattern_unverified: bool = false,
+    semantics: ?PatNode = null,
+    asm_text: ?[]const u8 = null,
     line: usize = 0,
 };
 
