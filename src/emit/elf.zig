@@ -1,0 +1,330 @@
+const std = @import("std");
+const codegen = @import("../target/x86_64/codegen.zig");
+
+pub const Error = error{
+    DuplicateSymbol,
+    OutputTooLarge,
+} || std.mem.Allocator.Error;
+
+const ElfSym = struct {
+    name: []const u8,
+    name_off: u32 = 0,
+    info: u8,
+    shndx: u16,
+    value: u64,
+    size: u64,
+};
+
+const elf_header_size: usize = 64;
+const section_header_size: usize = 64;
+const symbol_size: usize = 24;
+const rela_size: usize = 24;
+const section_count: usize = 6;
+
+const section_index = struct {
+    const text: u16 = 1;
+    const rela_text: u16 = 2;
+    const symtab: u16 = 3;
+    const strtab: u16 = 4;
+    const shstrtab: u16 = 5;
+};
+
+const r_x86_64_plt32: u32 = 4;
+const shf_alloc: u64 = 0x2;
+const shf_execinstr: u64 = 0x4;
+const shf_info_link: u64 = 0x40;
+
+fn addSize(a: usize, b: usize) Error!usize {
+    return std.math.add(usize, a, b) catch return error.OutputTooLarge;
+}
+
+fn mulSize(a: usize, b: usize) Error!usize {
+    return std.math.mul(usize, a, b) catch return error.OutputTooLarge;
+}
+
+fn alignUp(value: usize, alignment: usize) Error!usize {
+    const rounded = try addSize(value, alignment - 1);
+    return rounded & ~(alignment - 1);
+}
+
+fn putU8(buf: []u8, offset: usize, value: u8) void {
+    buf[offset] = value;
+}
+
+fn putU16(buf: []u8, offset: usize, value: u16) void {
+    var bytes: [2]u8 = undefined;
+    std.mem.writeInt(u16, &bytes, value, .little);
+    @memcpy(buf[offset..][0..2], &bytes);
+}
+
+fn putU32(buf: []u8, offset: usize, value: u32) void {
+    var bytes: [4]u8 = undefined;
+    std.mem.writeInt(u32, &bytes, value, .little);
+    @memcpy(buf[offset..][0..4], &bytes);
+}
+
+fn putU64(buf: []u8, offset: usize, value: u64) void {
+    var bytes: [8]u8 = undefined;
+    std.mem.writeInt(u64, &bytes, value, .little);
+    @memcpy(buf[offset..][0..8], &bytes);
+}
+
+fn putI64(buf: []u8, offset: usize, value: i64) void {
+    var bytes: [8]u8 = undefined;
+    std.mem.writeInt(i64, &bytes, value, .little);
+    @memcpy(buf[offset..][0..8], &bytes);
+}
+
+fn appendName(list: *std.ArrayList(u8), alloc: std.mem.Allocator, name: []const u8) Error!u32 {
+    if (list.items.len > std.math.maxInt(u32)) return error.OutputTooLarge;
+    const offset: u32 = @intCast(list.items.len);
+    try list.appendSlice(alloc, name);
+    try list.append(alloc, 0);
+    return offset;
+}
+
+fn putSectionHeader(
+    out: []u8,
+    offset: usize,
+    name_off: u32,
+    section_type: u32,
+    flags: u64,
+    section_offset: usize,
+    section_size: usize,
+    link: u32,
+    info: u32,
+    addralign: u64,
+    entsize: u64,
+) Error!void {
+    putU32(out, offset + 0, name_off);
+    putU32(out, offset + 4, section_type);
+    putU64(out, offset + 8, flags);
+    putU64(out, offset + 16, 0);
+    putU64(out, offset + 24, @intCast(section_offset));
+    putU64(out, offset + 32, @intCast(section_size));
+    putU32(out, offset + 40, link);
+    putU32(out, offset + 44, info);
+    putU64(out, offset + 48, addralign);
+    putU64(out, offset + 56, entsize);
+}
+
+pub fn emitElf64(
+    gpa: std.mem.Allocator,
+    text: []const u8,
+    functions: []const codegen.FunctionInfo,
+    relocs: []const codegen.Reloc,
+) Error![]u8 {
+    var arena_state = std.heap.ArenaAllocator.init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    var symbols: std.ArrayList(ElfSym) = .empty;
+    try symbols.append(arena, .{
+        .name = "",
+        .info = 0,
+        .shndx = 0,
+        .value = 0,
+        .size = 0,
+    });
+
+    var defined = std.StringHashMap(u32).init(arena);
+    for (functions) |func| {
+        if (defined.contains(func.name)) return error.DuplicateSymbol;
+        if (symbols.items.len >= std.math.maxInt(u32)) return error.OutputTooLarge;
+        const index: u32 = @intCast(symbols.items.len);
+        try symbols.append(arena, .{
+            .name = func.name,
+            .info = 0x12,
+            .shndx = section_index.text,
+            .value = func.offset,
+            .size = func.size,
+        });
+        try defined.put(func.name, index);
+    }
+
+    var undefined_symbols = std.StringHashMap(u32).init(arena);
+    const reloc_symbol_indices = try arena.alloc(u32, relocs.len);
+    for (relocs, 0..) |reloc, i| {
+        if (defined.get(reloc.symbol)) |index| {
+            reloc_symbol_indices[i] = index;
+            continue;
+        }
+        if (undefined_symbols.get(reloc.symbol)) |index| {
+            reloc_symbol_indices[i] = index;
+            continue;
+        }
+        if (symbols.items.len >= std.math.maxInt(u32)) return error.OutputTooLarge;
+        const index: u32 = @intCast(symbols.items.len);
+        try symbols.append(arena, .{
+            .name = reloc.symbol,
+            .info = 0x10,
+            .shndx = 0,
+            .value = 0,
+            .size = 0,
+        });
+        try undefined_symbols.put(reloc.symbol, index);
+        reloc_symbol_indices[i] = index;
+    }
+
+    var strtab: std.ArrayList(u8) = .empty;
+    try strtab.append(arena, 0);
+    for (symbols.items[1..]) |*symbol| {
+        if (strtab.items.len > std.math.maxInt(u32)) return error.OutputTooLarge;
+        symbol.name_off = @intCast(strtab.items.len);
+        try strtab.appendSlice(arena, symbol.name);
+        try strtab.append(arena, 0);
+    }
+
+    var shstrtab: std.ArrayList(u8) = .empty;
+    try shstrtab.append(arena, 0);
+    const text_name_off = try appendName(&shstrtab, arena, ".text");
+    const rela_name_off = try appendName(&shstrtab, arena, ".rela.text");
+    const symtab_name_off = try appendName(&shstrtab, arena, ".symtab");
+    const strtab_name_off = try appendName(&shstrtab, arena, ".strtab");
+    const shstrtab_name_off = try appendName(&shstrtab, arena, ".shstrtab");
+
+    const text_offset = try alignUp(elf_header_size, 16);
+    const rela_offset = try alignUp(try addSize(text_offset, text.len), 8);
+    const rela_bytes = try mulSize(relocs.len, rela_size);
+    const symtab_offset = try alignUp(try addSize(rela_offset, rela_bytes), 8);
+    const symtab_bytes = try mulSize(symbols.items.len, symbol_size);
+    const strtab_offset = try addSize(symtab_offset, symtab_bytes);
+    const shstrtab_offset = try addSize(strtab_offset, strtab.items.len);
+    const section_headers_offset = try alignUp(try addSize(shstrtab_offset, shstrtab.items.len), 8);
+    const section_headers_bytes = try mulSize(section_count, section_header_size);
+    const total_size = try addSize(section_headers_offset, section_headers_bytes);
+
+    const out = try gpa.alloc(u8, total_size);
+    @memset(out, 0);
+
+    out[0] = 0x7F;
+    out[1] = 'E';
+    out[2] = 'L';
+    out[3] = 'F';
+    out[4] = 2;
+    out[5] = 1;
+    out[6] = 1;
+
+    putU16(out, 16, 1);
+    putU16(out, 18, 62);
+    putU32(out, 20, 1);
+    putU64(out, 24, 0);
+    putU64(out, 32, 0);
+    putU64(out, 40, @intCast(section_headers_offset));
+    putU32(out, 48, 0);
+    putU16(out, 52, @intCast(elf_header_size));
+    putU16(out, 54, 0);
+    putU16(out, 56, 0);
+    putU16(out, 58, @intCast(section_header_size));
+    putU16(out, 60, @intCast(section_count));
+    putU16(out, 62, section_index.shstrtab);
+
+    if (text.len > 0) {
+        @memcpy(out[text_offset..][0..text.len], text);
+    }
+
+    for (relocs, 0..) |reloc, i| {
+        const base = rela_offset + i * rela_size;
+        putU64(out, base + 0, reloc.offset);
+        const rel_type: u32 = switch (reloc.kind) {
+            .call32 => r_x86_64_plt32,
+        };
+        const info = (@as(u64, reloc_symbol_indices[i]) << 32) | @as(u64, rel_type);
+        putU64(out, base + 8, info);
+        putI64(out, base + 16, reloc.addend);
+    }
+
+    for (symbols.items, 0..) |symbol, i| {
+        const base = symtab_offset + i * symbol_size;
+        putU32(out, base + 0, symbol.name_off);
+        putU8(out, base + 4, symbol.info);
+        putU8(out, base + 5, 0);
+        putU16(out, base + 6, symbol.shndx);
+        putU64(out, base + 8, symbol.value);
+        putU64(out, base + 16, symbol.size);
+    }
+
+    if (strtab.items.len > 0) {
+        @memcpy(out[strtab_offset..][0..strtab.items.len], strtab.items);
+    }
+    if (shstrtab.items.len > 0) {
+        @memcpy(out[shstrtab_offset..][0..shstrtab.items.len], shstrtab.items);
+    }
+
+    const text_header = section_headers_offset + section_index.text * section_header_size;
+    try putSectionHeader(
+        out,
+        text_header,
+        text_name_off,
+        1,
+        shf_alloc | shf_execinstr,
+        text_offset,
+        text.len,
+        0,
+        0,
+        16,
+        0,
+    );
+
+    const rela_header = section_headers_offset + section_index.rela_text * section_header_size;
+    try putSectionHeader(
+        out,
+        rela_header,
+        rela_name_off,
+        4,
+        shf_info_link,
+        rela_offset,
+        rela_bytes,
+        section_index.symtab,
+        section_index.text,
+        8,
+        rela_size,
+    );
+
+    const symtab_header = section_headers_offset + section_index.symtab * section_header_size;
+    try putSectionHeader(
+        out,
+        symtab_header,
+        symtab_name_off,
+        2,
+        0,
+        symtab_offset,
+        symtab_bytes,
+        section_index.strtab,
+        1,
+        8,
+        symbol_size,
+    );
+
+    const strtab_header = section_headers_offset + section_index.strtab * section_header_size;
+    try putSectionHeader(
+        out,
+        strtab_header,
+        strtab_name_off,
+        3,
+        0,
+        strtab_offset,
+        strtab.items.len,
+        0,
+        0,
+        1,
+        0,
+    );
+
+    const shstrtab_header = section_headers_offset + section_index.shstrtab * section_header_size;
+    try putSectionHeader(
+        out,
+        shstrtab_header,
+        shstrtab_name_off,
+        3,
+        0,
+        shstrtab_offset,
+        shstrtab.items.len,
+        0,
+        0,
+        1,
+        0,
+    );
+
+    return out;
+}
