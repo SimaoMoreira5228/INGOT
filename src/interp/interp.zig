@@ -1,0 +1,268 @@
+const std = @import("std");
+const ir = @import("../ir/ir.zig");
+const types = @import("../ir/types.zig");
+const val = @import("value.zig");
+const memory_mod = @import("memory.zig");
+
+const Type = types.Type;
+
+const max_call_depth: u32 = 1024;
+
+pub const Error = val.Error;
+pub const Result = val.Result;
+
+const State = struct {
+    alloc: std.mem.Allocator,
+    memory: memory_mod.Memory,
+    scratch: std.ArrayList(Result) = .empty,
+};
+
+pub fn evalFunction(gpa: std.mem.Allocator, func: *ir.Function, args: []const Result) Error!Result {
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    defer arena.deinit();
+
+    const alloc = arena.allocator();
+    var state = State{
+        .alloc = alloc,
+        .memory = memory_mod.Memory.init(alloc),
+    };
+    try state.memory.initGlobals(func.module);
+    return runFunction(&state, func, args, 0);
+}
+
+fn runFunction(state: *State, func: *ir.Function, args: []const Result, depth: u32) Error!Result {
+    if (depth >= max_call_depth) return error.StackOverflow;
+
+    const value_count: usize = @intCast(func.next_value_id);
+    const results = try state.alloc.alloc(?Result, value_count);
+    for (results) |*slot| slot.* = null;
+
+    if (args.len != func.params.items.len) return error.ArgumentCountMismatch;
+
+    for (func.params.items, args) |param, arg| {
+        if (!arg.ty.eql(param.ty)) return error.ArgumentTypeMismatch;
+        const id: usize = @intCast(param.id);
+        if (id >= results.len) return error.UndefinedValue;
+        results[id] = val.makeResult(param.ty, arg.bits, arg.poison);
+    }
+
+    var block = func.entry orelse return error.MissingEntry;
+
+    while (true) {
+        var cur = block.first;
+        var advanced = false;
+
+        while (cur) |v| {
+            const next = v.next;
+
+            switch (v.op) {
+                .br => {
+                    const edge = switch (v.extra) {
+                        .br => |e| e,
+                        else => return error.InvalidEdge,
+                    };
+                    try bindEdge(state, results, edge);
+                    block = edge.block;
+                    advanced = true;
+                },
+                .brif => {
+                    const cond = try val.getResult(results, v.operands[0]);
+                    if (cond.poison) return error.UndefinedBehavior;
+                    const info = switch (v.extra) {
+                        .brif => |b| b,
+                        else => return error.InvalidEdge,
+                    };
+                    const edge = if ((cond.bits & 1) != 0) info.then_edge else info.else_edge;
+                    try bindEdge(state, results, edge);
+                    block = edge.block;
+                    advanced = true;
+                },
+                .ret => {
+                    if (func.ret_type.isVoid()) {
+                        if (v.operands.len != 0) return error.InvalidReturn;
+                        return val.makeResult(func.ret_type, 0, false);
+                    }
+                    if (v.operands.len != 1) return error.InvalidReturn;
+                    const result = try val.getResult(results, v.operands[0]);
+                    if (!result.ty.eql(func.ret_type)) return error.InvalidReturn;
+                    return val.makeResult(func.ret_type, result.bits, result.poison);
+                },
+                .unreachable_ => return error.Unreachable,
+                else => {
+                    const id: usize = @intCast(v.id);
+                    if (id >= results.len) return error.UndefinedValue;
+                    results[id] = try evalValue(state, results, v, depth);
+                },
+            }
+
+            if (advanced) break;
+            cur = next;
+        }
+
+        if (!advanced) return error.MissingTerminator;
+    }
+}
+
+fn bindEdge(state: *State, results: []?Result, edge: ir.Edge) Error!void {
+    if (edge.args.len != edge.block.params.items.len) return error.InvalidEdge;
+
+    state.scratch.clearRetainingCapacity();
+    for (edge.args, edge.block.params.items) |maybe_arg, param| {
+        const arg = maybe_arg orelse return error.InvalidEdge;
+        const result = try val.getResult(results, arg);
+        if (!result.ty.eql(param.ty)) return error.ArgumentTypeMismatch;
+        try state.scratch.append(state.alloc, val.makeResult(param.ty, result.bits, result.poison));
+    }
+
+    for (state.scratch.items, edge.block.params.items) |result, param| {
+        const id: usize = @intCast(param.id);
+        if (id >= results.len) return error.UndefinedValue;
+        results[id] = result;
+    }
+}
+
+fn evalValue(state: *State, results: []?Result, v: *ir.Value, depth: u32) Error!Result {
+    return switch (v.op) {
+        .param => {
+            const id: usize = @intCast(v.id);
+            if (id < results.len) {
+                if (results[id]) |result| return result;
+            }
+            return error.UndefinedValue;
+        },
+        .const_int, .const_float, .const_null => val.evalConst(v),
+        .add, .sub, .mul, .and_, .or_, .xor => val.evalIntBinary(results, v),
+        .udiv, .sdiv, .urem, .srem => val.evalIntDiv(results, v),
+        .shl, .lshr, .ashr => val.evalIntShift(results, v),
+        .fadd, .fsub, .fmul, .fdiv => val.evalFloatBinary(results, v),
+        .fneg, .fabs => val.evalFloatUnary(results, v),
+        .icmp => val.evalIcmp(results, v),
+        .fcmp => val.evalFcmp(results, v),
+        .sext, .zext, .trunc => val.evalIntConv(results, v),
+        .bitcast => val.evalBitcast(results, v),
+        .sitofp, .uitofp => val.evalIntToFloat(results, v),
+        .fptosi, .fptoui => val.evalFloatToInt(results, v),
+        .fpext, .fptrunc => val.evalFloatConv(results, v),
+        .select => val.evalSelect(results, v),
+        .freeze => val.evalFreeze(results, v),
+        .ptradd => evalPtrAdd(state, results, v),
+        .alloca => evalAlloca(state, results, v),
+        .load => evalLoad(state, results, v),
+        .store => evalStore(state, results, v),
+        .call => evalCall(state, results, v, depth),
+        .br, .brif, .ret, .unreachable_ => error.InvalidOperand,
+    };
+}
+
+fn evalPtrAdd(state: *State, results: []?Result, v: *ir.Value) Error!Result {
+    const base = try val.getResult(results, v.operands[0]);
+    const offset = try val.getResult(results, v.operands[1]);
+    if (base.poison or offset.poison) return val.poisonResult(v.ty);
+
+    const offset_ty = v.operands[1].ty;
+    if (!offset_ty.isInt()) return error.TypeMismatch;
+    if (offset_ty.bits == 0 or offset_ty.bits > 128) return error.UnsupportedType;
+
+    const base_addr: u64 = @truncate(base.bits);
+    const offset_signed = val.asSigned(offset.bits, offset_ty.bits);
+    const offset_bits: u64 = @truncate(@as(u128, @bitCast(offset_signed)));
+    const result_addr = base_addr +% offset_bits;
+
+    if (v.flags.inbounds) {
+        if (!state.memory.inboundsValid(base_addr, result_addr, offset_signed)) {
+            return val.poisonResult(v.ty);
+        }
+    }
+    return val.makeResult(v.ty, result_addr, false);
+}
+
+fn evalAlloca(state: *State, results: []?Result, v: *ir.Value) Error!Result {
+    const info = switch (v.extra) {
+        .alloca => |a| a,
+        else => return error.InvalidOperand,
+    };
+
+    var count: usize = 1;
+    if (v.operands.len == 1) {
+        const count_value = try val.getResult(results, v.operands[0]);
+        if (count_value.poison) return error.UndefinedBehavior;
+        if (count_value.bits > std.math.maxInt(usize)) return error.InvalidAllocation;
+        count = @intCast(count_value.bits);
+    }
+
+    const elem_size = try memory_mod.typeByteSize(info.elem_ty);
+    if (elem_size == 0) return error.UnsupportedType;
+    const size = std.math.mul(usize, elem_size, count) catch return error.InvalidAllocation;
+    const addr = try state.memory.allocate(size, info.alignment);
+    return val.makeResult(v.ty, addr, false);
+}
+
+fn evalLoad(state: *State, results: []?Result, v: *ir.Value) Error!Result {
+    const ptr = try val.getResult(results, v.operands[0]);
+    if (ptr.poison) return error.UndefinedBehavior;
+
+    const addr = try memory_mod.pointerAddress(ptr.bits);
+    const size = try memory_mod.typeByteSize(v.ty);
+    if (size == 0) return error.UnsupportedType;
+    try state.memory.checkBounds(addr, size);
+
+    const raw = memory_mod.loadLittleEndian(addr, size);
+    return val.makeResult(v.ty, raw, false);
+}
+
+fn evalStore(state: *State, results: []?Result, v: *ir.Value) Error!Result {
+    const ptr = try val.getResult(results, v.operands[0]);
+    if (ptr.poison) return error.UndefinedBehavior;
+
+    const stored = try val.getResult(results, v.operands[1]);
+    const value_ty = v.operands[1].ty;
+    if (value_ty.isVoid()) return error.UnsupportedType;
+
+    const addr = try memory_mod.pointerAddress(ptr.bits);
+    const size = try memory_mod.typeByteSize(value_ty);
+    if (size == 0) return error.UnsupportedType;
+    try state.memory.checkBounds(addr, size);
+
+    const stored_bits: u128 = if (stored.poison) 0 else val.maskForType(value_ty, stored.bits);
+    memory_mod.storeLittleEndian(addr, size, stored_bits);
+    return val.makeResult(v.ty, 0, false);
+}
+
+fn evalCall(state: *State, results: []?Result, v: *ir.Value, depth: u32) Error!Result {
+    const info = switch (v.extra) {
+        .call => |c| c,
+        else => return error.InvalidOperand,
+    };
+
+    switch (info.callee) {
+        .function => |callee| {
+            if (v.operands.len != callee.params.items.len) return error.ArgumentCountMismatch;
+
+            var stack_args: [16]Result = undefined;
+            const call_args = if (v.operands.len <= stack_args.len)
+                stack_args[0..v.operands.len]
+            else
+                try state.alloc.alloc(Result, v.operands.len);
+
+            for (v.operands, callee.params.items, 0..) |op, param, i| {
+                const arg = try val.getResult(results, op);
+                if (!arg.ty.eql(param.ty)) return error.ArgumentTypeMismatch;
+                call_args[i] = arg;
+            }
+
+            const result = try runFunction(state, callee, call_args, depth + 1);
+            if (!result.ty.eql(v.ty)) return error.TypeMismatch;
+            return val.makeResult(v.ty, result.bits, result.poison);
+        },
+        .symbol => |name| {
+            if (std.mem.eql(u8, name, "llvm.trap") or
+                std.mem.eql(u8, name, "trap") or
+                std.mem.eql(u8, name, "abort"))
+            {
+                return error.UndefinedBehavior;
+            }
+            return error.UnsupportedExternalCall;
+        },
+        .indirect => return error.UnsupportedIndirectCall,
+    }
+}
