@@ -4,11 +4,38 @@ pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
 
+    const igrc_mod = b.createModule(.{
+        .root_source_file = b.path("tools/igrc/main.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    const igrc = b.addExecutable(.{
+        .name = "igrc",
+        .root_module = igrc_mod,
+    });
+
+    const gen_run = b.addRunArtifact(igrc);
+    gen_run.addArg("--zig");
+    const generated_file = gen_run.addOutputFileArg("rules_generated.zig");
+    gen_run.addDirectoryArg(b.path("src/opt/rules"));
+
+    const generated_mod = b.createModule(.{
+        .root_source_file = generated_file,
+        .target = target,
+        .optimize = optimize,
+    });
+
+    const rule_imports = [_]std.Build.Module.Import{
+        .{ .name = "rules_generated", .module = generated_mod },
+    };
+
     const static_mod = b.createModule(.{
         .root_source_file = b.path("src/lib.zig"),
         .target = target,
         .optimize = optimize,
         .link_libc = true,
+        .imports = &rule_imports,
     });
     const static_lib = b.addLibrary(.{
         .name = "ingot",
@@ -23,6 +50,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
         .link_libc = true,
+        .imports = &rule_imports,
     });
     const shared_lib = b.addLibrary(.{
         .name = "ingot",
@@ -37,6 +65,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
         .link_libc = true,
+        .imports = &rule_imports,
     });
     const cli_mod = b.createModule(.{
         .root_source_file = b.path("src/cli/main.zig"),
@@ -58,11 +87,18 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
         .link_libc = true,
+        .imports = &rule_imports,
     });
     const unit_tests = b.addTest(.{ .root_module = test_mod });
     const run_unit_tests = b.addRunArtifact(unit_tests);
     const test_step = b.step("test", "Run unit tests");
     test_step.dependOn(&run_unit_tests.step);
+
+    const verify_run = b.addRunArtifact(igrc);
+    verify_run.addArg("--smt");
+    verify_run.addDirectoryArg(b.path("src/opt/rules"));
+    const verify_step = b.step("verify-rules", "Verify rewrite rules with Z3");
+    verify_step.dependOn(&verify_run.step);
 
     const capi_mod = b.createModule(.{
         .target = target,

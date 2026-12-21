@@ -2,6 +2,7 @@ const std = @import("std");
 const ir = @import("../ir/ir.zig");
 const const_fold = @import("const_fold.zig");
 const cse = @import("cse.zig");
+const rewrite = @import("rewrite.zig");
 const dce = @import("dce.zig");
 const cfg = @import("cfg.zig");
 const mem2reg = @import("mem2reg.zig");
@@ -39,6 +40,9 @@ pub fn optimizeFunction(gpa: std.mem.Allocator, func: *ir.Function, opt_level: u
 
         const deduped = try cse.localCse(temp, func);
         changed = changed or deduped;
+
+        const rewritten = try rewrite.rewriteFunction(func);
+        changed = changed or rewritten;
 
         const removed = try dce.deadCodeElimination(temp, func);
         changed = changed or removed;
