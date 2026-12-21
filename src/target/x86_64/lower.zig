@@ -45,12 +45,13 @@ pub fn lowerScalar(ctx: anytype, v: *Value) !void {
 fn lowerConstInt(ctx: anytype, v: *Value) !void {
     if (!v.ty.isInt()) return error.Unsupported;
     const bits = v.ty.bits;
-    const value = switch (v.extra) {
-        .int_const => |n| n,
+    if (bits == 0 or bits > 64) return error.Unsupported;
+    const bytes = switch (v.extra) {
+        .int_const => |b| b,
         else => return error.Unsupported,
     };
-    const raw: u64 = @truncate(@as(u128, @bitCast(value)));
-    const masked: u64 = if (bits == 64) raw else raw & ((@as(u64, 1) << @as(u6, @intCast(bits))) - 1);
+    const raw = ir.intConstToU64(bytes) orelse return error.Unsupported;
+    const masked: u64 = if (bits == 64) raw else raw & ((@as(u64, 1) << @intCast(bits)) - 1);
     try ctx.enc.movRI64(.rax, masked);
     try ctx.storeRax(v);
 }

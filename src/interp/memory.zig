@@ -93,13 +93,24 @@ pub const Memory = struct {
 pub fn typeByteSize(ty: *const Type) Error!usize {
     if (ty.isVoid()) return 0;
     const bits = ty.totalBits();
-    if (bits == 0 or bits > 128) return error.UnsupportedType;
-    return @as(usize, bits + 7) / 8;
+    if (bits == 0) return error.UnsupportedType;
+    if (!ty.isInt() and bits > 128) return error.UnsupportedType;
+    return (@as(usize, bits) + 7) / 8;
 }
 
 pub fn pointerAddress(bits: u128) Error!usize {
     if (bits > std.math.maxInt(usize)) return error.InvalidMemoryAccess;
     return @intCast(bits);
+}
+
+pub fn loadBytes(addr: usize, dest: []u8) void {
+    const bytes: [*]const u8 = @ptrFromInt(addr);
+    @memcpy(dest, bytes[0..dest.len]);
+}
+
+pub fn storeBytes(addr: usize, src: []const u8) void {
+    const bytes: [*]u8 = @ptrFromInt(addr);
+    @memcpy(bytes[0..src.len], src);
 }
 
 pub fn loadLittleEndian(addr: usize, size: usize) u128 {

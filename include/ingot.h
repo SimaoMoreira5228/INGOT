@@ -150,6 +150,12 @@ IG_API ig_status ig_builder_unreachable(ig_builder *builder);
 
 IG_API ig_value *ig_const_int(ig_builder *builder, ig_type *ty, int64_t value);
 IG_API ig_value *ig_const_uint(ig_builder *builder, ig_type *ty, uint64_t value);
+IG_API ig_value *ig_const_int_bytes(
+    ig_builder *builder,
+    ig_type *ty,
+    const uint8_t *bytes,
+    size_t len
+);
 IG_API ig_value *ig_const_float(ig_builder *builder, ig_type *ty, double value);
 IG_API ig_value *ig_const_null(ig_builder *builder, ig_type *ty);
 

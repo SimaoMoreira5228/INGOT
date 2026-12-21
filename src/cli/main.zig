@@ -262,10 +262,11 @@ fn cmdInterp(init: std.process.Init, args: []const []const u8, allow_jit: bool) 
 
     const func = module.findFunction(func_name) orelse return error.FunctionNotFound;
     const parsed_args = try parseCallArgs(init.gpa, func, split.rest);
-    defer init.gpa.free(parsed_args);
+    defer freeResults(init.gpa, parsed_args);
 
-    const result = if (use_jit) try runJit(init.gpa, module, func, parsed_args) else try interp.evalFunction(init.gpa, func, parsed_args);
-    try printResult(init.io, result);
+    var result = if (use_jit) try runJit(init.gpa, module, func, parsed_args) else try interp.evalFunction(init.gpa, func, parsed_args);
+    defer result.deinit(init.gpa);
+    try printResult(init.gpa, init.io, result);
 }
 
 fn cmdDiff(init: std.process.Init, args: []const []const u8) !void {
@@ -294,11 +295,16 @@ fn cmdDiff(init: std.process.Init, args: []const []const u8) !void {
 
     const func = module.findFunction(func_name) orelse return error.FunctionNotFound;
     const parsed_args = try parseCallArgs(init.gpa, func, split.rest);
-    defer init.gpa.free(parsed_args);
+    defer freeResults(init.gpa, parsed_args);
 
-    const interpreted = try interp.evalFunction(init.gpa, func, parsed_args);
-    const compiled = try runJit(init.gpa, module, func, parsed_args);
-    if (interpreted.poison != compiled.poison or interpreted.bits != compiled.bits) {
+    var interpreted = try interp.evalFunction(init.gpa, func, parsed_args);
+    defer interpreted.deinit(init.gpa);
+    var compiled = try runJit(init.gpa, module, func, parsed_args);
+    defer compiled.deinit(init.gpa);
+    const same = interpreted.poison == compiled.poison and
+        interpreted.bits == compiled.bits and
+        interpreted.wide == null and compiled.wide == null;
+    if (!same) {
         std.debug.print("mismatch: interp poison={} bits={x} jit poison={} bits={x}\n", .{
             interpreted.poison,
             interpreted.bits,
@@ -310,18 +316,29 @@ fn cmdDiff(init: std.process.Init, args: []const []const u8) !void {
     try writeStdout(init.io, "ok\n");
 }
 
+fn freeResults(gpa: Allocator, results: []interp.Result) void {
+    for (results) |result| result.deinit(gpa);
+    gpa.free(results);
+}
+
 fn parseCallArgs(gpa: Allocator, func: *ir.Function, raw: []const []const u8) ![]interp.Result {
     if (raw.len != func.params.items.len) return error.WrongArgumentCount;
     const out = try gpa.alloc(interp.Result, raw.len);
-    errdefer gpa.free(out);
+    var built: usize = 0;
+    errdefer {
+        for (out[0..built]) |result| result.deinit(gpa);
+        gpa.free(out);
+    }
     for (raw, 0..) |arg, i| {
-        out[i] = try parseScalar(func.params.items[i].ty, arg);
+        out[i] = try parseScalar(gpa, func.params.items[i].ty, arg);
+        built += 1;
     }
     return out;
 }
 
-fn parseScalar(ty: *const types.Type, s: []const u8) !interp.Result {
+fn parseScalar(alloc: Allocator, ty: *const types.Type, s: []const u8) !interp.Result {
     if (ty.isInt()) {
+        if (ty.bits > 128) return interp.wide.parseResult(alloc, ty, s);
         const signed = try std.fmt.parseInt(i128, s, 10);
         const bits = @as(u128, @bitCast(signed)) & maskFor(ty.bits);
         return .{ .ty = ty, .bits = bits };
@@ -359,6 +376,7 @@ fn runJit(gpa: Allocator, module: *ir.Module, func: *ir.Function, args: []const 
 
     for (func.params.items, args) |param, arg| {
         if (!param.ty.eql(arg.ty)) return error.ArgumentTypeMismatch;
+        if (arg.wide != null) return error.UnsupportedType;
     }
 
     const all_int = blk: {
@@ -425,7 +443,7 @@ fn callFloatAbi(addr: *anyopaque, ret: *const types.Type, regs: *const [8]f64) !
     return .{ .ty = ret, .bits = if (ret.isPtr()) value else value & maskFor(ret.bits) };
 }
 
-fn printResult(io: Io, result: interp.Result) !void {
+fn printResult(alloc: Allocator, io: Io, result: interp.Result) !void {
     var buf: [512]u8 = undefined;
     var fw: Io.File.Writer = .init(.stdout(), io, &buf);
     const w = &fw.interface;
@@ -440,7 +458,13 @@ fn printResult(io: Io, result: interp.Result) !void {
         return;
     }
     if (ty.isInt()) {
-        if (ty.bits == 1) {
+        if (ty.bits > 128) {
+            const limbs = result.wide orelse return error.UnsupportedType;
+            const decimal = try interp.wide.formatDecimal(alloc, ty, limbs);
+            defer alloc.free(decimal);
+            try w.writeAll(decimal);
+            try w.writeAll("\n");
+        } else if (ty.bits == 1) {
             try w.print("{d}\n", .{result.bits & 1});
         } else if (ty.bits >= 128) {
             const signed: i128 = @bitCast(result.bits);

@@ -1,5 +1,7 @@
 const std = @import("std");
 
+pub const max_int_bits: u16 = 65535;
+
 pub const Type = struct {
     kind: Kind,
     bits: u16 = 0,

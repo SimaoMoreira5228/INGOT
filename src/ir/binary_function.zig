@@ -115,9 +115,10 @@ fn encodeExtra(
 ) !void {
     switch (extra) {
         .none => try writer.writeU8(0),
-        .int_const => |value| {
+        .int_const => |bytes| {
             try writer.writeU8(1);
-            try writer.writeI128(value);
+            try writer.writeCount(bytes.len);
+            try writer.writeBytes(bytes);
         },
         .float_const => |bits| {
             try writer.writeU8(2);
@@ -329,7 +330,7 @@ pub fn decodeFunctionBody(
             slot.* = try reader.readU32();
         }
 
-        const extra = try readExtra(reader, ctx, tmp, &block_map, module);
+        const extra = try readExtra(reader, ctx, tmp, &block_map, module, ty);
         const value = try alloc.create(ir.Value);
         value.* = .{
             .id = value_id,
@@ -493,13 +494,19 @@ fn readExtra(
     tmp: std.mem.Allocator,
     block_map: *const std.AutoHashMap(u32, *ir.Block),
     module: *ir.Module,
+    ty: *const types.Type,
 ) !PendingExtra {
     const tag = try reader.readU8();
     switch (tag) {
         0 => return .{ .resolved = .none },
         1 => {
-            const raw = try reader.readU128();
-            return .{ .resolved = .{ .int_const = @bitCast(raw) } };
+            if (!ty.isInt()) return error.InvalidIntConst;
+            const length = try reader.readU32();
+            if (length != ty.sizeBytes()) return error.InvalidIntConstLength;
+            const raw = try reader.readBytes(length);
+            if (!ir.intConstIsCanonical(ty, raw)) return error.InvalidIntConst;
+            const bytes = try ctx.alloc.dupe(u8, raw);
+            return .{ .resolved = .{ .int_const = bytes } };
         },
         2 => {
             const bits = try reader.readU64();

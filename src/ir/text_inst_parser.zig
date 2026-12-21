@@ -10,7 +10,7 @@ const Type = types.Type;
 
 const eq = syntax.eq;
 const parseUnsigned = syntax.parseUnsigned;
-const parseIntValue = syntax.parseIntValue;
+const parseIntBytes = syntax.parseIntBytes;
 const parseFloatBits = syntax.parseFloatBits;
 const parsePredicate = syntax.parsePredicate;
 const parseCallingConvention = syntax.parseCallingConvention;
@@ -147,7 +147,7 @@ fn parseConst(p: *Parser, func: *ir.Function, block: *ir.Block, lhs: ?[]const u8
         const tok = p.peek();
         if (tok.kind != .int) return error.InvalidNumber;
         p.pos += 1;
-        const value = try parseIntValue(tok.text);
+        const value = try parseIntBytes(p.ctx.alloc, ty, tok.text);
         return p.finishValue(func, block, lhs, .const_int, ty, &.{}, .{}, .{ .int_const = value });
     }
     if (ty.isFloat()) {

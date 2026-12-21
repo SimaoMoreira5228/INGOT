@@ -1,6 +1,7 @@
 const std = @import("std");
 const ir = @import("ir.zig");
 const types = @import("types.zig");
+const bigint = @import("bigint.zig");
 
 const Type = types.Type;
 
@@ -162,7 +163,14 @@ const Printer = struct {
             .const_int => {
                 try self.write("const.");
                 try self.writeType(value.ty);
-                try self.print(" {d}", .{value.extra.int_const});
+                const bytes = switch (value.extra) {
+                    .int_const => |b| b,
+                    else => return error.InvalidExtra,
+                };
+                const decimal = try bigint.formatIntDecimal(self.gpa, value.ty, bytes);
+                defer self.gpa.free(decimal);
+                try self.write(" ");
+                try self.write(decimal);
             },
             .const_float => {
                 try self.write("const.");
@@ -330,14 +338,20 @@ const Printer = struct {
     }
 
     fn writeGlobalInit(self: *Printer, ty: *const Type, init: []const u8) !void {
+        if (ty.isInt()) {
+            const canonical = try ir.canonicalIntConst(self.gpa, ty, init);
+            defer self.gpa.free(canonical);
+            const decimal = try bigint.formatIntDecimal(self.gpa, ty, canonical);
+            defer self.gpa.free(decimal);
+            try self.write(decimal);
+            return;
+        }
         var raw: u128 = 0;
         for (init, 0..) |byte, i| {
             if (i >= 16) break;
             raw |= @as(u128, byte) << @intCast(i * 8);
         }
-        if (ty.isInt()) {
-            try self.print("{d}", .{@as(i128, @bitCast(raw))});
-        } else if (ty.isFloat()) {
+        if (ty.isFloat()) {
             try self.print("0x{x}", .{@as(u64, @truncate(raw))});
         } else if (ty.isPtr()) {
             try self.print("0x{x}", .{@as(u64, @truncate(raw))});

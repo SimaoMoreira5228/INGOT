@@ -307,11 +307,13 @@ const FnCompiler = struct {
             if (v.operands.len == 1) {
                 const count_value = v.operands[0];
                 if (count_value.op != .const_int) return error.Unsupported;
-                const raw = switch (count_value.extra) {
-                    .int_const => |n| n,
+                if (!typeSupported(count_value.ty) or count_value.ty.bits > 64) return error.Unsupported;
+                const bytes = switch (count_value.extra) {
+                    .int_const => |b| b,
                     else => return error.Unsupported,
                 };
-                if (raw < 0 or raw > std.math.maxInt(u32)) return error.Unsupported;
+                const raw = ir.intConstToU64(bytes) orelse return error.Unsupported;
+                if (raw > std.math.maxInt(u32)) return error.Unsupported;
                 count = @intCast(raw);
             }
 

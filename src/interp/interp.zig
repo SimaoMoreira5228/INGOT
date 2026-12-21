@@ -2,7 +2,10 @@ const std = @import("std");
 const ir = @import("../ir/ir.zig");
 const types = @import("../ir/types.zig");
 const val = @import("value.zig");
+const wide_mod = @import("wide.zig");
 const memory_mod = @import("memory.zig");
+
+pub const wide = wide_mod;
 
 const Type = types.Type;
 
@@ -27,7 +30,18 @@ pub fn evalFunction(gpa: std.mem.Allocator, func: *ir.Function, args: []const Re
         .memory = memory_mod.Memory.init(alloc),
     };
     try state.memory.initGlobals(func.module);
-    return runFunction(&state, func, args, 0);
+    const result = try runFunction(&state, func, args, 0);
+    if (result.wide) |limbs| {
+        const owned = try gpa.alloc(u64, limbs.len);
+        @memcpy(owned, limbs);
+        return .{
+            .ty = result.ty,
+            .bits = result.bits,
+            .wide = owned,
+            .poison = result.poison,
+        };
+    }
+    return result;
 }
 
 fn runFunction(state: *State, func: *ir.Function, args: []const Result, depth: u32) Error!Result {
@@ -43,7 +57,12 @@ fn runFunction(state: *State, func: *ir.Function, args: []const Result, depth: u
         if (!arg.ty.eql(param.ty)) return error.ArgumentTypeMismatch;
         const id: usize = @intCast(param.id);
         if (id >= results.len) return error.UndefinedValue;
-        results[id] = val.makeResult(param.ty, arg.bits, arg.poison);
+        results[id] = .{
+            .ty = param.ty,
+            .bits = arg.bits,
+            .wide = arg.wide,
+            .poison = arg.poison,
+        };
     }
 
     var block = func.entry orelse return error.MissingEntry;
@@ -85,7 +104,7 @@ fn runFunction(state: *State, func: *ir.Function, args: []const Result, depth: u
                     if (v.operands.len != 1) return error.InvalidReturn;
                     const result = try val.getResult(results, v.operands[0]);
                     if (!result.ty.eql(func.ret_type)) return error.InvalidReturn;
-                    return val.makeResult(func.ret_type, result.bits, result.poison);
+                    return result;
                 },
                 .unreachable_ => return error.Unreachable,
                 else => {
@@ -111,7 +130,12 @@ fn bindEdge(state: *State, results: []?Result, edge: ir.Edge) Error!void {
         const arg = maybe_arg orelse return error.InvalidEdge;
         const result = try val.getResult(results, arg);
         if (!result.ty.eql(param.ty)) return error.ArgumentTypeMismatch;
-        try state.scratch.append(state.alloc, val.makeResult(param.ty, result.bits, result.poison));
+        try state.scratch.append(state.alloc, .{
+            .ty = param.ty,
+            .bits = result.bits,
+            .wide = result.wide,
+            .poison = result.poison,
+        });
     }
 
     for (state.scratch.items, edge.block.params.items) |result, param| {
@@ -130,21 +154,67 @@ fn evalValue(state: *State, results: []?Result, v: *ir.Value, depth: u32) Error!
             }
             return error.UndefinedValue;
         },
-        .const_int, .const_float, .const_null => val.evalConst(v),
-        .add, .sub, .mul, .and_, .or_, .xor => val.evalIntBinary(results, v),
-        .udiv, .sdiv, .urem, .srem => val.evalIntDiv(results, v),
-        .shl, .lshr, .ashr => val.evalIntShift(results, v),
+        .const_int => blk: {
+            if (wide_mod.isWideInt(v.ty)) {
+                break :blk try wide_mod.evalConstInt(state.alloc, v);
+            }
+            break :blk try val.evalConst(v);
+        },
+        .const_float, .const_null => val.evalConst(v),
+        .add, .sub, .mul, .and_, .or_, .xor => blk: {
+            if (wide_mod.isWideInt(v.ty)) {
+                break :blk try wide_mod.evalIntBinary(state.alloc, results, v);
+            }
+            break :blk try val.evalIntBinary(results, v);
+        },
+        .udiv, .sdiv, .urem, .srem => blk: {
+            if (wide_mod.isWideInt(v.ty)) {
+                break :blk try wide_mod.evalIntDiv(state.alloc, results, v);
+            }
+            break :blk try val.evalIntDiv(results, v);
+        },
+        .shl, .lshr, .ashr => blk: {
+            if (wide_mod.isWideInt(v.ty)) {
+                break :blk try wide_mod.evalIntShift(state.alloc, results, v);
+            }
+            break :blk try val.evalIntShift(results, v);
+        },
         .fadd, .fsub, .fmul, .fdiv => val.evalFloatBinary(results, v),
         .fneg, .fabs => val.evalFloatUnary(results, v),
-        .icmp => val.evalIcmp(results, v),
+        .icmp => blk: {
+            if (wide_mod.isWideInt(v.operands[0].ty)) {
+                break :blk try wide_mod.evalIcmp(results, v);
+            }
+            break :blk try val.evalIcmp(results, v);
+        },
         .fcmp => val.evalFcmp(results, v),
-        .sext, .zext, .trunc => val.evalIntConv(results, v),
-        .bitcast => val.evalBitcast(results, v),
+        .sext, .zext, .trunc => blk: {
+            if (wide_mod.isWideInt(v.operands[0].ty) or wide_mod.isWideInt(v.ty)) {
+                break :blk try wide_mod.evalIntConv(state.alloc, results, v);
+            }
+            break :blk try val.evalIntConv(results, v);
+        },
+        .bitcast => blk: {
+            if (v.ty.totalBits() > 128 or v.operands[0].ty.totalBits() > 128) {
+                break :blk try wide_mod.evalBitcast(state.alloc, results, v);
+            }
+            break :blk try val.evalBitcast(results, v);
+        },
         .sitofp, .uitofp => val.evalIntToFloat(results, v),
         .fptosi, .fptoui => val.evalFloatToInt(results, v),
         .fpext, .fptrunc => val.evalFloatConv(results, v),
-        .select => val.evalSelect(results, v),
-        .freeze => val.evalFreeze(results, v),
+        .select => blk: {
+            if (wide_mod.isWideInt(v.ty)) {
+                break :blk try wide_mod.evalSelect(results, v);
+            }
+            break :blk try val.evalSelect(results, v);
+        },
+        .freeze => blk: {
+            if (wide_mod.isWideInt(v.ty)) {
+                break :blk try wide_mod.evalFreeze(state.alloc, results, v);
+            }
+            break :blk try val.evalFreeze(results, v);
+        },
         .ptradd => evalPtrAdd(state, results, v),
         .alloca => evalAlloca(state, results, v),
         .load => evalLoad(state, results, v),
@@ -162,10 +232,14 @@ fn evalPtrAdd(state: *State, results: []?Result, v: *ir.Value) Error!Result {
 
     const offset_ty = v.operands[1].ty;
     if (!offset_ty.isInt()) return error.TypeMismatch;
-    if (offset_ty.bits == 0 or offset_ty.bits > 128) return error.UnsupportedType;
+    if (offset_ty.bits == 0 or offset_ty.bits > types.max_int_bits) return error.UnsupportedType;
 
     const base_addr: u64 = @truncate(base.bits);
-    const offset_signed = val.asSigned(offset.bits, offset_ty.bits);
+    const offset_signed: i128 = if (wide_mod.isWideInt(offset_ty)) blk: {
+        const limbs = offset.wide orelse return error.InvalidOperand;
+        if (!wide_mod.fitsSignedI64(limbs, offset_ty.bits)) return val.poisonResult(v.ty);
+        break :blk wide_mod.signedOffsetI128(limbs);
+    } else val.asSigned(offset.bits, offset_ty.bits);
     const offset_bits: u64 = @truncate(@as(u128, @bitCast(offset_signed)));
     const result_addr = base_addr +% offset_bits;
 
@@ -196,8 +270,7 @@ fn evalAlloca(state: *State, results: []?Result, v: *ir.Value) Error!Result {
     if (v.operands.len == 1) {
         const count_value = try val.getResult(results, v.operands[0]);
         if (count_value.poison) return error.UndefinedBehavior;
-        if (count_value.bits > std.math.maxInt(usize)) return error.InvalidAllocation;
-        count = @intCast(count_value.bits);
+        count = wide_mod.toUsize(count_value) orelse return error.InvalidAllocation;
     }
 
     const elem_size = try memory_mod.typeByteSize(info.elem_ty);
@@ -216,6 +289,7 @@ fn evalLoad(state: *State, results: []?Result, v: *ir.Value) Error!Result {
     if (size == 0) return error.UnsupportedType;
     try state.memory.checkBounds(addr, size);
 
+    if (wide_mod.isWideInt(v.ty)) return try wide_mod.loadWide(state.alloc, v.ty, addr);
     const raw = memory_mod.loadLittleEndian(addr, size);
     return val.makeResult(v.ty, raw, false);
 }
@@ -233,6 +307,10 @@ fn evalStore(state: *State, results: []?Result, v: *ir.Value) Error!Result {
     if (size == 0) return error.UnsupportedType;
     try state.memory.checkBounds(addr, size);
 
+    if (wide_mod.isWideInt(value_ty)) {
+        try wide_mod.storeWide(state.alloc, value_ty, addr, stored);
+        return val.makeResult(v.ty, 0, false);
+    }
     const stored_bits: u128 = if (stored.poison) 0 else val.maskForType(value_ty, stored.bits);
     memory_mod.storeLittleEndian(addr, size, stored_bits);
     return val.makeResult(v.ty, 0, false);
@@ -262,7 +340,7 @@ fn evalCall(state: *State, results: []?Result, v: *ir.Value, depth: u32) Error!R
 
             const result = try runFunction(state, callee, call_args, depth + 1);
             if (!result.ty.eql(v.ty)) return error.TypeMismatch;
-            return val.makeResult(v.ty, result.bits, result.poison);
+            return result;
         },
         .symbol => |name| {
             if (std.mem.eql(u8, name, "llvm.trap") or

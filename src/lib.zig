@@ -5,6 +5,7 @@ pub const verifier = @import("ir/verifier.zig");
 pub const text = @import("ir/text.zig");
 pub const binary = @import("ir/binary.zig");
 pub const interp = @import("interp/interp.zig");
+pub const bigint = @import("ir/bigint.zig");
 pub const codegen = @import("target/x86_64/codegen.zig");
 pub const encode = @import("target/x86_64/encode.zig");
 pub const elf = @import("emit/elf.zig");
@@ -23,6 +24,7 @@ test {
     _ = @import("ir/text_test.zig");
     _ = @import("ir/binary_test.zig");
     _ = @import("interp/interp_test.zig");
+    _ = @import("interp/wide_test.zig");
     _ = @import("integration_test.zig");
     _ = @import("differential_test.zig");
     _ = @import("target/x86_64/codegen_test.zig");

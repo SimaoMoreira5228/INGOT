@@ -30,6 +30,7 @@ pub const Error = error{
 pub const Result = struct {
     ty: *const Type,
     bits: u128 = 0,
+    wide: ?[]const u64 = null,
     poison: bool = false,
 
     pub fn fromInt(ty: *const Type, value: i128) Result {
@@ -43,6 +44,10 @@ pub const Result = struct {
     pub fn fromPtr(ty: *const Type, address: u64) Result {
         return makeResult(ty, address, false);
     }
+
+    pub fn deinit(self: Result, gpa: std.mem.Allocator) void {
+        if (self.wide) |limbs| gpa.free(@constCast(limbs));
+    }
 };
 
 pub fn getResult(results: []const ?Result, v: *ir.Value) Error!Result {
@@ -55,11 +60,16 @@ pub fn evalConst(v: *ir.Value) Error!Result {
     return switch (v.op) {
         .const_int => {
             if (!v.ty.isInt() or v.ty.bits == 0 or v.ty.bits > 128) return error.UnsupportedType;
-            const extra = switch (v.extra) {
-                .int_const => |value| value,
+            const bytes = switch (v.extra) {
+                .int_const => |b| b,
                 else => return error.InvalidOperand,
             };
-            const raw: u128 = @bitCast(extra);
+            if (bytes.len != v.ty.sizeBytes()) return error.InvalidOperand;
+            var raw: u128 = 0;
+            for (bytes, 0..) |byte, i| {
+                const shift: u7 = @intCast(i * 8);
+                raw |= @as(u128, byte) << shift;
+            }
             return makeResult(v.ty, raw, false);
         },
         .const_float => {
@@ -528,12 +538,12 @@ fn f64FromBits(bits: u128, ty: *const Type) Error!f64 {
 }
 
 pub fn makeResult(ty: *const Type, bits: u128, poison: bool) Result {
-    if (poison) return .{ .ty = ty, .bits = 0, .poison = true };
-    return .{ .ty = ty, .bits = maskForType(ty, bits), .poison = false };
+    if (poison) return .{ .ty = ty, .bits = 0, .wide = null, .poison = true };
+    return .{ .ty = ty, .bits = maskForType(ty, bits), .wide = null, .poison = false };
 }
 
 pub fn poisonResult(ty: *const Type) Result {
-    return .{ .ty = ty, .bits = 0, .poison = true };
+    return .{ .ty = ty, .bits = 0, .wide = null, .poison = true };
 }
 
 pub fn maskForType(ty: *const Type, bits: u128) u128 {

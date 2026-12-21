@@ -201,7 +201,7 @@ test "print and reparse unnamed builder module" {
     const func = try mod.createFunction("f", .c, &param_types, i64_ty);
     const entry = try func.createBlock(null);
 
-    const one = try func.newValue(.const_int, i64_ty, &.{}, .{}, .{ .int_const = 1 });
+    const one = try func.newValue(.const_int, i64_ty, &.{}, .{}, .{ .int_const = &[_]u8{ 1, 0, 0, 0, 0, 0, 0, 0 } });
     try func.appendInst(entry, one);
     const sum_ops = [_]*ir.Value{ func.params.items[0], one };
     const sum = try func.newValue(.add, i64_ty, &sum_ops, .{}, .none);
@@ -392,4 +392,105 @@ test "module wrapper and empty module" {
     defer alloc.free(bare_printed);
     try std.testing.expect(std.mem.indexOf(u8, bare_printed, "module @") == null);
     try std.testing.expect(std.mem.indexOf(u8, bare_printed, "func @f() -> void {") != null);
+}
+
+test "round-trip arbitrary-width constants" {
+    const source =
+        \\func @c24() -> i24 {
+        \\  entry:
+        \\    %v = const.i24 0x123456
+        \\    ret %v
+        \\}
+        \\func @c48() -> i48 {
+        \\  entry:
+        \\    %v = const.i48 -123456789012
+        \\    ret %v
+        \\}
+        \\func @c128() -> i128 {
+        \\  entry:
+        \\    %v = const.i128 -170141183460469231731687303715884105728
+        \\    ret %v
+        \\}
+        \\func @c256() -> i256 {
+        \\  entry:
+        \\    %v = const.i256 0x100000000000000000000000000000000000000000000000000
+        \\    ret %v
+        \\}
+        \\func @c1024() -> i1024 {
+        \\  entry:
+        \\    %v = const.i1024 0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+        \\    ret %v
+        \\}
+        \\func @c1() -> i1 {
+        \\  entry:
+        \\    %v = const.i1 1
+        \\    ret %v
+        \\}
+        \\func @c7() -> i7 {
+        \\  entry:
+        \\    %v = const.i7 -1
+        \\    ret %v
+        \\}
+    ;
+    const printed = try roundTrip(source);
+    defer alloc.free(printed);
+    try std.testing.expect(std.mem.indexOf(u8, printed, "const.i24 1193046") != null);
+    try std.testing.expect(std.mem.indexOf(u8, printed, "const.i48 -123456789012") != null);
+    try std.testing.expect(std.mem.indexOf(u8, printed, "const.i128 -170141183460469231731687303715884105728") != null);
+    try std.testing.expect(std.mem.indexOf(u8, printed, "const.i256 1606938044258990275541962092341162602522202993782792835301376") != null);
+    try std.testing.expect(std.mem.indexOf(u8, printed, "const.i1 1") != null);
+    try std.testing.expect(std.mem.indexOf(u8, printed, "const.i7 -1") != null);
+}
+
+test "round-trip i65535 constant" {
+    var source: std.ArrayList(u8) = .empty;
+    defer source.deinit(alloc);
+    try source.appendSlice(alloc, "func @maxwide() -> i65535 {\n  entry:\n    %v = const.i65535 0x7");
+    for (0..16383) |_| try source.append(alloc, 'f');
+    try source.appendSlice(alloc, "\n    ret %v\n}\n");
+
+    const printed = try roundTrip(source.items);
+    defer alloc.free(printed);
+    try std.testing.expect(std.mem.startsWith(u8, printed, "func @maxwide() -> i65535 {"));
+
+    var ctx = try ir.Context.init(alloc);
+    defer ctx.deinit();
+    const module = try text.parseModule(alloc, &ctx, source.items);
+    const func = module.findFunction("maxwide").?;
+    const value = func.values.items[0];
+    try std.testing.expectEqual(@as(usize, 8192), value.extra.int_const.len);
+    for (value.extra.int_const[0..8191]) |byte| {
+        try std.testing.expectEqual(@as(u8, 0xff), byte);
+    }
+    try std.testing.expectEqual(@as(u8, 0x7f), value.extra.int_const[8191]);
+}
+
+test "parse arbitrary-width integer literals and reject overflow" {
+    const accepted = try roundTrip(
+        \\func @f() -> i8 {
+        \\  entry:
+        \\    %a = const.i8 +5
+        \\    %b = const.i8 -0x80
+        \\    %c = const.i8 255
+        \\    %d = const.i8 -256
+        \\    %e = const.i7 -1
+        \\    ret %b
+        \\}
+    );
+    defer alloc.free(accepted);
+    try std.testing.expect(std.mem.indexOf(u8, accepted, "const.i8 5") != null);
+    try std.testing.expect(std.mem.indexOf(u8, accepted, "const.i8 -128") != null);
+    try std.testing.expect(std.mem.indexOf(u8, accepted, "const.i8 -1") != null);
+    try std.testing.expect(std.mem.indexOf(u8, accepted, "const.i8 0") != null);
+    try std.testing.expect(std.mem.indexOf(u8, accepted, "const.i7 -1") != null);
+
+    try expectParseError(error.InvalidType, "func @f() -> i65536 { entry: ret }");
+    try expectParseError(error.InvalidType, "func @f() -> i0 { entry: ret }");
+    try expectParseError(error.InvalidNumber, "func @f() -> i8 { entry: %x = const.i8 256\n ret %x }");
+    try expectParseError(error.InvalidNumber, "func @f() -> i8 { entry: %x = const.i8 -257\n ret %x }");
+    try expectParseError(error.InvalidNumber, "func @f() -> i7 { entry: %x = const.i7 128\n ret %x }");
+    try expectParseError(error.InvalidNumber, "func @f() -> i7 { entry: %x = const.i7 -129\n ret %x }");
+    try expectParseError(error.InvalidNumber, "func @f() -> i8 { entry: %x = const.i8 0x100\n ret %x }");
+    try expectParseError(error.InvalidNumber, "func @f() -> i8 { entry: %x = const.i8 0x\n ret %x }");
+    try expectParseError(error.InvalidNumber, "func @f() -> i8 { entry: %x = const.i8 -ff\n ret %x }");
 }
