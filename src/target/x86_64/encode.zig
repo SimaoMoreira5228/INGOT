@@ -110,6 +110,16 @@ pub const Encoder = struct {
         try self.imm32(disp);
     }
 
+    pub fn leaRipRel32Placeholder(self: *Encoder, dst: Reg) !usize {
+        const d = @backingInt(dst);
+        try self.rex(true, d >= 8, false);
+        try self.byte(0x8D);
+        try self.byte(0x05 | ((d & 0x07) << 3));
+        const patch = self.code.items.len;
+        try self.imm32(0);
+        return patch;
+    }
+
     pub fn padTo(self: *Encoder, alignment: usize) !void {
         while (self.code.items.len % alignment != 0) {
             try self.byte(0x90);

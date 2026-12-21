@@ -26,6 +26,7 @@ pub const FunctionInfo = struct {
 
 pub const RelocKind = enum {
     call32,
+    pc32,
 };
 
 pub const Reloc = struct {
@@ -35,10 +36,19 @@ pub const Reloc = struct {
     addend: i64 = -4,
 };
 
+pub const GlobalInfo = struct {
+    name: []const u8,
+    offset: u32,
+    size: u32,
+    alignment: u32,
+};
+
 pub const CompiledModule = struct {
     text: []u8,
     functions: []FunctionInfo,
     relocs: []Reloc,
+    data: []u8,
+    globals: []GlobalInfo,
 };
 
 pub const Error = error{
@@ -105,17 +115,62 @@ pub fn compileModule(gpa: std.mem.Allocator, module: *ir.Module, options: Compil
         try functions.append(gpa, info);
     }
 
+    var data: std.ArrayList(u8) = .empty;
+    errdefer data.deinit(gpa);
+    var globals: std.ArrayList(GlobalInfo) = .empty;
+    errdefer globals.deinit(gpa);
+    try compileGlobals(gpa, module, &data, &globals);
+
     const text = try enc.code.toOwnedSlice(gpa);
     errdefer gpa.free(text);
     const func_slice = try functions.toOwnedSlice(gpa);
     errdefer gpa.free(func_slice);
     const reloc_slice = try relocs.toOwnedSlice(gpa);
+    errdefer gpa.free(reloc_slice);
+    const data_slice = try data.toOwnedSlice(gpa);
+    errdefer gpa.free(data_slice);
+    const global_slice = try globals.toOwnedSlice(gpa);
 
     return .{
         .text = text,
         .functions = func_slice,
         .relocs = reloc_slice,
+        .data = data_slice,
+        .globals = global_slice,
     };
+}
+
+fn compileGlobals(
+    gpa: std.mem.Allocator,
+    module: *ir.Module,
+    data: *std.ArrayList(u8),
+    globals: *std.ArrayList(GlobalInfo),
+) Error!void {
+    for (module.globals.items) |global| {
+        if (global.is_extern) continue;
+        if (global.ty.isVoid() or global.ty.isVector() or !typeSupported(global.ty)) return error.Unsupported;
+        const size = typeSize(global.ty);
+        if (size == 0) return error.Unsupported;
+        const alignment = global.alignment;
+        if (alignment == 0 or !std.math.isPowerOfTwo(alignment) or alignment > 4096) return error.Unsupported;
+
+        const offset = alignUpU64(data.items.len, alignment);
+        if (offset > std.math.maxInt(u32) or size > std.math.maxInt(u32)) return error.OutputTooLarge;
+        const new_len = std.math.add(usize, @intCast(offset), @intCast(size)) catch return error.OutputTooLarge;
+        const old_len = data.items.len;
+        try data.resize(gpa, new_len);
+        @memset(data.items[old_len..new_len], 0);
+        if (global.init) |init| {
+            const count = @min(@as(usize, @intCast(size)), init.len);
+            @memcpy(data.items[@intCast(offset)..][0..count], init[0..count]);
+        }
+        try globals.append(gpa, .{
+            .name = global.name,
+            .offset = @intCast(offset),
+            .size = @intCast(size),
+            .alignment = alignment,
+        });
+    }
 }
 
 fn compileFunction(
@@ -511,6 +566,7 @@ const FnCompiler = struct {
             .load => try self.lowerLoad(v),
             .store => try self.lowerStore(v),
             .call => try self.lowerCall(v),
+            .global_addr => try self.lowerGlobalAddr(v),
             .br => try self.lowerBr(v),
             .brif => try self.lowerBrIf(v),
             .ret => try self.lowerRet(v),
@@ -666,6 +722,23 @@ const FnCompiler = struct {
             .kind = .call32,
             .addend = -4,
         });
+    }
+
+    fn lowerGlobalAddr(self: *FnCompiler, v: *Value) Error!void {
+        const global = switch (v.extra) {
+            .global => |g| g,
+            else => return error.Unsupported,
+        };
+        if (global.name.len == 0) return error.Unsupported;
+        const field = try self.enc.leaRipRel32Placeholder(.rax);
+        if (field > std.math.maxInt(u32)) return error.OutputTooLarge;
+        try self.relocs.append(self.gpa, .{
+            .offset = @intCast(field),
+            .symbol = global.name,
+            .kind = .pc32,
+            .addend = -4,
+        });
+        try self.storeRax(v);
     }
 
     fn lowerBr(self: *FnCompiler, v: *Value) Error!void {

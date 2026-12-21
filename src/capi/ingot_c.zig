@@ -586,6 +586,12 @@ pub export fn ig_ptradd(builder: ?*Builder, base: ?*Value, offset: ?*Value, flag
     return b.fb.ptradd(p, o, flagsFromU32(flags).inbounds) catch null;
 }
 
+pub export fn ig_global_addr(builder: ?*Builder, global: ?*ir.Global) ?*Value {
+    const b = builder orelse return null;
+    const g = global orelse return null;
+    return b.fb.globalAddr(g) catch null;
+}
+
 pub export fn ig_alloca(builder: ?*Builder, elem_ty: ?*const Type, count: ?*Value, alignment: u32) ?*Value {
     const b = builder orelse return null;
     const t = elem_ty orelse return null;

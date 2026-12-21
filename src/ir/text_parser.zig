@@ -36,11 +36,17 @@ pub const Error = error{
     DuplicateGlobal,
     UndefinedValue,
     UndefinedBlock,
+    UndefinedGlobal,
     TypeMismatch,
     TrailingTokens,
     InvalidGlobal,
     InstructionOutsideBlock,
     OutOfMemory,
+};
+
+const PendingGlobal = struct {
+    value: *ir.Value,
+    name: []const u8,
 };
 
 pub const Parser = struct {
@@ -51,6 +57,7 @@ pub const Parser = struct {
     module: *ir.Module = undefined,
     value_map: std.StringHashMap(*ir.Value) = undefined,
     block_map: std.StringHashMap(*ir.Block) = undefined,
+    pending_globals: std.ArrayList(PendingGlobal) = .empty,
 
     fn atEnd(self: *Parser) bool {
         return self.pos >= self.tokens.len;
@@ -122,6 +129,7 @@ pub const Parser = struct {
         if (wrapped and !closed) return error.UnexpectedEof;
         if (!self.atEnd()) return error.TrailingTokens;
 
+        try self.resolveGlobals();
         try self.resolveCalls();
         return self.module;
     }
@@ -399,7 +407,11 @@ pub const Parser = struct {
                 const val = self.peek();
                 if (val.kind != .int and val.kind != .ident) return error.InvalidGlobal;
                 self.pos += 1;
-                init = try self.ctx.alloc.dupe(u8, val.text);
+                if (val.kind == .ident and eq(val.text, "zeroinitializer")) {
+                    init = null;
+                } else {
+                    init = try self.encodeGlobalInit(ty, val);
+                }
                 got_init = true;
             } else {
                 break;
@@ -408,6 +420,47 @@ pub const Parser = struct {
 
         global.alignment = alignment;
         global.init = init;
+    }
+
+    fn encodeGlobalInit(self: *Parser, ty: *const Type, tok: Token) Error![]const u8 {
+        if (ty.isVoid() or ty.isVector()) return error.InvalidGlobal;
+        const size = ty.sizeBytes();
+        if (size == 0 or size > 16) return error.InvalidGlobal;
+
+        var raw: u128 = 0;
+        if (ty.isInt()) {
+            if (tok.kind != .int) return error.InvalidGlobal;
+            const value = try parseIntValue(tok.text);
+            raw = @bitCast(value);
+        } else if (ty.isFloat()) {
+            if (tok.kind != .int and tok.kind != .ident) return error.InvalidGlobal;
+            raw = try parseFloatBits(ty, tok.text);
+        } else if (ty.isPtr()) {
+            if (tok.kind == .ident) {
+                if (!eq(tok.text, "null")) return error.InvalidGlobal;
+                raw = 0;
+            } else if (tok.kind == .int) {
+                raw = parseUnsigned(u64, tok.text) catch return error.InvalidNumber;
+            } else {
+                return error.InvalidGlobal;
+            }
+        } else {
+            return error.InvalidGlobal;
+        }
+
+        const bytes = try self.ctx.alloc.alloc(u8, size);
+        @memset(bytes, 0);
+        for (bytes, 0..) |*byte, i| {
+            byte.* = @truncate(raw >> @intCast(i * 8));
+        }
+        return bytes;
+    }
+
+    fn resolveGlobals(self: *Parser) Error!void {
+        for (self.pending_globals.items) |pending| {
+            const global = self.module.global_map.get(pending.name) orelse return error.UndefinedGlobal;
+            pending.value.extra = .{ .global = global };
+        }
     }
 
     fn resolveCalls(self: *Parser) Error!void {
@@ -438,6 +491,7 @@ pub fn parseModule(gpa: std.mem.Allocator, ctx: *ir.Context, source: []const u8)
         .ctx = ctx,
         .tokens = tokens,
     };
+    defer parser.pending_globals.deinit(gpa);
     const module = try parser.parse();
     try verifier.verifyModule(gpa, module);
     return module;

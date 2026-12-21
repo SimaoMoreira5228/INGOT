@@ -19,17 +19,20 @@ const elf_header_size: usize = 64;
 const section_header_size: usize = 64;
 const symbol_size: usize = 24;
 const rela_size: usize = 24;
-const section_count: usize = 6;
+const section_count: usize = 7;
 
 const section_index = struct {
     const text: u16 = 1;
     const rela_text: u16 = 2;
-    const symtab: u16 = 3;
-    const strtab: u16 = 4;
-    const shstrtab: u16 = 5;
+    const data: u16 = 3;
+    const symtab: u16 = 4;
+    const strtab: u16 = 5;
+    const shstrtab: u16 = 6;
 };
 
+const r_x86_64_pc32: u32 = 2;
 const r_x86_64_plt32: u32 = 4;
+const shf_write: u64 = 0x1;
 const shf_alloc: u64 = 0x2;
 const shf_execinstr: u64 = 0x4;
 const shf_info_link: u64 = 0x40;
@@ -113,6 +116,8 @@ pub fn emitElf64(
     text: []const u8,
     functions: []const codegen.FunctionInfo,
     relocs: []const codegen.Reloc,
+    data: []const u8,
+    globals: []const codegen.GlobalInfo,
 ) Error![]u8 {
     var arena_state = std.heap.ArenaAllocator.init(gpa);
     defer arena_state.deinit();
@@ -140,6 +145,19 @@ pub fn emitElf64(
             .size = func.size,
         });
         try defined.put(func.name, index);
+    }
+    for (globals) |global| {
+        if (defined.contains(global.name)) return error.DuplicateSymbol;
+        if (symbols.items.len >= std.math.maxInt(u32)) return error.OutputTooLarge;
+        const index: u32 = @intCast(symbols.items.len);
+        try symbols.append(arena, .{
+            .name = global.name,
+            .info = 0x11,
+            .shndx = section_index.data,
+            .value = global.offset,
+            .size = global.size,
+        });
+        try defined.put(global.name, index);
     }
 
     var undefined_symbols = std.StringHashMap(u32).init(arena);
@@ -179,6 +197,7 @@ pub fn emitElf64(
     try shstrtab.append(arena, 0);
     const text_name_off = try appendName(&shstrtab, arena, ".text");
     const rela_name_off = try appendName(&shstrtab, arena, ".rela.text");
+    const data_name_off = try appendName(&shstrtab, arena, ".data");
     const symtab_name_off = try appendName(&shstrtab, arena, ".symtab");
     const strtab_name_off = try appendName(&shstrtab, arena, ".strtab");
     const shstrtab_name_off = try appendName(&shstrtab, arena, ".shstrtab");
@@ -186,7 +205,8 @@ pub fn emitElf64(
     const text_offset = try alignUp(elf_header_size, 16);
     const rela_offset = try alignUp(try addSize(text_offset, text.len), 8);
     const rela_bytes = try mulSize(relocs.len, rela_size);
-    const symtab_offset = try alignUp(try addSize(rela_offset, rela_bytes), 8);
+    const data_offset = try alignUp(try addSize(rela_offset, rela_bytes), 16);
+    const symtab_offset = try alignUp(try addSize(data_offset, data.len), 8);
     const symtab_bytes = try mulSize(symbols.items.len, symbol_size);
     const strtab_offset = try addSize(symtab_offset, symtab_bytes);
     const shstrtab_offset = try addSize(strtab_offset, strtab.items.len);
@@ -222,12 +242,16 @@ pub fn emitElf64(
     if (text.len > 0) {
         @memcpy(out[text_offset..][0..text.len], text);
     }
+    if (data.len > 0) {
+        @memcpy(out[data_offset..][0..data.len], data);
+    }
 
     for (relocs, 0..) |reloc, i| {
         const base = rela_offset + i * rela_size;
         putU64(out, base + 0, reloc.offset);
         const rel_type: u32 = switch (reloc.kind) {
             .call32 => r_x86_64_plt32,
+            .pc32 => r_x86_64_pc32,
         };
         const info = (@as(u64, reloc_symbol_indices[i]) << 32) | @as(u64, rel_type);
         putU64(out, base + 8, info);
@@ -279,6 +303,21 @@ pub fn emitElf64(
         section_index.text,
         8,
         rela_size,
+    );
+
+    const data_header = section_headers_offset + section_index.data * section_header_size;
+    try putSectionHeader(
+        out,
+        data_header,
+        data_name_off,
+        1,
+        shf_alloc | shf_write,
+        data_offset,
+        data.len,
+        0,
+        0,
+        16,
+        0,
     );
 
     const symtab_header = section_headers_offset + section_index.symtab * section_header_size;

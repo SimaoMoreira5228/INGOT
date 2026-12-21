@@ -52,6 +52,10 @@ pub const Type = struct {
         };
     }
 
+    pub fn sizeBytes(self: *const Type) u32 {
+        return (self.totalBits() + 7) / 8;
+    }
+
     pub fn eql(a: *const Type, b: *const Type) bool {
         return a == b;
     }

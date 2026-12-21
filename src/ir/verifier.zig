@@ -292,6 +292,12 @@ fn verifyValue(func: *Function, v: *Value) Error!void {
                 },
             }
         },
+        .global_addr => {
+            if (!v.ty.isPtr()) return error.TypeMismatch;
+            if (v.operands.len != 0) return error.InvalidOperandCount;
+            if (v.extra != .global) return error.InvalidExtra;
+            if (v.extra.global.module != func.module) return error.InvalidExtra;
+        },
         .br => {
             if (v.operands.len != 0) return error.InvalidOperandCount;
             if (v.extra != .br) return error.InvalidExtra;

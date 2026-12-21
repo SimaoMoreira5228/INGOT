@@ -68,6 +68,7 @@ pub const Op = enum {
     load,
     store,
     call,
+    global_addr,
 
     br,
     brif,
@@ -193,6 +194,7 @@ pub const Extra = union(enum) {
     memory: MemoryInfo,
     alloca: AllocaInfo,
     call: CallInfo,
+    global: *Global,
     br: Edge,
     brif: BrIfInfo,
 };

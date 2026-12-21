@@ -33,13 +33,15 @@ test "compile add to text and ELF object" {
         std.testing.allocator.free(compiled.text);
         std.testing.allocator.free(compiled.functions);
         std.testing.allocator.free(compiled.relocs);
+        std.testing.allocator.free(compiled.data);
+        std.testing.allocator.free(compiled.globals);
     }
     try std.testing.expect(compiled.text.len > 0);
     try std.testing.expectEqual(@as(usize, 1), compiled.functions.len);
     try std.testing.expectEqual(@as(u32, 0), compiled.functions[0].offset);
     try std.testing.expectEqual(@as(usize, 0), compiled.relocs.len);
 
-    const object_file = try elf.emitElf64(std.testing.allocator, compiled.text, compiled.functions, compiled.relocs);
+    const object_file = try elf.emitElf64(std.testing.allocator, compiled.text, compiled.functions, compiled.relocs, compiled.data, compiled.globals);
     defer std.testing.allocator.free(object_file);
     try std.testing.expect(object_file.len >= 64);
     try std.testing.expectEqualSlices(u8, "\x7fELF", object_file[0..4]);
@@ -80,6 +82,8 @@ test "compile direct and external call relocations" {
         std.testing.allocator.free(compiled.text);
         std.testing.allocator.free(compiled.functions);
         std.testing.allocator.free(compiled.relocs);
+        std.testing.allocator.free(compiled.data);
+        std.testing.allocator.free(compiled.globals);
     }
 
     try std.testing.expectEqual(@as(usize, 3), compiled.functions.len);
@@ -125,12 +129,16 @@ test "compile options are accepted and keep code identical" {
         std.testing.allocator.free(first.text);
         std.testing.allocator.free(first.functions);
         std.testing.allocator.free(first.relocs);
+        std.testing.allocator.free(first.data);
+        std.testing.allocator.free(first.globals);
     }
     const second = try codegen.compileModule(std.testing.allocator, mod, .{ .opt_level = 2, .debug_info = true });
     defer {
         std.testing.allocator.free(second.text);
         std.testing.allocator.free(second.functions);
         std.testing.allocator.free(second.relocs);
+        std.testing.allocator.free(second.data);
+        std.testing.allocator.free(second.globals);
     }
 
     try std.testing.expectEqualSlices(u8, first.text, second.text);

@@ -16,6 +16,7 @@ pub const Error = error{
     UnsupportedType,
     UnsupportedExternalCall,
     UnsupportedIndirectCall,
+    UnsupportedGlobal,
     StackOverflow,
     InvalidMemoryAccess,
     InvalidAllocation,

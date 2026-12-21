@@ -254,6 +254,10 @@ const Printer = struct {
                 try self.writeMemory(value.extra.memory);
             },
             .call => try self.writeCall(value),
+            .global_addr => {
+                try self.write("global.addr @");
+                try self.write(value.extra.global.name);
+            },
             .br => {
                 try self.write("br ");
                 try self.writeEdge(value.extra.br);
@@ -317,9 +321,29 @@ const Printer = struct {
         }
         try self.print("@{s}: ", .{global.name});
         try self.writeType(global.ty);
-        if (global.init) |init| try self.print(" = {s}", .{init});
+        if (global.init) |init| {
+            try self.write(" = ");
+            try self.writeGlobalInit(global.ty, init);
+        }
         if (global.alignment != 1) try self.print(", align {d}", .{global.alignment});
         try self.write("\n");
+    }
+
+    fn writeGlobalInit(self: *Printer, ty: *const Type, init: []const u8) !void {
+        var raw: u128 = 0;
+        for (init, 0..) |byte, i| {
+            if (i >= 16) break;
+            raw |= @as(u128, byte) << @intCast(i * 8);
+        }
+        if (ty.isInt()) {
+            try self.print("{d}", .{@as(i128, @bitCast(raw))});
+        } else if (ty.isFloat()) {
+            try self.print("0x{x}", .{@as(u64, @truncate(raw))});
+        } else if (ty.isPtr()) {
+            try self.print("0x{x}", .{@as(u64, @truncate(raw))});
+        } else {
+            try self.write("zeroinitializer");
+        }
     }
 };
 

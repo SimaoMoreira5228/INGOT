@@ -60,7 +60,7 @@ fn symbolName(bytes: []const u8, strtab_offset: usize, name_off: u32) []const u8
 }
 
 test "empty ELF object has expected header and sections" {
-    const bytes = try elf.emitElf64(std.testing.allocator, &.{}, &.{}, &.{});
+    const bytes = try elf.emitElf64(std.testing.allocator, &.{}, &.{}, &.{}, &.{}, &.{});
     defer std.testing.allocator.free(bytes);
 
     try std.testing.expectEqualSlices(u8, "\x7fELF", bytes[0..4]);
@@ -70,19 +70,20 @@ test "empty ELF object has expected header and sections" {
     try std.testing.expectEqual(@as(u16, 62), readU16(bytes, 18));
     try std.testing.expectEqual(@as(u16, 64), readU16(bytes, 52));
     try std.testing.expectEqual(@as(u16, 64), readU16(bytes, 58));
-    try std.testing.expectEqual(@as(u16, 6), readU16(bytes, 60));
-    try std.testing.expectEqual(@as(u16, 5), readU16(bytes, 62));
+    try std.testing.expectEqual(@as(u16, 7), readU16(bytes, 60));
+    try std.testing.expectEqual(@as(u16, 6), readU16(bytes, 62));
 
     const shoff: usize = @intCast(readU64(bytes, 40));
-    try std.testing.expectEqualStrings(".text", sectionName(bytes, shoff, 5, 1));
-    try std.testing.expectEqualStrings(".rela.text", sectionName(bytes, shoff, 5, 2));
-    try std.testing.expectEqualStrings(".symtab", sectionName(bytes, shoff, 5, 3));
-    try std.testing.expectEqualStrings(".strtab", sectionName(bytes, shoff, 5, 4));
-    try std.testing.expectEqualStrings(".shstrtab", sectionName(bytes, shoff, 5, 5));
+    try std.testing.expectEqualStrings(".text", sectionName(bytes, shoff, 6, 1));
+    try std.testing.expectEqualStrings(".rela.text", sectionName(bytes, shoff, 6, 2));
+    try std.testing.expectEqualStrings(".data", sectionName(bytes, shoff, 6, 3));
+    try std.testing.expectEqualStrings(".symtab", sectionName(bytes, shoff, 6, 4));
+    try std.testing.expectEqualStrings(".strtab", sectionName(bytes, shoff, 6, 5));
+    try std.testing.expectEqualStrings(".shstrtab", sectionName(bytes, shoff, 6, 6));
 
-    const symtab = parseSection(bytes, shoff, 3);
+    const symtab = parseSection(bytes, shoff, 4);
     try std.testing.expectEqual(@as(u64, 24), symtab.size);
-    const insensitive = parseSection(bytes, shoff, 4);
+    const insensitive = parseSection(bytes, shoff, 5);
     try std.testing.expectEqual(@as(u64, 1), insensitive.size);
 }
 
@@ -106,7 +107,7 @@ test "ELF object sections, symbols, strings, and relocations" {
         .{ .offset = 40, .symbol = "gamma_missing", .kind = .call32, .addend = -12 },
     };
 
-    const bytes = try elf.emitElf64(std.testing.allocator, &text, &functions, &relocs);
+    const bytes = try elf.emitElf64(std.testing.allocator, &text, &functions, &relocs, &.{}, &.{});
     defer std.testing.allocator.free(bytes);
 
     try std.testing.expectEqualSlices(u8, "\x7fELF", bytes[0..4]);
@@ -119,12 +120,12 @@ test "ELF object sections, symbols, strings, and relocations" {
     const shoff: usize = @intCast(readU64(bytes, 40));
     try std.testing.expectEqual(@as(u16, 64), readU16(bytes, 52));
     try std.testing.expectEqual(@as(u16, 64), readU16(bytes, 58));
-    try std.testing.expectEqual(@as(u16, 6), readU16(bytes, 60));
-    try std.testing.expectEqual(@as(u16, 5), readU16(bytes, 62));
-    try std.testing.expect(shoff + 6 * 64 <= bytes.len);
+    try std.testing.expectEqual(@as(u16, 7), readU16(bytes, 60));
+    try std.testing.expectEqual(@as(u16, 6), readU16(bytes, 62));
+    try std.testing.expect(shoff + 7 * 64 <= bytes.len);
 
     const text_section = parseSection(bytes, shoff, 1);
-    try std.testing.expectEqualStrings(".text", sectionName(bytes, shoff, 5, 1));
+    try std.testing.expectEqualStrings(".text", sectionName(bytes, shoff, 6, 1));
     try std.testing.expectEqual(@as(u32, 1), text_section.section_type);
     try std.testing.expectEqual(@as(u64, 0x6), text_section.flags);
     try std.testing.expectEqual(@as(u64, 16), text_section.addralign);
@@ -134,27 +135,27 @@ test "ELF object sections, symbols, strings, and relocations" {
     try std.testing.expectEqualSlices(u8, &text, bytes[text_offset..][0..text.len]);
 
     const rela_section = parseSection(bytes, shoff, 2);
-    try std.testing.expectEqualStrings(".rela.text", sectionName(bytes, shoff, 5, 2));
+    try std.testing.expectEqualStrings(".rela.text", sectionName(bytes, shoff, 6, 2));
     try std.testing.expectEqual(@as(u32, 4), rela_section.section_type);
-    try std.testing.expectEqual(@as(u32, 3), rela_section.link);
+    try std.testing.expectEqual(@as(u32, 4), rela_section.link);
     try std.testing.expectEqual(@as(u32, 1), rela_section.info);
     try std.testing.expectEqual(@as(u64, 8), rela_section.addralign);
     try std.testing.expectEqual(@as(u64, 24), rela_section.entsize);
     try std.testing.expectEqual(@as(u64, relocs.len * 24), rela_section.size);
 
-    const symtab_section = parseSection(bytes, shoff, 3);
-    try std.testing.expectEqualStrings(".symtab", sectionName(bytes, shoff, 5, 3));
+    const symtab_section = parseSection(bytes, shoff, 4);
+    try std.testing.expectEqualStrings(".symtab", sectionName(bytes, shoff, 6, 4));
     try std.testing.expectEqual(@as(u32, 2), symtab_section.section_type);
-    try std.testing.expectEqual(@as(u32, 4), symtab_section.link);
+    try std.testing.expectEqual(@as(u32, 5), symtab_section.link);
     try std.testing.expectEqual(@as(u32, 1), symtab_section.info);
     try std.testing.expectEqual(@as(u64, 8), symtab_section.addralign);
     try std.testing.expectEqual(@as(u64, 24), symtab_section.entsize);
     try std.testing.expectEqual(@as(u64, 5 * 24), symtab_section.size);
 
-    const strtab_section = parseSection(bytes, shoff, 4);
-    const shstrtab_section = parseSection(bytes, shoff, 5);
-    try std.testing.expectEqualStrings(".strtab", sectionName(bytes, shoff, 5, 4));
-    try std.testing.expectEqualStrings(".shstrtab", sectionName(bytes, shoff, 5, 5));
+    const strtab_section = parseSection(bytes, shoff, 5);
+    const shstrtab_section = parseSection(bytes, shoff, 6);
+    try std.testing.expectEqualStrings(".strtab", sectionName(bytes, shoff, 6, 5));
+    try std.testing.expectEqualStrings(".shstrtab", sectionName(bytes, shoff, 6, 6));
     try std.testing.expectEqual(@as(u32, 3), strtab_section.section_type);
     try std.testing.expectEqual(@as(u32, 3), shstrtab_section.section_type);
 
@@ -207,5 +208,5 @@ test "ELF object sections, symbols, strings, and relocations" {
         .{ .name = "dup", .offset = 0, .size = 1 },
         .{ .name = "dup", .offset = 1, .size = 1 },
     };
-    try std.testing.expectError(error.DuplicateSymbol, elf.emitElf64(std.testing.allocator, &.{}, &duplicates, &.{}));
+    try std.testing.expectError(error.DuplicateSymbol, elf.emitElf64(std.testing.allocator, &.{}, &duplicates, &.{}, &.{}, &.{}));
 }

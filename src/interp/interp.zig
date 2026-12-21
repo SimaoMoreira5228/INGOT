@@ -150,6 +150,7 @@ fn evalValue(state: *State, results: []?Result, v: *ir.Value, depth: u32) Error!
         .load => evalLoad(state, results, v),
         .store => evalStore(state, results, v),
         .call => evalCall(state, results, v, depth),
+        .global_addr => evalGlobalAddr(state, v),
         .br, .brif, .ret, .unreachable_ => error.InvalidOperand,
     };
 }
@@ -174,6 +175,15 @@ fn evalPtrAdd(state: *State, results: []?Result, v: *ir.Value) Error!Result {
         }
     }
     return val.makeResult(v.ty, result_addr, false);
+}
+
+fn evalGlobalAddr(state: *State, v: *ir.Value) Error!Result {
+    const global = switch (v.extra) {
+        .global => |g| g,
+        else => return error.InvalidOperand,
+    };
+    const addr = state.memory.global_addrs.get(global) orelse return error.UnsupportedGlobal;
+    return val.makeResult(v.ty, addr, false);
 }
 
 fn evalAlloca(state: *State, results: []?Result, v: *ir.Value) Error!Result {

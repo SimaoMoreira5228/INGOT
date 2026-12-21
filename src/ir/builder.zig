@@ -274,6 +274,11 @@ pub const FunctionBuilder = struct {
         return self.emit(.alloca, ptr_ty, &.{}, .{}, extra);
     }
 
+    pub fn globalAddr(self: *FunctionBuilder, global: *ir.Global) !*Value {
+        const ptr_ty = try self.func.module.ctx.typePtr(0);
+        return self.emit(.global_addr, ptr_ty, &.{}, .{}, .{ .global = global });
+    }
+
     pub fn call(
         self: *FunctionBuilder,
         callee: ir.Callee,

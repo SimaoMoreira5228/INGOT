@@ -14,9 +14,13 @@ const Allocation = struct {
 pub const Memory = struct {
     alloc: std.mem.Allocator,
     allocations: std.ArrayList(Allocation) = .empty,
+    global_addrs: std.AutoHashMap(*ir.Global, usize),
 
     pub fn init(alloc: std.mem.Allocator) Memory {
-        return .{ .alloc = alloc };
+        return .{
+            .alloc = alloc,
+            .global_addrs = std.AutoHashMap(*ir.Global, usize).init(alloc),
+        };
     }
 
     pub fn initGlobals(self: *Memory, module: *ir.Module) Error!void {
@@ -26,6 +30,7 @@ pub const Memory = struct {
             if (size == 0) continue;
 
             const addr = try self.allocate(size, global.alignment);
+            try self.global_addrs.put(global, addr);
             if (global.init) |init_bytes| {
                 const count = @min(size, init_bytes.len);
                 if (count > 0) {

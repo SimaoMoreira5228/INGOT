@@ -68,36 +68,65 @@ pub const Jit = struct {
             self.gpa.free(compiled.text);
             self.gpa.free(compiled.functions);
             self.gpa.free(compiled.relocs);
+            self.gpa.free(compiled.data);
+            self.gpa.free(compiled.globals);
         }
 
-        if (compiled.text.len == 0) {
-            if (compiled.functions.len == 0 and compiled.relocs.len == 0) return;
+        if (compiled.text.len == 0 and compiled.data.len == 0 and
+            compiled.functions.len == 0 and compiled.globals.len == 0 and
+            compiled.relocs.len == 0) return;
+        if (compiled.text.len == 0 and (compiled.functions.len != 0 or compiled.relocs.len != 0)) {
             return error.InvalidModule;
         }
+        if (compiled.data.len == 0 and compiled.globals.len != 0) return error.InvalidModule;
 
-        const symbol_count = std.math.cast(u32, compiled.functions.len) orelse return error.OutputTooLarge;
+        const total_symbols = std.math.add(usize, compiled.functions.len, compiled.globals.len) catch return error.OutputTooLarge;
+        const symbol_count = std.math.cast(u32, total_symbols) orelse return error.OutputTooLarge;
         try self.symbols.ensureUnusedCapacity(symbol_count);
-        try self.mappings.ensureUnusedCapacity(self.gpa, 1);
+        try self.mappings.ensureUnusedCapacity(self.gpa, 2);
 
         const page_size = std.heap.pageSize();
-        const rounded = std.math.add(usize, compiled.text.len, page_size - 1) catch return error.OutputTooLarge;
-        const map_len = rounded & ~(page_size - 1);
-
         const rw_prot: std.posix.PROT = .{ .READ = true, .WRITE = true };
         const map_flags: std.posix.MAP = .{ .TYPE = .PRIVATE, .ANONYMOUS = true };
-        const memory = try std.posix.mmap(null, map_len, rw_prot, map_flags, -1, 0);
-        errdefer std.posix.munmap(memory);
 
-        @memcpy(memory[0..compiled.text.len], compiled.text);
+        var text_memory: ?Mapping = null;
+        errdefer if (text_memory) |memory| std.posix.munmap(memory);
+        var text_base: usize = 0;
+        if (compiled.text.len > 0) {
+            const rounded = std.math.add(usize, compiled.text.len, page_size - 1) catch return error.OutputTooLarge;
+            const map_len = rounded & ~(page_size - 1);
+            const memory = try std.posix.mmap(null, map_len, rw_prot, map_flags, -1, 0);
+            text_memory = memory;
+            @memcpy(memory[0..compiled.text.len], compiled.text);
+            text_base = @intFromPtr(memory.ptr);
+        }
 
-        const base = @intFromPtr(memory.ptr);
+        var data_memory: ?Mapping = null;
+        errdefer if (data_memory) |memory| std.posix.munmap(memory);
+        var data_base: usize = 0;
+        if (compiled.data.len > 0) {
+            const rounded = std.math.add(usize, compiled.data.len, page_size - 1) catch return error.OutputTooLarge;
+            const map_len = rounded & ~(page_size - 1);
+            const memory = try std.posix.mmap(null, map_len, rw_prot, map_flags, -1, 0);
+            data_memory = memory;
+            @memcpy(memory[0..compiled.data.len], compiled.data);
+            data_base = @intFromPtr(memory.ptr);
+        }
+
         for (compiled.relocs) |reloc| {
+            const memory = text_memory orelse return error.InvalidRelocation;
             const field_offset: usize = reloc.offset;
             if (field_offset > compiled.text.len or compiled.text.len - field_offset < 4) {
                 return error.InvalidRelocation;
             }
-            const symbol_address = try self.resolveTarget(compiled.functions, base, reloc.symbol);
-            const field_address = base + field_offset;
+            const symbol_address = try self.resolveTarget(
+                compiled.functions,
+                compiled.globals,
+                text_base,
+                data_base,
+                reloc.symbol,
+            );
+            const field_address = text_base + field_offset;
             const displacement: i128 = @as(i128, @intCast(symbol_address)) +
                 @as(i128, reloc.addend) -
                 @as(i128, @intCast(field_address));
@@ -107,21 +136,37 @@ pub const Jit = struct {
             std.mem.writeInt(i32, memory[field_offset..][0..4], @intCast(displacement), .little);
         }
 
-        const rx_prot: std.posix.PROT = .{ .READ = true, .EXEC = true };
-        switch (std.posix.errno(std.posix.system.mprotect(memory.ptr, memory.len, rx_prot))) {
-            .SUCCESS => {},
-            else => return error.MemoryProtectionFailed,
+        if (text_memory) |memory| {
+            const rx_prot: std.posix.PROT = .{ .READ = true, .EXEC = true };
+            switch (std.posix.errno(std.posix.system.mprotect(memory.ptr, memory.len, rx_prot))) {
+                .SUCCESS => {},
+                else => return error.MemoryProtectionFailed,
+            }
         }
 
         for (compiled.functions) |func| {
-            self.symbols.putAssumeCapacity(func.name, base + func.offset);
+            self.symbols.putAssumeCapacity(func.name, text_base + func.offset);
         }
-        self.mappings.appendAssumeCapacity(memory);
+        for (compiled.globals) |global| {
+            self.symbols.putAssumeCapacity(global.name, data_base + global.offset);
+        }
+        if (text_memory) |memory| self.mappings.appendAssumeCapacity(memory);
+        if (data_memory) |memory| self.mappings.appendAssumeCapacity(memory);
     }
 
-    fn resolveTarget(self: *Jit, functions: []const codegen.FunctionInfo, base: usize, name: []const u8) !usize {
+    fn resolveTarget(
+        self: *Jit,
+        functions: []const codegen.FunctionInfo,
+        globals: []const codegen.GlobalInfo,
+        text_base: usize,
+        data_base: usize,
+        name: []const u8,
+    ) !usize {
         for (functions) |func| {
-            if (std.mem.eql(u8, func.name, name)) return base + func.offset;
+            if (std.mem.eql(u8, func.name, name)) return text_base + func.offset;
+        }
+        for (globals) |global| {
+            if (std.mem.eql(u8, global.name, name)) return data_base + global.offset;
         }
         if (self.symbols.get(name)) |address| return address;
         return self.resolveHostSymbol(name);

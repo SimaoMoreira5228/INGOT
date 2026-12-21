@@ -78,6 +78,18 @@ pub fn parseInstruction(p: *Parser, func: *ir.Function, block: *ir.Block) Error!
     if (eq(root, "load")) return parseLoad(p, func, block, lhs, rest);
     if (eq(root, "store")) return parseStore(p, func, block, lhs, rest);
     if (eq(root, "call")) return parseCall(p, func, block, lhs, rest);
+    if (eq(root, "global")) {
+        if (!eq(rest, "addr")) return error.UnknownOp;
+        const name_tok = try p.expect(.global);
+        const ptr_ty = try p.ctx.typePtr(0);
+        if (p.module.global_map.get(name_tok.text)) |global| {
+            return p.finishValue(func, block, lhs, .global_addr, ptr_ty, &.{}, .{}, .{ .global = global });
+        }
+        const value = try p.finishValue(func, block, lhs, .global_addr, ptr_ty, &.{}, .{}, .none);
+        const name = try p.ctx.alloc.dupe(u8, name_tok.text);
+        try p.pending_globals.append(p.gpa, .{ .value = value, .name = name });
+        return value;
+    }
     if (eq(root, "br")) {
         if (rest.len != 0) return error.UnexpectedToken;
         const edge = try parseEdge(p);
