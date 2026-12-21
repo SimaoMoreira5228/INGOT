@@ -5,7 +5,6 @@ const encode = @import("encode.zig");
 pub const pool_gprs = [_]encode.Reg{ .r10, .r11, .rbx, .r12, .r13, .r14, .r15 };
 pub const pool_xmms = [_]u8{ 8, 9, 10, 11, 12, 13, 14, 15 };
 pub const callee_gprs = [_]encode.Reg{ .rbx, .r12, .r13, .r14, .r15 };
-pub const no_local: u32 = std.math.maxInt(u32);
 
 pub const Location = union(enum) {
     gpr: encode.Reg,
@@ -13,111 +12,316 @@ pub const Location = union(enum) {
     slot,
 };
 
-pub const EntryKind = enum {
-    imported,
-    block_param,
-    defined,
-};
-
-pub const LocalEntry = struct {
+pub const Entry = struct {
     vreg: mir.VReg,
     start: u32,
     end: u32,
-    kind: EntryKind,
     location: Location = .slot,
-    needs_store: bool = false,
-};
-
-pub const BlockAlloc = struct {
-    entries: []LocalEntry,
-    local_of_vreg: []u32,
 };
 
 pub const Alloc = struct {
-    blocks: []BlockAlloc,
+    locations: []Location,
+    entries: []Entry,
     callee_used: [callee_gprs.len]bool,
 };
 
-fn markExternalUse(v: mir.VReg, block_index: u32, func: *const mir.Function, external: []bool) void {
-    if (v >= func.vregs.len) return;
-    const def = func.vregs[v].def_block orelse return;
-    if (def != block_index) {
-        external[v] = true;
+const BlockLayout = struct {
+    start: u32,
+    insts_start: u32,
+    edge_pos: u32,
+    end: u32,
+};
+
+const BlockFlow = struct {
+    use_set: []bool,
+    def_set: []bool,
+    live_in: []bool,
+    live_out: []bool,
+};
+
+const Successors = struct {
+    targets: [2]u32 = undefined,
+    len: usize = 0,
+};
+
+fn successorsOf(block: *const mir.Block) Successors {
+    var result = Successors{};
+    if (block.insts.len == 0) return result;
+    const term = block.insts[block.insts.len - 1];
+    switch (term.op) {
+        .br => switch (term.extra) {
+            .edge => |edge| {
+                result.targets[0] = edge.target;
+                result.len = 1;
+            },
+            else => {},
+        },
+        .brif => switch (term.extra) {
+            .brif => |info| {
+                result.targets[0] = info.then_edge.target;
+                result.targets[1] = info.else_edge.target;
+                result.len = 2;
+            },
+            else => {},
+        },
+        else => {},
+    }
+    return result;
+}
+
+fn collectRpo(arena: std.mem.Allocator, func: *const mir.Function) ![]u32 {
+    const count = func.blocks.len;
+    const visited = try arena.alloc(bool, count);
+    @memset(visited, false);
+
+    const StackItem = struct {
+        block: u32,
+        exit: bool,
+    };
+
+    var stack: std.ArrayList(StackItem) = .empty;
+    var postorder: std.ArrayList(u32) = .empty;
+
+    if (func.entry < count) {
+        try stack.append(arena, .{ .block = func.entry, .exit = false });
+    }
+
+    while (stack.pop()) |item| {
+        if (item.exit) {
+            try postorder.append(arena, item.block);
+            continue;
+        }
+        if (item.block >= count) return error.InvalidBlock;
+        if (visited[item.block]) continue;
+        visited[item.block] = true;
+        try stack.append(arena, .{ .block = item.block, .exit = true });
+
+        const succs = successorsOf(&func.blocks[item.block]);
+        var i = succs.len;
+        while (i > 0) {
+            i -= 1;
+            const target = succs.targets[i];
+            if (target >= count) return error.InvalidBlock;
+            if (!visited[target]) {
+                try stack.append(arena, .{ .block = target, .exit = false });
+            }
+        }
+    }
+
+    const order = try arena.alloc(u32, count);
+    var order_len: usize = 0;
+    var i = postorder.items.len;
+    while (i > 0) {
+        i -= 1;
+        order[order_len] = postorder.items[i];
+        order_len += 1;
+    }
+    for (0..count) |block_index| {
+        if (visited[block_index]) continue;
+        order[order_len] = @intCast(block_index);
+        order_len += 1;
+    }
+    return order;
+}
+
+fn markUse(flow: *BlockFlow, defined: []const bool, vreg: mir.VReg, vcount: usize) void {
+    if (vreg >= vcount) return;
+    if (!defined[vreg]) {
+        flow.use_set[vreg] = true;
     }
 }
 
-fn markExternalUses(block: *const mir.Block, block_index: u32, func: *const mir.Function, external: []bool) void {
-    for (block.insts) |inst| {
-        for (inst.operands) |v| {
-            markExternalUse(v, block_index, func, external);
+fn collectFlow(arena: std.mem.Allocator, func: *const mir.Function) ![]BlockFlow {
+    const vcount = func.vregs.len;
+    const flows = try arena.alloc(BlockFlow, func.blocks.len);
+
+    for (func.blocks, 0..) |block, block_index| {
+        const use_set = try arena.alloc(bool, vcount);
+        @memset(use_set, false);
+        const def_set = try arena.alloc(bool, vcount);
+        @memset(def_set, false);
+        const live_in = try arena.alloc(bool, vcount);
+        @memset(live_in, false);
+        const live_out = try arena.alloc(bool, vcount);
+        @memset(live_out, false);
+        const defined = try arena.alloc(bool, vcount);
+        @memset(defined, false);
+
+        var flow = BlockFlow{
+            .use_set = use_set,
+            .def_set = def_set,
+            .live_in = live_in,
+            .live_out = live_out,
+        };
+
+        for (block.params) |param| {
+            if (param >= vcount) return error.MissingSlot;
+            def_set[param] = true;
+            defined[param] = true;
         }
-        switch (inst.extra) {
-            .call => |target| switch (target) {
-                .indirect => |v| markExternalUse(v, block_index, func, external),
-                .symbol => {},
+
+        for (block.insts) |inst| {
+            for (inst.operands) |operand| {
+                markUse(&flow, defined, operand, vcount);
+            }
+            switch (inst.extra) {
+                .call => |target| switch (target) {
+                    .indirect => |vreg| markUse(&flow, defined, vreg, vcount),
+                    .symbol => {},
+                },
+                .edge => |edge| {
+                    for (edge.args) |arg| {
+                        markUse(&flow, defined, arg, vcount);
+                    }
+                },
+                .brif => |info| {
+                    for (info.then_edge.args) |arg| {
+                        markUse(&flow, defined, arg, vcount);
+                    }
+                    for (info.else_edge.args) |arg| {
+                        markUse(&flow, defined, arg, vcount);
+                    }
+                },
+                else => {},
+            }
+            if (inst.dst) |dst| {
+                if (dst >= vcount) return error.MissingSlot;
+                def_set[dst] = true;
+                defined[dst] = true;
+            }
+        }
+
+        flows[block_index] = flow;
+    }
+    return flows;
+}
+
+fn solveLiveness(func: *const mir.Function, flows: []BlockFlow) !void {
+    const vcount = func.vregs.len;
+    var changed = true;
+    while (changed) {
+        changed = false;
+        for (func.blocks, 0..) |block, block_index| {
+            const flow = &flows[block_index];
+            @memset(flow.live_out, false);
+
+            const succs = successorsOf(&block);
+            for (succs.targets[0..succs.len]) |target| {
+                if (target >= func.blocks.len) return error.InvalidBlock;
+                const target_flow = &flows[target];
+                for (0..vcount) |v| {
+                    if (target_flow.live_in[v]) {
+                        flow.live_out[v] = true;
+                    }
+                }
+            }
+
+            for (0..vcount) |v| {
+                const next_in = flow.use_set[v] or (flow.live_out[v] and !flow.def_set[v]);
+                if (next_in != flow.live_in[v]) {
+                    flow.live_in[v] = next_in;
+                    changed = true;
+                }
+            }
+        }
+    }
+}
+
+fn lowerPos(start: []u32, has_start: []bool, vreg: mir.VReg, pos: u32) void {
+    if (vreg >= start.len) return;
+    if (!has_start[vreg] or pos < start[vreg]) {
+        start[vreg] = pos;
+        has_start[vreg] = true;
+    }
+}
+
+fn raiseEnd(end: []u32, vreg: mir.VReg, pos: u32) void {
+    if (vreg >= end.len) return;
+    if (pos > end[vreg]) {
+        end[vreg] = pos;
+    }
+}
+
+fn markUsePos(operands: []const mir.VReg, pos: u32, end: []u32) void {
+    for (operands) |operand| {
+        raiseEnd(end, operand, pos);
+    }
+}
+
+fn collectUsePositions(func: *const mir.Function, layouts: []const BlockLayout, end: []u32) void {
+    for (func.blocks, 0..) |block, block_index| {
+        const layout = layouts[block_index];
+        for (block.insts, 0..) |inst, inst_index| {
+            const pos = layout.insts_start + @as(u32, @intCast(inst_index));
+            markUsePos(inst.operands, pos, end);
+            switch (inst.extra) {
+                .call => |target| switch (target) {
+                    .indirect => |vreg| raiseEnd(end, vreg, pos),
+                    .symbol => {},
+                },
+                .edge => |edge| markUsePos(edge.args, pos, end),
+                .brif => |info| {
+                    markUsePos(info.then_edge.args, pos, end);
+                    markUsePos(info.else_edge.args, pos, end);
+                },
+                else => {},
+            }
+        }
+    }
+}
+
+fn extendPredecessorParams(
+    func: *const mir.Function,
+    layouts: []const BlockLayout,
+    start: []u32,
+    has_start: []bool,
+    end: []u32,
+) !void {
+    for (func.blocks, 0..) |block, block_index| {
+        const layout = layouts[block_index];
+        if (block.insts.len == 0) continue;
+        const term = block.insts[block.insts.len - 1];
+        switch (term.op) {
+            .br => switch (term.extra) {
+                .edge => |edge| try extendEdgeParams(func.blocks, edge, layout.edge_pos, start, has_start, end),
+                else => {},
             },
-            .edge => |edge| {
-                for (edge.args) |v| {
-                    markExternalUse(v, block_index, func, external);
-                }
-            },
-            .brif => |info| {
-                for (info.then_edge.args) |v| {
-                    markExternalUse(v, block_index, func, external);
-                }
-                for (info.else_edge.args) |v| {
-                    markExternalUse(v, block_index, func, external);
-                }
+            .brif => switch (term.extra) {
+                .brif => |info| {
+                    try extendEdgeParams(func.blocks, info.then_edge, layout.edge_pos, start, has_start, end);
+                    try extendEdgeParams(func.blocks, info.else_edge, layout.edge_pos, start, has_start, end);
+                },
+                else => {},
             },
             else => {},
         }
     }
 }
 
-fn markUse(v: mir.VReg, pos: u32, used: []bool, last_use: []u32) void {
-    if (v >= used.len) return;
-    used[v] = true;
-    if (pos > last_use[v]) {
-        last_use[v] = pos;
+fn extendEdgeParams(
+    blocks: []const mir.Block,
+    edge: mir.Edge,
+    edge_pos: u32,
+    start: []u32,
+    has_start: []bool,
+    end: []u32,
+) !void {
+    if (edge.target >= blocks.len) return error.InvalidBlock;
+    const target = &blocks[edge.target];
+    if (edge.args.len != target.params.len) return error.InvalidEdgeArg;
+    for (target.params) |param| {
+        lowerPos(start, has_start, param, edge_pos);
+        raiseEnd(end, param, edge_pos);
     }
 }
 
-fn collectBlockUses(block: *const mir.Block, used: []bool, last_use: []u32) void {
-    for (block.insts, 0..) |inst, i| {
-        const pos: u32 = @intCast(i + 1);
-        for (inst.operands) |v| {
-            markUse(v, pos, used, last_use);
-        }
-        switch (inst.extra) {
-            .call => |target| switch (target) {
-                .indirect => |v| markUse(v, pos, used, last_use),
-                .symbol => {},
-            },
-            .edge => |edge| {
-                for (edge.args) |v| {
-                    markUse(v, pos, used, last_use);
-                }
-            },
-            .brif => |info| {
-                for (info.then_edge.args) |v| {
-                    markUse(v, pos, used, last_use);
-                }
-                for (info.else_edge.args) |v| {
-                    markUse(v, pos, used, last_use);
-                }
-            },
-            else => {},
-        }
-    }
-}
-
-fn entryLess(a: LocalEntry, b: LocalEntry) bool {
+fn entryLess(a: Entry, b: Entry) bool {
     if (a.start != b.start) return a.start < b.start;
     if (a.end != b.end) return a.end < b.end;
     return a.vreg < b.vreg;
 }
 
-fn sortEntries(entries: []LocalEntry) void {
+fn sortEntries(entries: []Entry) void {
     var i: usize = 1;
     while (i < entries.len) : (i += 1) {
         var j = i;
@@ -136,8 +340,39 @@ fn gprPoolIndex(reg: encode.Reg) usize {
     return 0;
 }
 
+fn markUsed(used: []bool, location: Location, comptime is_float: bool) void {
+    switch (location) {
+        .gpr => |reg| if (!is_float) {
+            used[gprPoolIndex(reg)] = true;
+        },
+        .xmm => |xmm| if (is_float) {
+            used[xmm - 8] = true;
+        },
+        .slot => {},
+    }
+}
+
+fn clearUsed(used: []bool, location: Location, comptime is_float: bool) void {
+    switch (location) {
+        .gpr => |reg| if (!is_float) {
+            used[gprPoolIndex(reg)] = false;
+        },
+        .xmm => |xmm| if (is_float) {
+            used[xmm - 8] = false;
+        },
+        .slot => {},
+    }
+}
+
+fn crossesCall(start: u32, end: u32, call_positions: []const u32) bool {
+    for (call_positions) |call_pos| {
+        if (call_pos > start and call_pos < end) return true;
+    }
+    return false;
+}
+
 fn allocateClass(
-    entries: []LocalEntry,
+    entries: []Entry,
     scratch: []usize,
     func: *const mir.Function,
     call_positions: []const u32,
@@ -148,21 +383,14 @@ fn allocateClass(
     var active_len: usize = 0;
 
     for (entries, 0..) |*entry, entry_index| {
-        if (func.vregs[entry.vreg].ty.isFloat() != is_float) continue;
+        const ty = func.vregs[entry.vreg].ty;
+        if (ty.isVoid() or ty.isFloat() != is_float) continue;
 
         var j: usize = 0;
         while (j < active_len) {
             const active_index = scratch[j];
             if (entries[active_index].end < entry.start) {
-                switch (entries[active_index].location) {
-                    .gpr => |reg| if (!is_float) {
-                        used[gprPoolIndex(reg)] = false;
-                    },
-                    .xmm => |xmm| if (is_float) {
-                        used[xmm - 8] = false;
-                    },
-                    .slot => {},
-                }
+                clearUsed(&used, entries[active_index].location, is_float);
                 scratch[j] = scratch[active_len - 1];
                 active_len -= 1;
             } else {
@@ -170,14 +398,7 @@ fn allocateClass(
             }
         }
 
-        var crosses_call = false;
-        for (call_positions) |call_pos| {
-            if (call_pos <= entry.start) continue;
-            if (call_pos >= entry.end) break;
-            crosses_call = true;
-            break;
-        }
-        if (crosses_call) {
+        if (crossesCall(entry.start, entry.end, call_positions)) {
             entry.location = .slot;
             continue;
         }
@@ -196,7 +417,7 @@ fn allocateClass(
             } else {
                 entry.location = .{ .gpr = pool_gprs[pool_index] };
             }
-            used[pool_index] = true;
+            markUsed(&used, entry.location, is_float);
             scratch[active_len] = entry_index;
             active_len += 1;
             continue;
@@ -205,7 +426,7 @@ fn allocateClass(
         var candidate_slot: ?usize = null;
         var candidate_end: u32 = 0;
         for (scratch[0..active_len], 0..) |active_index, slot| {
-            const candidate = &entries[active_index];
+            const candidate = entries[active_index];
             if (candidate_slot == null or candidate.end > candidate_end or
                 (candidate.end == candidate_end and candidate.vreg < entries[scratch[candidate_slot.?]].vreg))
             {
@@ -227,155 +448,142 @@ fn allocateClass(
         }
 
         const freed = candidate.location;
-        switch (freed) {
-            .gpr => |reg| if (!is_float) {
-                used[gprPoolIndex(reg)] = false;
-            },
-            .xmm => |xmm| if (is_float) {
-                used[xmm - 8] = false;
-            },
-            .slot => {},
-        }
+        clearUsed(&used, freed, is_float);
         candidate.location = .slot;
         scratch[slot] = scratch[active_len - 1];
         active_len -= 1;
 
         entry.location = freed;
-        switch (freed) {
-            .gpr => |reg| if (!is_float) {
-                used[gprPoolIndex(reg)] = true;
-            },
-            .xmm => |xmm| if (is_float) {
-                used[xmm - 8] = true;
-            },
-            .slot => {},
-        }
+        markUsed(&used, freed, is_float);
         scratch[active_len] = entry_index;
         active_len += 1;
     }
 }
 
-fn allocateBlock(
-    arena: std.mem.Allocator,
-    func: *const mir.Function,
-    block: *const mir.Block,
-    block_index: u32,
-    external_use: []const bool,
-) !BlockAlloc {
+pub fn allocate(arena: std.mem.Allocator, func: *const mir.Function) !Alloc {
     const vcount = func.vregs.len;
-    const used = try arena.alloc(bool, vcount);
-    @memset(used, false);
-    const last_use = try arena.alloc(u32, vcount);
-    @memset(last_use, 0);
-    collectBlockUses(block, used, last_use);
+    if (func.entry >= func.blocks.len and func.blocks.len != 0) return error.InvalidBlock;
 
-    const block_len: u32 = @intCast(block.insts.len);
+    const order = try collectRpo(arena, func);
+    const layouts = try arena.alloc(BlockLayout, func.blocks.len);
 
-    var call_positions: std.ArrayList(u32) = .empty;
-    for (block.insts, 0..) |inst, i| {
-        if (inst.op == .call) {
-            try call_positions.append(arena, @intCast(i + 1));
-        }
-    }
-
-    var entries_list: std.ArrayList(LocalEntry) = .empty;
-
-    for (block.insts, 0..) |inst, i| {
-        const dst = inst.dst orelse continue;
-        const start: u32 = @intCast(i + 1);
-        var end = last_use[dst];
-        if (end < start) end = start;
-        if (external_use[dst] and block_len > end) end = block_len;
-        try entries_list.append(arena, .{
-            .vreg = dst,
+    var cursor: u32 = 1;
+    for (order) |block_index| {
+        const block = &func.blocks[block_index];
+        const inst_count: u32 = @intCast(block.insts.len);
+        const start = cursor;
+        const insts_start = start + 1;
+        const edge_pos = insts_start + inst_count;
+        const end = edge_pos + 1;
+        layouts[block_index] = .{
             .start = start,
+            .insts_start = insts_start,
+            .edge_pos = edge_pos,
             .end = end,
-            .kind = .defined,
-        });
+        };
+        cursor = end + 1;
     }
 
-    for (block.params) |param| {
-        if (!used[param]) continue;
-        var end = last_use[param];
-        if (external_use[param] and block_len > end) end = block_len;
-        try entries_list.append(arena, .{
-            .vreg = param,
-            .start = 0,
-            .end = end,
-            .kind = .block_param,
-        });
+    const flows = try collectFlow(arena, func);
+    try solveLiveness(func, flows);
+
+    const start = try arena.alloc(u32, vcount);
+    @memset(start, 0);
+    const has_start = try arena.alloc(bool, vcount);
+    @memset(has_start, false);
+    const end = try arena.alloc(u32, vcount);
+    @memset(end, 0);
+
+    for (func.params) |param| {
+        lowerPos(start, has_start, param, 0);
+        raiseEnd(end, param, 0);
     }
 
-    for (used, 0..) |is_used, v| {
-        if (!is_used) continue;
-        const info = func.vregs[v];
-        if (info.def_block) |def| {
-            if (def == block_index) continue;
+    for (func.blocks, 0..) |block, block_index| {
+        const layout = layouts[block_index];
+        for (block.params) |param| {
+            lowerPos(start, has_start, param, layout.start);
+            raiseEnd(end, param, layout.start);
         }
+        for (block.insts, 0..) |inst, inst_index| {
+            const pos = layout.insts_start + @as(u32, @intCast(inst_index));
+            if (inst.dst) |dst| {
+                lowerPos(start, has_start, dst, pos);
+                raiseEnd(end, dst, pos);
+            }
+        }
+    }
+
+    collectUsePositions(func, layouts, end);
+    try extendPredecessorParams(func, layouts, start, has_start, end);
+
+    for (func.blocks, 0..) |_, block_index| {
+        const layout = layouts[block_index];
+        const flow = &flows[block_index];
+        for (0..vcount) |v| {
+            const vreg: mir.VReg = @intCast(v);
+            if (flow.live_in[v]) {
+                lowerPos(start, has_start, vreg, layout.start);
+                raiseEnd(end, vreg, layout.start);
+            }
+            if (flow.live_out[v]) {
+                raiseEnd(end, vreg, layout.end);
+            }
+        }
+    }
+
+    var entries_list: std.ArrayList(Entry) = .empty;
+    for (func.vregs, 0..) |info, v| {
+        if (info.ty.isVoid()) continue;
+        if (!has_start[v]) continue;
+        const end_pos = @max(end[v], start[v]);
         try entries_list.append(arena, .{
             .vreg = @intCast(v),
-            .start = 0,
-            .end = last_use[v],
-            .kind = .imported,
+            .start = start[v],
+            .end = end_pos,
         });
     }
 
-    const entries = try arena.dupe(LocalEntry, entries_list.items);
+    const entries = try entries_list.toOwnedSlice(arena);
     sortEntries(entries);
+
+    var call_positions: std.ArrayList(u32) = .empty;
+    for (func.blocks, 0..) |block, block_index| {
+        const layout = layouts[block_index];
+        for (block.insts, 0..) |inst, inst_index| {
+            if (inst.op != .call) continue;
+            const pos = layout.insts_start + @as(u32, @intCast(inst_index));
+            try call_positions.append(arena, pos);
+        }
+    }
 
     const scratch = try arena.alloc(usize, entries.len);
     allocateClass(entries, scratch, func, call_positions.items, true);
     allocateClass(entries, scratch, func, call_positions.items, false);
 
-    const local_of_vreg = try arena.alloc(u32, vcount);
-    @memset(local_of_vreg, no_local);
-    for (entries, 0..) |*entry, entry_index| {
-        local_of_vreg[entry.vreg] = @intCast(entry_index);
-        if (entry.kind == .defined and external_use[entry.vreg]) {
-            entry.needs_store = switch (entry.location) {
-                .gpr, .xmm => true,
-                .slot => false,
-            };
+    const locations = try arena.alloc(Location, vcount);
+    @memset(locations, .slot);
+    for (entries) |entry| {
+        locations[entry.vreg] = entry.location;
+    }
+
+    var callee_used: [callee_gprs.len]bool = @splat(false);
+    for (locations) |location| {
+        switch (location) {
+            .gpr => |reg| {
+                for (callee_gprs, 0..) |callee, callee_index| {
+                    if (reg == callee) {
+                        callee_used[callee_index] = true;
+                    }
+                }
+            },
+            else => {},
         }
     }
 
     return .{
+        .locations = locations,
         .entries = entries,
-        .local_of_vreg = local_of_vreg,
+        .callee_used = callee_used,
     };
-}
-
-pub fn allocate(arena: std.mem.Allocator, func: *const mir.Function) !Alloc {
-    const vcount = func.vregs.len;
-    const external_use = try arena.alloc(bool, vcount);
-    @memset(external_use, false);
-
-    for (func.blocks, 0..) |block, i| {
-        markExternalUses(&block, @intCast(i), func, external_use);
-    }
-
-    const blocks = try arena.alloc(BlockAlloc, func.blocks.len);
-    for (func.blocks, 0..) |block, i| {
-        blocks[i] = try allocateBlock(arena, func, &block, @intCast(i), external_use);
-    }
-
-    var result = Alloc{
-        .blocks = blocks,
-        .callee_used = @splat(false),
-    };
-    for (blocks) |block_alloc| {
-        for (block_alloc.entries) |entry| {
-            switch (entry.location) {
-                .gpr => |reg| {
-                    for (callee_gprs, 0..) |callee, callee_index| {
-                        if (reg == callee) {
-                            result.callee_used[callee_index] = true;
-                        }
-                    }
-                },
-                else => {},
-            }
-        }
-    }
-    return result;
 }
