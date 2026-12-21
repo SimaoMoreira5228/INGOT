@@ -216,8 +216,8 @@ pub export fn ig_type_void(ctx: ?*Context) ?*const Type {
 
 pub export fn ig_type_int(ctx: ?*Context, bits: u32) ?*const Type {
     const c = ctx orelse return null;
-    if (bits == 0 or bits > 128) return null;
-    return c.typeInt(@intCast(bits)) catch null;
+    if (bits == 0 or bits > types.max_int_bits) return null;
+    return c.typeInt(bits) catch null;
 }
 
 pub export fn ig_type_float(ctx: ?*Context, bits: u32) ?*const Type {
@@ -420,6 +420,18 @@ pub export fn ig_const_uint(builder: ?*Builder, ty: ?*const Type, value: u64) ?*
     const b = builder orelse return null;
     const t = ty orelse return null;
     return b.fb.constInt(t, @intCast(value)) catch null;
+}
+
+pub export fn ig_const_int_bytes(
+    builder: ?*Builder,
+    ty: ?*const Type,
+    bytes: ?[*]const u8,
+    len: usize,
+) ?*Value {
+    const b = builder orelse return null;
+    const t = ty orelse return null;
+    const slice: []const u8 = if (len == 0) &.{} else (bytes orelse return null)[0..len];
+    return b.fb.constIntBytes(t, slice) catch null;
 }
 
 pub export fn ig_const_float(builder: ?*Builder, ty: ?*const Type, value: f64) ?*Value {

@@ -82,6 +82,55 @@ test "verifier rejects edge arg count mismatch" {
     try std.testing.expectError(error.MissingEdgeArg, verifier.verifyFunction(std.testing.allocator, func));
 }
 
+test "arbitrary width integer types and constants" {
+    var ctx = try ir.Context.init(std.testing.allocator);
+    defer ctx.deinit();
+
+    try std.testing.expectError(error.InvalidType, ctx.typeInt(0));
+    try std.testing.expectError(error.InvalidType, ctx.typeInt(65536));
+    const i1_ty = try ctx.typeInt(1);
+    const i7_ty = try ctx.typeInt(7);
+    const i8_ty = try ctx.typeInt(8);
+    const i32_ty = try ctx.typeInt(32);
+    const i256_ty = try ctx.typeInt(256);
+    const i65535_ty = try ctx.typeInt(65535);
+    try std.testing.expectEqual(@as(u32, 1), i1_ty.sizeBytes());
+    try std.testing.expectEqual(@as(u32, 1), i7_ty.sizeBytes());
+    try std.testing.expectEqual(@as(u32, 32), i256_ty.sizeBytes());
+    try std.testing.expectEqual(@as(u32, 8192), i65535_ty.sizeBytes());
+
+    const mod = try ctx.createModule("wide");
+    const func = try mod.createFunction("f", .c, &.{}, i256_ty);
+    var b = try builder_mod.FunctionBuilder.init(func);
+    const all_ones = try b.constInt(i256_ty, -1);
+    try std.testing.expectEqual(@as(usize, 32), all_ones.extra.int_const.len);
+    for (all_ones.extra.int_const) |byte| try std.testing.expectEqual(@as(u8, 0xff), byte);
+
+    const one = try b.constInt(i256_ty, 1);
+    try std.testing.expectEqual(@as(u8, 1), one.extra.int_const[0]);
+    try std.testing.expectEqual(@as(u8, 0), one.extra.int_const[31]);
+
+    const masked = try b.constIntBytes(i7_ty, &[_]u8{0xff});
+    try std.testing.expectEqualSlices(u8, &[_]u8{0x7f}, masked.extra.int_const);
+    try std.testing.expectError(error.InvalidConstant, b.constIntBytes(i7_ty, &[_]u8{ 0x80, 1 }));
+
+    const short = try b.constIntBytes(i32_ty, &[_]u8{ 1, 2 });
+    try std.testing.expectEqualSlices(u8, &[_]u8{ 1, 2, 0, 0 }, short.extra.int_const);
+    const padded = try b.constIntBytes(i8_ty, &[_]u8{ 5, 0, 0 });
+    try std.testing.expectEqualSlices(u8, &[_]u8{5}, padded.extra.int_const);
+
+    _ = try b.ret(try b.constInt(i256_ty, 0));
+
+    const bad_func = try mod.createFunction("bad", .c, &.{}, i7_ty);
+    const bad_block = try bad_func.createBlock("entry");
+    const bad = try bad_func.newValue(.const_int, i7_ty, &.{}, .{}, .{ .int_const = &[_]u8{0x80} });
+    try bad_func.appendInst(bad_block, bad);
+    const ops = [_]*ir.Value{bad};
+    const bad_ret = try bad_func.newValue(.ret, try ctx.typeVoid(), &ops, .{}, .none);
+    try bad_func.appendInst(bad_block, bad_ret);
+    try std.testing.expectError(error.InvalidIntConst, verifier.verifyModule(std.testing.allocator, mod));
+}
+
 test "verifier rejects non dominating use" {
     var ctx = try ir.Context.init(std.testing.allocator);
     defer ctx.deinit();

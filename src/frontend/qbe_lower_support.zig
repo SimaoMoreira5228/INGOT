@@ -64,7 +64,8 @@ pub const Env = struct {
     }
 
     pub fn newIntConst(self: *Env, block: *Block, ty: *const Type, value: i128) Error!*Value {
-        return try self.appendRaw(block, .const_int, ty, &.{}, .{ .int_const = value });
+        const bytes = try ir.intConstFromI128(self.func.module.ctx.alloc, ty, value);
+        return try self.appendRaw(block, .const_int, ty, &.{}, .{ .int_const = bytes });
     }
 
     pub fn newFloatConst(self: *Env, block: *Block, ty: *const Type, bits: u64) Error!*Value {

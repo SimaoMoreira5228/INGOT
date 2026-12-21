@@ -3,7 +3,7 @@ const ir = @import("ir.zig");
 const types = @import("types.zig");
 
 pub const magic = [_]u8{ 'I', 'G', 'B', 0 };
-pub const version: u32 = 1;
+pub const version: u32 = 2;
 pub const max_type_depth: usize = 64;
 
 pub const Writer = struct {
@@ -221,7 +221,7 @@ pub fn readType(reader: *Reader, ctx: *ir.Context, depth: usize) !*const types.T
     switch (kind) {
         .void => {},
         .int, .float => {
-            if (bits == 0) return error.InvalidType;
+            if (bits == 0 or bits > types.max_int_bits) return error.InvalidType;
         },
         .ptr => {},
         .vector => {

@@ -18,6 +18,7 @@ pub const Error = error{
     TypeMismatch,
     InvalidPredicate,
     InvalidExtra,
+    InvalidIntConst,
     InvalidEdge,
     MissingEdgeArg,
     EdgeArgCountMismatch,
@@ -158,8 +159,10 @@ fn verifyValue(func: *Function, v: *Value) Error!void {
         .param => return error.InvalidParam,
         .const_int => {
             if (!v.ty.isInt()) return error.TypeMismatch;
+            if (v.ty.bits == 0 or v.ty.bits > types.max_int_bits) return error.TypeMismatch;
             if (v.operands.len != 0) return error.InvalidOperandCount;
             if (v.extra != .int_const) return error.InvalidExtra;
+            if (!ir.intConstIsCanonical(v.ty, v.extra.int_const)) return error.InvalidIntConst;
         },
         .const_float => {
             if (!v.ty.isFloat()) return error.TypeMismatch;

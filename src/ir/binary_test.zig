@@ -192,7 +192,7 @@ test "binary round-trip empty module" {
     defer alloc.free(bytes);
     try std.testing.expect(bytes.len > 12);
     try std.testing.expectEqualSlices(u8, bytes[0..4], &format.magic);
-    try std.testing.expectEqual(@as(u8, 1), bytes[4]);
+    try std.testing.expectEqual(@as(u8, 2), bytes[4]);
     try std.testing.expectEqual(@as(u8, 0), bytes[5]);
     try std.testing.expectEqual(@as(u8, 0), bytes[6]);
     try std.testing.expectEqual(@as(u8, 0), bytes[7]);
@@ -370,7 +370,7 @@ test "binary preserves floating value without block" {
     const func = try module.createFunction("f", .c, &.{}, void_ty);
     const entry = try func.createBlock("entry");
 
-    const floating = try func.newValue(.const_int, i64_ty, &.{}, .{}, .{ .int_const = 7 });
+    const floating = try func.newValue(.const_int, i64_ty, &.{}, .{}, .{ .int_const = &[_]u8{ 7, 0, 0, 0, 0, 0, 0, 0 } });
     floating.name = try ctx.alloc.dupe(u8, "floating");
     const ret = try func.newValue(.ret, void_ty, &.{}, .{}, .none);
     try func.appendInst(entry, ret);
@@ -557,7 +557,7 @@ test "binary corrupt header and truncation" {
 
     const bad_version = try alloc.dupe(u8, bytes);
     defer alloc.free(bad_version);
-    bad_version[4] = 2;
+    bad_version[4] = 3;
     try std.testing.expectError(error.UnsupportedVersion, binary.decodeModule(alloc, &ctx, bad_version));
 
     const trailing = try alloc.alloc(u8, bytes.len + 1);
@@ -651,4 +651,90 @@ test "binary rejects inconsistent block lists" {
     try expectRawError(error.DuplicateInstructionReference, .{ .blocks = &.{.{ .inst_ids = &.{ 0, 0 } }}, .values = &.{.{ .operands = &.{} }} });
     try expectRawError(error.UnreferencedInstruction, .{ .blocks = &.{.{ .inst_ids = &.{} }} });
     try expectRawError(error.InvalidBlockInstruction, .{ .values = &.{.{ .op_tag = @backingInt(ir.Op.param), .name = "p" }} });
+}
+
+test "binary round-trip wide constants" {
+    var source: std.ArrayList(u8) = .empty;
+    defer source.deinit(alloc);
+    try source.appendSlice(alloc,
+        \\func @c24() -> i24 {
+        \\  entry:
+        \\    %v = const.i24 0x123456
+        \\    ret %v
+        \\}
+        \\func @c128() -> i128 {
+        \\  entry:
+        \\    %v = const.i128 -170141183460469231731687303715884105728
+        \\    ret %v
+        \\}
+        \\func @c256() -> i256 {
+        \\  entry:
+        \\    %v = const.i256 -1
+        \\    ret %v
+        \\}
+        \\func @c1024() -> i1024 {
+        \\  entry:
+        \\    %v = const.i1024 0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+        \\    ret %v
+        \\}
+        \\func @maxwide() -> i65535 {
+        \\  entry:
+        \\    %v = const.i65535 0x7
+    );
+    for (0..16383) |_| try source.append(alloc, 'f');
+    try source.appendSlice(alloc,
+        \\
+        \\    ret %v
+        \\}
+        \\
+    );
+
+    var ctx = try ir.Context.init(alloc);
+    defer ctx.deinit();
+    const module = try text.parseModule(alloc, &ctx, source.items);
+    try expectRoundTrip(&ctx, module);
+
+    const bytes = try binary.encodeModule(alloc, module);
+    defer alloc.free(bytes);
+    const decoded = try binary.decodeModule(alloc, &ctx, bytes);
+    const max_func = decoded.findFunction("maxwide").?;
+    const value = max_func.values.items[0];
+    try std.testing.expectEqual(@as(usize, 8192), value.extra.int_const.len);
+    try std.testing.expectEqual(@as(u8, 0x7f), value.extra.int_const[8191]);
+    const c24 = decoded.findFunction("c24").?;
+    try std.testing.expectEqualSlices(
+        u8,
+        &[_]u8{ 0x56, 0x34, 0x12 },
+        c24.values.items[0].extra.int_const,
+    );
+}
+
+test "binary rejects invalid wide constant encoding" {
+    const i8_type = [_]u8{ 1, 8, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0 };
+    const i7_type = [_]u8{ 1, 7, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0 };
+
+    const zero_len = [_]u8{ 0, 0, 0, 0 };
+    try expectRawError(error.InvalidIntConstLength, .{
+        .values = &.{.{ .type_raw = &i8_type, .extra_tag = 1, .extra_payload = &zero_len }},
+    });
+
+    const long_len = [_]u8{ 2, 0, 0, 0, 0, 0 };
+    try expectRawError(error.InvalidIntConstLength, .{
+        .values = &.{.{ .type_raw = &i8_type, .extra_tag = 1, .extra_payload = &long_len }},
+    });
+
+    const noncanonical = [_]u8{ 1, 0, 0, 0, 0x80 };
+    try expectRawError(error.InvalidIntConst, .{
+        .values = &.{.{ .type_raw = &i7_type, .extra_tag = 1, .extra_payload = &noncanonical }},
+    });
+
+    const on_void = [_]u8{ 1, 0, 0, 0, 0 };
+    try expectRawError(error.InvalidIntConst, .{
+        .values = &.{.{ .extra_tag = 1, .extra_payload = &on_void }},
+    });
+
+    const truncated = [_]u8{ 1, 0, 0, 0 };
+    try expectRawError(error.UnexpectedEof, .{
+        .values = &.{.{ .type_raw = &i8_type, .extra_tag = 1, .extra_payload = &truncated }},
+    });
 }

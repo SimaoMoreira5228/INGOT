@@ -112,6 +112,16 @@ pub fn tokenize(gpa: std.mem.Allocator, source: []const u8) Error![]Token {
                     return error.InvalidToken;
                 }
             },
+            '+' => {
+                if (i + 1 < source.len and
+                    (std.ascii.isDigit(source[i + 1]) or source[i + 1] == '.' or std.ascii.isAlphabetic(source[i + 1])))
+                {
+                    i = scanNumberEnd(source, i);
+                    try tokens.append(gpa, .{ .kind = .int, .text = source[start..i] });
+                } else {
+                    return error.InvalidToken;
+                }
+            },
             '%', '@' => {
                 i += 1;
                 const name_start = i;

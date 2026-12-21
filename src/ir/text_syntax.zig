@@ -1,6 +1,7 @@
 const std = @import("std");
 const ir = @import("ir.zig");
 const types = @import("types.zig");
+const bigint = @import("bigint.zig");
 
 const Type = types.Type;
 
@@ -21,35 +22,8 @@ pub fn parseUnsigned(comptime T: type, text: []const u8) error{InvalidNumber}!T 
     return std.fmt.parseInt(T, s, base) catch return error.InvalidNumber;
 }
 
-pub fn parseIntValue(text: []const u8) error{InvalidNumber}!i128 {
-    if (text.len == 0) return error.InvalidNumber;
-
-    var s = text;
-    var negative = false;
-    if (s[0] == '-') {
-        negative = true;
-        s = s[1..];
-    } else if (s[0] == '+') {
-        s = s[1..];
-    }
-    if (s.len == 0) return error.InvalidNumber;
-
-    var base: u8 = 10;
-    if (s.len >= 2 and s[0] == '0' and (s[1] == 'x' or s[1] == 'X')) {
-        base = 16;
-        s = s[2..];
-    }
-    if (s.len == 0) return error.InvalidNumber;
-
-    const magnitude = std.fmt.parseInt(u128, s, base) catch return error.InvalidNumber;
-    if (negative) {
-        const limit = @as(u128, 1) << 127;
-        if (magnitude > limit) return error.InvalidNumber;
-        if (magnitude == limit) return std.math.minInt(i128);
-        return -@as(i128, @intCast(magnitude));
-    }
-    if (magnitude > std.math.maxInt(i128)) return error.InvalidNumber;
-    return @intCast(magnitude);
+pub fn parseIntBytes(alloc: std.mem.Allocator, ty: *const Type, text: []const u8) ![]u8 {
+    return bigint.parseIntBytes(alloc, ty, text);
 }
 
 pub fn parseFloatBits(ty: *const Type, text: []const u8) error{InvalidNumber}!u64 {
@@ -190,8 +164,8 @@ pub fn resolveType(ctx: *ir.Context, text: []const u8) error{ InvalidType, OutOf
 
     if (text.len >= 2 and text[0] == 'i') {
         const bits = parseUnsigned(u16, text[1..]) catch return error.InvalidType;
-        if (bits == 0) return error.InvalidType;
-        return ctx.typeInt(bits);
+        if (bits == 0 or bits > types.max_int_bits) return error.InvalidType;
+        return ctx.typeInt(@as(u32, bits));
     }
     if (text.len >= 2 and text[0] == 'f') {
         const bits = parseUnsigned(u16, text[1..]) catch return error.InvalidType;

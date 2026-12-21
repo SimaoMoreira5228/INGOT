@@ -190,7 +190,13 @@ pub const FunctionBuilder = struct {
     }
 
     pub fn constInt(self: *FunctionBuilder, ty: *const Type, value: i128) !*Value {
-        return self.emit(.const_int, ty, &.{}, .{}, .{ .int_const = value });
+        const bytes = try ir.intConstFromI128(self.alloc, ty, value);
+        return self.emit(.const_int, ty, &.{}, .{}, .{ .int_const = bytes });
+    }
+
+    pub fn constIntBytes(self: *FunctionBuilder, ty: *const Type, bytes: []const u8) !*Value {
+        const owned = try ir.canonicalIntConst(self.alloc, ty, bytes);
+        return self.emit(.const_int, ty, &.{}, .{}, .{ .int_const = owned });
     }
 
     pub fn constFloat(self: *FunctionBuilder, ty: *const Type, bits: u64) !*Value {

@@ -12,7 +12,7 @@ const Type = types.Type;
 
 const eq = syntax.eq;
 const parseUnsigned = syntax.parseUnsigned;
-const parseIntValue = syntax.parseIntValue;
+const parseIntBytes = syntax.parseIntBytes;
 const parseFloatBits = syntax.parseFloatBits;
 const parseCallingConvention = syntax.parseCallingConvention;
 const setFlag = syntax.setFlag;
@@ -329,7 +329,7 @@ pub const Parser = struct {
         if (ty.isInt()) {
             if (tok.kind != .int) return error.UnexpectedToken;
             self.pos += 1;
-            const value = try parseIntValue(tok.text);
+            const value = try parseIntBytes(self.ctx.alloc, ty, tok.text);
             const extra: ir.Extra = .{ .int_const = value };
             const constant = try func.newValue(.const_int, ty, &.{}, .{}, extra);
             try func.appendInst(block, constant);
@@ -443,16 +443,16 @@ pub const Parser = struct {
     }
 
     fn encodeGlobalInit(self: *Parser, ty: *const Type, tok: Token) Error![]const u8 {
+        if (ty.isInt()) {
+            if (tok.kind != .int) return error.InvalidGlobal;
+            return parseIntBytes(self.ctx.alloc, ty, tok.text);
+        }
         if (ty.isVoid() or ty.isVector()) return error.InvalidGlobal;
         const size = ty.sizeBytes();
         if (size == 0 or size > 16) return error.InvalidGlobal;
 
         var raw: u128 = 0;
-        if (ty.isInt()) {
-            if (tok.kind != .int) return error.InvalidGlobal;
-            const value = try parseIntValue(tok.text);
-            raw = @bitCast(value);
-        } else if (ty.isFloat()) {
+        if (ty.isFloat()) {
             if (tok.kind != .int and tok.kind != .ident) return error.InvalidGlobal;
             raw = try parseFloatBits(ty, tok.text);
         } else if (ty.isPtr()) {

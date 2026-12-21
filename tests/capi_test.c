@@ -59,6 +59,23 @@ int main(void) {
         return 1;
     }
 
+    assert(ig_type_int(ctx, 0) == NULL);
+    assert(ig_type_int(ctx, 65536) == NULL);
+    ig_type *i256 = ig_type_int(ctx, 256);
+    assert(i256 != NULL);
+    ig_module *wide_mod = ig_module_new(ctx, "wide_capi");
+    assert(wide_mod != NULL);
+    ig_func *wide_func = ig_func_new(wide_mod, "wide_const", IG_CC_C, NULL, 0, i256);
+    assert(wide_func != NULL);
+    ig_builder *wide_builder = ig_builder_new(wide_func);
+    assert(wide_builder != NULL);
+    uint8_t wide_bytes[32] = {0};
+    wide_bytes[0] = 0x2a;
+    ig_value *wide_const = ig_const_int_bytes(wide_builder, i256, wide_bytes, sizeof wide_bytes);
+    assert(wide_const != NULL);
+    assert(ig_builder_ret(wide_builder, wide_const) == IG_OK);
+    assert(ig_module_verify(wide_mod) == IG_OK);
+
     ig_context_free(ctx);
     return 0;
 }
