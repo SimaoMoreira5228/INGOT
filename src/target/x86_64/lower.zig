@@ -5,6 +5,8 @@ const encode = @import("encode.zig");
 const Value = ir.Value;
 const Condition = encode.Condition;
 
+pub const int_arg_regs = [_]encode.Reg{ .rdi, .rsi, .rdx, .rcx, .r8, .r9 };
+
 pub fn lowerScalar(ctx: anytype, v: *Value) !void {
     switch (v.op) {
         .const_int => try lowerConstInt(ctx, v),
@@ -481,4 +483,165 @@ pub fn lowerCheckBounds(ctx: anytype, v: *Value) !void {
     try ctx.emitJcc(.b, ok);
     try ctx.enc.ud2();
     try ctx.bindLabel(ok);
+}
+
+const CallArgCounts = struct {
+    int_count: usize,
+    float_count: usize,
+};
+
+fn countCallArgs(arg_values: []*Value) !CallArgCounts {
+    var int_count: usize = 0;
+    var float_count: usize = 0;
+    for (arg_values) |arg| {
+        switch (arg.ty.kind) {
+            .float => {
+                float_count += 1;
+                if (float_count > 8) return error.Unsupported;
+            },
+            .int, .ptr, .ref => {
+                int_count += 1;
+                if (int_count > 6) return error.Unsupported;
+            },
+            else => return error.Unsupported,
+        }
+    }
+    return .{ .int_count = int_count, .float_count = float_count };
+}
+
+fn loadCallArgs(ctx: anytype, arg_values: []*Value) !void {
+    var int_i: usize = 0;
+    var float_i: usize = 0;
+    for (arg_values) |arg| {
+        const disp = try ctx.dispOf(arg);
+        switch (arg.ty.kind) {
+            .float => {
+                const xmm: u8 = @intCast(float_i);
+                float_i += 1;
+                if (arg.ty.bits == 32) {
+                    try ctx.enc.movssLoad(xmm, .rbp, disp);
+                } else {
+                    try ctx.enc.movsdLoad(xmm, .rbp, disp);
+                }
+            },
+            .int, .ptr, .ref => {
+                const reg = int_arg_regs[int_i];
+                int_i += 1;
+                try ctx.enc.movRM64(reg, .rbp, disp);
+            },
+            else => return error.Unsupported,
+        }
+    }
+}
+
+fn emitCallSymbol(ctx: anytype, symbol: []const u8) !void {
+    const field = try ctx.enc.callRel32Placeholder();
+    if (field > std.math.maxInt(u32)) return error.OutputTooLarge;
+    try ctx.relocs.append(ctx.gpa, .{
+        .offset = @intCast(field),
+        .symbol = symbol,
+        .kind = .call32,
+        .addend = -4,
+    });
+}
+
+fn emitJumpSymbol(ctx: anytype, symbol: []const u8) !void {
+    const field = try ctx.enc.jmpRel32Placeholder();
+    if (field > std.math.maxInt(u32)) return error.OutputTooLarge;
+    try ctx.relocs.append(ctx.gpa, .{
+        .offset = @intCast(field),
+        .symbol = symbol,
+        .kind = .jump32,
+        .addend = -4,
+    });
+}
+
+fn leaveFrame(ctx: anytype) !void {
+    try ctx.enc.movRR64(.rsp, .rbp);
+    try ctx.enc.popReg(.rbp);
+}
+
+fn lowerTailCall(ctx: anytype, v: *Value, info: ir.CallInfo) !void {
+    if (!v.ty.isVoid()) {
+        const supported = switch (v.ty.kind) {
+            .int => v.ty.bits == 1 or v.ty.bits == 8 or v.ty.bits == 16 or v.ty.bits == 32 or v.ty.bits == 64,
+            .float => v.ty.bits == 32 or v.ty.bits == 64,
+            .ptr, .ref => true,
+            else => false,
+        };
+        if (!supported) return error.Unsupported;
+    }
+
+    const arg_values: []*Value = if (info.callee == .indirect) v.operands[1..] else v.operands;
+    const counts = try countCallArgs(arg_values);
+    try loadCallArgs(ctx, arg_values);
+    try ctx.enc.movRI32(.rax, @intCast(counts.float_count));
+
+    switch (info.callee) {
+        .function => |callee| {
+            try leaveFrame(ctx);
+            try emitJumpSymbol(ctx, callee.name);
+        },
+        .symbol => |name| {
+            if (name.len == 0) return error.Unsupported;
+            try leaveFrame(ctx);
+            try emitJumpSymbol(ctx, name);
+        },
+        .indirect => {
+            const callee = v.operands[0];
+            try ctx.loadValueToReg(callee, .r11);
+            try leaveFrame(ctx);
+            try ctx.enc.jmpReg(.r11);
+        },
+    }
+}
+
+pub fn lowerCall(ctx: anytype, v: *Value) !void {
+    const info = switch (v.extra) {
+        .call => |c| c,
+        else => return error.Unsupported,
+    };
+    // NOTE: non-C conventions stay verifier-valid until callee-popped argument areas exist.
+    if (info.cc != .c) return error.Unsupported;
+
+    if (info.tail) {
+        try lowerTailCall(ctx, v, info);
+        return;
+    }
+
+    const arg_values: []*Value = if (info.callee == .indirect) v.operands[1..] else v.operands;
+    const counts = try countCallArgs(arg_values);
+    try loadCallArgs(ctx, arg_values);
+    try ctx.enc.movRI32(.rax, @intCast(counts.float_count));
+
+    switch (info.callee) {
+        .function => |callee| try emitCallSymbol(ctx, callee.name),
+        .symbol => |name| {
+            if (name.len == 0) return error.Unsupported;
+            try emitCallSymbol(ctx, name);
+        },
+        .indirect => {
+            const callee = v.operands[0];
+            try ctx.loadValueToReg(callee, .r11);
+            try ctx.enc.callReg(.r11);
+        },
+    }
+
+    if (v.ty.isVoid()) return;
+    switch (v.ty.kind) {
+        .float => {
+            if (v.ty.bits == 32) {
+                try ctx.enc.movdXmmToGpr32(.rax, 0);
+            } else {
+                try ctx.enc.movqXmmToGpr64(.rax, 0);
+            }
+            try ctx.storeRax(v);
+        },
+        .int => {
+            try ctx.canonicalizeRax(v.ty.bits);
+            try ctx.storeRax(v);
+        },
+        .ptr, .ref => try ctx.storeRax(v),
+        else => return error.Unsupported,
+    }
 }

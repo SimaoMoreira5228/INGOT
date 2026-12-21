@@ -251,6 +251,7 @@ pub fn emitElf64(
         putU64(out, base + 0, reloc.offset);
         const rel_type: u32 = switch (reloc.kind) {
             .call32 => r_x86_64_plt32,
+            .jump32 => r_x86_64_plt32,
             .pc32 => r_x86_64_pc32,
         };
         const info = (@as(u64, reloc_symbol_indices[i]) << 32) | @as(u64, rel_type);

@@ -386,7 +386,10 @@ fn verifyValue(func: *Function, v: *Value) Error!void {
                 },
             }
             if (v.ty.isTuple()) try validateTupleType(v.ty);
-            if (info.tail) try verifyTailCall(v);
+            if (info.tail) {
+                try verifyTailCall(v);
+                if (info.cc == .c) try verifyCTailSignature(func, v, info);
+            }
         },
         .global_addr => {
             if (!v.ty.isPtr()) return error.TypeMismatch;
@@ -473,6 +476,40 @@ fn verifyTailCall(v: *Value) Error!void {
     }
     if (ret.operands.len != 1) return error.InvalidCall;
     if (ret.operands[0] != v) return error.InvalidCall;
+}
+
+fn verifyCTailSignature(func: *Function, v: *Value, info: ir.CallInfo) Error!void {
+    if (func.ret_type.isTuple() or func.ret_type.isVector()) return error.InvalidCall;
+    if (!v.ty.eql(func.ret_type)) return error.InvalidCall;
+    if (!v.ty.isVoid() and !tailScalarSupported(v.ty)) return error.InvalidCall;
+
+    const args = if (info.callee == .indirect) v.operands[1..] else v.operands;
+    var int_count: usize = 0;
+    var float_count: usize = 0;
+    for (args) |arg| {
+        switch (arg.ty.kind) {
+            .int, .ptr, .ref => {
+                if (!tailScalarSupported(arg.ty)) return error.InvalidCall;
+                int_count += 1;
+                if (int_count > 6) return error.InvalidCall;
+            },
+            .float => {
+                if (!tailScalarSupported(arg.ty)) return error.InvalidCall;
+                float_count += 1;
+                if (float_count > 8) return error.InvalidCall;
+            },
+            else => return error.InvalidCall,
+        }
+    }
+}
+
+fn tailScalarSupported(ty: *const Type) bool {
+    return switch (ty.kind) {
+        .int => ty.bits == 1 or ty.bits == 8 or ty.bits == 16 or ty.bits == 32 or ty.bits == 64,
+        .float => ty.bits == 32 or ty.bits == 64,
+        .ptr, .ref => true,
+        else => false,
+    };
 }
 
 fn expectOperands(v: *Value, n: usize) Error!void {

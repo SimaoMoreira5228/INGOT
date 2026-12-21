@@ -570,6 +570,13 @@ pub const Encoder = struct {
         try self.byte(modrmReg(2, r));
     }
 
+    pub fn jmpReg(self: *Encoder, reg: Reg) !void {
+        const r = @backingInt(reg);
+        try self.rex(false, false, r >= 8);
+        try self.byte(0xFF);
+        try self.byte(modrmReg(4, r));
+    }
+
     pub fn callRel32Placeholder(self: *Encoder) !usize {
         try self.byte(0xE8);
         const field = self.code.items.len;
