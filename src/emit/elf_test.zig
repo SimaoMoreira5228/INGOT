@@ -210,3 +210,25 @@ test "ELF object sections, symbols, strings, and relocations" {
     };
     try std.testing.expectError(error.DuplicateSymbol, elf.emitElf64(std.testing.allocator, &.{}, &duplicates, &.{}, &.{}, &.{}));
 }
+
+test "ELF maps jump32 relocation to PLT32" {
+    const text = [_]u8{ 0xE9, 0, 0, 0, 0 };
+    const functions = [_]codegen.FunctionInfo{
+        .{ .name = "caller", .offset = 0, .size = 5 },
+    };
+    const relocs = [_]codegen.Reloc{
+        .{ .offset = 1, .symbol = "target", .kind = .jump32, .addend = -4 },
+    };
+
+    const bytes = try elf.emitElf64(std.testing.allocator, &text, &functions, &relocs, &.{}, &.{});
+    defer std.testing.allocator.free(bytes);
+
+    const shoff: usize = @intCast(readU64(bytes, 40));
+    const rela_section = parseSection(bytes, shoff, 2);
+    const base: usize = @intCast(rela_section.offset);
+    try std.testing.expectEqual(@as(u64, 1), readU64(bytes, base));
+    const info = readU64(bytes, base + 8);
+    try std.testing.expectEqual(@as(u64, 4), info & 0xffffffff);
+    try std.testing.expectEqual(@as(u64, 2) << 32, info & 0xffffffff00000000);
+    try std.testing.expectEqual(@as(i64, -4), readI64(bytes, base + 16));
+}

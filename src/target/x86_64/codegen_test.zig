@@ -7,6 +7,7 @@ const FunctionBuilder = builder_mod.FunctionBuilder;
 const Type = types.Type;
 const RelocKind = codegen.RelocKind;
 const codegen = @import("codegen.zig");
+const encode = @import("encode.zig");
 const elf = @import("../../emit/elf.zig");
 const object = @import("../../emit/object.zig");
 
@@ -263,4 +264,17 @@ test "jit unsupported constructs return errors" {
         _ = try fb.unreachable_();
         try std.testing.expectError(error.Unsupported, codegen.compileModule(std.testing.allocator, mod, .{}));
     }
+}
+
+test "encoder emits direct and indirect jump bytes" {
+    var enc = encode.Encoder.init(std.testing.allocator);
+    defer enc.deinit();
+
+    const field = try enc.jmpRel32Placeholder();
+    try enc.jmpReg(.rax);
+    try enc.jmpReg(.r11);
+    enc.patchRel32(field, 7);
+
+    const expected = [_]u8{ 0xE9, 7, 0, 0, 0, 0xFF, 0xE0, 0x41, 0xFF, 0xE3 };
+    try std.testing.expectEqualSlices(u8, &expected, enc.code.items);
 }

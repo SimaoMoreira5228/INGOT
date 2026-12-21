@@ -222,7 +222,7 @@ const tail_source =
     \\
     \\func @tuple_tail(%a: i64, %b: i64) -> (i64, i64) {
     \\  entry:
-    \\    %q, %r = call tail @divmod2(%a, %b)
+    \\    %q, %r = call fast tail @divmod2(%a, %b)
     \\    ret %q, %r
     \\}
     \\
@@ -240,7 +240,7 @@ test "preserve_none and tail marker round-trip and verification" {
     try std.testing.expect(std.mem.indexOf(u8, printed, "call.i64 preserve_none @callee") != null);
     try std.testing.expect(std.mem.indexOf(u8, printed, "call.i64 tail @callee") != null);
     try std.testing.expect(std.mem.indexOf(u8, printed, "call.i64 fast tail @callee") != null);
-    try std.testing.expect(std.mem.indexOf(u8, printed, "call.(i64, i64) tail @divmod2") != null);
+    try std.testing.expect(std.mem.indexOf(u8, printed, "call.(i64, i64) fast tail @divmod2") != null);
 
     var ctx = try ir.Context.init(alloc);
     defer ctx.deinit();
@@ -288,6 +288,85 @@ test "preserve_none and tail marker round-trip and verification" {
         \\}
     ;
     try std.testing.expectError(error.InvalidCall, text.parseModule(alloc, &bad_ctx, bad_ret));
+}
+
+fn expectInvalidTail(source: []const u8) !void {
+    var ctx = try ir.Context.init(alloc);
+    defer ctx.deinit();
+    try std.testing.expectError(error.InvalidCall, text.parseModule(alloc, &ctx, source));
+}
+
+test "verifier enforces C tail call signature restrictions" {
+    try expectInvalidTail(
+        \\func @too_many_int(%a: i64, %b: i64, %c: i64, %d: i64, %e: i64, %f: i64, %g: i64) -> i64 {
+        \\  entry:
+        \\    %r = call.i64 tail @ext(%a, %b, %c, %d, %e, %f, %g)
+        \\    ret %r
+        \\}
+    );
+
+    try expectInvalidTail(
+        \\func @too_many_float(%a: f64, %b: f64, %c: f64, %d: f64, %e: f64, %f: f64, %g: f64, %h: f64, %i: f64) -> f64 {
+        \\  entry:
+        \\    %r = call.f64 tail @ext(%a, %b, %c, %d, %e, %f, %g, %h, %i)
+        \\    ret %r
+        \\}
+    );
+
+    try expectInvalidTail(
+        \\func @wide_int(%a: i128) -> i128 {
+        \\  entry:
+        \\    %r = call.i128 tail @ext(%a)
+        \\    ret %r
+        \\}
+    );
+
+    try expectInvalidTail(
+        \\func @half(%a: f16) -> f16 {
+        \\  entry:
+        \\    %r = call.f16 tail @ext(%a)
+        \\    ret %r
+        \\}
+    );
+
+    try expectInvalidTail(
+        \\func @bfloat(%a: bf16) -> bf16 {
+        \\  entry:
+        \\    %r = call.bf16 tail @ext(%a)
+        \\    ret %r
+        \\}
+    );
+
+    try expectInvalidTail(
+        \\func @vector(%a: v4xf32) -> v4xf32 {
+        \\  entry:
+        \\    %r = call.v4xf32 tail @ext(%a)
+        \\    ret %r
+        \\}
+    );
+
+    try expectInvalidTail(
+        \\func @pair(%a: i64, %b: i64) -> (i64, i64) {
+        \\  entry:
+        \\    ret %a, %b
+        \\}
+        \\func @tuple_c_tail(%a: i64, %b: i64) -> (i64, i64) {
+        \\  entry:
+        \\    %q, %r = call tail @pair(%a, %b)
+        \\    ret %q, %r
+        \\}
+    );
+
+    var ctx = try ir.Context.init(alloc);
+    defer ctx.deinit();
+    const fast_wide =
+        \\func @fast_wide(%a: i64, %b: i64, %c: i64, %d: i64, %e: i64, %f: i64, %g: i64) -> i64 {
+        \\  entry:
+        \\    %r = call.i64 fast tail @ext(%a, %b, %c, %d, %e, %f, %g)
+        \\    ret %r
+        \\}
+    ;
+    _ = try text.parseModule(alloc, &ctx, fast_wide);
 }
 
 const attrs_source =
@@ -439,7 +518,7 @@ test "builder tuple checked trap attributes and tail APIs" {
         .{ .function = pair },
         &.{ tailer.params.items[0], tailer.params.items[1] },
         tuple_ty,
-        .c,
+        .fast,
         true,
     );
     const tail_q = try tb.extract(tail_call, 0);
@@ -465,7 +544,7 @@ test "builder tuple checked trap attributes and tail APIs" {
     defer alloc.free(printed);
     try std.testing.expect(std.mem.indexOf(u8, printed, "func @pair(%0: i64, %1: i64) -> (i64, i64)") != null);
     try std.testing.expect(std.mem.indexOf(u8, printed, "call.(i64, i64) fast @pair") != null);
-    try std.testing.expect(std.mem.indexOf(u8, printed, "call.(i64, i64) tail @pair") != null);
+    try std.testing.expect(std.mem.indexOf(u8, printed, "call.(i64, i64) fast tail @pair") != null);
     try std.testing.expect(std.mem.indexOf(u8, printed, "secret add.i64") != null);
     try std.testing.expect(std.mem.indexOf(u8, printed, "frame_state(%0, %1)") != null);
     try std.testing.expect(std.mem.indexOf(u8, printed, "sub.trap.u.i64") != null);

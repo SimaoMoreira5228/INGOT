@@ -27,6 +27,7 @@ pub const FunctionInfo = struct {
 
 pub const RelocKind = enum {
     call32,
+    jump32,
     pc32,
 };
 
@@ -64,7 +65,7 @@ pub const Error = error{
 const no_slot: u32 = std.math.maxInt(u32);
 const no_label: usize = std.math.maxInt(usize);
 const max_frame_size: u64 = @intCast(std.math.maxInt(i32) - 16);
-const int_arg_regs = [_]Reg{ .rdi, .rsi, .rdx, .rcx, .r8, .r9 };
+const int_arg_regs = lower.int_arg_regs;
 
 const Fixup = struct {
     patch: usize,
@@ -284,6 +285,21 @@ const FnCompiler = struct {
         for (self.func.values.items) |v| {
             if (!typeSupported(v.ty)) return error.Unsupported;
         }
+
+        var has_alloca = false;
+        var has_tail_call = false;
+        for (self.func.values.items) |v| {
+            if (v.op == .alloca) has_alloca = true;
+            if (v.op == .call) {
+                const info = switch (v.extra) {
+                    .call => |c| c,
+                    else => return error.Unsupported,
+                };
+                if (info.tail) has_tail_call = true;
+            }
+        }
+        // NOTE: pointers into an alloca frame cannot survive tail-call frame teardown.
+        if (has_alloca and has_tail_call) return error.Unsupported;
 
         var cursor: u64 = 0;
         for (self.func.values.items) |v| {
@@ -577,7 +593,7 @@ const FnCompiler = struct {
             .alloca => try self.lowerAlloca(v),
             .load => try self.lowerLoad(v),
             .store => try self.lowerStore(v),
-            .call => try self.lowerCall(v),
+            .call => try lower.lowerCall(self, v),
             .global_addr => try self.lowerGlobalAddr(v),
             .br => try self.lowerBr(v),
             .brif => try self.lowerBrIf(v),
@@ -661,99 +677,6 @@ const FnCompiler = struct {
         }
     }
 
-    fn lowerCall(self: *FnCompiler, v: *Value) Error!void {
-        const info = switch (v.extra) {
-            .call => |c| c,
-            else => return error.Unsupported,
-        };
-        if (info.cc != .c) return error.Unsupported;
-
-        const arg_values: []*Value = if (info.callee == .indirect) v.operands[1..] else v.operands;
-        var int_count: usize = 0;
-        var float_count: usize = 0;
-        for (arg_values) |arg| {
-            switch (arg.ty.kind) {
-                .float => {
-                    float_count += 1;
-                    if (float_count > 8) return error.Unsupported;
-                },
-                .int, .ptr, .ref => {
-                    int_count += 1;
-                    if (int_count > 6) return error.Unsupported;
-                },
-                else => return error.Unsupported,
-            }
-        }
-
-        var int_i: usize = 0;
-        var float_i: usize = 0;
-        for (arg_values) |arg| {
-            const disp = try self.dispOf(arg);
-            switch (arg.ty.kind) {
-                .float => {
-                    const xmm: u8 = @intCast(float_i);
-                    float_i += 1;
-                    if (arg.ty.bits == 32) {
-                        try self.enc.movssLoad(xmm, .rbp, disp);
-                    } else {
-                        try self.enc.movsdLoad(xmm, .rbp, disp);
-                    }
-                },
-                .int, .ptr, .ref => {
-                    const reg = int_arg_regs[int_i];
-                    int_i += 1;
-                    try self.enc.movRM64(reg, .rbp, disp);
-                },
-                else => return error.Unsupported,
-            }
-        }
-
-        try self.enc.movRI32(.rax, @intCast(float_count));
-
-        switch (info.callee) {
-            .function => |callee| try self.emitCallSymbol(callee.name),
-            .symbol => |name| {
-                if (name.len == 0) return error.Unsupported;
-                try self.emitCallSymbol(name);
-            },
-            .indirect => {
-                const callee = v.operands[0];
-                try self.loadValueToReg(callee, .r11);
-                try self.enc.callReg(.r11);
-            },
-        }
-
-        if (!v.ty.isVoid()) {
-            switch (v.ty.kind) {
-                .float => {
-                    if (v.ty.bits == 32) {
-                        try self.enc.movdXmmToGpr32(.rax, 0);
-                    } else {
-                        try self.enc.movqXmmToGpr64(.rax, 0);
-                    }
-                    try self.storeRax(v);
-                },
-                .int => {
-                    try self.canonicalizeRax(v.ty.bits);
-                    try self.storeRax(v);
-                },
-                .ptr, .ref => try self.storeRax(v),
-                else => return error.Unsupported,
-            }
-        }
-    }
-
-    fn emitCallSymbol(self: *FnCompiler, symbol: []const u8) Error!void {
-        const field = try self.enc.callRel32Placeholder();
-        if (field > std.math.maxInt(u32)) return error.OutputTooLarge;
-        try self.relocs.append(self.gpa, .{
-            .offset = @intCast(field),
-            .symbol = symbol,
-            .kind = .call32,
-            .addend = -4,
-        });
-    }
-
     fn lowerGlobalAddr(self: *FnCompiler, v: *Value) Error!void {
         const global = switch (v.extra) {
             .global => |g| g,
@@ -798,6 +721,16 @@ const FnCompiler = struct {
     }
 
     fn lowerRet(self: *FnCompiler, v: *Value) Error!void {
+        if (v.prev) |prev| {
+            if (prev.op == .call) {
+                const info = switch (prev.extra) {
+                    .call => |c| c,
+                    else => return error.Unsupported,
+                };
+                if (info.tail) return;
+            }
+        }
+
         if (!self.func.ret_type.isVoid()) {
             const value = v.operands[0];
             if (self.func.ret_type.kind == .float) {
