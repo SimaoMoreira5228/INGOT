@@ -4,6 +4,7 @@ const types = @import("../ir/types.zig");
 const val = @import("value.zig");
 const wide_mod = @import("wide.zig");
 const memory_mod = @import("memory.zig");
+const checked = @import("checked.zig");
 
 pub const wide = wide_mod;
 
@@ -31,17 +32,7 @@ pub fn evalFunction(gpa: std.mem.Allocator, func: *ir.Function, args: []const Re
     };
     try state.memory.initGlobals(func.module);
     const result = try runFunction(&state, func, args, 0);
-    if (result.wide) |limbs| {
-        const owned = try gpa.alloc(u64, limbs.len);
-        @memcpy(owned, limbs);
-        return .{
-            .ty = result.ty,
-            .bits = result.bits,
-            .wide = owned,
-            .poison = result.poison,
-        };
-    }
-    return result;
+    return try val.cloneResult(result, gpa);
 }
 
 fn runFunction(state: *State, func: *ir.Function, args: []const Result, depth: u32) Error!Result {
@@ -101,11 +92,22 @@ fn runFunction(state: *State, func: *ir.Function, args: []const Result, depth: u
                         if (v.operands.len != 0) return error.InvalidReturn;
                         return val.makeResult(func.ret_type, 0, false);
                     }
+                    if (func.ret_type.isTuple()) {
+                        if (v.operands.len != func.ret_type.elems.len) return error.InvalidReturn;
+                        const elements = try state.alloc.alloc(Result, func.ret_type.elems.len);
+                        for (v.operands, func.ret_type.elems, 0..) |operand, elem_ty, i| {
+                            const element = try val.getResult(results, operand);
+                            if (!element.ty.eql(elem_ty)) return error.InvalidReturn;
+                            elements[i] = element;
+                        }
+                        return Result.fromTuple(func.ret_type, elements);
+                    }
                     if (v.operands.len != 1) return error.InvalidReturn;
                     const result = try val.getResult(results, v.operands[0]);
                     if (!result.ty.eql(func.ret_type)) return error.InvalidReturn;
                     return result;
                 },
+                .trap => return error.Trapped,
                 .unreachable_ => return error.Unreachable,
                 else => {
                     const id: usize = @intCast(v.id);
@@ -173,6 +175,24 @@ fn evalValue(state: *State, results: []?Result, v: *ir.Value, depth: u32) Error!
             }
             break :blk try val.evalIntDiv(results, v);
         },
+        .udiv_safe, .sdiv_safe, .urem_safe, .srem_safe => checked.evalSafeDiv(state.alloc, results, v),
+        .add_ovf_s,
+        .add_ovf_u,
+        .sub_ovf_s,
+        .sub_ovf_u,
+        .mul_ovf_s,
+        .mul_ovf_u,
+        => checked.evalOvf(state.alloc, results, v),
+        .add_trap_s,
+        .add_trap_u,
+        .sub_trap_s,
+        .sub_trap_u,
+        .mul_trap_s,
+        .mul_trap_u,
+        => checked.evalTrapArithmetic(state.alloc, results, v),
+        .check_bounds => checked.evalCheckBounds(results, v),
+        .check_null => checked.evalCheckNull(results, v),
+        .extract => evalExtract(results, v),
         .shl, .lshr, .ashr => blk: {
             if (wide_mod.isWideInt(v.ty)) {
                 break :blk try wide_mod.evalIntShift(state.alloc, results, v);
@@ -221,8 +241,22 @@ fn evalValue(state: *State, results: []?Result, v: *ir.Value, depth: u32) Error!
         .store => evalStore(state, results, v),
         .call => evalCall(state, results, v, depth),
         .global_addr => evalGlobalAddr(state, v),
-        .br, .brif, .ret, .unreachable_ => error.InvalidOperand,
+        .br, .brif, .ret, .trap, .unreachable_ => error.InvalidOperand,
     };
+}
+
+fn evalExtract(results: []?Result, v: *ir.Value) Error!Result {
+    const tuple = try val.getResult(results, v.operands[0]);
+    if (!tuple.ty.isTuple()) return error.TypeMismatch;
+    const index = switch (v.extra) {
+        .extract_index => |i| i,
+        else => return error.InvalidOperand,
+    };
+    if (index >= tuple.elements.len) return error.InvalidOperand;
+    if (tuple.poison) return val.poisonResult(v.ty);
+    const element = tuple.elements[index];
+    if (!element.ty.eql(v.ty)) return error.TypeMismatch;
+    return element;
 }
 
 fn evalPtrAdd(state: *State, results: []?Result, v: *ir.Value) Error!Result {

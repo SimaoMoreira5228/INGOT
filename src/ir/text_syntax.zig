@@ -28,7 +28,15 @@ pub fn parseIntBytes(alloc: std.mem.Allocator, ty: *const Type, text: []const u8
 
 pub fn parseFloatBits(ty: *const Type, text: []const u8) error{InvalidNumber}!u64 {
     if (text.len >= 2 and text[0] == '0' and (text[1] == 'x' or text[1] == 'X')) {
+        if (ty.isBf16()) {
+            return std.fmt.parseInt(u16, text[2..], 16) catch return error.InvalidNumber;
+        }
         return std.fmt.parseInt(u64, text[2..], 16) catch return error.InvalidNumber;
+    }
+
+    if (ty.isBf16()) {
+        const value = std.fmt.parseFloat(f32, text) catch return error.InvalidNumber;
+        return types.f32ToBf16Bits(@bitCast(value));
     }
 
     switch (ty.bits) {
@@ -76,7 +84,7 @@ pub fn parseCallingConvention(text: []const u8) ?ir.CallingConvention {
     if (eq(text, "fast")) return .fast;
     if (eq(text, "cold")) return .cold;
     if (eq(text, "preserve_most")) return .preserve_most;
-    if (eq(text, "tail")) return .tail;
+    if (eq(text, "preserve_none")) return .preserve_none;
     return null;
 }
 
@@ -156,10 +164,17 @@ pub fn setFlag(flags: *ir.Flags, text: []const u8) error{InvalidFlag}!void {
 pub fn resolveType(ctx: *ir.Context, text: []const u8) error{ InvalidType, OutOfMemory }!*const Type {
     if (eq(text, "void")) return ctx.typeVoid();
     if (eq(text, "ptr")) return ctx.typePtr(0);
+    if (eq(text, "ref")) return ctx.typeRef();
+    if (eq(text, "bf16")) return ctx.typeBf16();
     if (std.mem.startsWith(u8, text, "ptr.address_space")) {
         const digits = text["ptr.address_space".len..];
         const space = parseUnsigned(u32, digits) catch return error.InvalidType;
         return ctx.typePtr(space);
+    }
+    if (std.mem.startsWith(u8, text, "ref.address_space")) {
+        const digits = text["ref.address_space".len..];
+        const space = parseUnsigned(u32, digits) catch return error.InvalidType;
+        return ctx.internType(.{ .kind = .ref, .address_space = space });
     }
 
     if (text.len >= 2 and text[0] == 'i') {

@@ -38,6 +38,8 @@ pub const BuildError = error{
     BlockTerminated,
     TooManyBlockArgs,
     MissingCallee,
+    InvalidType,
+    InvalidIndex,
 };
 
 pub const FunctionBuilder = struct {
@@ -292,7 +294,18 @@ pub const FunctionBuilder = struct {
         ret_ty: *const Type,
         cc: CallingConvention,
     ) !*Value {
-        const extra: Extra = .{ .call = .{ .cc = cc, .callee = callee } };
+        return self.callWithTail(callee, args, ret_ty, cc, false);
+    }
+
+    pub fn callWithTail(
+        self: *FunctionBuilder,
+        callee: ir.Callee,
+        args: []const *Value,
+        ret_ty: *const Type,
+        cc: CallingConvention,
+        tail: bool,
+    ) !*Value {
+        const extra: Extra = .{ .call = .{ .cc = cc, .callee = callee, .tail = tail } };
         if (callee == .indirect) {
             if (args.len == 0) return error.MissingCallee;
             return self.emit(.call, ret_ty, args, .{}, extra);
@@ -307,11 +320,105 @@ pub const FunctionBuilder = struct {
         ret_ty: *const Type,
         cc: CallingConvention,
     ) !*Value {
+        return self.callIndirectWithTail(callee, args, ret_ty, cc, false);
+    }
+
+    pub fn callIndirectWithTail(
+        self: *FunctionBuilder,
+        callee: *Value,
+        args: []const *Value,
+        ret_ty: *const Type,
+        cc: CallingConvention,
+        tail: bool,
+    ) !*Value {
         const ops = try self.alloc.alloc(*Value, args.len + 1);
         ops[0] = callee;
         @memcpy(ops[1..], args);
-        const extra: Extra = .{ .call = .{ .cc = cc, .callee = .indirect } };
+        const extra: Extra = .{ .call = .{ .cc = cc, .callee = .indirect, .tail = tail } };
         return self.emit(.call, ret_ty, ops, .{}, extra);
+    }
+
+    pub fn ovfBinary(
+        self: *FunctionBuilder,
+        op: Op,
+        lhs: *Value,
+        rhs: *Value,
+    ) !*Value {
+        switch (op) {
+            .add_ovf_s, .add_ovf_u, .sub_ovf_s, .sub_ovf_u, .mul_ovf_s, .mul_ovf_u => {},
+            else => return error.InvalidType,
+        }
+        const i1_ty = try self.func.module.ctx.typeInt(1);
+        const elems = [_]*const Type{ lhs.ty, i1_ty };
+        const tuple_ty = try self.func.module.ctx.typeTuple(&elems);
+        const ops = [_]*Value{ lhs, rhs };
+        return self.emit(op, tuple_ty, &ops, .{}, .none);
+    }
+
+    pub fn trapBinary(
+        self: *FunctionBuilder,
+        op: Op,
+        lhs: *Value,
+        rhs: *Value,
+        trap_code: u16,
+    ) !*Value {
+        switch (op) {
+            .add_trap_s, .add_trap_u, .sub_trap_s, .sub_trap_u, .mul_trap_s, .mul_trap_u => {},
+            else => return error.InvalidType,
+        }
+        const ops = [_]*Value{ lhs, rhs };
+        const v = try self.emit(op, lhs.ty, &ops, .{}, .none);
+        v.trap_code = trap_code;
+        return v;
+    }
+
+    pub fn checkBounds(self: *FunctionBuilder, index: *Value, len: *Value, trap_code: u16) !*Value {
+        const void_ty = try self.func.module.ctx.typeVoid();
+        const ops = [_]*Value{ index, len };
+        const v = try self.emit(.check_bounds, void_ty, &ops, .{}, .none);
+        v.trap_code = trap_code;
+        return v;
+    }
+
+    pub fn checkNull(self: *FunctionBuilder, ptr: *Value, trap_code: u16) !*Value {
+        const void_ty = try self.func.module.ctx.typeVoid();
+        const ops = [_]*Value{ptr};
+        const v = try self.emit(.check_null, void_ty, &ops, .{}, .none);
+        v.trap_code = trap_code;
+        return v;
+    }
+
+    pub fn trap(self: *FunctionBuilder, trap_code: u16) !*Value {
+        if (self.current.last) |last| {
+            if (last.isTerminator()) return error.BlockTerminated;
+        }
+        const void_ty = try self.func.module.ctx.typeVoid();
+        const term = try self.func.newValue(.trap, void_ty, &.{}, .{}, .none);
+        term.trap_code = trap_code;
+        try self.func.appendInst(self.current, term);
+        return term;
+    }
+
+    pub fn extract(self: *FunctionBuilder, tuple: *Value, index: u32) !*Value {
+        if (tuple.ty.kind != .tuple) return error.InvalidType;
+        if (index >= tuple.ty.elems.len) return error.InvalidIndex;
+        const elem_ty = tuple.ty.elems[index];
+        const ops = [_]*Value{tuple};
+        return self.emit(.extract, elem_ty, &ops, .{}, .{ .extract_index = index });
+    }
+
+    pub fn markSecret(self: *FunctionBuilder, v: *Value) void {
+        _ = self;
+        v.secret = true;
+    }
+
+    pub fn setFrameState(self: *FunctionBuilder, v: *Value, values: []const *Value) !void {
+        if (values.len == 0) {
+            v.frame_state = &.{};
+            return;
+        }
+        const owned = try self.alloc.dupe(*Value, values);
+        v.frame_state = owned;
     }
 
     pub fn br(self: *FunctionBuilder, target: *Block) !*Value {
@@ -385,6 +492,16 @@ pub const FunctionBuilder = struct {
             count = 1;
         }
         const term = try self.func.newValue(.ret, void_ty, ops[0..count], .{}, .none);
+        try self.func.appendInst(self.current, term);
+        return term;
+    }
+
+    pub fn retMulti(self: *FunctionBuilder, values: []const *Value) !*Value {
+        if (self.current.last) |last| {
+            if (last.isTerminator()) return error.BlockTerminated;
+        }
+        const void_ty = try self.func.module.ctx.typeVoid();
+        const term = try self.func.newValue(.ret, void_ty, values, .{}, .none);
         try self.func.appendInst(self.current, term);
         return term;
     }

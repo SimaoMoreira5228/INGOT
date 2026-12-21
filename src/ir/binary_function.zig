@@ -89,6 +89,8 @@ fn encodeValue(
     try writer.writeU8(@backingInt(value.op));
     try writer.writeOptionalString(value.name);
     try writer.writeU16(@truncate(ir.flagsToBits(value.flags)));
+    try writer.writeU16(value.trap_code);
+    try writer.writeBool(value.secret);
 
     if (value.block) |block| {
         if (block.func != func) return error.InvalidBlockReference;
@@ -101,6 +103,10 @@ fn encodeValue(
     try writer.writeU32(value.param_index);
     try writer.writeCount(value.operands.len);
     for (value.operands) |operand| {
+        try writer.writeU32(operand.id);
+    }
+    try writer.writeCount(value.frame_state.len);
+    for (value.frame_state) |operand| {
         try writer.writeU32(operand.id);
     }
 
@@ -143,6 +149,7 @@ fn encodeExtra(
         .call => |info| {
             try writer.writeU8(6);
             try writer.writeU8(@backingInt(info.cc));
+            try writer.writeBool(info.tail);
             switch (info.callee) {
                 .function => |callee| {
                     const index = tables.functions.get(callee) orelse return error.UndefinedCallee;
@@ -173,6 +180,10 @@ fn encodeExtra(
             try writer.writeU8(9);
             try encodeEdge(writer, info.then_edge);
             try encodeEdge(writer, info.else_edge);
+        },
+        .extract_index => |index| {
+            try writer.writeU8(10);
+            try writer.writeU32(index);
         },
     }
 }
@@ -240,6 +251,7 @@ const PendingBlock = struct {
 const PendingValue = struct {
     value: *ir.Value,
     operand_ids: []u32,
+    frame_state_ids: []u32,
     extra: PendingExtra,
 };
 
@@ -312,6 +324,8 @@ pub fn decodeFunctionBody(
         const name = try reader.readOptionalString();
         const flags_bits = try reader.readU16();
         const flags = ir.flagsFromBits(@as(u32, flags_bits));
+        const trap_code = try reader.readU16();
+        const secret = try reader.readBool();
 
         const block_tag = try reader.readU8();
         const block: ?*ir.Block = switch (block_tag) {
@@ -329,6 +343,11 @@ pub fn decodeFunctionBody(
         for (operand_ids) |*slot| {
             slot.* = try reader.readU32();
         }
+        const frame_state_count = try reader.readCount(4);
+        const frame_state_ids = try tmp.alloc(u32, @as(usize, frame_state_count));
+        for (frame_state_ids) |*slot| {
+            slot.* = try reader.readU32();
+        }
 
         const extra = try readExtra(reader, ctx, tmp, &block_map, module, ty);
         const value = try alloc.create(ir.Value);
@@ -337,6 +356,8 @@ pub fn decodeFunctionBody(
             .ty = ty,
             .op = op,
             .flags = flags,
+            .trap_code = trap_code,
+            .secret = secret,
             .block = block,
             .param_index = param_index,
         };
@@ -347,6 +368,7 @@ pub fn decodeFunctionBody(
         pending.* = .{
             .value = value,
             .operand_ids = operand_ids,
+            .frame_state_ids = frame_state_ids,
             .extra = extra,
         };
     }
@@ -371,6 +393,13 @@ fn resolveValues(
                 operands[i] = value_map.get(operand_id) orelse return error.UnknownValueId;
             }
             value.operands = operands;
+        }
+        if (pending.frame_state_ids.len > 0) {
+            const frame_state = try alloc.alloc(*ir.Value, pending.frame_state_ids.len);
+            for (pending.frame_state_ids, 0..) |operand_id, i| {
+                frame_state[i] = value_map.get(operand_id) orelse return error.UnknownValueId;
+            }
+            value.frame_state = frame_state;
         }
 
         switch (pending.extra) {
@@ -538,6 +567,7 @@ fn readExtra(
         6 => {
             const cc_tag = try reader.readU8();
             const cc = try decodeCallingConvention(cc_tag);
+            const tail = try reader.readBool();
             const callee_tag = try reader.readU8();
             var callee: ir.Callee = undefined;
             switch (callee_tag) {
@@ -555,7 +585,7 @@ fn readExtra(
                 2 => callee = .indirect,
                 else => return error.InvalidCalleeTag,
             }
-            return .{ .resolved = .{ .call = .{ .cc = cc, .callee = callee } } };
+            return .{ .resolved = .{ .call = .{ .cc = cc, .callee = callee, .tail = tail } } };
         },
         7 => {
             const global_index = try reader.readU32();
@@ -572,6 +602,10 @@ fn readExtra(
             const then_edge = try readEdge(reader, tmp, block_map);
             const else_edge = try readEdge(reader, tmp, block_map);
             return .{ .brif = .{ .then_edge = then_edge, .else_edge = else_edge } };
+        },
+        10 => {
+            const index = try reader.readU32();
+            return .{ .resolved = .{ .extract_index = index } };
         },
         else => return error.InvalidExtraTag,
     }
@@ -598,7 +632,7 @@ fn readEdge(
 }
 
 fn decodeOp(tag: u8) !ir.Op {
-    if (tag > @backingInt(ir.Op.unreachable_)) return error.InvalidOpTag;
+    if (tag > @backingInt(ir.Op.extract)) return error.InvalidOpTag;
     return @fromBackingInt(@intCast(tag));
 }
 
@@ -608,6 +642,6 @@ fn decodeCmpPred(tag: u8) !ir.CmpPred {
 }
 
 fn decodeCallingConvention(tag: u8) !ir.CallingConvention {
-    if (tag > @backingInt(ir.CallingConvention.tail)) return error.InvalidCallingConvention;
+    if (tag > @backingInt(ir.CallingConvention.preserve_none)) return error.InvalidCallingConvention;
     return @fromBackingInt(@intCast(tag));
 }

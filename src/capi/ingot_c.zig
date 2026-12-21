@@ -51,7 +51,7 @@ pub const CallingConvention = enum(c_int) {
     fast = 1,
     cold = 2,
     preserve_most = 3,
-    tail = 4,
+    preserve_none = 4,
 };
 
 pub const Options = extern struct {
@@ -63,7 +63,7 @@ pub const Builder = struct {
     fb: builder_mod.FunctionBuilder,
 };
 
-fn statusFromError(err: anyerror) Status {
+pub fn statusFromError(err: anyerror) Status {
     return switch (err) {
         error.OutOfMemory => .out_of_memory,
         error.UndefinedVariable, error.InvalidParamIndex, error.BlockTerminated, error.TooManyBlockArgs, error.MissingCallee => .invalid_argument,
@@ -99,7 +99,7 @@ fn statusFromError(err: anyerror) Status {
     };
 }
 
-fn cString(ptr: ?[*:0]const u8) ?[]const u8 {
+pub fn cString(ptr: ?[*:0]const u8) ?[]const u8 {
     const p = ptr orelse return null;
     return std.mem.span(p);
 }
@@ -132,17 +132,17 @@ fn mapPred(pred: CmpPred) ir.CmpPred {
     };
 }
 
-fn mapCC(cc: CallingConvention) ir.CallingConvention {
+pub fn mapCC(cc: CallingConvention) ir.CallingConvention {
     return switch (cc) {
         .c => .c,
         .fast => .fast,
         .cold => .cold,
         .preserve_most => .preserve_most,
-        .tail => .tail,
+        .preserve_none => .preserve_none,
     };
 }
 
-fn flagsFromU32(bits: u32) ir.Flags {
+pub fn flagsFromU32(bits: u32) ir.Flags {
     return .{
         .nsw = bits & (1 << 0) != 0,
         .nuw = bits & (1 << 1) != 0,
@@ -165,12 +165,13 @@ fn naturalAlign(ty: *const Type) u32 {
             const bytes: u32 = @max(1, scalar.bits / 8);
             break :blk @min(bytes, 16);
         },
-        .ptr => 8,
+        .bf16 => 2,
+        .ptr, .ref => 8,
         else => 1,
     };
 }
 
-fn valueSlice(ptr: ?[*]*Value, count: usize) ![]const *Value {
+pub fn valueSlice(ptr: ?[*]*Value, count: usize) ![]const *Value {
     if (count == 0) return &.{};
     const p = ptr orelse return error.InvalidArgument;
     return p[0..count];
@@ -226,17 +227,35 @@ pub export fn ig_type_float(ctx: ?*Context, bits: u32) ?*const Type {
     return c.typeFloat(@intCast(bits)) catch null;
 }
 
+pub export fn ig_type_bf16(ctx: ?*Context) ?*const Type {
+    const c = ctx orelse return null;
+    return c.typeBf16() catch null;
+}
+
 pub export fn ig_type_ptr(ctx: ?*Context) ?*const Type {
     const c = ctx orelse return null;
     return c.typePtr(0) catch null;
+}
+
+pub export fn ig_type_ref(ctx: ?*Context) ?*const Type {
+    const c = ctx orelse return null;
+    return c.typeRef() catch null;
 }
 
 pub export fn ig_type_vector(ctx: ?*Context, lanes: u32, elem: ?*const Type, scalable: c_int) ?*const Type {
     const c = ctx orelse return null;
     const e = elem orelse return null;
     if (lanes == 0) return null;
-    if (e.kind == .void or e.kind == .vector) return null;
+    if (e.kind == .void or e.kind == .vector or e.kind == .tuple) return null;
     return c.typeVector(lanes, e, scalable != 0) catch null;
+}
+
+pub export fn ig_type_tuple(ctx: ?*Context, elems: ?[*]*const Type, count: usize) ?*const Type {
+    const c = ctx orelse return null;
+    if (count == 0) return null;
+    const p = elems orelse return null;
+    const slice: []const *const Type = p[0..count];
+    return c.typeTuple(slice) catch null;
 }
 
 pub export fn ig_module_new(ctx: ?*Context, name: ?[*:0]const u8) ?*Module {
@@ -438,7 +457,10 @@ pub export fn ig_const_float(builder: ?*Builder, ty: ?*const Type, value: f64) ?
     const b = builder orelse return null;
     const t = ty orelse return null;
     if (!t.isFloat()) return null;
-    const bits: u64 = switch (t.bits) {
+    const bits: u64 = if (t.isBf16()) blk: {
+        const narrowed: f32 = @floatCast(value);
+        break :blk types.f32ToBf16Bits(@bitCast(narrowed));
+    } else switch (t.bits) {
         16 => @as(u16, @bitCast(@as(f16, @floatCast(value)))),
         32 => @as(u32, @bitCast(@as(f32, @floatCast(value)))),
         64 => @bitCast(value),
@@ -453,7 +475,7 @@ pub export fn ig_const_null(builder: ?*Builder, ty: ?*const Type) ?*Value {
     return b.fb.constNull(t) catch null;
 }
 
-fn binaryExport(builder: ?*Builder, op: ir.Op, a: ?*Value, c: ?*Value, flags: u32) ?*Value {
+pub fn binaryExport(builder: ?*Builder, op: ir.Op, a: ?*Value, c: ?*Value, flags: u32) ?*Value {
     const b = builder orelse return null;
     const lhs = a orelse return null;
     const rhs = c orelse return null;

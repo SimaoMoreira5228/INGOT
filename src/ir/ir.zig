@@ -75,9 +75,34 @@ pub const Op = enum {
     ret,
     unreachable_,
 
+    add_ovf_s,
+    add_ovf_u,
+    sub_ovf_s,
+    sub_ovf_u,
+    mul_ovf_s,
+    mul_ovf_u,
+
+    add_trap_s,
+    add_trap_u,
+    sub_trap_s,
+    sub_trap_u,
+    mul_trap_s,
+    mul_trap_u,
+
+    check_bounds,
+    check_null,
+    trap,
+
+    udiv_safe,
+    sdiv_safe,
+    urem_safe,
+    srem_safe,
+
+    extract,
+
     pub fn isTerminator(self: Op) bool {
         return switch (self) {
-            .br, .brif, .ret, .unreachable_ => true,
+            .br, .brif, .ret, .unreachable_, .trap => true,
             else => false,
         };
     }
@@ -93,6 +118,15 @@ pub const Op = enum {
             .brif,
             .ret,
             .unreachable_,
+            .add_trap_s,
+            .add_trap_u,
+            .sub_trap_s,
+            .sub_trap_u,
+            .mul_trap_s,
+            .mul_trap_u,
+            .check_bounds,
+            .check_null,
+            .trap,
             => false,
             else => true,
         };
@@ -100,7 +134,36 @@ pub const Op = enum {
 
     pub fn isBinaryInt(self: Op) bool {
         return switch (self) {
-            .add, .sub, .mul, .udiv, .sdiv, .urem, .srem, .and_, .or_, .xor, .shl, .lshr, .ashr => true,
+            .add,
+            .sub,
+            .mul,
+            .udiv,
+            .sdiv,
+            .urem,
+            .srem,
+            .and_,
+            .or_,
+            .xor,
+            .shl,
+            .lshr,
+            .ashr,
+            .udiv_safe,
+            .sdiv_safe,
+            .urem_safe,
+            .srem_safe,
+            .add_ovf_s,
+            .add_ovf_u,
+            .sub_ovf_s,
+            .sub_ovf_u,
+            .mul_ovf_s,
+            .mul_ovf_u,
+            .add_trap_s,
+            .add_trap_u,
+            .sub_trap_s,
+            .sub_trap_u,
+            .mul_trap_s,
+            .mul_trap_u,
+            => true,
             else => false,
         };
     }
@@ -139,7 +202,7 @@ pub const CallingConvention = enum {
     fast,
     cold,
     preserve_most,
-    tail,
+    preserve_none,
 };
 
 pub const MemoryInfo = struct {
@@ -184,6 +247,7 @@ pub const Callee = union(enum) {
 pub const CallInfo = struct {
     cc: CallingConvention = .c,
     callee: Callee,
+    tail: bool = false,
 };
 
 pub const Extra = union(enum) {
@@ -197,6 +261,7 @@ pub const Extra = union(enum) {
     global: *Global,
     br: Edge,
     brif: BrIfInfo,
+    extract_index: u32,
 };
 
 pub const Value = struct {
@@ -211,6 +276,9 @@ pub const Value = struct {
     prev: ?*Value = null,
     next: ?*Value = null,
     param_index: u32 = 0,
+    trap_code: u16 = 0,
+    secret: bool = false,
+    frame_state: []const *Value = &.{},
 
     pub fn isParam(self: *const Value) bool {
         return self.op == .param;
@@ -355,6 +423,10 @@ pub const Function = struct {
             for (v.operands) |*op| {
                 if (op.* == old) op.* = new;
             }
+            const frame_state = @constCast(v.frame_state);
+            for (frame_state) |*fs| {
+                if (fs.* == old) fs.* = new;
+            }
             switch (v.extra) {
                 .br => |*e| replaceInArgs(e.args, old, new),
                 .brif => |*b| {
@@ -468,6 +540,7 @@ pub const Context = struct {
     arena: *std.heap.ArenaAllocator,
     alloc: std.mem.Allocator,
     types: std.AutoHashMap(TypeKey, *const Type),
+    tuple_types: std.ArrayList(*const Type) = .empty,
     modules: std.ArrayList(*Module) = .empty,
 
     pub fn init(gpa: std.mem.Allocator) !Context {
@@ -489,6 +562,7 @@ pub const Context = struct {
     }
 
     pub fn internType(self: *Context, ty: Type) !*const Type {
+        if (ty.kind == .tuple) return self.typeTuple(ty.elems);
         const key = ty.key();
         if (self.types.get(key)) |existing| return existing;
         const p = try self.alloc.create(Type);
@@ -510,17 +584,53 @@ pub const Context = struct {
         return self.internType(.{ .kind = .float, .bits = bits });
     }
 
+    pub fn typeBf16(self: *Context) !*const Type {
+        return self.internType(.{ .kind = .bf16, .bits = 16 });
+    }
+
     pub fn typePtr(self: *Context, address_space: u32) !*const Type {
         return self.internType(.{ .kind = .ptr, .address_space = address_space });
     }
 
+    pub fn typeRef(self: *Context) !*const Type {
+        return self.internType(.{ .kind = .ref });
+    }
+
     pub fn typeVector(self: *Context, lanes: u32, elem: *const Type, scalable: bool) !*const Type {
+        if (lanes == 0) return error.InvalidType;
+        if (elem.kind == .void or elem.kind == .vector or elem.kind == .tuple) return error.InvalidType;
         return self.internType(.{
             .kind = .vector,
             .lanes = lanes,
             .scalable = scalable,
             .elem = elem,
         });
+    }
+
+    pub fn typeTuple(self: *Context, elems: []const *const Type) !*const Type {
+        if (elems.len == 0) return error.InvalidType;
+        for (elems) |elem| {
+            if (elem.kind == .void or elem.kind == .tuple) return error.InvalidType;
+        }
+        for (self.tuple_types.items) |existing| {
+            if (existing.elems.len != elems.len) continue;
+            var same = true;
+            for (existing.elems, elems) |a, b| {
+                if (a != b) {
+                    same = false;
+                    break;
+                }
+            }
+            if (same) return existing;
+        }
+        const owned = try self.alloc.dupe(*const Type, elems);
+        const p = try self.alloc.create(Type);
+        p.* = .{
+            .kind = .tuple,
+            .elems = owned,
+        };
+        try self.tuple_types.append(self.alloc, p);
+        return p;
     }
 
     pub fn createModule(self: *Context, name: []const u8) !*Module {

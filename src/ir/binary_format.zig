@@ -3,8 +3,9 @@ const ir = @import("ir.zig");
 const types = @import("types.zig");
 
 pub const magic = [_]u8{ 'I', 'G', 'B', 0 };
-pub const version: u32 = 2;
+pub const version: u32 = 3;
 pub const max_type_depth: usize = 64;
+pub const max_tuple_elems: u32 = 1024;
 
 pub const Writer = struct {
     gpa: std.mem.Allocator,
@@ -105,6 +106,11 @@ pub const Writer = struct {
         if (ty.kind == .vector) {
             const elem = ty.elem orelse return error.InvalidType;
             try self.writeType(elem, depth + 1);
+        } else if (ty.kind == .tuple) {
+            try self.writeCount(ty.elems.len);
+            for (ty.elems) |elem| {
+                try self.writeType(elem, depth + 1);
+            }
         }
     }
 };
@@ -210,7 +216,7 @@ pub fn readType(reader: *Reader, ctx: *ir.Context, depth: usize) !*const types.T
     if (depth > max_type_depth) return error.TypeTooDeep;
 
     const kind_tag = try reader.readU8();
-    if (kind_tag > @backingInt(types.Type.Kind.vector)) return error.InvalidTypeTag;
+    if (kind_tag > @backingInt(types.Type.Kind.tuple)) return error.InvalidTypeTag;
     const kind: types.Type.Kind = @fromBackingInt(@intCast(kind_tag));
     const bits = try reader.readU16();
     const lanes = try reader.readU32();
@@ -223,12 +229,26 @@ pub fn readType(reader: *Reader, ctx: *ir.Context, depth: usize) !*const types.T
         .int, .float => {
             if (bits == 0 or bits > types.max_int_bits) return error.InvalidType;
         },
-        .ptr => {},
+        .bf16 => {
+            if (bits != 16) return error.InvalidType;
+        },
+        .ptr, .ref => {},
         .vector => {
             if (lanes == 0) return error.InvalidType;
             const element = try readType(reader, ctx, depth + 1);
-            if (element.kind == .void or element.kind == .vector) return error.InvalidType;
+            if (element.kind == .void or element.kind == .vector or element.kind == .tuple) return error.InvalidType;
             elem = element;
+        },
+        .tuple => {
+            const count = try reader.readCount(12);
+            if (count == 0 or count > max_tuple_elems) return error.InvalidType;
+            const elems = try ctx.alloc.alloc(*const types.Type, @as(usize, count));
+            for (elems) |*slot| {
+                const element = try readType(reader, ctx, depth + 1);
+                if (element.kind == .void or element.kind == .tuple) return error.InvalidType;
+                slot.* = element;
+            }
+            return ctx.typeTuple(elems);
         },
     }
 
