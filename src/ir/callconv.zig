@@ -100,11 +100,68 @@ pub fn x86RegisterIsFrame(name: []const u8) bool {
     return std.mem.eql(u8, name, "rsp") or std.mem.eql(u8, name, "rbp");
 }
 
-fn dupeStringList(alloc: std.mem.Allocator, list: []const []const u8) ![]const []const u8 {
+pub const Aarch64RegisterClass = enum {
+    gpr,
+    fpr,
+};
+
+pub const Aarch64Register = struct {
+    class: Aarch64RegisterClass,
+    index: u5,
+};
+
+pub fn aarch64Register(name: []const u8) ?Aarch64Register {
+    if (name.len < 2 or name.len > 3) return null;
+    const digits = name[1..];
+    if (digits.len == 2 and digits[0] == '0') return null;
+    for (digits) |ch| {
+        if (ch < '0' or ch > '9') return null;
+    }
+    const index = std.fmt.parseInt(u8, digits, 10) catch return null;
+    switch (name[0]) {
+        'x' => {
+            if (index > 30) return null;
+            return .{ .class = .gpr, .index = @intCast(index) };
+        },
+        'v', 's', 'd' => {
+            if (index > 31) return null;
+            return .{ .class = .fpr, .index = @intCast(index) };
+        },
+        else => return null,
+    }
+}
+
+pub fn aarch64RegisterIsFrame(reg: Aarch64Register) bool {
+    return reg.class == .gpr and (reg.index == 29 or reg.index == 30);
+}
+
+fn dupeCanonicalList(
+    alloc: std.mem.Allocator,
+    target: TargetArch,
+    list: []const []const u8,
+) ![]const []const u8 {
     if (list.len == 0) return &.{};
     const out = try alloc.alloc([]const u8, list.len);
     for (list, 0..) |item, i| {
-        out[i] = try alloc.dupe(u8, item);
+        if (target != .aarch64) {
+            out[i] = try alloc.dupe(u8, item);
+            continue;
+        }
+        const reg = aarch64Register(item) orelse {
+            out[i] = try alloc.dupe(u8, item);
+            continue;
+        };
+        const prefix: u8 = if (reg.class == .gpr) 'x' else 'v';
+        var buf: [4]u8 = undefined;
+        buf[0] = prefix;
+        if (reg.index >= 10) {
+            buf[1] = '0' + @as(u8, reg.index / 10);
+            buf[2] = '0' + @as(u8, reg.index % 10);
+            out[i] = try alloc.dupe(u8, buf[0..3]);
+        } else {
+            buf[1] = '0' + @as(u8, reg.index);
+            out[i] = try alloc.dupe(u8, buf[0..2]);
+        }
     }
     return out;
 }
@@ -152,10 +209,10 @@ pub fn addCallConv(module: anytype, desc: CallConvDesc) !*CallConvDesc {
     if (findCallConv(module, desc.name, desc.target) != null) return error.DuplicateCallConv;
     const alloc = module.ctx.alloc;
     const name = try alloc.dupe(u8, desc.name);
-    const args = try dupeStringList(alloc, desc.args);
-    const fp_args = try dupeStringList(alloc, desc.fp_args);
-    const returns = try dupeStringList(alloc, desc.returns);
-    const preserved = try dupeStringList(alloc, desc.preserved);
+    const args = try dupeCanonicalList(alloc, desc.target, desc.args);
+    const fp_args = try dupeCanonicalList(alloc, desc.target, desc.fp_args);
+    const returns = try dupeCanonicalList(alloc, desc.target, desc.returns);
+    const preserved = try dupeCanonicalList(alloc, desc.target, desc.preserved);
     const owned = try alloc.create(CallConvDesc);
     owned.* = .{
         .name = name,
@@ -200,12 +257,41 @@ pub fn verifyCallConv(desc: *const CallConvDesc) VerifyError!void {
             try validateRegList(desc.returns, null, false);
             try validateRegList(desc.preserved, null, false);
         },
+        .aarch64 => {
+            try validateAarch64RegList(desc.args, .gpr, false);
+            try validateAarch64RegList(desc.fp_args, .fpr, false);
+            try validateAarch64RegList(desc.returns, null, false);
+            try validateAarch64RegList(desc.preserved, null, true);
+        },
         else => {
             try validateRegList(desc.args, null, true);
             try validateRegList(desc.fp_args, null, true);
             try validateRegList(desc.returns, null, true);
             try validateRegList(desc.preserved, null, true);
         },
+    }
+}
+
+fn validateAarch64RegList(
+    list: []const []const u8,
+    required_class: ?Aarch64RegisterClass,
+    allow_frame: bool,
+) VerifyError!void {
+    var seen_gpr = @as([32]bool, @splat(false));
+    var seen_fpr = @as([32]bool, @splat(false));
+    for (list) |name| {
+        const reg = aarch64Register(name) orelse return error.InvalidCallConv;
+        if (required_class) |expected| {
+            if (reg.class != expected) return error.InvalidCallConv;
+        }
+        if (reg.class == .gpr) {
+            if (!allow_frame and aarch64RegisterIsFrame(reg)) return error.InvalidCallConv;
+            if (seen_gpr[reg.index]) return error.InvalidCallConv;
+            seen_gpr[reg.index] = true;
+        } else {
+            if (seen_fpr[reg.index]) return error.InvalidCallConv;
+            seen_fpr[reg.index] = true;
+        }
     }
 }
 

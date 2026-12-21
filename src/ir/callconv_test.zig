@@ -67,6 +67,7 @@ test "callconv declarations and custom calls print and parse canonically" {
     defer alloc.free(printed);
     try std.testing.expect(std.mem.indexOf(u8, printed, "callconv @vm_op on x86_64 {") != null);
     try std.testing.expect(std.mem.indexOf(u8, printed, "args: r12 r13 r14 r15 rbx") != null);
+    try std.testing.expect(std.mem.indexOf(u8, printed, "fp_args: v0 v1") != null);
     try std.testing.expect(std.mem.indexOf(u8, printed, "stack: align 16, no red zone") != null);
     try std.testing.expect(std.mem.indexOf(u8, printed, "stack: align 16, red zone") != null);
     try std.testing.expect(std.mem.indexOf(u8, printed, "func callconv @vm_op @vm_add") != null);
@@ -147,6 +148,8 @@ test "callconv binary round-trip version 4" {
     try std.testing.expect(!x86.red_zone);
     const arm = decoded.findCallConv("vm_op", .aarch64).?;
     try std.testing.expectEqualStrings("x23", arm.args[4]);
+    try std.testing.expectEqualStrings("v0", arm.fp_args[0]);
+    try std.testing.expectEqualStrings("v1", arm.fp_args[1]);
     try std.testing.expect(arm.red_zone);
 
     const vm_add = decoded.findFunction("vm_add").?;
@@ -244,4 +247,70 @@ test "verifier rejects invalid callconv declarations" {
     ;
     const module = try text.parseModule(alloc, &ctx, ok);
     try verifier.verifyModule(alloc, module);
+}
+
+test "aarch64 callconv registers canonicalize and validate" {
+    const source =
+        \\callconv @arm on aarch64 {
+        \\  args: x0 x28
+        \\  fp_args: d0 s1 v2
+        \\  returns: x1 x2 d3
+        \\  preserved: x29 x30 x9 v8
+        \\  stack: align 32, no red zone
+        \\}
+    ;
+    var ctx = try ir.Context.init(alloc);
+    defer ctx.deinit();
+    const module = try text.parseModule(alloc, &ctx, source);
+    try verifier.verifyModule(alloc, module);
+    const desc = module.findCallConv("arm", .aarch64).?;
+    try std.testing.expectEqualStrings("v0", desc.fp_args[0]);
+    try std.testing.expectEqualStrings("v1", desc.fp_args[1]);
+    try std.testing.expectEqualStrings("v2", desc.fp_args[2]);
+    try std.testing.expectEqualStrings("v3", desc.returns[2]);
+    try std.testing.expectEqual(@as(usize, 4), desc.preserved.len);
+    try std.testing.expectEqual(@as(u32, 32), desc.stack_align);
+    try std.testing.expect(!desc.red_zone);
+
+    const printed = try text.printModule(alloc, module);
+    defer alloc.free(printed);
+    try std.testing.expect(std.mem.indexOf(u8, printed, "args: x0 x28") != null);
+    try std.testing.expect(std.mem.indexOf(u8, printed, "fp_args: v0 v1 v2") != null);
+    try std.testing.expect(std.mem.indexOf(u8, printed, "returns: x1 x2 v3") != null);
+    try std.testing.expect(std.mem.indexOf(u8, printed, "preserved: x29 x30 x9 v8") != null);
+
+    try expectInvalidAarch64Conv("args: x29");
+    try expectInvalidAarch64Conv("args: x30");
+    try expectInvalidAarch64Conv("args: sp");
+    try expectInvalidAarch64Conv("args: xzr");
+    try expectInvalidAarch64Conv("args: wzr");
+    try expectInvalidAarch64Conv("args: x31");
+    try expectInvalidAarch64Conv("args: x01");
+    try expectInvalidAarch64Conv("args: v0");
+    try expectInvalidAarch64Conv("args: rax");
+    try expectInvalidAarch64Conv("args: x0 x0");
+    try expectInvalidAarch64Conv("fp_args: x0");
+    try expectInvalidAarch64Conv("fp_args: v32");
+    try expectInvalidAarch64Conv("fp_args: d0 v0");
+    try expectInvalidAarch64Conv("fp_args: s0 d0 v0");
+    try expectInvalidAarch64Conv("returns: x29");
+    try expectInvalidAarch64Conv("returns: x30");
+    try expectInvalidAarch64Conv("returns: sp");
+    try expectInvalidAarch64Conv("returns: d1 v1");
+    try expectInvalidAarch64Conv("preserved: sp");
+    try expectInvalidAarch64Conv("preserved: xzr");
+    try expectInvalidAarch64Conv("preserved: d2 v2");
+    try expectInvalidAarch64Conv("stack: align 3");
+}
+
+fn expectInvalidAarch64Conv(clause: []const u8) !void {
+    const source = try std.fmt.allocPrint(alloc,
+        \\callconv @bad on aarch64 {{
+        \\  {s}
+        \\}}
+    , .{clause});
+    defer alloc.free(source);
+    var ctx = try ir.Context.init(alloc);
+    defer ctx.deinit();
+    try std.testing.expectError(error.InvalidCallConv, text.parseModule(alloc, &ctx, source));
 }

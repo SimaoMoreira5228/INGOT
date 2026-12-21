@@ -31,6 +31,18 @@ test "aarch64 encoder moves and integer operations" {
     try enc.subImm64(R.x9, R.x10, 0x123);
     try expectCode(&enc, &.{ 0x49, 0x8D, 0x04, 0xD1 });
 
+    try enc.addImm64Lsl12(R.x9, R.x10, 1);
+    try expectCode(&enc, &.{ 0x49, 0x05, 0x40, 0x91 });
+
+    try enc.subImm64Lsl12(R.x9, R.x10, 1);
+    try expectCode(&enc, &.{ 0x49, 0x05, 0x40, 0xD1 });
+
+    try enc.andAlign64(R.x30, R.x30, 5);
+    try expectCode(&enc, &.{ 0xDE, 0xEB, 0x7B, 0x92 });
+
+    try enc.andAlign64(R.x30, R.x30, 6);
+    try expectCode(&enc, &.{ 0xDE, 0xE7, 0x7A, 0x92 });
+
     try enc.addReg64(R.x9, R.x10, R.x11);
     try expectCode(&enc, &.{ 0x49, 0x01, 0x0B, 0x8B });
 
@@ -104,6 +116,12 @@ test "aarch64 encoder extensions, comparisons, memory, and branches" {
 
     try enc.strS(0, R.sp, 4);
     try expectCode(&enc, &.{ 0xE0, 0x07, 0x00, 0xBD });
+
+    try enc.ldrQ(0, R.x10, 16);
+    try expectCode(&enc, &.{ 0x40, 0x05, 0xC0, 0x3D });
+
+    try enc.strQ(0, R.sp, 16);
+    try expectCode(&enc, &.{ 0xE0, 0x07, 0x80, 0x3D });
 
     try enc.saveFrame();
     try expectCode(&enc, &.{ 0xFD, 0x7B, 0xBF, 0xA9 });

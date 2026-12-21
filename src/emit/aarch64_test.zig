@@ -80,6 +80,46 @@ test "aarch64 ELF object header and relocation types" {
     try std.testing.expect(std.mem.indexOf(u8, bytes, "external_fn") != null);
 }
 
+test "aarch64 ELF maps jump26 relocation" {
+    const text = [_]u8{ 0x00, 0x00, 0x00, 0x14 };
+    const functions = [_]object_types.FunctionInfo{
+        .{ .name = "caller", .offset = 0, .size = 4 },
+    };
+    const relocs = [_]object_types.Reloc{
+        .{ .offset = 0, .symbol = "target", .kind = .jump26, .addend = 0 },
+    };
+
+    const bytes = try elf.emitElf64ForArch(
+        std.testing.allocator,
+        .aarch64,
+        &text,
+        &functions,
+        &relocs,
+        &.{},
+        &.{},
+    );
+    defer std.testing.allocator.free(bytes);
+
+    const rela = relaOffset(bytes);
+    const info = readU64(bytes, rela + 8);
+    try std.testing.expectEqual(@as(u64, 282), info & 0xffffffff);
+    try std.testing.expectEqual(@as(u64, 2), info >> 32);
+    try std.testing.expectEqual(@as(i64, 0), readI64(bytes, rela + 16));
+
+    try std.testing.expectError(
+        error.RelocationArchMismatch,
+        elf.emitElf64ForArch(
+            std.testing.allocator,
+            .x86_64,
+            &text,
+            &functions,
+            &relocs,
+            &.{},
+            &.{},
+        ),
+    );
+}
+
 test "ELF rejects relocation kinds for the wrong architecture" {
     const text = [_]u8{ 0, 0, 0, 0 };
     const functions = [_]object_types.FunctionInfo{

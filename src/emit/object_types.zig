@@ -19,6 +19,7 @@ pub const RelocKind = enum {
     jump32,
     pc32,
     call26,
+    jump26,
     adr_prel_pg_hi21,
     add_abs_lo12_nc,
 };

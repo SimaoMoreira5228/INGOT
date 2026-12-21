@@ -221,21 +221,6 @@ test "aarch64 compile rejects unsupported signatures and constructs" {
     }
 
     {
-        const mod = try ctx.createModule("tail_call");
-        const helper = try mod.createFunction("helper", .c, &.{i64_ty}, i64_ty);
-        {
-            var fb = try FunctionBuilder.init(helper);
-            _ = try fb.ret(helper.params.items[0]);
-        }
-        const func = try mod.createFunction("f", .c, &.{i64_ty}, i64_ty);
-        var fb = try FunctionBuilder.init(func);
-        const x = try fb.paramVar(0, "x");
-        const call = try fb.callWithTail(.{ .function = helper }, &.{try fb.use(x)}, i64_ty, .c, true);
-        _ = try fb.ret(call);
-        try expectUnsupported(mod);
-    }
-
-    {
         const mod = try ctx.createModule("non_c_call");
         const helper = try mod.createFunction("helper", .c, &.{i64_ty}, i64_ty);
         {
@@ -301,6 +286,233 @@ test "aarch64 compile rejects unsupported signatures and constructs" {
         _ = try fb.ret(zero);
         try expectUnsupported(mod);
     }
+}
+
+test "aarch64 compile custom convention functions, calls, and indirect calls" {
+    var ctx = try ir.Context.init(std.testing.allocator);
+    defer ctx.deinit();
+    const source =
+        \\callconv @vm on aarch64 {
+        \\  args: x9 x10 x11
+        \\  fp_args: v2 v3
+        \\  returns: x1 x2 v1
+        \\  preserved: none
+        \\  stack: align 32, no red zone
+        \\}
+        \\func callconv @vm @vm_add(%a: i64, %b: i64) -> i64 {
+        \\  entry:
+        \\    %r = add.i64 %a, %b
+        \\    ret %r
+        \\}
+        \\func callconv @vm @vm_fpx(%x: f64, %y: f64, %k: i64) -> f64 {
+        \\  entry:
+        \\    %s = fadd.f64 %x, %y
+        \\    %kf = sitofp.f64 %k
+        \\    %r = fadd.f64 %s, %kf
+        \\    ret %r
+        \\}
+        \\func callconv @vm @vm_indirect(%fn: ptr, %a: i64, %b: i64) -> i64 {
+        \\  entry:
+        \\    %r = call.i64 callconv @vm %fn(%a, %b)
+        \\    ret %r
+        \\}
+        \\func @call_vm(%a: i64, %b: i64) -> i64 {
+        \\  entry:
+        \\    %r = call.i64 callconv @vm @vm_add(%a, %b)
+        \\    ret %r
+        \\}
+        \\func @call_fpx(%x: f64, %y: f64, %k: i64) -> f64 {
+        \\  entry:
+        \\    %r = call.f64 callconv @vm @vm_fpx(%x, %y, %k)
+        \\    ret %r
+        \\}
+        \\func @call_vm_indirect(%fn: ptr, %a: i64, %b: i64) -> i64 {
+        \\  entry:
+        \\    %r = call.i64 callconv @vm @vm_indirect(%fn, %a, %b)
+        \\    ret %r
+        \\}
+    ;
+    const mod = try text.parseModule(std.testing.allocator, &ctx, source);
+    const compiled = try codegen.compileModule(std.testing.allocator, mod, .{});
+    defer freeCompiled(compiled);
+
+    try std.testing.expectEqual(@as(usize, 6), compiled.functions.len);
+    try std.testing.expectEqual(@as(usize, 3), compiled.relocs.len);
+    const symbols = [_][]const u8{ "vm_add", "vm_fpx", "vm_indirect" };
+    for (compiled.relocs, 0..) |reloc, i| {
+        try std.testing.expectEqual(codegen.RelocKind.call26, reloc.kind);
+        try std.testing.expectEqualStrings(symbols[i], reloc.symbol);
+    }
+    try std.testing.expect(std.mem.indexOf(u8, compiled.text, &.{ 0xDE, 0xEB, 0x7B, 0x92 }) != null);
+}
+
+test "aarch64 compile tail call relocations and register limits" {
+    var ctx = try ir.Context.init(std.testing.allocator);
+    defer ctx.deinit();
+    const source =
+        \\callconv @vm on aarch64 {
+        \\  args: x9 x10
+        \\  returns: x1
+        \\  preserved: none
+        \\}
+        \\func @callee(%x: i64) -> i64 {
+        \\  entry:
+        \\    ret %x
+        \\}
+        \\func @tail_c(%x: i64) -> i64 {
+        \\  entry:
+        \\    %r = call.i64 tail @callee(%x)
+        \\    ret %r
+        \\}
+        \\func callconv @vm @vm_tail(%x: i64) -> i64 {
+        \\  entry:
+        \\    %r = call.i64 callconv @vm tail @vm_tail(%x)
+        \\    ret %r
+        \\}
+        \\func @tail_ext(%x: i64) -> i64 {
+        \\  entry:
+        \\    %r = call.i64 tail @external_fn(%x)
+        \\    ret %r
+        \\}
+        \\func @tail_max(%a0: i64, %a1: i64, %a2: i64, %a3: i64, %a4: i64, %a5: i64, %a6: i64, %a7: i64, %f0: f64, %f1: f64, %f2: f64, %f3: f64, %f4: f64, %f5: f64, %f6: f64, %f7: f64) -> f64 {
+        \\  entry:
+        \\    %r = call.f64 tail @external_fn(%a0, %a1, %a2, %a3, %a4, %a5, %a6, %a7, %f0, %f1, %f2, %f3, %f4, %f5, %f6, %f7)
+        \\    ret %r
+        \\}
+    ;
+    const mod = try text.parseModule(std.testing.allocator, &ctx, source);
+    const compiled = try codegen.compileModule(std.testing.allocator, mod, .{});
+    defer freeCompiled(compiled);
+
+    try std.testing.expectEqual(@as(usize, 4), compiled.relocs.len);
+    const symbols = [_][]const u8{ "callee", "vm_tail", "external_fn", "external_fn" };
+    for (compiled.relocs, 0..) |reloc, i| {
+        try std.testing.expectEqual(codegen.RelocKind.jump26, reloc.kind);
+        try std.testing.expectEqual(@as(i64, 0), reloc.addend);
+        try std.testing.expectEqualStrings(symbols[i], reloc.symbol);
+        try std.testing.expectEqual(@as(u32, 0), reloc.offset % 4);
+        const offset: usize = reloc.offset;
+        try std.testing.expectEqualSlices(u8, &.{ 0x00, 0x00, 0x00, 0x14 }, compiled.text[offset..][0..4]);
+    }
+}
+
+fn expectCompileUnsupported(source: []const u8) !void {
+    var ctx = try ir.Context.init(std.testing.allocator);
+    defer ctx.deinit();
+    const mod = try text.parseModule(std.testing.allocator, &ctx, source);
+    const result = codegen.compileModule(std.testing.allocator, mod, .{});
+    if (result) |compiled| {
+        freeCompiled(compiled);
+        return error.TestUnexpectedResult;
+    } else |err| {
+        try std.testing.expectEqual(error.Unsupported, err);
+    }
+}
+
+test "aarch64 compile rejects invalid custom conventions and tail call cases" {
+    try expectCompileUnsupported(
+        \\callconv @conflict on aarch64 {
+        \\  args: x9
+        \\  returns: x9
+        \\  preserved: x9
+        \\}
+        \\func callconv @conflict @f(%x: i64) -> i64 {
+        \\  entry:
+        \\    ret %x
+        \\}
+    );
+    try expectCompileUnsupported(
+        \\callconv @x86_only on x86_64 {
+        \\  args: rdi
+        \\  returns: rax
+        \\}
+        \\func callconv @x86_only @f(%x: i64) -> i64 {
+        \\  entry:
+        \\    ret %x
+        \\}
+    );
+    try expectCompileUnsupported(
+        \\callconv @one on aarch64 {
+        \\  args: x0
+        \\  returns: x1
+        \\}
+        \\func callconv @one @f(%a: i64, %b: i64) -> i64 {
+        \\  entry:
+        \\    %r = add.i64 %a, %b
+        \\    ret %r
+        \\}
+    );
+    try expectCompileUnsupported(
+        \\callconv @intret on aarch64 {
+        \\  args: x0 x1
+        \\  returns: x1
+        \\}
+        \\func callconv @intret @f(%x: f64) -> f64 {
+        \\  entry:
+        \\    ret %x
+        \\}
+    );
+    try expectCompileUnsupported(
+        \\callconv @wide on aarch64 {
+        \\  args: x0
+        \\  returns: x1
+        \\}
+        \\func callconv @wide @f(%x: i128) -> i128 {
+        \\  entry:
+        \\    ret %x
+        \\}
+    );
+    try expectCompileUnsupported(
+        \\callconv @tail_pres on aarch64 {
+        \\  args: x9
+        \\  returns: x1
+        \\  preserved: x9
+        \\}
+        \\func callconv @tail_pres @loop(%x: i64) -> i64 {
+        \\  entry:
+        \\    %r = call.i64 callconv @tail_pres tail @loop(%x)
+        \\    ret %r
+        \\}
+    );
+    try expectCompileUnsupported(
+        \\callconv @big on aarch64 {
+        \\  args: x0
+        \\  returns: x1
+        \\  stack: align 2097152
+        \\}
+        \\func callconv @big @f(%x: i64) -> i64 {
+        \\  entry:
+        \\    ret %x
+        \\}
+    );
+    try expectCompileUnsupported(
+        \\func @helper(%x: i64) -> i64 {
+        \\  entry:
+        \\    ret %x
+        \\}
+        \\func @alloca_tail(%x: i64) -> i64 {
+        \\  entry:
+        \\    %p = alloca.i64 1, align 8
+        \\    %r = call.i64 tail @helper(%x)
+        \\    ret %r
+        \\}
+    );
+    try expectCompileUnsupported(
+        \\callconv @vm on aarch64 {
+        \\  args: x9 x10
+        \\  returns: x1
+        \\}
+        \\func callconv @vm @f(%x: i64) -> i64 {
+        \\  entry:
+        \\    %r = add.i64 %x, %x
+        \\    ret %r
+        \\}
+        \\func @call_too_many(%x: i64) -> i64 {
+        \\  entry:
+        \\    %r = call.i64 callconv @vm @ext(%x, %x, %x)
+        \\    ret %r
+        \\}
+    );
 }
 
 test "aarch64 compile rejects calls with stack-passed arguments" {

@@ -266,6 +266,26 @@ test "jit unsupported constructs return errors" {
     }
 }
 
+test "x86 codegen rejects seven integer argument C tail calls" {
+    var ctx = try ir.Context.init(std.testing.allocator);
+    defer ctx.deinit();
+    const i64_ty = try ctx.typeInt(64);
+    const mod = try ctx.createModule("seven_int_tail");
+    const params = [_]*const Type{ i64_ty, i64_ty, i64_ty, i64_ty, i64_ty, i64_ty, i64_ty };
+    const func = try mod.createFunction("f", .c, &params, i64_ty);
+    var fb = try FunctionBuilder.init(func);
+    const args = try std.testing.allocator.alloc(*ir.Value, params.len);
+    defer std.testing.allocator.free(args);
+    for (0..params.len) |i| {
+        const param = try fb.paramVar(@intCast(i), null);
+        args[i] = try fb.use(param);
+    }
+    const result = try fb.callWithTail(.{ .symbol = "external_fn" }, args, i64_ty, .c, true);
+    _ = try fb.ret(result);
+    try verifier.verifyModule(std.testing.allocator, mod);
+    try std.testing.expectError(error.Unsupported, codegen.compileModule(std.testing.allocator, mod, .{}));
+}
+
 test "encoder emits direct and indirect jump bytes" {
     var enc = encode.Encoder.init(std.testing.allocator);
     defer enc.deinit();

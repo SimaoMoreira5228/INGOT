@@ -27,6 +27,17 @@ pub const Regs = struct {
     pub const x15: Reg = 15;
     pub const x16: Reg = 16;
     pub const x17: Reg = 17;
+    pub const x18: Reg = 18;
+    pub const x19: Reg = 19;
+    pub const x20: Reg = 20;
+    pub const x21: Reg = 21;
+    pub const x22: Reg = 22;
+    pub const x23: Reg = 23;
+    pub const x24: Reg = 24;
+    pub const x25: Reg = 25;
+    pub const x26: Reg = 26;
+    pub const x27: Reg = 27;
+    pub const x28: Reg = 28;
     pub const x29: Reg = 29;
     pub const x30: Reg = 30;
     pub const sp: Reg = 31;
@@ -194,12 +205,30 @@ pub const Encoder = struct {
         try self.emitVoid(word);
     }
 
+    pub fn addImm64Lsl12(self: *Encoder, rd: Reg, rn: Reg, imm12: u12) Error!void {
+        const word = 0x91400000 | (@as(u32, imm12) << 10) | (@as(u32, rn) << 5) | rd;
+        try self.emitVoid(word);
+    }
+
+    pub fn subImm64Lsl12(self: *Encoder, rd: Reg, rn: Reg, imm12: u12) Error!void {
+        const word = 0xD1400000 | (@as(u32, imm12) << 10) | (@as(u32, rn) << 5) | rd;
+        try self.emitVoid(word);
+    }
+
     fn shiftRegBase(self: *Encoder, base: u32, rd: Reg, rn: Reg, rm: Reg) Error!void {
         try self.emitVoid(base | (@as(u32, rm) << 16) | (@as(u32, rn) << 5) | rd);
     }
 
     pub fn addReg64(self: *Encoder, rd: Reg, rn: Reg, rm: Reg) Error!void {
         try self.shiftRegBase(0x8B000000, rd, rn, rm);
+    }
+
+    pub fn andAlign64(self: *Encoder, rd: Reg, rn: Reg, shift: u6) Error!void {
+        if (shift < 1 or shift > 63) return error.InvalidImmediate;
+        const immr: u32 = (64 - @as(u32, shift)) & 0x3F;
+        const imms: u32 = (63 - @as(u32, shift)) & 0x3F;
+        const word = 0x92400000 | (immr << 16) | (imms << 10) | (@as(u32, rn) << 5) | rd;
+        try self.emitVoid(word);
     }
 
     pub fn addReg32(self: *Encoder, rd: Reg, rn: Reg, rm: Reg) Error!void {
@@ -418,6 +447,14 @@ pub const Encoder = struct {
 
     pub fn strD(self: *Encoder, rt: FReg, rn: Reg, offset: u32) Error!void {
         try self.loadStoreImm(0xFD000000, rt, rn, offset, 8);
+    }
+
+    pub fn ldrQ(self: *Encoder, rt: FReg, rn: Reg, offset: u32) Error!void {
+        try self.loadStoreImm(0x3DC00000, rt, rn, offset, 16);
+    }
+
+    pub fn strQ(self: *Encoder, rt: FReg, rn: Reg, offset: u32) Error!void {
+        try self.loadStoreImm(0x3D800000, rt, rn, offset, 16);
     }
 
     pub fn bPlaceholder(self: *Encoder) Error!usize {

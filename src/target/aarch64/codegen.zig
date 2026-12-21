@@ -116,7 +116,17 @@ fn compileFunction(
     enc: *encode.Encoder,
     relocs: *std.ArrayList(Reloc),
 ) Error!FunctionInfo {
-    try abi.validateFunctionSignature(func);
+    var custom = try abi.resolveConvention(arena, func);
+    var preserved: []abi.Preserved = &.{};
+    if (custom) |*conv| {
+        try abi.validateFunctionSignature(func, conv);
+        preserved = conv.preserved;
+    } else {
+        try abi.validateFunctionSignature(func, null);
+        if (funcHasCustomCall(func)) {
+            preserved = try abi.cPreserved(arena);
+        }
+    }
 
     try enc.padTo(16);
     const start = enc.len();
@@ -156,6 +166,9 @@ fn compileFunction(
         .fixups = .empty,
         .block_labels = block_labels,
         .frame_size = 0,
+        .custom = custom,
+        .preserved = preserved,
+        .preserve_slots = &.{},
     };
 
     const frame = try self.layout();
@@ -172,4 +185,19 @@ fn compileFunction(
         .offset = @intCast(start),
         .size = @intCast(size),
     };
+}
+
+fn funcHasCustomCall(func: *Function) bool {
+    for (func.values.items) |v| {
+        if (v.op != .call) continue;
+        const info = switch (v.extra) {
+            .call => |c| c,
+            else => continue,
+        };
+        switch (info.cc) {
+            .custom => return true,
+            else => {},
+        }
+    }
+    return false;
 }
