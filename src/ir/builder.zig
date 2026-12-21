@@ -1,0 +1,390 @@
+const std = @import("std");
+const ir = @import("ir.zig");
+const types = @import("types.zig");
+
+pub const Type = types.Type;
+pub const Value = ir.Value;
+pub const Block = ir.Block;
+pub const Function = ir.Function;
+pub const Op = ir.Op;
+pub const Flags = ir.Flags;
+pub const Extra = ir.Extra;
+pub const CmpPred = ir.CmpPred;
+pub const CallingConvention = ir.CallingConvention;
+pub const MemoryInfo = ir.MemoryInfo;
+
+pub const Var = struct {
+    id: u32,
+    ty: *const Type,
+    name: ?[]const u8 = null,
+};
+
+const DefKey = struct {
+    block_id: u32,
+    var_id: u32,
+};
+
+const IncompletePhi = struct {
+    var_: *Var,
+    phi: *Value,
+};
+
+pub const BuildError = error{
+    OutOfMemory,
+    InvalidParamIndex,
+    UndefinedVariable,
+    MissingTerminator,
+    InvalidEdge,
+    BlockTerminated,
+    TooManyBlockArgs,
+    MissingCallee,
+};
+
+pub const FunctionBuilder = struct {
+    func: *Function,
+    alloc: std.mem.Allocator,
+    current: *Block,
+    defs: std.AutoHashMap(DefKey, *Value),
+    incomplete: std.AutoHashMap(u32, std.ArrayList(IncompletePhi)),
+    next_var_id: u32 = 0,
+
+    pub fn init(func: *Function) !FunctionBuilder {
+        const alloc = func.module.ctx.alloc;
+        const entry = if (func.entry) |e| e else try func.createBlock("entry");
+        entry.sealed = true;
+        return .{
+            .func = func,
+            .alloc = alloc,
+            .current = entry,
+            .defs = std.AutoHashMap(DefKey, *Value).init(alloc),
+            .incomplete = std.AutoHashMap(u32, std.ArrayList(IncompletePhi)).init(alloc),
+        };
+    }
+
+    pub fn newBlock(self: *FunctionBuilder, name: ?[]const u8) !*Block {
+        return self.func.createBlock(name);
+    }
+
+    pub fn at(self: *FunctionBuilder, block: *Block) void {
+        self.current = block;
+    }
+
+    pub fn newVar(self: *FunctionBuilder, ty: *const Type, name: ?[]const u8) !*Var {
+        const v = try self.alloc.create(Var);
+        v.* = .{
+            .id = self.next_var_id,
+            .ty = ty,
+            .name = if (name) |n| try self.alloc.dupe(u8, n) else null,
+        };
+        self.next_var_id += 1;
+        return v;
+    }
+
+    pub fn paramVar(self: *FunctionBuilder, index: u32, name: ?[]const u8) !*Var {
+        if (index >= self.func.params.items.len) return error.InvalidParamIndex;
+        const param = self.func.params.items[index];
+        const v = try self.newVar(param.ty, name);
+        const entry = self.func.entry.?;
+        try self.defs.put(.{ .block_id = entry.id, .var_id = v.id }, param);
+        return v;
+    }
+
+    pub fn def(self: *FunctionBuilder, v: *Var, value: *Value) !void {
+        try self.defs.put(.{ .block_id = self.current.id, .var_id = v.id }, value);
+    }
+
+    pub fn use(self: *FunctionBuilder, v: *Var) !*Value {
+        return self.readVariable(v, self.current);
+    }
+
+    pub fn seal(self: *FunctionBuilder, block: *Block) !void {
+        block.sealed = true;
+        if (self.incomplete.fetchRemove(block.id)) |kv| {
+            for (kv.value.items) |entry| {
+                _ = try self.addPhiOperands(entry.var_, block, entry.phi);
+            }
+        }
+    }
+
+    fn readVariable(self: *FunctionBuilder, v: *Var, block: *Block) BuildError!*Value {
+        const key = DefKey{ .block_id = block.id, .var_id = v.id };
+        if (self.defs.get(key)) |val| return val;
+        return self.readVariableRecursive(v, block);
+    }
+
+    fn readVariableRecursive(self: *FunctionBuilder, v: *Var, block: *Block) BuildError!*Value {
+        const key = DefKey{ .block_id = block.id, .var_id = v.id };
+        if (!block.sealed) {
+            const phi = try block.addParam(v.ty, null);
+            try self.defs.put(key, phi);
+            const gop = try self.incomplete.getOrPut(block.id);
+            if (!gop.found_existing) gop.value_ptr.* = .empty;
+            try gop.value_ptr.append(self.alloc, .{ .var_ = v, .phi = phi });
+            return phi;
+        }
+
+        if (block.preds.items.len == 1) {
+            const pred = block.preds.items[0];
+            const val = try self.readVariable(v, pred.block);
+            try self.defs.put(key, val);
+            return val;
+        }
+
+        if (block.preds.items.len == 0) return error.UndefinedVariable;
+
+        const phi = try block.addParam(v.ty, null);
+        try self.defs.put(key, phi);
+        return self.addPhiOperands(v, block, phi);
+    }
+
+    fn addPhiOperands(self: *FunctionBuilder, v: *Var, block: *Block, phi: *Value) BuildError!*Value {
+        for (block.preds.items) |pred| {
+            const val = try self.readVariable(v, pred.block);
+            const term = pred.block.last orelse return error.MissingTerminator;
+            const edge = self.func.edgePtr(term, pred.edge) orelse return error.MissingTerminator;
+            if (phi.param_index >= edge.args.len) return error.InvalidEdge;
+            edge.args[phi.param_index] = val;
+        }
+        return self.tryRemoveTrivialPhi(phi);
+    }
+
+    fn tryRemoveTrivialPhi(self: *FunctionBuilder, phi: *Value) !*Value {
+        const block = phi.block orelse return phi;
+        var same: ?*Value = null;
+
+        for (block.preds.items) |pred| {
+            const term = pred.block.last orelse continue;
+            const edge = self.func.edgePtr(term, pred.edge) orelse continue;
+            if (phi.param_index >= edge.args.len) continue;
+            const arg = edge.args[phi.param_index] orelse continue;
+            if (arg == phi) continue;
+            if (same == null) {
+                same = arg;
+            } else if (same.? != arg) {
+                return phi;
+            }
+        }
+
+        if (same) |val| {
+            self.func.replaceAllUses(phi, val);
+            return val;
+        }
+
+        return phi;
+    }
+
+    fn emit(
+        self: *FunctionBuilder,
+        op: Op,
+        ty: *const Type,
+        operands: []const *Value,
+        flags: Flags,
+        extra: Extra,
+    ) !*Value {
+        if (self.current.last) |last| {
+            if (last.isTerminator()) return error.BlockTerminated;
+        }
+        const v = try self.func.newValue(op, ty, operands, flags, extra);
+        try self.func.appendInst(self.current, v);
+        return v;
+    }
+
+    pub fn constInt(self: *FunctionBuilder, ty: *const Type, value: i128) !*Value {
+        return self.emit(.const_int, ty, &.{}, .{}, .{ .int_const = value });
+    }
+
+    pub fn constFloat(self: *FunctionBuilder, ty: *const Type, bits: u64) !*Value {
+        return self.emit(.const_float, ty, &.{}, .{}, .{ .float_const = bits });
+    }
+
+    pub fn constNull(self: *FunctionBuilder, ty: *const Type) !*Value {
+        return self.emit(.const_null, ty, &.{}, .{}, .none);
+    }
+
+    pub fn binary(
+        self: *FunctionBuilder,
+        op: Op,
+        lhs: *Value,
+        rhs: *Value,
+        flags: Flags,
+    ) !*Value {
+        const ops = [_]*Value{ lhs, rhs };
+        return self.emit(op, lhs.ty, &ops, flags, .none);
+    }
+
+    pub fn unary(self: *FunctionBuilder, op: Op, x: *Value, flags: Flags) !*Value {
+        const ops = [_]*Value{x};
+        return self.emit(op, x.ty, &ops, flags, .none);
+    }
+
+    pub fn icmp(self: *FunctionBuilder, pred: CmpPred, lhs: *Value, rhs: *Value) !*Value {
+        const i1_ty = try self.func.module.ctx.typeInt(1);
+        const ops = [_]*Value{ lhs, rhs };
+        return self.emit(.icmp, i1_ty, &ops, .{}, .{ .cmp = pred });
+    }
+
+    pub fn fcmp(self: *FunctionBuilder, pred: CmpPred, lhs: *Value, rhs: *Value) !*Value {
+        const i1_ty = try self.func.module.ctx.typeInt(1);
+        const ops = [_]*Value{ lhs, rhs };
+        return self.emit(.fcmp, i1_ty, &ops, .{}, .{ .cmp = pred });
+    }
+
+    pub fn convert(self: *FunctionBuilder, op: Op, x: *Value, to: *const Type) !*Value {
+        const ops = [_]*Value{x};
+        return self.emit(op, to, &ops, .{}, .none);
+    }
+
+    pub fn select(self: *FunctionBuilder, cond: *Value, if_true: *Value, if_false: *Value) !*Value {
+        const ops = [_]*Value{ cond, if_true, if_false };
+        return self.emit(.select, if_true.ty, &ops, .{}, .none);
+    }
+
+    pub fn freeze(self: *FunctionBuilder, x: *Value) !*Value {
+        return self.unary(.freeze, x, .{});
+    }
+
+    pub fn ptradd(self: *FunctionBuilder, base: *Value, offset: *Value, inbounds: bool) !*Value {
+        const ops = [_]*Value{ base, offset };
+        return self.emit(.ptradd, base.ty, &ops, .{ .inbounds = inbounds }, .none);
+    }
+
+    pub fn load(self: *FunctionBuilder, ty: *const Type, ptr: *Value, mem: MemoryInfo) !*Value {
+        const ops = [_]*Value{ptr};
+        return self.emit(.load, ty, &ops, .{}, .{ .memory = mem });
+    }
+
+    pub fn store(self: *FunctionBuilder, ptr: *Value, val: *Value, mem: MemoryInfo) !*Value {
+        const void_ty = try self.func.module.ctx.typeVoid();
+        const ops = [_]*Value{ ptr, val };
+        return self.emit(.store, void_ty, &ops, .{}, .{ .memory = mem });
+    }
+
+    pub fn alloca(
+        self: *FunctionBuilder,
+        elem_ty: *const Type,
+        count: ?*Value,
+        alignment: u32,
+    ) !*Value {
+        const ptr_ty = try self.func.module.ctx.typePtr(0);
+        const extra: Extra = .{ .alloca = .{ .elem_ty = elem_ty, .alignment = alignment } };
+        if (count) |c| {
+            const ops = [_]*Value{c};
+            return self.emit(.alloca, ptr_ty, &ops, .{}, extra);
+        }
+        return self.emit(.alloca, ptr_ty, &.{}, .{}, extra);
+    }
+
+    pub fn call(
+        self: *FunctionBuilder,
+        callee: ir.Callee,
+        args: []const *Value,
+        ret_ty: *const Type,
+        cc: CallingConvention,
+    ) !*Value {
+        const extra: Extra = .{ .call = .{ .cc = cc, .callee = callee } };
+        if (callee == .indirect) {
+            if (args.len == 0) return error.MissingCallee;
+            return self.emit(.call, ret_ty, args, .{}, extra);
+        }
+        return self.emit(.call, ret_ty, args, .{}, extra);
+    }
+
+    pub fn callIndirect(
+        self: *FunctionBuilder,
+        callee: *Value,
+        args: []const *Value,
+        ret_ty: *const Type,
+        cc: CallingConvention,
+    ) !*Value {
+        const ops = try self.alloc.alloc(*Value, args.len + 1);
+        ops[0] = callee;
+        @memcpy(ops[1..], args);
+        const extra: Extra = .{ .call = .{ .cc = cc, .callee = .indirect } };
+        return self.emit(.call, ret_ty, ops, .{}, extra);
+    }
+
+    pub fn br(self: *FunctionBuilder, target: *Block) !*Value {
+        return self.brArgs(target, &.{});
+    }
+
+    pub fn brArgs(self: *FunctionBuilder, target: *Block, args: []const *Value) !*Value {
+        if (self.current.last) |last| {
+            if (last.isTerminator()) return error.BlockTerminated;
+        }
+        if (args.len > target.params.items.len) return error.TooManyBlockArgs;
+
+        const edge_args = try self.func.initEdgeArgs(target);
+        for (args, 0..) |arg, i| edge_args[i] = arg;
+
+        const v = try self.func.newValue(.br, try self.func.module.ctx.typeVoid(), &.{}, .{}, .{ .br = .{ .block = target, .args = edge_args } });
+        try self.func.appendInst(self.current, v);
+        try self.func.addPred(target, self.current, .br);
+        return v;
+    }
+
+    pub fn brif(self: *FunctionBuilder, cond: *Value, then_block: *Block, else_block: *Block) !*Value {
+        return self.brifArgs(cond, then_block, &.{}, else_block, &.{});
+    }
+
+    pub fn brifArgs(
+        self: *FunctionBuilder,
+        cond: *Value,
+        then_block: *Block,
+        then_args: []const *Value,
+        else_block: *Block,
+        else_args: []const *Value,
+    ) !*Value {
+        if (self.current.last) |last| {
+            if (last.isTerminator()) return error.BlockTerminated;
+        }
+        if (then_args.len > then_block.params.items.len) return error.TooManyBlockArgs;
+        if (else_args.len > else_block.params.items.len) return error.TooManyBlockArgs;
+
+        const then_edge_args = try self.func.initEdgeArgs(then_block);
+        for (then_args, 0..) |arg, i| then_edge_args[i] = arg;
+        const else_edge_args = try self.func.initEdgeArgs(else_block);
+        for (else_args, 0..) |arg, i| else_edge_args[i] = arg;
+
+        const ops = [_]*Value{cond};
+        const v = try self.func.newValue(
+            .brif,
+            try self.func.module.ctx.typeVoid(),
+            &ops,
+            .{},
+            .{ .brif = .{
+                .then_edge = .{ .block = then_block, .args = then_edge_args },
+                .else_edge = .{ .block = else_block, .args = else_edge_args },
+            } },
+        );
+        try self.func.appendInst(self.current, v);
+        try self.func.addPred(then_block, self.current, .then_);
+        try self.func.addPred(else_block, self.current, .else_);
+        return v;
+    }
+
+    pub fn ret(self: *FunctionBuilder, value: ?*Value) !*Value {
+        if (self.current.last) |last| {
+            if (last.isTerminator()) return error.BlockTerminated;
+        }
+        const void_ty = try self.func.module.ctx.typeVoid();
+        var ops: [1]*Value = undefined;
+        var count: usize = 0;
+        if (value) |v| {
+            ops[0] = v;
+            count = 1;
+        }
+        const term = try self.func.newValue(.ret, void_ty, ops[0..count], .{}, .none);
+        try self.func.appendInst(self.current, term);
+        return term;
+    }
+
+    pub fn unreachable_(self: *FunctionBuilder) !*Value {
+        if (self.current.last) |last| {
+            if (last.isTerminator()) return error.BlockTerminated;
+        }
+        const void_ty = try self.func.module.ctx.typeVoid();
+        const term = try self.func.newValue(.unreachable_, void_ty, &.{}, .{}, .none);
+        try self.func.appendInst(self.current, term);
+        return term;
+    }
+};

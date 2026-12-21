@@ -1,0 +1,507 @@
+const std = @import("std");
+const ir = @import("ir.zig");
+const types = @import("types.zig");
+
+const Value = ir.Value;
+const Block = ir.Block;
+const Function = ir.Function;
+const Module = ir.Module;
+const Type = types.Type;
+
+pub const Error = error{
+    MissingEntry,
+    MissingTerminator,
+    InstructionAfterTerminator,
+    InvalidParam,
+    InvalidOperand,
+    InvalidOperandCount,
+    TypeMismatch,
+    InvalidPredicate,
+    InvalidExtra,
+    InvalidEdge,
+    MissingEdgeArg,
+    EdgeArgCountMismatch,
+    MissingPredecessor,
+    DuplicatePredecessor,
+    UnreachableBlock,
+    UseNotDominated,
+    InvalidAlloca,
+    InvalidLoadStore,
+    InvalidCall,
+    InvalidTerminator,
+    InvalidFunctionType,
+    InvalidGlobalType,
+    DuplicateFunction,
+    DuplicateGlobal,
+    OutOfMemory,
+};
+
+const DefInfo = struct {
+    block: ?*Block,
+    order: u32,
+};
+
+pub fn verifyModule(gpa: std.mem.Allocator, module: *Module) Error!void {
+    var seen_funcs = std.StringHashMap(void).init(gpa);
+    defer seen_funcs.deinit();
+    for (module.functions.items) |f| {
+        if (seen_funcs.contains(f.name)) return error.DuplicateFunction;
+        try seen_funcs.put(f.name, {});
+    }
+
+    var seen_globals = std.StringHashMap(void).init(gpa);
+    defer seen_globals.deinit();
+    for (module.globals.items) |g| {
+        if (seen_globals.contains(g.name)) return error.DuplicateGlobal;
+        try seen_globals.put(g.name, {});
+        if (g.ty.isVoid()) return error.InvalidGlobalType;
+        if (g.alignment == 0 or !std.math.isPowerOfTwo(g.alignment)) return error.InvalidGlobalType;
+    }
+
+    for (module.functions.items) |f| {
+        try verifyFunction(gpa, f);
+    }
+}
+
+pub fn verifyFunction(gpa: std.mem.Allocator, func: *Function) Error!void {
+    if (func.ret_type.isVector() and func.ret_type.scalable) return error.InvalidFunctionType;
+
+    for (func.params.items, 0..) |p, i| {
+        if (!p.isParam() or p.block != null) return error.InvalidParam;
+        if (p.param_index != i) return error.InvalidParam;
+        if (p.ty.isVoid()) return error.InvalidFunctionType;
+    }
+
+    for (func.blocks.items) |block| {
+        try verifyBlock(func, block);
+    }
+
+    const entry = func.entry orelse return error.MissingEntry;
+    if (entry.func != func) return error.MissingEntry;
+
+    try verifyDominance(gpa, func, entry);
+}
+
+fn verifyBlock(func: *Function, block: *Block) Error!void {
+    if (block.func != func) return error.InvalidParam;
+
+    for (block.params.items, 0..) |p, i| {
+        if (!p.isParam()) return error.InvalidParam;
+        if (p.block != block) return error.InvalidParam;
+        if (p.param_index != i) return error.InvalidParam;
+        if (p.ty.isVoid()) return error.TypeMismatch;
+    }
+
+    var count: usize = 0;
+    var cur = block.first;
+    var saw_terminator = false;
+    while (cur) |v| {
+        if (saw_terminator) return error.InstructionAfterTerminator;
+        if (v.block != block) return error.InvalidOperand;
+        try verifyValue(func, v);
+        if (v.isTerminator()) saw_terminator = true;
+        count += 1;
+        cur = v.next;
+    }
+    if (!saw_terminator) return error.MissingTerminator;
+
+    if (block.last == null) return error.MissingTerminator;
+    if (block.last.?.isTerminator() == false) return error.MissingTerminator;
+
+    for (block.preds.items, 0..) |pred, i| {
+        const term = pred.block.last orelse return error.MissingPredecessor;
+        const edge = func.edgePtr(term, pred.edge) orelse return error.MissingPredecessor;
+        if (edge.block != block) return error.MissingPredecessor;
+        for (block.preds.items[0..i]) |other| {
+            if (other.block == pred.block and other.edge == pred.edge) return error.DuplicatePredecessor;
+        }
+    }
+
+    switch (block.last.?.extra) {
+        .br => |edge| try verifyEdge(func, block, edge),
+        .brif => |info| {
+            try verifyEdge(func, block, info.then_edge);
+            try verifyEdge(func, block, info.else_edge);
+        },
+        else => {},
+    }
+}
+
+fn verifyEdge(func: *Function, pred: *Block, edge: ir.Edge) Error!void {
+    if (edge.block.func != func) return error.InvalidEdge;
+    if (edge.args.len != edge.block.params.items.len) return error.EdgeArgCountMismatch;
+
+    for (edge.args, 0..) |arg, i| {
+        const value = arg orelse return error.MissingEdgeArg;
+        if (!value.ty.eql(edge.block.params.items[i].ty)) return error.TypeMismatch;
+    }
+
+    var found = false;
+    for (edge.block.preds.items) |p| {
+        if (p.block != pred) continue;
+        if (edgeKindOfBlock(pred, p.edge, edge.block)) found = true;
+    }
+    if (!found) return error.MissingPredecessor;
+}
+
+fn edgeKindOfBlock(pred: *Block, kind: ir.EdgeKind, target: *Block) bool {
+    const term = pred.last orelse return false;
+    const edge = pred.func.edgePtr(term, kind) orelse return false;
+    return edge.block == target;
+}
+
+fn verifyValue(func: *Function, v: *Value) Error!void {
+    switch (v.op) {
+        .param => return error.InvalidParam,
+        .const_int => {
+            if (!v.ty.isInt()) return error.TypeMismatch;
+            if (v.operands.len != 0) return error.InvalidOperandCount;
+            if (v.extra != .int_const) return error.InvalidExtra;
+        },
+        .const_float => {
+            if (!v.ty.isFloat()) return error.TypeMismatch;
+            if (v.operands.len != 0) return error.InvalidOperandCount;
+            if (v.extra != .float_const) return error.InvalidExtra;
+        },
+        .const_null => {
+            if (!v.ty.isPtr()) return error.TypeMismatch;
+            if (v.operands.len != 0) return error.InvalidOperandCount;
+        },
+        .add, .sub, .mul, .udiv, .sdiv, .urem, .srem, .and_, .or_, .xor, .shl, .lshr, .ashr => {
+            try expectOperands(v, 2);
+            if (!v.ty.isInt()) return error.TypeMismatch;
+            try expectOperandType(v, 0, v.ty);
+            try expectOperandType(v, 1, v.ty);
+        },
+        .fadd, .fsub, .fmul, .fdiv => {
+            try expectOperands(v, 2);
+            if (!v.ty.isFloat()) return error.TypeMismatch;
+            try expectOperandType(v, 0, v.ty);
+            try expectOperandType(v, 1, v.ty);
+        },
+        .fneg, .fabs => {
+            try expectOperands(v, 1);
+            if (!v.ty.isFloat()) return error.TypeMismatch;
+            try expectOperandType(v, 0, v.ty);
+        },
+        .icmp => {
+            try expectOperands(v, 2);
+            if (!v.ty.isInt() or v.ty.bits != 1) return error.TypeMismatch;
+            if (v.extra != .cmp) return error.InvalidExtra;
+            const pred = v.extra.cmp;
+            if (pred == .oeq or pred == .one or pred == .olt or pred == .ole or pred == .ogt or pred == .oge or pred == .ord or pred == .uno) return error.InvalidPredicate;
+            if (!v.operands[0].ty.eql(v.operands[1].ty)) return error.TypeMismatch;
+            if (!v.operands[0].ty.isInt() and !v.operands[0].ty.isPtr()) return error.TypeMismatch;
+        },
+        .fcmp => {
+            try expectOperands(v, 2);
+            if (!v.ty.isInt() or v.ty.bits != 1) return error.TypeMismatch;
+            if (v.extra != .cmp) return error.InvalidExtra;
+            const pred = v.extra.cmp;
+            if (pred == .ult or pred == .ule or pred == .ugt or pred == .uge or pred == .slt or pred == .sle or pred == .sgt or pred == .sge) return error.InvalidPredicate;
+            if (!v.operands[0].ty.isFloat() or !v.operands[0].ty.eql(v.operands[1].ty)) return error.TypeMismatch;
+        },
+        .sext, .zext, .trunc => {
+            try expectOperands(v, 1);
+            const from = v.operands[0].ty;
+            if (!from.isInt() or !v.ty.isInt()) return error.TypeMismatch;
+            switch (v.op) {
+                .sext, .zext => if (v.ty.bits <= from.bits) return error.TypeMismatch,
+                .trunc => if (v.ty.bits >= from.bits) return error.TypeMismatch,
+                else => unreachable,
+            }
+        },
+        .bitcast => {
+            try expectOperands(v, 1);
+            if (v.operands[0].ty.totalBits() != v.ty.totalBits()) return error.TypeMismatch;
+        },
+        .sitofp, .uitofp => {
+            try expectOperands(v, 1);
+            if (!v.operands[0].ty.isInt() or !v.ty.isFloat()) return error.TypeMismatch;
+        },
+        .fptosi, .fptoui => {
+            try expectOperands(v, 1);
+            if (!v.operands[0].ty.isFloat() or !v.ty.isInt()) return error.TypeMismatch;
+        },
+        .fpext, .fptrunc => {
+            try expectOperands(v, 1);
+            const from = v.operands[0].ty;
+            if (!from.isFloat() or !v.ty.isFloat()) return error.TypeMismatch;
+            switch (v.op) {
+                .fpext => if (v.ty.bits <= from.bits) return error.TypeMismatch,
+                .fptrunc => if (v.ty.bits >= from.bits) return error.TypeMismatch,
+                else => unreachable,
+            }
+        },
+        .select => {
+            try expectOperands(v, 3);
+            const cond = v.operands[0];
+            if (!cond.ty.isInt() or cond.ty.bits != 1) return error.TypeMismatch;
+            if (!v.operands[1].ty.eql(v.ty) or !v.operands[2].ty.eql(v.ty)) return error.TypeMismatch;
+        },
+        .freeze => {
+            try expectOperands(v, 1);
+            try expectOperandType(v, 0, v.ty);
+        },
+        .ptradd => {
+            try expectOperands(v, 2);
+            if (!v.ty.isPtr() or !v.operands[0].ty.eql(v.ty)) return error.TypeMismatch;
+            if (!v.operands[1].ty.isInt()) return error.TypeMismatch;
+        },
+        .alloca => {
+            if (!v.ty.isPtr()) return error.TypeMismatch;
+            if (v.operands.len > 1) return error.InvalidOperandCount;
+            if (v.extra != .alloca) return error.InvalidAlloca;
+            const info = v.extra.alloca;
+            if (info.elem_ty.isVoid()) return error.InvalidAlloca;
+            if (info.alignment == 0 or !std.math.isPowerOfTwo(info.alignment)) return error.InvalidAlloca;
+            if (v.operands.len == 1 and !v.operands[0].ty.isInt()) return error.InvalidAlloca;
+        },
+        .load => {
+            try expectOperands(v, 1);
+            if (!v.operands[0].ty.isPtr()) return error.InvalidLoadStore;
+            if (v.ty.isVoid()) return error.InvalidLoadStore;
+            if (v.extra != .memory) return error.InvalidExtra;
+            if (v.extra.memory.alignment == 0 or !std.math.isPowerOfTwo(v.extra.memory.alignment)) return error.InvalidLoadStore;
+        },
+        .store => {
+            try expectOperands(v, 2);
+            if (!v.operands[0].ty.isPtr()) return error.InvalidLoadStore;
+            if (!v.ty.isVoid()) return error.TypeMismatch;
+            if (v.extra != .memory) return error.InvalidExtra;
+            if (v.extra.memory.alignment == 0 or !std.math.isPowerOfTwo(v.extra.memory.alignment)) return error.InvalidLoadStore;
+        },
+        .call => {
+            if (v.extra != .call) return error.InvalidExtra;
+            const info = v.extra.call;
+            switch (info.callee) {
+                .function => |callee| {
+                    if (callee.module != func.module) return error.InvalidCall;
+                    if (!callee.ret_type.eql(v.ty)) return error.TypeMismatch;
+                    if (v.operands.len != callee.params.items.len) return error.InvalidOperandCount;
+                    for (v.operands, callee.params.items) |arg, p| {
+                        if (!arg.ty.eql(p.ty)) return error.TypeMismatch;
+                    }
+                },
+                .symbol => {
+                    if (v.ty.isVoid() and v.operands.len == 0) return error.InvalidCall;
+                },
+                .indirect => {
+                    if (v.operands.len == 0) return error.InvalidCall;
+                    if (!v.operands[0].ty.isPtr()) return error.InvalidCall;
+                },
+            }
+        },
+        .br => {
+            if (v.operands.len != 0) return error.InvalidOperandCount;
+            if (v.extra != .br) return error.InvalidExtra;
+            if (!v.ty.isVoid()) return error.TypeMismatch;
+        },
+        .brif => {
+            try expectOperands(v, 1);
+            if (!v.operands[0].ty.isInt() or v.operands[0].ty.bits != 1) return error.TypeMismatch;
+            if (v.extra != .brif) return error.InvalidExtra;
+            if (!v.ty.isVoid()) return error.TypeMismatch;
+        },
+        .ret => {
+            if (!v.ty.isVoid()) return error.TypeMismatch;
+            if (func.ret_type.isVoid()) {
+                if (v.operands.len != 0) return error.InvalidOperandCount;
+            } else {
+                try expectOperands(v, 1);
+                try expectOperandType(v, 0, func.ret_type);
+            }
+        },
+        .unreachable_ => {
+            if (v.operands.len != 0) return error.InvalidOperandCount;
+            if (!v.ty.isVoid()) return error.TypeMismatch;
+        },
+    }
+}
+
+fn expectOperands(v: *Value, n: usize) Error!void {
+    if (v.operands.len != n) return error.InvalidOperandCount;
+}
+
+fn expectOperandType(v: *Value, index: usize, ty: *const Type) Error!void {
+    if (!v.operands[index].ty.eql(ty)) return error.TypeMismatch;
+}
+
+fn verifyDominance(gpa: std.mem.Allocator, func: *Function, entry: *Block) Error!void {
+    const blocks = func.blocks.items;
+    const n = blocks.len;
+    if (n == 0) return error.MissingEntry;
+
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+
+    const reachable = try alloc.alloc(bool, n);
+    @memset(reachable, false);
+
+    const dom = try alloc.alloc(bool, n * n);
+    @memset(dom, false);
+
+    var work = std.ArrayList(*Block).empty;
+    try work.append(alloc, entry);
+    while (work.pop()) |b| {
+        const bi = blockIndex(blocks, b) orelse return error.InvalidEdge;
+        if (reachable[bi]) continue;
+        reachable[bi] = true;
+        var it = successors(b);
+        while (it.next()) |succ| {
+            if (!reachable[blockIndex(blocks, succ) orelse return error.InvalidEdge]) {
+                try work.append(alloc, succ);
+            }
+        }
+    }
+
+    const entry_idx = blockIndex(blocks, entry) orelse return error.MissingEntry;
+    for (blocks, 0..) |b, i| {
+        _ = b;
+        if (!reachable[i]) continue;
+        for (0..n) |j| dom[i * n + j] = true;
+        dom[i * n + i] = true;
+    }
+    dom[entry_idx * n + entry_idx] = true;
+
+    const new_dom = try alloc.alloc(bool, n);
+    var changed = true;
+    while (changed) {
+        changed = false;
+        for (blocks, 0..) |b, i| {
+            if (!reachable[i] or i == entry_idx) continue;
+            var has_pred = false;
+            @memset(new_dom, true);
+            for (b.preds.items) |pred| {
+                const pi = blockIndex(blocks, pred.block) orelse return error.InvalidEdge;
+                if (!reachable[pi]) continue;
+                has_pred = true;
+                for (0..n) |j| new_dom[j] = new_dom[j] and dom[pi * n + j];
+            }
+            if (!has_pred) continue;
+            new_dom[i] = true;
+            for (0..n) |j| {
+                if (dom[i * n + j] != new_dom[j]) {
+                    dom[i * n + j] = new_dom[j];
+                    changed = true;
+                }
+            }
+        }
+    }
+
+    var defs = std.AutoHashMap(*Value, DefInfo).init(alloc);
+    for (blocks) |b| {
+        for (b.params.items) |p| {
+            try defs.put(p, .{ .block = b, .order = 0 });
+        }
+        var order: u32 = 1;
+        var cur = b.first;
+        while (cur) |v| : (cur = v.next) {
+            try defs.put(v, .{ .block = b, .order = order });
+            order += 1;
+        }
+    }
+
+    for (blocks, 0..) |b, bi| {
+        if (!reachable[bi]) continue;
+        var use_order: u32 = 1;
+        var cur = b.first;
+        while (cur) |v| : (cur = v.next) {
+            for (v.operands) |operand| {
+                try checkDominated(operand, b, use_order, blocks, dom, n, &defs, reachable);
+            }
+            if (v.isTerminator()) {
+                switch (v.extra) {
+                    .br => |e| try checkEdgeArgs(e, b, blocks, dom, n, &defs, reachable),
+                    .brif => |info| {
+                        try checkEdgeArgs(info.then_edge, b, blocks, dom, n, &defs, reachable);
+                        try checkEdgeArgs(info.else_edge, b, blocks, dom, n, &defs, reachable);
+                    },
+                    else => {},
+                }
+            }
+            use_order += 1;
+        }
+    }
+}
+
+fn checkEdgeArgs(
+    edge: ir.Edge,
+    use_block: *Block,
+    blocks: []*Block,
+    dom: []bool,
+    n: usize,
+    defs: *std.AutoHashMap(*Value, DefInfo),
+    reachable: []bool,
+) Error!void {
+    for (edge.args) |maybe| {
+        const arg = maybe orelse return error.MissingEdgeArg;
+        const info = defs.get(arg) orelse continue;
+        if (info.block == null) continue;
+        try checkDefDominated(info, use_block, std.math.maxInt(u32), blocks, dom, n, reachable);
+    }
+}
+
+fn checkDominated(
+    operand: *Value,
+    use_block: *Block,
+    use_order: u32,
+    blocks: []*Block,
+    dom: []bool,
+    n: usize,
+    defs: *std.AutoHashMap(*Value, DefInfo),
+    reachable: []bool,
+) Error!void {
+    const info = defs.get(operand) orelse return;
+    if (info.block == null) return;
+    try checkDefDominated(info, use_block, use_order, blocks, dom, n, reachable);
+}
+
+fn checkDefDominated(
+    info: DefInfo,
+    use_block: *Block,
+    use_order: u32,
+    blocks: []*Block,
+    dom: []bool,
+    n: usize,
+    reachable: []bool,
+) Error!void {
+    const def_block = info.block.?;
+    const di = blockIndex(blocks, def_block) orelse return error.InvalidEdge;
+    const ui = blockIndex(blocks, use_block) orelse return error.InvalidEdge;
+    if (!reachable[ui]) return;
+    if (!dom[ui * n + di]) return error.UseNotDominated;
+    if (di == ui and info.order >= use_order) return error.UseNotDominated;
+}
+
+fn blockIndex(blocks: []*Block, b: *Block) ?usize {
+    for (blocks, 0..) |candidate, i| {
+        if (candidate == b) return i;
+    }
+    return null;
+}
+
+const SuccessorIter = struct {
+    block: *Block,
+    index: u8 = 0,
+    current: ?*Block = null,
+
+    fn next(self: *SuccessorIter) ?*Block {
+        while (self.index < 2) {
+            const i = self.index;
+            self.index += 1;
+            const term = self.block.last orelse return null;
+            switch (term.extra) {
+                .br => |e| if (i == 0) return e.block,
+                .brif => |info| return if (i == 0) info.then_edge.block else info.else_edge.block,
+                else => return null,
+            }
+        }
+        return null;
+    }
+};
+
+fn successors(block: *Block) SuccessorIter {
+    return .{ .block = block };
+}

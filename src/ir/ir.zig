@@ -1,0 +1,546 @@
+const std = @import("std");
+const types = @import("types.zig");
+
+pub const Type = types.Type;
+pub const TypeKey = types.TypeKey;
+
+pub const Flags = packed struct(u16) {
+    nsw: bool = false,
+    nuw: bool = false,
+    exact: bool = false,
+    inbounds: bool = false,
+    nnan: bool = false,
+    ninf: bool = false,
+    nsz: bool = false,
+    reassoc: bool = false,
+    contract: bool = false,
+    arcp: bool = false,
+    volatile_: bool = false,
+    _: u5 = 0,
+};
+
+pub const Op = enum {
+    param,
+    const_int,
+    const_float,
+    const_null,
+
+    add,
+    sub,
+    mul,
+    udiv,
+    sdiv,
+    urem,
+    srem,
+    and_,
+    or_,
+    xor,
+    shl,
+    lshr,
+    ashr,
+
+    fadd,
+    fsub,
+    fmul,
+    fdiv,
+    fneg,
+    fabs,
+
+    icmp,
+    fcmp,
+
+    sext,
+    zext,
+    trunc,
+    bitcast,
+    sitofp,
+    uitofp,
+    fptosi,
+    fptoui,
+    fpext,
+    fptrunc,
+
+    select,
+    freeze,
+    ptradd,
+
+    alloca,
+    load,
+    store,
+    call,
+
+    br,
+    brif,
+    ret,
+    unreachable_,
+
+    pub fn isTerminator(self: Op) bool {
+        return switch (self) {
+            .br, .brif, .ret, .unreachable_ => true,
+            else => false,
+        };
+    }
+
+    pub fn isPure(self: Op) bool {
+        return switch (self) {
+            .param,
+            .alloca,
+            .load,
+            .store,
+            .call,
+            .br,
+            .brif,
+            .ret,
+            .unreachable_,
+            => false,
+            else => true,
+        };
+    }
+
+    pub fn isBinaryInt(self: Op) bool {
+        return switch (self) {
+            .add, .sub, .mul, .udiv, .sdiv, .urem, .srem, .and_, .or_, .xor, .shl, .lshr, .ashr => true,
+            else => false,
+        };
+    }
+
+    pub fn isBinaryFloat(self: Op) bool {
+        return switch (self) {
+            .fadd, .fsub, .fmul, .fdiv => true,
+            else => false,
+        };
+    }
+};
+
+pub const CmpPred = enum {
+    eq,
+    ne,
+    ult,
+    ule,
+    ugt,
+    uge,
+    slt,
+    sle,
+    sgt,
+    sge,
+    oeq,
+    one,
+    olt,
+    ole,
+    ogt,
+    oge,
+    ord,
+    uno,
+};
+
+pub const CallingConvention = enum {
+    c,
+    fast,
+    cold,
+    preserve_most,
+    tail,
+};
+
+pub const MemoryInfo = struct {
+    alignment: u32 = 1,
+    volatile_: bool = false,
+    alias_class: u32 = 0,
+    scope: u32 = 0,
+};
+
+pub const AllocaInfo = struct {
+    elem_ty: *const Type,
+    alignment: u32 = 1,
+};
+
+pub const Edge = struct {
+    block: *Block,
+    args: []?*Value = &.{},
+};
+
+pub const EdgeKind = enum {
+    br,
+    then_,
+    else_,
+};
+
+pub const Pred = struct {
+    block: *Block,
+    edge: EdgeKind,
+};
+
+pub const BrIfInfo = struct {
+    then_edge: Edge,
+    else_edge: Edge,
+};
+
+pub const Callee = union(enum) {
+    function: *Function,
+    symbol: []const u8,
+    indirect,
+};
+
+pub const CallInfo = struct {
+    cc: CallingConvention = .c,
+    callee: Callee,
+};
+
+pub const Extra = union(enum) {
+    none,
+    int_const: i128,
+    float_const: u64,
+    cmp: CmpPred,
+    memory: MemoryInfo,
+    alloca: AllocaInfo,
+    call: CallInfo,
+    br: Edge,
+    brif: BrIfInfo,
+};
+
+pub const Value = struct {
+    id: u32,
+    ty: *const Type,
+    op: Op,
+    name: ?[]const u8 = null,
+    flags: Flags = .{},
+    operands: []*Value = &.{},
+    extra: Extra = .none,
+    block: ?*Block = null,
+    prev: ?*Value = null,
+    next: ?*Value = null,
+    param_index: u32 = 0,
+
+    pub fn isParam(self: *const Value) bool {
+        return self.op == .param;
+    }
+
+    pub fn isTerminator(self: *const Value) bool {
+        return self.op.isTerminator();
+    }
+
+    pub fn isPure(self: *const Value) bool {
+        return self.op.isPure();
+    }
+};
+
+pub const Block = struct {
+    id: u32,
+    func: *Function,
+    name: ?[]const u8 = null,
+    params: std.ArrayList(*Value) = .empty,
+    first: ?*Value = null,
+    last: ?*Value = null,
+    preds: std.ArrayList(Pred) = .empty,
+    sealed: bool = false,
+
+    pub fn addParam(self: *Block, ty: *const Type, name: ?[]const u8) !*Value {
+        const alloc = self.func.module.ctx.alloc;
+        const v = try self.func.newValue(.param, ty, &.{}, .{}, .none);
+        v.block = self;
+        v.param_index = @intCast(self.params.items.len);
+        v.name = if (name) |n| try alloc.dupe(u8, n) else null;
+        try self.params.append(alloc, v);
+
+        for (self.preds.items) |pred| {
+            const term = pred.block.last orelse continue;
+            const edge = self.func.edgePtr(term, pred.edge) orelse continue;
+            const old_len = edge.args.len;
+            const new_args = try alloc.alloc(?*Value, self.params.items.len);
+            @memset(new_args, null);
+            @memcpy(new_args[0..old_len], edge.args);
+            edge.args = new_args;
+        }
+
+        return v;
+    }
+
+    pub fn paramCount(self: *const Block) usize {
+        return self.params.items.len;
+    }
+};
+
+pub const Function = struct {
+    id: u32,
+    module: *Module,
+    name: []const u8,
+    cc: CallingConvention = .c,
+    ret_type: *const Type,
+    params: std.ArrayList(*Value) = .empty,
+    blocks: std.ArrayList(*Block) = .empty,
+    values: std.ArrayList(*Value) = .empty,
+    entry: ?*Block = null,
+    next_value_id: u32 = 0,
+    next_block_id: u32 = 0,
+
+    pub fn newValue(
+        self: *Function,
+        op: Op,
+        ty: *const Type,
+        operands: []const *Value,
+        flags: Flags,
+        extra: Extra,
+    ) !*Value {
+        const alloc = self.module.ctx.alloc;
+        const v = try alloc.create(Value);
+        v.* = .{
+            .id = self.next_value_id,
+            .ty = ty,
+            .op = op,
+            .flags = flags,
+            .operands = if (operands.len == 0) &.{} else try alloc.dupe(*Value, operands),
+            .extra = extra,
+        };
+        self.next_value_id += 1;
+        try self.values.append(alloc, v);
+        return v;
+    }
+
+    pub fn createBlock(self: *Function, name: ?[]const u8) !*Block {
+        const alloc = self.module.ctx.alloc;
+        const b = try alloc.create(Block);
+        b.* = .{
+            .id = self.next_block_id,
+            .func = self,
+            .name = if (name) |n| try alloc.dupe(u8, n) else null,
+        };
+        self.next_block_id += 1;
+        try self.blocks.append(alloc, b);
+        if (self.entry == null) self.entry = b;
+        return b;
+    }
+
+    pub fn appendInst(self: *Function, block: *Block, v: *Value) !void {
+        _ = self;
+        v.block = block;
+        v.prev = block.last;
+        v.next = null;
+        if (block.last) |last| {
+            last.next = v;
+        } else {
+            block.first = v;
+        }
+        block.last = v;
+    }
+
+    pub fn addPred(self: *Function, target: *Block, pred_block: *Block, kind: EdgeKind) !void {
+        const alloc = self.module.ctx.alloc;
+        try target.preds.append(alloc, .{ .block = pred_block, .edge = kind });
+    }
+
+    pub fn edgePtr(self: *Function, term: *Value, kind: EdgeKind) ?*Edge {
+        _ = self;
+        return switch (term.extra) {
+            .br => |*e| if (kind == .br) e else null,
+            .brif => |*b| switch (kind) {
+                .then_ => &b.then_edge,
+                .else_ => &b.else_edge,
+                .br => null,
+            },
+            else => null,
+        };
+    }
+
+    pub fn initEdgeArgs(self: *Function, target: *Block) ![]?*Value {
+        const alloc = self.module.ctx.alloc;
+        const args = try alloc.alloc(?*Value, target.params.items.len);
+        @memset(args, null);
+        return args;
+    }
+
+    pub fn replaceAllUses(self: *Function, old: *Value, new: *Value) void {
+        if (old == new) return;
+        for (self.values.items) |v| {
+            for (v.operands) |*op| {
+                if (op.* == old) op.* = new;
+            }
+            switch (v.extra) {
+                .br => |*e| replaceInArgs(e.args, old, new),
+                .brif => |*b| {
+                    replaceInArgs(b.then_edge.args, old, new);
+                    replaceInArgs(b.else_edge.args, old, new);
+                },
+                else => {},
+            }
+        }
+    }
+
+    pub fn findBlock(self: *Function, name: []const u8) ?*Block {
+        for (self.blocks.items) |b| {
+            if (b.name) |n| {
+                if (std.mem.eql(u8, n, name)) return b;
+            }
+        }
+        return null;
+    }
+};
+
+fn replaceInArgs(args: []?*Value, old: *Value, new: *Value) void {
+    for (args) |*arg| {
+        if (arg.*) |a| {
+            if (a == old) arg.* = new;
+        }
+    }
+}
+
+pub const Global = struct {
+    id: u32,
+    module: *Module,
+    name: []const u8,
+    ty: *const Type,
+    is_extern: bool = false,
+    is_const: bool = false,
+    alignment: u32 = 1,
+    init: ?[]const u8 = null,
+};
+
+pub const Module = struct {
+    ctx: *Context,
+    name: []const u8,
+    functions: std.ArrayList(*Function) = .empty,
+    globals: std.ArrayList(*Global) = .empty,
+    func_map: std.StringHashMap(*Function),
+    global_map: std.StringHashMap(*Global),
+    alias_names: std.ArrayList([]const u8) = .empty,
+    alias_map: std.StringHashMap(u32),
+
+    pub fn createFunction(
+        self: *Module,
+        name: []const u8,
+        cc: CallingConvention,
+        param_types: []const *const Type,
+        ret_type: *const Type,
+    ) !*Function {
+        const alloc = self.ctx.alloc;
+        const f = try alloc.create(Function);
+        f.* = .{
+            .id = @intCast(self.functions.items.len),
+            .module = self,
+            .name = try alloc.dupe(u8, name),
+            .cc = cc,
+            .ret_type = ret_type,
+        };
+
+        for (param_types, 0..) |ty, i| {
+            const p = try f.newValue(.param, ty, &.{}, .{}, .none);
+            p.param_index = @intCast(i);
+            try f.params.append(alloc, p);
+        }
+
+        try self.functions.append(alloc, f);
+        try self.func_map.put(f.name, f);
+        return f;
+    }
+
+    pub fn findFunction(self: *Module, name: []const u8) ?*Function {
+        return self.func_map.get(name);
+    }
+
+    pub fn createGlobal(self: *Module, name: []const u8, ty: *const Type, is_extern: bool) !*Global {
+        const alloc = self.ctx.alloc;
+        const g = try alloc.create(Global);
+        g.* = .{
+            .id = @intCast(self.globals.items.len),
+            .module = self,
+            .name = try alloc.dupe(u8, name),
+            .ty = ty,
+            .is_extern = is_extern,
+        };
+        try self.globals.append(alloc, g);
+        try self.global_map.put(g.name, g);
+        return g;
+    }
+
+    pub fn aliasClass(self: *Module, name: []const u8) !u32 {
+        if (self.alias_map.get(name)) |id| return id;
+        const alloc = self.ctx.alloc;
+        const id: u32 = @intCast(self.alias_names.items.len);
+        const owned = try alloc.dupe(u8, name);
+        try self.alias_names.append(alloc, owned);
+        try self.alias_map.put(owned, id);
+        return id;
+    }
+};
+
+pub const Context = struct {
+    gpa: std.mem.Allocator,
+    arena: *std.heap.ArenaAllocator,
+    alloc: std.mem.Allocator,
+    types: std.AutoHashMap(TypeKey, *const Type),
+    modules: std.ArrayList(*Module) = .empty,
+
+    pub fn init(gpa: std.mem.Allocator) !Context {
+        const arena = try gpa.create(std.heap.ArenaAllocator);
+        arena.* = std.heap.ArenaAllocator.init(gpa);
+        const alloc = arena.allocator();
+        return .{
+            .gpa = gpa,
+            .arena = arena,
+            .alloc = alloc,
+            .types = std.AutoHashMap(TypeKey, *const Type).init(alloc),
+        };
+    }
+
+    pub fn deinit(self: *Context) void {
+        self.types.deinit();
+        self.arena.deinit();
+        self.gpa.destroy(self.arena);
+    }
+
+    pub fn internType(self: *Context, ty: Type) !*const Type {
+        const key = ty.key();
+        if (self.types.get(key)) |existing| return existing;
+        const p = try self.alloc.create(Type);
+        p.* = ty;
+        try self.types.put(key, p);
+        return p;
+    }
+
+    pub fn typeVoid(self: *Context) !*const Type {
+        return self.internType(.{ .kind = .void });
+    }
+
+    pub fn typeInt(self: *Context, bits: u16) !*const Type {
+        return self.internType(.{ .kind = .int, .bits = bits });
+    }
+
+    pub fn typeFloat(self: *Context, bits: u16) !*const Type {
+        return self.internType(.{ .kind = .float, .bits = bits });
+    }
+
+    pub fn typePtr(self: *Context, address_space: u32) !*const Type {
+        return self.internType(.{ .kind = .ptr, .address_space = address_space });
+    }
+
+    pub fn typeVector(self: *Context, lanes: u32, elem: *const Type, scalable: bool) !*const Type {
+        return self.internType(.{
+            .kind = .vector,
+            .lanes = lanes,
+            .scalable = scalable,
+            .elem = elem,
+        });
+    }
+
+    pub fn createModule(self: *Context, name: []const u8) !*Module {
+        const alloc = self.alloc;
+        const m = try alloc.create(Module);
+        m.* = .{
+            .ctx = self,
+            .name = try alloc.dupe(u8, name),
+            .func_map = std.StringHashMap(*Function).init(alloc),
+            .global_map = std.StringHashMap(*Global).init(alloc),
+            .alias_map = std.StringHashMap(u32).init(alloc),
+        };
+        try m.alias_names.append(alloc, "");
+        try m.alias_map.put("", 0);
+        try self.modules.append(alloc, m);
+        return m;
+    }
+};
+
+pub fn flagsFromBits(bits: u32) Flags {
+    return @bitCast(@as(u16, @truncate(bits)));
+}
+
+pub fn flagsToBits(flags: Flags) u32 {
+    return @as(u16, @bitCast(flags));
+}
