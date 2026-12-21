@@ -185,4 +185,11 @@ pub fn build(b: *std.Build) void {
     cli_compile_o1.addArg("-o");
     _ = cli_compile_o1.addOutputFileArg("sum.o");
     test_step.dependOn(&cli_compile_o1.step);
+
+    const cli_compile_aarch64 = b.addRunArtifact(cli);
+    cli_compile_aarch64.addArgs(&.{ "compile", "--target", "aarch64-linux" });
+    cli_compile_aarch64.addFileArg(b.path("tests/ir/sum.ig"));
+    cli_compile_aarch64.addArg("-o");
+    _ = cli_compile_aarch64.addOutputFileArg("sum_aarch64.o");
+    test_step.dependOn(&cli_compile_aarch64.step);
 }

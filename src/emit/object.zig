@@ -1,29 +1,63 @@
 const std = @import("std");
 const ir = @import("../ir/ir.zig");
-const codegen = @import("../target/x86_64/codegen.zig");
+const x86_codegen = @import("../target/x86_64/codegen.zig");
+const aarch64_codegen = @import("../target/aarch64/codegen.zig");
 const elf = @import("elf.zig");
+const object_types = @import("object_types.zig");
 
-pub const CompileOptions = codegen.CompileOptions;
-pub const CompiledModule = codegen.CompiledModule;
-pub const FunctionInfo = codegen.FunctionInfo;
-pub const RelocKind = codegen.RelocKind;
-pub const Reloc = codegen.Reloc;
-pub const GlobalInfo = codegen.GlobalInfo;
+pub const Arch = object_types.Arch;
+pub const CompileOptions = object_types.CompileOptions;
+pub const CompiledModule = object_types.CompiledModule;
+pub const FunctionInfo = object_types.FunctionInfo;
+pub const RelocKind = object_types.RelocKind;
+pub const Reloc = object_types.Reloc;
+pub const GlobalInfo = object_types.GlobalInfo;
 
 pub fn compileModuleToText(gpa: std.mem.Allocator, module: *ir.Module, options: CompileOptions) !CompiledModule {
-    return codegen.compileModule(gpa, module, options);
+    return x86_codegen.compileModule(gpa, module, options);
+}
+
+pub fn compileModuleForArch(
+    gpa: std.mem.Allocator,
+    module: *ir.Module,
+    options: CompileOptions,
+    arch: Arch,
+) !CompiledModule {
+    return switch (arch) {
+        .x86_64 => x86_codegen.compileModule(gpa, module, options),
+        .aarch64 => aarch64_codegen.compileModule(gpa, module, options),
+    };
+}
+
+fn freeCompiled(gpa: std.mem.Allocator, compiled: CompiledModule) void {
+    gpa.free(compiled.text);
+    gpa.free(compiled.functions);
+    gpa.free(compiled.relocs);
+    gpa.free(compiled.data);
+    gpa.free(compiled.globals);
 }
 
 pub fn emitObjectBytes(gpa: std.mem.Allocator, module: *ir.Module, options: CompileOptions) ![]u8 {
-    const compiled = try codegen.compileModule(gpa, module, options);
-    defer {
-        gpa.free(compiled.text);
-        gpa.free(compiled.functions);
-        gpa.free(compiled.relocs);
-        gpa.free(compiled.data);
-        gpa.free(compiled.globals);
-    }
-    return elf.emitElf64(gpa, compiled.text, compiled.functions, compiled.relocs, compiled.data, compiled.globals);
+    return emitObjectBytesForArch(gpa, module, options, .x86_64);
+}
+
+pub fn emitObjectBytesForArch(
+    gpa: std.mem.Allocator,
+    module: *ir.Module,
+    options: CompileOptions,
+    arch: Arch,
+) ![]u8 {
+    const compiled = try compileModuleForArch(gpa, module, options, arch);
+    defer freeCompiled(gpa, compiled);
+    return elf.emitElf64ForArch(
+        gpa,
+        arch,
+        compiled.text,
+        compiled.functions,
+        compiled.relocs,
+        compiled.data,
+        compiled.globals,
+    );
 }
 
 pub fn writeObjectFile(gpa: std.mem.Allocator, module: *ir.Module, options: CompileOptions, path: []const u8) !void {

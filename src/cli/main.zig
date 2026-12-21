@@ -244,6 +244,7 @@ fn cmdCompile(init: std.process.Init, args: []const []const u8) !void {
     var input: ?[]const u8 = null;
     var output: ?[]const u8 = null;
     var opt_level: u8 = 0;
+    var arch: object.Arch = .x86_64;
     var i: usize = 0;
     while (i < args.len) : (i += 1) {
         const arg = args[i];
@@ -254,7 +255,13 @@ fn cmdCompile(init: std.process.Init, args: []const []const u8) !void {
         } else if (std.mem.eql(u8, arg, "--target")) {
             i += 1;
             if (i >= args.len) return error.MissingTarget;
-            if (!std.mem.startsWith(u8, args[i], "x86_64")) return error.UnsupportedTarget;
+            if (std.mem.startsWith(u8, args[i], "x86_64")) {
+                arch = .x86_64;
+            } else if (std.mem.startsWith(u8, args[i], "aarch64")) {
+                arch = .aarch64;
+            } else {
+                return error.UnsupportedTarget;
+            }
         } else if (parseOptFlag(arg)) |level| {
             opt_level = level;
         } else if (std.mem.startsWith(u8, arg, "-")) {
@@ -271,7 +278,7 @@ fn cmdCompile(init: std.process.Init, args: []const []const u8) !void {
     const module = try loadModule(init, in_path);
     defer destroyModuleContext(moduleContext(module));
 
-    const bytes = try object.emitObjectBytes(init.gpa, module, .{ .opt_level = opt_level });
+    const bytes = try object.emitObjectBytesForArch(init.gpa, module, .{ .opt_level = opt_level }, arch);
     defer init.gpa.free(bytes);
     try Io.Dir.cwd().writeFile(init.io, .{ .sub_path = out_path, .data = bytes });
 }

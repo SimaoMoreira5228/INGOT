@@ -1,9 +1,15 @@
 const std = @import("std");
-const codegen = @import("../target/x86_64/codegen.zig");
+const object_types = @import("object_types.zig");
+
+const Arch = object_types.Arch;
+const FunctionInfo = object_types.FunctionInfo;
+const Reloc = object_types.Reloc;
+const GlobalInfo = object_types.GlobalInfo;
 
 pub const Error = error{
     DuplicateSymbol,
     OutputTooLarge,
+    RelocationArchMismatch,
 } || std.mem.Allocator.Error;
 
 const ElfSym = struct {
@@ -32,6 +38,11 @@ const section_index = struct {
 
 const r_x86_64_pc32: u32 = 2;
 const r_x86_64_plt32: u32 = 4;
+const r_aarch64_adr_prel_pg_hi21: u32 = 275;
+const r_aarch64_add_abs_lo12_nc: u32 = 277;
+const r_aarch64_call26: u32 = 283;
+const em_x86_64: u16 = 62;
+const em_aarch64: u16 = 183;
 const shf_write: u64 = 0x1;
 const shf_alloc: u64 = 0x2;
 const shf_execinstr: u64 = 0x4;
@@ -111,14 +122,53 @@ fn putSectionHeader(
     putU64(out, offset + 56, entsize);
 }
 
+fn relocType(arch: Arch, kind: object_types.RelocKind) Error!u32 {
+    return switch (arch) {
+        .x86_64 => switch (kind) {
+            .call32, .jump32 => r_x86_64_plt32,
+            .pc32 => r_x86_64_pc32,
+            else => error.RelocationArchMismatch,
+        },
+        .aarch64 => switch (kind) {
+            .call26 => r_aarch64_call26,
+            .adr_prel_pg_hi21 => r_aarch64_adr_prel_pg_hi21,
+            .add_abs_lo12_nc => r_aarch64_add_abs_lo12_nc,
+            else => error.RelocationArchMismatch,
+        },
+    };
+}
+
+fn machineFor(arch: Arch) u16 {
+    return switch (arch) {
+        .x86_64 => em_x86_64,
+        .aarch64 => em_aarch64,
+    };
+}
+
 pub fn emitElf64(
     gpa: std.mem.Allocator,
     text: []const u8,
-    functions: []const codegen.FunctionInfo,
-    relocs: []const codegen.Reloc,
+    functions: []const FunctionInfo,
+    relocs: []const Reloc,
     data: []const u8,
-    globals: []const codegen.GlobalInfo,
+    globals: []const GlobalInfo,
 ) Error![]u8 {
+    return emitElf64ForArch(gpa, .x86_64, text, functions, relocs, data, globals);
+}
+
+pub fn emitElf64ForArch(
+    gpa: std.mem.Allocator,
+    arch: Arch,
+    text: []const u8,
+    functions: []const FunctionInfo,
+    relocs: []const Reloc,
+    data: []const u8,
+    globals: []const GlobalInfo,
+) Error![]u8 {
+    for (relocs) |reloc| {
+        _ = try relocType(arch, reloc.kind);
+    }
+
     var arena_state = std.heap.ArenaAllocator.init(gpa);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
@@ -226,7 +276,7 @@ pub fn emitElf64(
     out[6] = 1;
 
     putU16(out, 16, 1);
-    putU16(out, 18, 62);
+    putU16(out, 18, machineFor(arch));
     putU32(out, 20, 1);
     putU64(out, 24, 0);
     putU64(out, 32, 0);
@@ -249,11 +299,7 @@ pub fn emitElf64(
     for (relocs, 0..) |reloc, i| {
         const base = rela_offset + i * rela_size;
         putU64(out, base + 0, reloc.offset);
-        const rel_type: u32 = switch (reloc.kind) {
-            .call32 => r_x86_64_plt32,
-            .jump32 => r_x86_64_plt32,
-            .pc32 => r_x86_64_pc32,
-        };
+        const rel_type = try relocType(arch, reloc.kind);
         const info = (@as(u64, reloc_symbol_indices[i]) << 32) | @as(u64, rel_type);
         putU64(out, base + 8, info);
         putI64(out, base + 16, reloc.addend);

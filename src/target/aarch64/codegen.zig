@@ -1,0 +1,175 @@
+const std = @import("std");
+const ir = @import("../../ir/ir.zig");
+const types = @import("../../ir/types.zig");
+const verifier = @import("../../ir/verifier.zig");
+const opt = @import("../../opt/optimize.zig");
+const encode = @import("encode.zig");
+const abi = @import("abi.zig");
+const ct = @import("codegen_types.zig");
+const fn_compile = @import("fn_compile.zig");
+
+const Type = types.Type;
+const Function = ir.Function;
+const no_slot = ct.no_slot;
+const no_label = ct.no_label;
+const alignUpU64 = ct.alignUpU64;
+const typeSupported = ct.typeSupported;
+const typeSize = ct.typeSize;
+const FnCompiler = fn_compile.FnCompiler;
+
+pub const CompileOptions = ct.CompileOptions;
+pub const FunctionInfo = ct.FunctionInfo;
+pub const RelocKind = ct.RelocKind;
+pub const Reloc = ct.Reloc;
+pub const GlobalInfo = ct.GlobalInfo;
+pub const CompiledModule = ct.CompiledModule;
+pub const Error = ct.Error;
+
+pub fn compileModule(gpa: std.mem.Allocator, module: *ir.Module, options: CompileOptions) Error!CompiledModule {
+    try verifier.verifyModule(gpa, module);
+    if (options.opt_level > 0) {
+        try opt.optimizeModule(gpa, module, options.opt_level);
+        try verifier.verifyModule(gpa, module);
+    }
+
+    var arena_state = std.heap.ArenaAllocator.init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    var enc = encode.Encoder.init(gpa);
+    errdefer enc.deinit();
+
+    var functions: std.ArrayList(FunctionInfo) = .empty;
+    errdefer functions.deinit(gpa);
+
+    var relocs: std.ArrayList(Reloc) = .empty;
+    errdefer relocs.deinit(gpa);
+
+    for (module.functions.items) |func| {
+        const info = try compileFunction(gpa, arena, func, &enc, &relocs);
+        try functions.append(gpa, info);
+    }
+
+    var data: std.ArrayList(u8) = .empty;
+    errdefer data.deinit(gpa);
+    var globals: std.ArrayList(GlobalInfo) = .empty;
+    errdefer globals.deinit(gpa);
+    try compileGlobals(gpa, module, &data, &globals);
+
+    const text = try enc.code.toOwnedSlice(gpa);
+    errdefer gpa.free(text);
+    const func_slice = try functions.toOwnedSlice(gpa);
+    errdefer gpa.free(func_slice);
+    const reloc_slice = try relocs.toOwnedSlice(gpa);
+    errdefer gpa.free(reloc_slice);
+    const data_slice = try data.toOwnedSlice(gpa);
+    errdefer gpa.free(data_slice);
+    const global_slice = try globals.toOwnedSlice(gpa);
+
+    return .{
+        .text = text,
+        .functions = func_slice,
+        .relocs = reloc_slice,
+        .data = data_slice,
+        .globals = global_slice,
+    };
+}
+
+fn compileGlobals(
+    gpa: std.mem.Allocator,
+    module: *ir.Module,
+    data: *std.ArrayList(u8),
+    globals: *std.ArrayList(GlobalInfo),
+) Error!void {
+    for (module.globals.items) |global| {
+        if (global.is_extern) continue;
+        if (global.ty.isVoid()) return error.Unsupported;
+        if (!typeSupported(global.ty)) return error.Unsupported;
+        const size: u64 = typeSize(global.ty);
+        if (size == 0) return error.Unsupported;
+        const alignment = global.alignment;
+        if (alignment == 0 or !std.math.isPowerOfTwo(alignment) or alignment > 4096) return error.Unsupported;
+
+        const offset = alignUpU64(data.items.len, alignment);
+        if (offset > std.math.maxInt(u32) or size > std.math.maxInt(u32)) return error.OutputTooLarge;
+        const new_len = std.math.add(usize, @intCast(offset), @intCast(size)) catch return error.OutputTooLarge;
+        const old_len = data.items.len;
+        try data.resize(gpa, new_len);
+        @memset(data.items[old_len..new_len], 0);
+        if (global.init) |init| {
+            const count = @min(@as(usize, @intCast(size)), init.len);
+            @memcpy(data.items[@intCast(offset)..][0..count], init[0..count]);
+        }
+        try globals.append(gpa, .{
+            .name = global.name,
+            .offset = @intCast(offset),
+            .size = @intCast(size),
+            .alignment = alignment,
+        });
+    }
+}
+
+fn compileFunction(
+    gpa: std.mem.Allocator,
+    arena: std.mem.Allocator,
+    func: *Function,
+    enc: *encode.Encoder,
+    relocs: *std.ArrayList(Reloc),
+) Error!FunctionInfo {
+    try abi.validateFunctionSignature(func);
+
+    try enc.padTo(16);
+    const start = enc.len();
+    if (start > std.math.maxInt(u32)) return error.OutputTooLarge;
+
+    const slots = try arena.alloc(u32, func.next_value_id);
+    @memset(slots, no_slot);
+    const alloca_offsets = try arena.alloc(u32, func.next_value_id);
+    @memset(alloca_offsets, no_slot);
+    const block_labels = try arena.alloc(u32, func.next_block_id);
+    @memset(block_labels, no_slot);
+
+    var max_params: usize = 0;
+    for (func.blocks.items) |block| {
+        max_params = @max(max_params, block.params.items.len);
+    }
+    const temp_slots = try arena.alloc(u32, max_params);
+
+    var labels: std.ArrayList(usize) = .empty;
+    for (func.blocks.items) |block| {
+        if (block.id >= block_labels.len) return error.InvalidBlock;
+        const label_id: u32 = @intCast(labels.items.len);
+        block_labels[block.id] = label_id;
+        try labels.append(arena, no_label);
+    }
+
+    var self = FnCompiler{
+        .gpa = gpa,
+        .arena = arena,
+        .func = func,
+        .enc = enc,
+        .relocs = relocs,
+        .slots = slots,
+        .alloca_offsets = alloca_offsets,
+        .temp_slots = temp_slots,
+        .labels = labels,
+        .fixups = .empty,
+        .block_labels = block_labels,
+        .frame_size = 0,
+    };
+
+    const frame = try self.layout();
+    try self.emitPrologue(frame);
+    try self.emitBlocks();
+    try self.resolveFixups();
+
+    const end = enc.len();
+    const size = end - start;
+    if (size > std.math.maxInt(u32)) return error.OutputTooLarge;
+
+    return .{
+        .name = func.name,
+        .offset = @intCast(start),
+        .size = @intCast(size),
+    };
+}

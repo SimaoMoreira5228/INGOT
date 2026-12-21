@@ -2,47 +2,16 @@ const std = @import("std");
 const ir = @import("../../ir/ir.zig");
 const types = @import("../../ir/types.zig");
 const verifier = @import("../../ir/verifier.zig");
+const object_types = @import("../../emit/object_types.zig");
 
 const Type = types.Type;
 
-pub const CompileOptions = struct {
-    opt_level: u8 = 0,
-    debug_info: bool = false,
-};
-
-pub const FunctionInfo = struct {
-    name: []const u8,
-    offset: u32,
-    size: u32,
-};
-
-pub const RelocKind = enum {
-    call32,
-    jump32,
-    pc32,
-};
-
-pub const Reloc = struct {
-    offset: u32,
-    symbol: []const u8,
-    kind: RelocKind,
-    addend: i64 = -4,
-};
-
-pub const GlobalInfo = struct {
-    name: []const u8,
-    offset: u32,
-    size: u32,
-    alignment: u32,
-};
-
-pub const CompiledModule = struct {
-    text: []u8,
-    functions: []FunctionInfo,
-    relocs: []Reloc,
-    data: []u8,
-    globals: []GlobalInfo,
-};
+pub const CompileOptions = object_types.CompileOptions;
+pub const FunctionInfo = object_types.FunctionInfo;
+pub const RelocKind = object_types.RelocKind;
+pub const Reloc = object_types.Reloc;
+pub const GlobalInfo = object_types.GlobalInfo;
+pub const CompiledModule = object_types.CompiledModule;
 
 pub const Error = error{
     Unsupported,
