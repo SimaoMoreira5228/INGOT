@@ -4,6 +4,7 @@ const ir = ingot.ir;
 const types = ingot.types;
 const verifier = ingot.verifier;
 const text = ingot.text;
+const binary = ingot.binary;
 const interp = ingot.interp;
 const object = ingot.object;
 const jit_mod = ingot.jit;
@@ -21,6 +22,7 @@ const Command = enum {
     run,
     diff,
     compile,
+    encode,
     dump,
 };
 
@@ -52,6 +54,7 @@ fn run(init: std.process.Init) !void {
         .run => try cmdInterp(init, args[2..], true),
         .diff => try cmdDiff(init, args[2..]),
         .compile => try cmdCompile(init, args[2..]),
+        .encode => try cmdEncode(init, args[2..]),
         .dump => try cmdDump(init, args[2..]),
     }
 }
@@ -64,6 +67,7 @@ fn parseCommand(s: []const u8) ?Command {
     if (std.mem.eql(u8, s, "run")) return .run;
     if (std.mem.eql(u8, s, "diff")) return .diff;
     if (std.mem.eql(u8, s, "compile")) return .compile;
+    if (std.mem.eql(u8, s, "encode")) return .encode;
     if (std.mem.eql(u8, s, "dump")) return .dump;
     return null;
 }
@@ -78,8 +82,9 @@ fn printUsage(io: Io) !void {
         \\  interp [--func name] <file.ig> [-- args...]
         \\  run [--jit|--interp] [--func name] <file.ig> [-- args...]
         \\  diff [--func name] <file.ig> [-- args...]
-        \\  compile [-O0|-O1|-O2|-O3|-Os] [--target t] <file.ig> -o <out.o>
-        \\  dump <file.ig>
+        \\  compile [-O0|-O1|-O2|-O3|-Os] [--target t] <file.ig|.igb> -o <out.o>
+        \\  encode <file.ig> -o <out.igb>
+        \\  dump <file.ig|.igb>
         \\  version
         \\
     );
@@ -102,7 +107,10 @@ fn loadModule(init: std.process.Init, path: []const u8) !*ir.Module {
         init.gpa.destroy(ctx);
     }
     const source = try Io.Dir.cwd().readFileAlloc(init.io, path, ctx.alloc, .limited(64 * 1024 * 1024));
-    const module = try text.parseModule(init.gpa, ctx, source);
+    const module = if (source.len >= 4 and std.mem.eql(u8, source[0..4], "IGB\x00"))
+        try binary.decodeModule(init.gpa, ctx, source)
+    else
+        try text.parseModule(init.gpa, ctx, source);
     try verifier.verifyModule(init.gpa, module);
     return module;
 }
@@ -131,6 +139,35 @@ fn cmdVerify(init: std.process.Init, args: []const []const u8) !void {
     const module = try loadModule(init, args[0]);
     defer destroyModuleContext(moduleContext(module));
     try writeStdout(init.io, "ok\n");
+}
+
+fn cmdEncode(init: std.process.Init, args: []const []const u8) !void {
+    var input: ?[]const u8 = null;
+    var output: ?[]const u8 = null;
+    var i: usize = 0;
+    while (i < args.len) : (i += 1) {
+        const arg = args[i];
+        if (std.mem.eql(u8, arg, "-o")) {
+            i += 1;
+            if (i >= args.len) return error.MissingOutput;
+            output = args[i];
+        } else if (std.mem.startsWith(u8, arg, "-")) {
+            return error.UnknownOption;
+        } else if (input == null) {
+            input = arg;
+        } else {
+            return error.TooManyInputs;
+        }
+    }
+
+    const in_path = input orelse return error.MissingInput;
+    const out_path = output orelse return error.MissingOutput;
+    const module = try loadModule(init, in_path);
+    defer destroyModuleContext(moduleContext(module));
+
+    const bytes = try binary.encodeModule(init.gpa, module);
+    defer init.gpa.free(bytes);
+    try Io.Dir.cwd().writeFile(init.io, .{ .sub_path = out_path, .data = bytes });
 }
 
 fn cmdDump(init: std.process.Init, args: []const []const u8) !void {
