@@ -1,0 +1,395 @@
+const std = @import("std");
+const ingot = @import("ingot");
+const ir = ingot.ir;
+const types = ingot.types;
+const verifier = ingot.verifier;
+const text = ingot.text;
+const interp = ingot.interp;
+const object = ingot.object;
+const jit_mod = ingot.jit;
+
+const Allocator = std.mem.Allocator;
+const Io = std.Io;
+
+const CompileOptions = object.CompileOptions;
+
+const Command = enum {
+    help,
+    version,
+    verify,
+    interp,
+    run,
+    compile,
+    dump,
+};
+
+pub fn main(init: std.process.Init) !void {
+    run(init) catch |err| {
+        std.debug.print("ingot: {s}\n", .{@errorName(err)});
+        std.process.exit(1);
+    };
+}
+
+fn run(init: std.process.Init) !void {
+    const arena = init.arena.allocator();
+    const args = try init.minimal.args.toSlice(arena);
+    if (args.len < 2) {
+        try printUsage(init.io);
+        return;
+    }
+
+    const cmd = parseCommand(args[1]) orelse {
+        std.debug.print("ingot: unknown command '{s}'\n", .{args[1]});
+        std.process.exit(1);
+    };
+
+    switch (cmd) {
+        .help => try printUsage(init.io),
+        .version => try printVersion(init.io),
+        .verify => try cmdVerify(init, args[2..]),
+        .interp => try cmdInterp(init, args[2..], false),
+        .run => try cmdInterp(init, args[2..], true),
+        .compile => try cmdCompile(init, args[2..]),
+        .dump => try cmdDump(init, args[2..]),
+    }
+}
+
+fn parseCommand(s: []const u8) ?Command {
+    if (std.mem.eql(u8, s, "help") or std.mem.eql(u8, s, "--help") or std.mem.eql(u8, s, "-h")) return .help;
+    if (std.mem.eql(u8, s, "version") or std.mem.eql(u8, s, "--version")) return .version;
+    if (std.mem.eql(u8, s, "verify")) return .verify;
+    if (std.mem.eql(u8, s, "interp")) return .interp;
+    if (std.mem.eql(u8, s, "run")) return .run;
+    if (std.mem.eql(u8, s, "compile")) return .compile;
+    if (std.mem.eql(u8, s, "dump")) return .dump;
+    return null;
+}
+
+fn printUsage(io: Io) !void {
+    var buf: [2048]u8 = undefined;
+    var fw: Io.File.Writer = .init(.stdout(), io, &buf);
+    const w = &fw.interface;
+    try w.writeAll(
+        \\usage: ingot <command> [options] [file]
+        \\  verify <file.ig>
+        \\  interp [--func name] <file.ig> [-- args...]
+        \\  run [--jit|--interp] [--func name] <file.ig> [-- args...]
+        \\  compile [-O0|-O1|-O2|-O3|-Os] [--target t] <file.ig> -o <out.o>
+        \\  dump <file.ig>
+        \\  version
+        \\
+    );
+    try w.flush();
+}
+
+fn printVersion(io: Io) !void {
+    var buf: [256]u8 = undefined;
+    var fw: Io.File.Writer = .init(.stdout(), io, &buf);
+    const w = &fw.interface;
+    try w.print("ingot 0.1.0 (zig {s})\n", .{@import("builtin").zig_version_string});
+    try w.flush();
+}
+
+fn loadModule(init: std.process.Init, path: []const u8) !*ir.Module {
+    const ctx = try init.gpa.create(ir.Context);
+    ctx.* = try ir.Context.init(init.gpa);
+    errdefer {
+        ctx.deinit();
+        init.gpa.destroy(ctx);
+    }
+    const source = try Io.Dir.cwd().readFileAlloc(init.io, path, ctx.alloc, .limited(64 * 1024 * 1024));
+    const module = try text.parseModule(init.gpa, ctx, source);
+    try verifier.verifyModule(init.gpa, module);
+    return module;
+}
+
+fn destroyModuleContext(ctx: *ir.Context) void {
+    const gpa = ctx.gpa;
+    ctx.deinit();
+    gpa.destroy(ctx);
+}
+
+fn moduleContext(module: *ir.Module) *ir.Context {
+    return module.ctx;
+}
+
+fn splitRuntimeArgs(args: []const []const u8) struct { opts: []const []const u8, rest: []const []const u8 } {
+    for (args, 0..) |arg, i| {
+        if (std.mem.eql(u8, arg, "--")) {
+            return .{ .opts = args[0..i], .rest = args[i + 1 ..] };
+        }
+    }
+    return .{ .opts = args, .rest = &.{} };
+}
+
+fn cmdVerify(init: std.process.Init, args: []const []const u8) !void {
+    if (args.len < 1) return error.MissingInput;
+    const module = try loadModule(init, args[0]);
+    defer destroyModuleContext(moduleContext(module));
+    try writeStdout(init.io, "ok\n");
+}
+
+fn cmdDump(init: std.process.Init, args: []const []const u8) !void {
+    if (args.len < 1) return error.MissingInput;
+    const module = try loadModule(init, args[0]);
+    defer destroyModuleContext(moduleContext(module));
+    const out = try text.printModule(init.gpa, module);
+    defer init.gpa.free(out);
+    try writeStdout(init.io, out);
+}
+
+fn writeStdout(io: Io, bytes: []const u8) !void {
+    var buf: [4096]u8 = undefined;
+    var fw: Io.File.Writer = .init(.stdout(), io, &buf);
+    try fw.interface.writeAll(bytes);
+    try fw.interface.flush();
+}
+
+fn cmdCompile(init: std.process.Init, args: []const []const u8) !void {
+    var input: ?[]const u8 = null;
+    var output: ?[]const u8 = null;
+    var opt_level: u8 = 0;
+    var i: usize = 0;
+    while (i < args.len) : (i += 1) {
+        const arg = args[i];
+        if (std.mem.eql(u8, arg, "-o")) {
+            i += 1;
+            if (i >= args.len) return error.MissingOutput;
+            output = args[i];
+        } else if (std.mem.eql(u8, arg, "--target")) {
+            i += 1;
+            if (i >= args.len) return error.MissingTarget;
+            if (!std.mem.startsWith(u8, args[i], "x86_64")) return error.UnsupportedTarget;
+        } else if (std.mem.eql(u8, arg, "-O0")) {
+            opt_level = 0;
+        } else if (std.mem.eql(u8, arg, "-O1")) {
+            opt_level = 1;
+        } else if (std.mem.eql(u8, arg, "-O2")) {
+            opt_level = 2;
+        } else if (std.mem.eql(u8, arg, "-O3")) {
+            opt_level = 3;
+        } else if (std.mem.eql(u8, arg, "-Os")) {
+            opt_level = 2;
+        } else if (std.mem.startsWith(u8, arg, "-")) {
+            return error.UnknownOption;
+        } else if (input == null) {
+            input = arg;
+        } else {
+            return error.TooManyInputs;
+        }
+    }
+
+    const in_path = input orelse return error.MissingInput;
+    const out_path = output orelse return error.MissingOutput;
+    const module = try loadModule(init, in_path);
+    defer destroyModuleContext(moduleContext(module));
+
+    const bytes = try object.emitObjectBytes(init.gpa, module, .{ .opt_level = opt_level });
+    defer init.gpa.free(bytes);
+    try Io.Dir.cwd().writeFile(init.io, .{ .sub_path = out_path, .data = bytes });
+}
+
+fn cmdInterp(init: std.process.Init, args: []const []const u8, allow_jit: bool) !void {
+    const split = splitRuntimeArgs(args);
+    var input: ?[]const u8 = null;
+    var func_name: []const u8 = "main";
+    var use_jit = allow_jit;
+    var i: usize = 0;
+    while (i < split.opts.len) : (i += 1) {
+        const arg = split.opts[i];
+        if (std.mem.eql(u8, arg, "--func")) {
+            i += 1;
+            if (i >= split.opts.len) return error.MissingFunction;
+            func_name = split.opts[i];
+        } else if (std.mem.eql(u8, arg, "--jit")) {
+            if (!allow_jit) return error.UnknownOption;
+            use_jit = true;
+        } else if (std.mem.eql(u8, arg, "--interp")) {
+            use_jit = false;
+        } else if (std.mem.startsWith(u8, arg, "-")) {
+            return error.UnknownOption;
+        } else if (input == null) {
+            input = arg;
+        } else {
+            return error.TooManyInputs;
+        }
+    }
+
+    const path = input orelse return error.MissingInput;
+    const module = try loadModule(init, path);
+    defer destroyModuleContext(moduleContext(module));
+
+    const func = module.findFunction(func_name) orelse return error.FunctionNotFound;
+    const parsed_args = try parseCallArgs(init.gpa, func, split.rest);
+    defer init.gpa.free(parsed_args);
+
+    const result = if (use_jit) try runJit(init.gpa, module, func, parsed_args) else try interp.evalFunction(init.gpa, func, parsed_args);
+    try printResult(init.io, result);
+}
+
+fn parseCallArgs(gpa: Allocator, func: *ir.Function, raw: []const []const u8) ![]interp.Result {
+    if (raw.len != func.params.items.len) return error.WrongArgumentCount;
+    const out = try gpa.alloc(interp.Result, raw.len);
+    errdefer gpa.free(out);
+    for (raw, 0..) |arg, i| {
+        out[i] = try parseScalar(func.params.items[i].ty, arg);
+    }
+    return out;
+}
+
+fn parseScalar(ty: *const types.Type, s: []const u8) !interp.Result {
+    if (ty.isInt()) {
+        const signed = try std.fmt.parseInt(i128, s, 10);
+        const bits = @as(u128, @bitCast(signed)) & maskFor(ty.bits);
+        return .{ .ty = ty, .bits = bits };
+    }
+    if (ty.isFloat()) {
+        const value = try std.fmt.parseFloat(f64, s);
+        const bits: u64 = switch (ty.bits) {
+            16 => @as(u16, @bitCast(@as(f16, @floatCast(value)))),
+            32 => @as(u32, @bitCast(@as(f32, @floatCast(value)))),
+            64 => @bitCast(value),
+            else => return error.UnsupportedType,
+        };
+        return .{ .ty = ty, .bits = bits };
+    }
+    if (ty.isPtr()) {
+        const value = if (std.mem.startsWith(u8, s, "0x"))
+            try std.fmt.parseInt(u64, s[2..], 16)
+        else
+            try std.fmt.parseInt(u64, s, 10);
+        return .{ .ty = ty, .bits = value };
+    }
+    return error.UnsupportedType;
+}
+
+fn maskFor(bits: u16) u128 {
+    if (bits >= 128) return std.math.maxInt(u128);
+    return (@as(u128, 1) << @intCast(bits)) - 1;
+}
+
+fn runJit(gpa: Allocator, module: *ir.Module, func: *ir.Function, args: []const interp.Result) !interp.Result {
+    var jit = jit_mod.Jit.init(gpa);
+    defer jit.deinit();
+    try jit.addModule(module, .{ .opt_level = 0 });
+    const addr = jit.lookup(func.name) orelse return error.FunctionNotFound;
+
+    for (func.params.items, args) |param, arg| {
+        if (!param.ty.eql(arg.ty)) return error.ArgumentTypeMismatch;
+    }
+
+    const all_int = blk: {
+        for (func.params.items) |p| {
+            if (!p.ty.isInt() and !p.ty.isPtr()) break :blk false;
+        }
+        break :blk true;
+    };
+    const all_f64 = blk: {
+        for (func.params.items) |p| {
+            if (!p.ty.isFloat() or p.ty.bits != 64) break :blk false;
+        }
+        break :blk true;
+    };
+
+    if (all_int) {
+        if (func.params.items.len > 6) return error.TooManyArguments;
+        var regs: [6]u64 = @splat(0);
+        for (args, 0..) |arg, i| regs[i] = @truncate(arg.bits);
+        return callIntAbi(addr, func.ret_type, &regs);
+    }
+    if (all_f64) {
+        if (func.params.items.len > 8) return error.TooManyArguments;
+        var xregs: [8]f64 = @splat(0.0);
+        for (args, 0..) |arg, i| xregs[i] = @bitCast(@as(u64, @truncate(arg.bits)));
+        return callFloatAbi(addr, func.ret_type, &xregs);
+    }
+    return error.UnsupportedSignature;
+}
+
+fn callIntAbi(addr: *anyopaque, ret: *const types.Type, regs: *const [6]u64) !interp.Result {
+    if (ret.isVoid()) {
+        const f: *const fn (u64, u64, u64, u64, u64, u64) callconv(.c) void = @ptrCast(@alignCast(addr));
+        f(regs[0], regs[1], regs[2], regs[3], regs[4], regs[5]);
+        return .{ .ty = ret, .bits = 0 };
+    }
+    if (ret.isFloat()) {
+        if (ret.bits != 64 and ret.bits != 32) return error.UnsupportedType;
+        const f: *const fn (u64, u64, u64, u64, u64, u64) callconv(.c) f64 = @ptrCast(@alignCast(addr));
+        const value = f(regs[0], regs[1], regs[2], regs[3], regs[4], regs[5]);
+        const bits: u64 = if (ret.bits == 32) @as(u32, @bitCast(@as(f32, @floatCast(value)))) else @bitCast(value);
+        return .{ .ty = ret, .bits = bits };
+    }
+    const f: *const fn (u64, u64, u64, u64, u64, u64) callconv(.c) u64 = @ptrCast(@alignCast(addr));
+    const value = f(regs[0], regs[1], regs[2], regs[3], regs[4], regs[5]);
+    return .{ .ty = ret, .bits = if (ret.isPtr()) value else value & maskFor(ret.bits) };
+}
+
+fn callFloatAbi(addr: *anyopaque, ret: *const types.Type, regs: *const [8]f64) !interp.Result {
+    if (ret.isVoid()) {
+        const f: *const fn (f64, f64, f64, f64, f64, f64, f64, f64) callconv(.c) void = @ptrCast(@alignCast(addr));
+        f(regs[0], regs[1], regs[2], regs[3], regs[4], regs[5], regs[6], regs[7]);
+        return .{ .ty = ret, .bits = 0 };
+    }
+    if (ret.isFloat()) {
+        if (ret.bits != 64 and ret.bits != 32) return error.UnsupportedType;
+        const f: *const fn (f64, f64, f64, f64, f64, f64, f64, f64) callconv(.c) f64 = @ptrCast(@alignCast(addr));
+        const value = f(regs[0], regs[1], regs[2], regs[3], regs[4], regs[5], regs[6], regs[7]);
+        const bits: u64 = if (ret.bits == 32) @as(u32, @bitCast(@as(f32, @floatCast(value)))) else @bitCast(value);
+        return .{ .ty = ret, .bits = bits };
+    }
+    const f: *const fn (f64, f64, f64, f64, f64, f64, f64, f64) callconv(.c) u64 = @ptrCast(@alignCast(addr));
+    const value = f(regs[0], regs[1], regs[2], regs[3], regs[4], regs[5], regs[6], regs[7]);
+    return .{ .ty = ret, .bits = if (ret.isPtr()) value else value & maskFor(ret.bits) };
+}
+
+fn printResult(io: Io, result: interp.Result) !void {
+    var buf: [512]u8 = undefined;
+    var fw: Io.File.Writer = .init(.stdout(), io, &buf);
+    const w = &fw.interface;
+    const ty = result.ty;
+    if (ty.isVoid()) {
+        try w.flush();
+        return;
+    }
+    if (result.poison) {
+        try w.writeAll("poison\n");
+        try w.flush();
+        return;
+    }
+    if (ty.isInt()) {
+        if (ty.bits == 1) {
+            try w.print("{d}\n", .{result.bits & 1});
+        } else if (ty.bits >= 128) {
+            const signed: i128 = @bitCast(result.bits);
+            try w.print("{d}\n", .{signed});
+        } else {
+            const shift: u7 = @intCast(@as(u16, 128) - ty.bits);
+            const signed: i128 = @as(i128, @bitCast(result.bits << shift)) >> shift;
+            try w.print("{d}\n", .{signed});
+        }
+    } else if (ty.isFloat()) {
+        switch (ty.bits) {
+            16 => {
+                const bits: u16 = @truncate(result.bits);
+                const value: f16 = @bitCast(bits);
+                try w.print("{d}\n", .{@as(f64, value)});
+            },
+            32 => {
+                const bits: u32 = @truncate(result.bits);
+                const value: f32 = @bitCast(bits);
+                try w.print("{d}\n", .{@as(f64, value)});
+            },
+            64 => {
+                const bits: u64 = @truncate(result.bits);
+                const value: f64 = @bitCast(bits);
+                try w.print("{d}\n", .{value});
+            },
+            else => return error.UnsupportedType,
+        }
+    } else if (ty.isPtr()) {
+        try w.print("0x{x}\n", .{@as(u64, @truncate(result.bits))});
+    } else {
+        return error.UnsupportedType;
+    }
+    try w.flush();
+}

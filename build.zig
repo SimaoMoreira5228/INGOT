@@ -32,6 +32,27 @@ pub fn build(b: *std.Build) void {
     shared_lib.installHeader(b.path("include/ingot.h"), "ingot.h");
     b.installArtifact(shared_lib);
 
+    const cli_lib_mod = b.createModule(.{
+        .root_source_file = b.path("src/lib.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    const cli_mod = b.createModule(.{
+        .root_source_file = b.path("src/cli/main.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{
+            .{ .name = "ingot", .module = cli_lib_mod },
+        },
+    });
+    const cli = b.addExecutable(.{
+        .name = "ingot",
+        .root_module = cli_mod,
+    });
+    b.installArtifact(cli);
+
     const test_mod = b.createModule(.{
         .root_source_file = b.path("src/lib.zig"),
         .target = target,
@@ -60,4 +81,22 @@ pub fn build(b: *std.Build) void {
     });
     const run_capi_test = b.addRunArtifact(capi_test);
     test_step.dependOn(&run_capi_test.step);
+
+    const capi_compile_mod = b.createModule(.{
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    capi_compile_mod.addIncludePath(b.path("include"));
+    capi_compile_mod.addCSourceFile(.{
+        .file = b.path("tests/capi_compile_test.c"),
+        .flags = &.{ "-std=c11", "-Wall", "-Wextra" },
+    });
+    capi_compile_mod.linkLibrary(static_lib);
+    const capi_compile_test = b.addExecutable(.{
+        .name = "capi_compile_test",
+        .root_module = capi_compile_mod,
+    });
+    const run_capi_compile_test = b.addRunArtifact(capi_compile_test);
+    test_step.dependOn(&run_capi_compile_test.step);
 }
