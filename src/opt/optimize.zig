@@ -6,6 +6,7 @@ const rewrite = @import("rewrite.zig");
 const dce = @import("dce.zig");
 const cfg = @import("cfg.zig");
 const mem2reg = @import("mem2reg.zig");
+const memory = @import("memory.zig");
 const sccp = @import("sccp.zig");
 const licm = @import("licm.zig");
 
@@ -52,6 +53,9 @@ pub fn optimizeFunction(gpa: std.mem.Allocator, func: *ir.Function, opt_level: u
 
         const promoted_after = try mem2reg.promoteScalarAllocas(temp, func);
         changed = changed or promoted_after;
+
+        const memory_optimized = try memory.optimizeMemory(temp, func);
+        changed = changed or memory_optimized;
 
         const hoisted = try licm.hoistLoopInvariants(temp, func);
         changed = changed or hoisted;

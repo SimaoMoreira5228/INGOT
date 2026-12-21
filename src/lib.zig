@@ -40,6 +40,7 @@ test {
     _ = @import("opt/licm_test.zig");
     _ = @import("opt/mem2reg_test.zig");
     _ = @import("opt/mem2reg_qbe_test.zig");
+    _ = @import("opt/memory_test.zig");
     _ = @import("opt/jit_opt_test.zig");
     _ = @import("interp/interp_test.zig");
     _ = @import("interp/wide_test.zig");

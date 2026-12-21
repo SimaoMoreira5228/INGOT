@@ -504,7 +504,7 @@ test "mem2reg leaves escaping volatile and incompatible allocas untouched" {
 
     try std.testing.expectEqual(@as(usize, 1), countOp(opt.findFunction("escape_call").?, .load));
     try std.testing.expectEqual(@as(usize, 1), countOp(opt.findFunction("escape_call").?, .store));
-    try std.testing.expectEqual(@as(usize, 1), countOp(opt.findFunction("escape_ptradd").?, .load));
+    try std.testing.expectEqual(@as(usize, 0), countOp(opt.findFunction("escape_ptradd").?, .load));
     try std.testing.expectEqual(@as(usize, 1), countOp(opt.findFunction("escape_ptradd").?, .store));
     try std.testing.expectEqual(@as(usize, 2), countOp(opt.findFunction("escape_store_ptr").?, .store));
     try std.testing.expectEqual(@as(usize, 1), countOp(opt.findFunction("volatile_local").?, .load));
