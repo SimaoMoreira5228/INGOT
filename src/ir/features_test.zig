@@ -405,7 +405,7 @@ test "ref and bf16 text and binary round-trip" {
 test "builder tuple checked trap attributes and tail APIs" {
     var ctx = try ir.Context.init(alloc);
     defer ctx.deinit();
-    const mod = try ctx.createModule("built_v02");
+    const mod = try ctx.createModule("built_checked");
     const i64_ty = try ctx.typeInt(64);
     const void_ty = try ctx.typeVoid();
     const ptr_ty = try ctx.typePtr(0);
