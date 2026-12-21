@@ -1,0 +1,62 @@
+const std = @import("std");
+const ir = @import("../ir/ir.zig");
+
+pub fn unlinkInstruction(block: *ir.Block, v: *ir.Value) void {
+    if (v.prev) |prev| {
+        prev.next = v.next;
+    } else {
+        block.first = v.next;
+    }
+    if (v.next) |next| {
+        next.prev = v.prev;
+    } else {
+        block.last = v.prev;
+    }
+    v.prev = null;
+    v.next = null;
+}
+
+pub fn removeValue(func: *ir.Function, v: *ir.Value) void {
+    for (func.values.items, 0..) |candidate, i| {
+        if (candidate == v) {
+            _ = func.values.orderedRemove(i);
+            return;
+        }
+    }
+}
+
+pub fn compactValues(func: *ir.Function) void {
+    var write: usize = 0;
+    for (func.values.items) |v| {
+        if (!isLiveValue(func, v)) continue;
+        func.values.items[write] = v;
+        write += 1;
+    }
+    func.values.shrinkRetainingCapacity(write);
+}
+
+fn isLiveValue(func: *ir.Function, v: *ir.Value) bool {
+    if (v.block != null) return true;
+    for (func.params.items) |param| {
+        if (param == v) return true;
+    }
+    return false;
+}
+
+pub fn rebuildPreds(func: *ir.Function) !void {
+    const alloc = func.module.ctx.alloc;
+    for (func.blocks.items) |block| {
+        block.preds.clearRetainingCapacity();
+    }
+    for (func.blocks.items) |block| {
+        const term = block.last orelse continue;
+        switch (term.extra) {
+            .br => |edge| try edge.block.preds.append(alloc, .{ .block = block, .edge = .br }),
+            .brif => |info| {
+                try info.then_edge.block.preds.append(alloc, .{ .block = block, .edge = .then_ });
+                try info.else_edge.block.preds.append(alloc, .{ .block = block, .edge = .else_ });
+            },
+            else => {},
+        }
+    }
+}

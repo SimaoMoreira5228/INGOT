@@ -84,8 +84,8 @@ fn printUsage(io: Io) !void {
         \\usage: ingot <command> [options] [file]
         \\  verify <file.ig>
         \\  interp [--func name] <file.ig> [-- args...]
-        \\  run [--jit|--interp] [--func name] <file.ig> [-- args...]
-        \\  diff [--func name] <file.ig> [-- args...]
+        \\  run [--jit|--interp] [-O0|-O1|-O2|-O3|-Os] [--func name] <file.ig> [-- args...]
+        \\  diff [-O0|-O1|-O2|-O3|-Os] [--func name] <file.ig> [-- args...]
         \\  compile [-O0|-O1|-O2|-O3|-Os] [--target t] <file.ig|.igb> -o <out.o>
         \\  encode <file.ig> -o <out.igb>
         \\  from-qbe <file.ssa> -o <out.ig|out.igb>
@@ -94,6 +94,15 @@ fn printUsage(io: Io) !void {
         \\
     );
     try w.flush();
+}
+
+fn parseOptFlag(arg: []const u8) ?u8 {
+    if (std.mem.eql(u8, arg, "-O0")) return 0;
+    if (std.mem.eql(u8, arg, "-O1")) return 1;
+    if (std.mem.eql(u8, arg, "-O2")) return 2;
+    if (std.mem.eql(u8, arg, "-O3")) return 3;
+    if (std.mem.eql(u8, arg, "-Os")) return 2;
+    return null;
 }
 
 fn printVersion(io: Io) !void {
@@ -246,16 +255,8 @@ fn cmdCompile(init: std.process.Init, args: []const []const u8) !void {
             i += 1;
             if (i >= args.len) return error.MissingTarget;
             if (!std.mem.startsWith(u8, args[i], "x86_64")) return error.UnsupportedTarget;
-        } else if (std.mem.eql(u8, arg, "-O0")) {
-            opt_level = 0;
-        } else if (std.mem.eql(u8, arg, "-O1")) {
-            opt_level = 1;
-        } else if (std.mem.eql(u8, arg, "-O2")) {
-            opt_level = 2;
-        } else if (std.mem.eql(u8, arg, "-O3")) {
-            opt_level = 3;
-        } else if (std.mem.eql(u8, arg, "-Os")) {
-            opt_level = 2;
+        } else if (parseOptFlag(arg)) |level| {
+            opt_level = level;
         } else if (std.mem.startsWith(u8, arg, "-")) {
             return error.UnknownOption;
         } else if (input == null) {
@@ -280,6 +281,7 @@ fn cmdInterp(init: std.process.Init, args: []const []const u8, allow_jit: bool) 
     var input: ?[]const u8 = null;
     var func_name: []const u8 = "main";
     var use_jit = allow_jit;
+    var opt_level: u8 = 0;
     var i: usize = 0;
     while (i < split.opts.len) : (i += 1) {
         const arg = split.opts[i];
@@ -292,6 +294,9 @@ fn cmdInterp(init: std.process.Init, args: []const []const u8, allow_jit: bool) 
             use_jit = true;
         } else if (std.mem.eql(u8, arg, "--interp")) {
             use_jit = false;
+        } else if (parseOptFlag(arg)) |level| {
+            if (!allow_jit) return error.UnknownOption;
+            opt_level = level;
         } else if (std.mem.startsWith(u8, arg, "-")) {
             return error.UnknownOption;
         } else if (input == null) {
@@ -309,7 +314,10 @@ fn cmdInterp(init: std.process.Init, args: []const []const u8, allow_jit: bool) 
     const parsed_args = try parseCallArgs(init.gpa, func, split.rest);
     defer freeResults(init.gpa, parsed_args);
 
-    var result = if (use_jit) try runJit(init.gpa, module, func, parsed_args) else try interp.evalFunction(init.gpa, func, parsed_args);
+    var result = if (use_jit)
+        try runJit(init.gpa, module, func, parsed_args, opt_level)
+    else
+        try interp.evalFunction(init.gpa, func, parsed_args);
     defer result.deinit(init.gpa);
     try printResult(init.gpa, init.io, result);
 }
@@ -318,6 +326,7 @@ fn cmdDiff(init: std.process.Init, args: []const []const u8) !void {
     const split = splitRuntimeArgs(args);
     var input: ?[]const u8 = null;
     var func_name: []const u8 = "main";
+    var opt_level: u8 = 0;
     var i: usize = 0;
     while (i < split.opts.len) : (i += 1) {
         const arg = split.opts[i];
@@ -325,6 +334,8 @@ fn cmdDiff(init: std.process.Init, args: []const []const u8) !void {
             i += 1;
             if (i >= split.opts.len) return error.MissingFunction;
             func_name = split.opts[i];
+        } else if (parseOptFlag(arg)) |level| {
+            opt_level = level;
         } else if (std.mem.startsWith(u8, arg, "-")) {
             return error.UnknownOption;
         } else if (input == null) {
@@ -344,7 +355,7 @@ fn cmdDiff(init: std.process.Init, args: []const []const u8) !void {
 
     var interpreted = try interp.evalFunction(init.gpa, func, parsed_args);
     defer interpreted.deinit(init.gpa);
-    var compiled = try runJit(init.gpa, module, func, parsed_args);
+    var compiled = try runJit(init.gpa, module, func, parsed_args, opt_level);
     defer compiled.deinit(init.gpa);
     const same = interpreted.poison == compiled.poison and
         interpreted.bits == compiled.bits and
@@ -417,10 +428,16 @@ fn maskFor(bits: u16) u128 {
     return (@as(u128, 1) << @intCast(bits)) - 1;
 }
 
-fn runJit(gpa: Allocator, module: *ir.Module, func: *ir.Function, args: []const interp.Result) !interp.Result {
+fn runJit(
+    gpa: Allocator,
+    module: *ir.Module,
+    func: *ir.Function,
+    args: []const interp.Result,
+    opt_level: u8,
+) !interp.Result {
     var jit = jit_mod.Jit.init(gpa);
     defer jit.deinit();
-    try jit.addModule(module, .{ .opt_level = 0 });
+    try jit.addModule(module, .{ .opt_level = opt_level });
     const addr = jit.lookup(func.name) orelse return error.FunctionNotFound;
 
     for (func.params.items, args) |param, arg| {

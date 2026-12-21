@@ -1,6 +1,7 @@
 const std = @import("std");
 const ir = @import("../../ir/ir.zig");
 const types = @import("../../ir/types.zig");
+const verifier = @import("../../ir/verifier.zig");
 const builder_mod = @import("../../ir/builder.zig");
 const FunctionBuilder = builder_mod.FunctionBuilder;
 const Type = types.Type;
@@ -118,10 +119,38 @@ test "compile direct and external call relocations" {
     try std.testing.expect(std.mem.indexOf(u8, object_bytes, "external_fn") != null);
 }
 
-test "compile options are accepted and keep code identical" {
+fn buildOptimizable(ctx: *ir.Context) !*ir.Function {
+    const mod = try ctx.createModule("opt_mod");
+    const i64_ty = try ctx.typeInt(64);
+    const params = [_]*const types.Type{i64_ty};
+    const func = try mod.createFunction("opt", .c, &params, i64_ty);
+    var fb = try builder_mod.FunctionBuilder.init(func);
+    const x = try fb.paramVar(0, "x");
+    const xv = try fb.use(x);
+    _ = try fb.binary(.mul, xv, xv, .{});
+    const one = try fb.constInt(i64_ty, 1);
+    const two = try fb.constInt(i64_ty, 2);
+    const three = try fb.binary(.add, one, two, .{});
+    const result = try fb.binary(.add, xv, three, .{});
+    _ = try fb.ret(result);
+    return func;
+}
+
+fn countOp(func: *ir.Function, op: ir.Op) usize {
+    var count: usize = 0;
+    for (func.blocks.items) |block| {
+        var cur = block.first;
+        while (cur) |v| : (cur = v.next) {
+            if (v.op == op) count += 1;
+        }
+    }
+    return count;
+}
+
+test "compile options accept optimization levels" {
     var ctx = try ir.Context.init(std.testing.allocator);
     defer ctx.deinit();
-    const func = try buildAdd(&ctx);
+    const func = try buildOptimizable(&ctx);
     const mod = func.module;
 
     const first = try codegen.compileModule(std.testing.allocator, mod, .{});
@@ -132,6 +161,14 @@ test "compile options are accepted and keep code identical" {
         std.testing.allocator.free(first.data);
         std.testing.allocator.free(first.globals);
     }
+    const unoptimized = try codegen.compileModule(std.testing.allocator, mod, .{ .opt_level = 0 });
+    defer {
+        std.testing.allocator.free(unoptimized.text);
+        std.testing.allocator.free(unoptimized.functions);
+        std.testing.allocator.free(unoptimized.relocs);
+        std.testing.allocator.free(unoptimized.data);
+        std.testing.allocator.free(unoptimized.globals);
+    }
     const second = try codegen.compileModule(std.testing.allocator, mod, .{ .opt_level = 2, .debug_info = true });
     defer {
         std.testing.allocator.free(second.text);
@@ -141,10 +178,11 @@ test "compile options are accepted and keep code identical" {
         std.testing.allocator.free(second.globals);
     }
 
-    try std.testing.expectEqualSlices(u8, first.text, second.text);
+    try verifier.verifyModule(std.testing.allocator, mod);
+    try std.testing.expectEqualSlices(u8, first.text, unoptimized.text);
+    try std.testing.expect(second.text.len < first.text.len);
     try std.testing.expectEqual(first.functions.len, second.functions.len);
-    try std.testing.expectEqual(first.functions[0].offset, second.functions[0].offset);
-    try std.testing.expectEqual(first.functions[0].size, second.functions[0].size);
+    try std.testing.expectEqual(@as(usize, 0), countOp(func, .mul));
 }
 
 test "compile rejects invalid IR before emission" {

@@ -1,0 +1,42 @@
+const std = @import("std");
+const ir = @import("../ir/ir.zig");
+const const_fold = @import("const_fold.zig");
+const cse = @import("cse.zig");
+const dce = @import("dce.zig");
+const cfg = @import("cfg.zig");
+
+const max_iterations: usize = 4;
+
+pub fn optimizeModule(gpa: std.mem.Allocator, module: *ir.Module, opt_level: u8) !void {
+    if (opt_level == 0) return;
+    for (module.functions.items) |func| {
+        try optimizeFunction(gpa, func, opt_level);
+    }
+}
+
+pub fn optimizeFunction(gpa: std.mem.Allocator, func: *ir.Function, opt_level: u8) !void {
+    if (opt_level == 0) return;
+
+    var arena_state = std.heap.ArenaAllocator.init(gpa);
+    defer arena_state.deinit();
+    const temp = arena_state.allocator();
+
+    var iteration: usize = 0;
+    while (iteration < max_iterations) : (iteration += 1) {
+        var changed = false;
+
+        const folded = try const_fold.foldConstants(temp, func);
+        changed = changed or folded;
+
+        const deduped = try cse.localCse(temp, func);
+        changed = changed or deduped;
+
+        const removed = try dce.deadCodeElimination(temp, func);
+        changed = changed or removed;
+
+        const simplified = try cfg.simplifyCfg(temp, func);
+        changed = changed or simplified;
+
+        if (!changed) break;
+    }
+}

@@ -2,6 +2,7 @@ const std = @import("std");
 const ir = @import("../../ir/ir.zig");
 const types = @import("../../ir/types.zig");
 const verifier = @import("../../ir/verifier.zig");
+const opt = @import("../../opt/optimize.zig");
 const encode = @import("encode.zig");
 const lower = @import("lower.zig");
 
@@ -94,8 +95,11 @@ fn typeSize(ty: *const Type) u64 {
 }
 
 pub fn compileModule(gpa: std.mem.Allocator, module: *ir.Module, options: CompileOptions) Error!CompiledModule {
-    _ = options;
     try verifier.verifyModule(gpa, module);
+    if (options.opt_level > 0) {
+        try opt.optimizeModule(gpa, module, options.opt_level);
+        try verifier.verifyModule(gpa, module);
+    }
 
     var arena_state = std.heap.ArenaAllocator.init(gpa);
     defer arena_state.deinit();
