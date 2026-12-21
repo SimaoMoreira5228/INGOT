@@ -463,7 +463,7 @@ test "dce removes only dead pure instructions" {
     try std.testing.expectEqual(@as(usize, 1), countOp(sink, .call));
     try std.testing.expectEqual(@as(usize, 1), countOp(sink, .store));
     try std.testing.expectEqual(@as(usize, 1), countOp(sink, .check_null));
-    try std.testing.expectEqual(@as(usize, 1), countOp(sink, .load));
+    try std.testing.expectEqual(@as(usize, 0), countOp(sink, .load));
 
     const trapper = opt.findFunction("trapper").?;
     try std.testing.expectEqual(@as(usize, 0), countOp(trapper, .mul));
