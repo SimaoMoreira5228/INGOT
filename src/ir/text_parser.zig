@@ -1,0 +1,444 @@
+const std = @import("std");
+const ir = @import("ir.zig");
+const types = @import("types.zig");
+const verifier = @import("verifier.zig");
+const inst = @import("text_inst_parser.zig");
+const lexer = @import("text_lexer.zig");
+const syntax = @import("text_syntax.zig");
+
+const Token = lexer.Token;
+const Kind = lexer.Kind;
+const Type = types.Type;
+
+const eq = syntax.eq;
+const parseUnsigned = syntax.parseUnsigned;
+const parseIntValue = syntax.parseIntValue;
+const parseFloatBits = syntax.parseFloatBits;
+const parseCallingConvention = syntax.parseCallingConvention;
+const setFlag = syntax.setFlag;
+
+pub const Error = error{
+    UnexpectedToken,
+    UnexpectedEof,
+    InvalidToken,
+    UnknownOp,
+    InvalidType,
+    InvalidNumber,
+    InvalidFlag,
+    InvalidPredicate,
+    InvalidConst,
+    InvalidAttribute,
+    InvalidAssignment,
+    MissingAssignment,
+    DuplicateValue,
+    DuplicateBlock,
+    DuplicateFunction,
+    DuplicateGlobal,
+    UndefinedValue,
+    UndefinedBlock,
+    TypeMismatch,
+    TrailingTokens,
+    InvalidGlobal,
+    InstructionOutsideBlock,
+    OutOfMemory,
+};
+
+pub const Parser = struct {
+    gpa: std.mem.Allocator,
+    ctx: *ir.Context,
+    tokens: []const Token,
+    pos: usize = 0,
+    module: *ir.Module = undefined,
+    value_map: std.StringHashMap(*ir.Value) = undefined,
+    block_map: std.StringHashMap(*ir.Block) = undefined,
+
+    fn atEnd(self: *Parser) bool {
+        return self.pos >= self.tokens.len;
+    }
+
+    pub fn peek(self: *Parser) Token {
+        if (self.atEnd()) return .{ .kind = .eof, .text = "" };
+        return self.tokens[self.pos];
+    }
+
+    pub fn next(self: *Parser) Token {
+        const tok = self.peek();
+        if (!self.atEnd()) self.pos += 1;
+        return tok;
+    }
+
+    pub fn check(self: *Parser, kind: Kind) bool {
+        return self.peek().kind == kind;
+    }
+
+    pub fn match(self: *Parser, kind: Kind) bool {
+        if (!self.check(kind)) return false;
+        self.pos += 1;
+        return true;
+    }
+
+    pub fn expect(self: *Parser, kind: Kind) Error!Token {
+        if (self.check(kind)) return self.next();
+        if (self.atEnd()) return error.UnexpectedEof;
+        return error.UnexpectedToken;
+    }
+
+    fn matchIdent(self: *Parser, text: []const u8) bool {
+        const tok = self.peek();
+        if (tok.kind != .ident) return false;
+        if (!eq(tok.text, text)) return false;
+        self.pos += 1;
+        return true;
+    }
+
+    fn expectWord(self: *Parser, text: []const u8) Error!void {
+        const tok = self.peek();
+        if (tok.kind != .ident or !eq(tok.text, text)) return error.UnexpectedToken;
+        self.pos += 1;
+    }
+
+    fn parse(self: *Parser) Error!*ir.Module {
+        var wrapped = false;
+        var closed = false;
+        if (self.matchIdent("module")) {
+            const name_tok = try self.expect(.global);
+            _ = try self.expect(.lbrace);
+            self.module = try self.ctx.createModule(name_tok.text);
+            wrapped = true;
+        } else {
+            self.module = try self.ctx.createModule("");
+        }
+
+        while (true) {
+            if (self.atEnd()) break;
+            if (wrapped and self.check(.rbrace)) {
+                self.pos += 1;
+                closed = true;
+                break;
+            }
+            try self.parseTopLevel();
+        }
+
+        if (wrapped and !closed) return error.UnexpectedEof;
+        if (!self.atEnd()) return error.TrailingTokens;
+
+        try self.resolveCalls();
+        return self.module;
+    }
+
+    fn parseTopLevel(self: *Parser) Error!void {
+        const tok = self.peek();
+        if (tok.kind != .ident) return error.UnexpectedToken;
+
+        if (eq(tok.text, "func")) return self.parseFunction();
+        if (eq(tok.text, "global")) {
+            self.pos += 1;
+            return self.parseGlobal(false, false);
+        }
+        if (eq(tok.text, "extern")) {
+            self.pos += 1;
+            return self.parseGlobal(true, false);
+        }
+        if (eq(tok.text, "const")) {
+            self.pos += 1;
+            const keyword = try self.expect(.ident);
+            if (eq(keyword.text, "global")) return self.parseGlobal(false, true);
+            if (eq(keyword.text, "extern")) return self.parseGlobal(true, true);
+            return error.UnexpectedToken;
+        }
+        return error.UnexpectedToken;
+    }
+
+    pub fn resolveType(self: *Parser, text: []const u8) Error!*const Type {
+        return syntax.resolveType(self.ctx, text);
+    }
+
+    fn parseType(self: *Parser) Error!*const Type {
+        const tok = try self.expect(.ident);
+        return self.resolveType(tok.text);
+    }
+
+    fn parseFunction(self: *Parser) Error!void {
+        try self.expectWord("func");
+
+        var cc: ir.CallingConvention = .c;
+        if (self.peek().kind == .ident) {
+            if (parseCallingConvention(self.peek().text)) |parsed| {
+                cc = parsed;
+                self.pos += 1;
+            }
+        }
+
+        const name_tok = try self.expect(.global);
+        if (self.module.findFunction(name_tok.text) != null) return error.DuplicateFunction;
+        _ = try self.expect(.lparen);
+
+        var param_types: std.ArrayList(*const Type) = .empty;
+        defer param_types.deinit(self.gpa);
+        var param_names: std.ArrayList([]const u8) = .empty;
+        defer param_names.deinit(self.gpa);
+
+        if (!self.check(.rparen)) {
+            while (true) {
+                const pname = try self.expect(.value);
+                _ = try self.expect(.colon);
+                const pty = try self.parseType();
+                try param_types.append(self.gpa, pty);
+                try param_names.append(self.gpa, pname.text);
+                if (!self.match(.comma)) break;
+            }
+        }
+        _ = try self.expect(.rparen);
+        _ = try self.expect(.arrow);
+        const ret_ty = try self.parseType();
+        _ = try self.expect(.lbrace);
+
+        const func = try self.module.createFunction(name_tok.text, cc, param_types.items, ret_ty);
+        self.value_map = std.StringHashMap(*ir.Value).init(self.gpa);
+        defer self.value_map.deinit();
+        self.block_map = std.StringHashMap(*ir.Block).init(self.gpa);
+        defer self.block_map.deinit();
+
+        for (func.params.items, 0..) |param, i| {
+            const pname = param_names.items[i];
+            if (self.value_map.contains(pname)) return error.DuplicateValue;
+            param.name = try self.ctx.alloc.dupe(u8, pname);
+            try self.value_map.put(pname, param);
+        }
+
+        const body_start = self.pos;
+        try self.prescanBlocks(func);
+        self.pos = body_start;
+
+        var current_block: ?*ir.Block = null;
+        while (!self.check(.rbrace)) {
+            if (self.atEnd()) return error.UnexpectedEof;
+            if (self.isBlockHeader(self.pos)) {
+                const label = self.tokens[self.pos].text;
+                current_block = self.block_map.get(label) orelse return error.UndefinedBlock;
+                try self.skipBlockHeader();
+                continue;
+            }
+            const block = current_block orelse return error.InstructionOutsideBlock;
+            _ = try inst.parseInstruction(self, func, block);
+        }
+        _ = try self.expect(.rbrace);
+    }
+
+    fn isBlockHeader(self: *Parser, index: usize) bool {
+        if (index + 1 >= self.tokens.len) return false;
+        const kind = self.tokens[index].kind;
+        if (kind != .ident and kind != .int) return false;
+
+        const next_kind = self.tokens[index + 1].kind;
+        if (next_kind == .colon) return true;
+        if (next_kind != .lparen) return false;
+
+        var depth: usize = 0;
+        var i = index + 1;
+        while (i < self.tokens.len) : (i += 1) {
+            switch (self.tokens[i].kind) {
+                .lparen => depth += 1,
+                .rparen => {
+                    depth -= 1;
+                    if (depth == 0) {
+                        return i + 1 < self.tokens.len and self.tokens[i + 1].kind == .colon;
+                    }
+                },
+                .lbrace, .rbrace => return false,
+                else => {},
+            }
+        }
+        return false;
+    }
+
+    fn prescanBlocks(self: *Parser, func: *ir.Function) Error!void {
+        while (self.pos < self.tokens.len and !self.check(.rbrace)) {
+            if (!self.isBlockHeader(self.pos)) {
+                self.pos += 1;
+                continue;
+            }
+            try self.defineBlockHeader(func);
+        }
+    }
+
+    fn defineBlockHeader(self: *Parser, func: *ir.Function) Error!void {
+        const label_tok = self.next();
+        const label = label_tok.text;
+        if (self.block_map.contains(label)) return error.DuplicateBlock;
+
+        const block = try func.createBlock(label);
+        try self.block_map.put(label, block);
+
+        if (self.match(.lparen)) {
+            if (!self.check(.rparen)) {
+                while (true) {
+                    const pname = try self.expect(.value);
+                    _ = try self.expect(.colon);
+                    const pty = try self.parseType();
+                    if (self.value_map.contains(pname.text)) return error.DuplicateValue;
+                    const param = try block.addParam(pty, pname.text);
+                    try self.value_map.put(pname.text, param);
+                    if (!self.match(.comma)) break;
+                }
+            }
+            _ = try self.expect(.rparen);
+        }
+        _ = try self.expect(.colon);
+    }
+
+    fn skipBlockHeader(self: *Parser) Error!void {
+        _ = self.next();
+        if (self.match(.lparen)) {
+            var depth: usize = 1;
+            while (depth > 0) {
+                if (self.atEnd()) return error.UnexpectedEof;
+                const kind = self.next().kind;
+                if (kind == .lparen) depth += 1;
+                if (kind == .rparen) depth -= 1;
+            }
+        }
+        _ = try self.expect(.colon);
+    }
+
+    pub fn parseOperand(self: *Parser) Error!*ir.Value {
+        const tok = self.peek();
+        if (tok.kind != .value) return error.UnexpectedToken;
+        const value = self.value_map.get(tok.text) orelse return error.UndefinedValue;
+        self.pos += 1;
+        return value;
+    }
+
+    pub fn parseTypedOperand(
+        self: *Parser,
+        func: *ir.Function,
+        block: *ir.Block,
+        ty: *const Type,
+    ) Error!*ir.Value {
+        const tok = self.peek();
+        if (tok.kind == .value) return self.parseOperand();
+
+        if (ty.isInt()) {
+            if (tok.kind != .int) return error.UnexpectedToken;
+            self.pos += 1;
+            const value = try parseIntValue(tok.text);
+            const extra: ir.Extra = .{ .int_const = value };
+            const constant = try func.newValue(.const_int, ty, &.{}, .{}, extra);
+            try func.appendInst(block, constant);
+            return constant;
+        }
+        if (ty.isFloat()) {
+            if (tok.kind != .int and tok.kind != .ident) return error.UnexpectedToken;
+            self.pos += 1;
+            const bits = try parseFloatBits(ty, tok.text);
+            const extra: ir.Extra = .{ .float_const = bits };
+            const constant = try func.newValue(.const_float, ty, &.{}, .{}, extra);
+            try func.appendInst(block, constant);
+            return constant;
+        }
+        return error.UnexpectedToken;
+    }
+
+    pub fn finishValue(
+        self: *Parser,
+        func: *ir.Function,
+        block: *ir.Block,
+        lhs: ?[]const u8,
+        op: ir.Op,
+        ty: *const Type,
+        operands: []const *ir.Value,
+        flags: ir.Flags,
+        extra: ir.Extra,
+    ) Error!*ir.Value {
+        if (ty.isVoid()) {
+            if (lhs != null) return error.InvalidAssignment;
+        } else if (lhs == null) {
+            return error.MissingAssignment;
+        }
+
+        const value = try func.newValue(op, ty, operands, flags, extra);
+        if (lhs) |name| {
+            value.name = try self.ctx.alloc.dupe(u8, name);
+            try self.value_map.put(name, value);
+        }
+        try func.appendInst(block, value);
+        return value;
+    }
+
+    pub fn parseFlags(self: *Parser) Error!ir.Flags {
+        var flags: ir.Flags = .{};
+        while (self.match(.comma)) {
+            const tok = try self.expect(.ident);
+            try setFlag(&flags, tok.text);
+        }
+        return flags;
+    }
+
+    fn parseGlobal(self: *Parser, is_extern: bool, is_const: bool) Error!void {
+        const name_tok = try self.expect(.global);
+        if (self.module.global_map.contains(name_tok.text)) return error.DuplicateGlobal;
+        _ = try self.expect(.colon);
+        const ty = try self.parseType();
+
+        const global = try self.module.createGlobal(name_tok.text, ty, is_extern);
+        global.is_const = is_const;
+
+        var init: ?[]const u8 = null;
+        var alignment: u32 = 1;
+        var got_align = false;
+        var got_init = false;
+        while (true) {
+            if (self.match(.comma)) {
+                const attr = try self.expect(.ident);
+                if (!eq(attr.text, "align") or got_align) return error.InvalidAttribute;
+                const num = try self.expect(.int);
+                alignment = parseUnsigned(u32, num.text) catch return error.InvalidNumber;
+                got_align = true;
+            } else if (self.match(.equal)) {
+                if (got_init) return error.InvalidGlobal;
+                const val = self.peek();
+                if (val.kind != .int and val.kind != .ident) return error.InvalidGlobal;
+                self.pos += 1;
+                init = try self.ctx.alloc.dupe(u8, val.text);
+                got_init = true;
+            } else {
+                break;
+            }
+        }
+
+        global.alignment = alignment;
+        global.init = init;
+    }
+
+    fn resolveCalls(self: *Parser) Error!void {
+        for (self.module.functions.items) |func| {
+            for (func.values.items) |value| {
+                if (value.op != .call) continue;
+                var info = value.extra.call;
+                switch (info.callee) {
+                    .symbol => |name| {
+                        if (self.module.findFunction(name)) |target| {
+                            info.callee = .{ .function = target };
+                            value.extra = .{ .call = info };
+                        }
+                    },
+                    else => {},
+                }
+            }
+        }
+    }
+};
+
+pub fn parseModule(gpa: std.mem.Allocator, ctx: *ir.Context, source: []const u8) !*ir.Module {
+    const tokens = try lexer.tokenize(gpa, source);
+    defer gpa.free(tokens);
+
+    var parser = Parser{
+        .gpa = gpa,
+        .ctx = ctx,
+        .tokens = tokens,
+    };
+    const module = try parser.parse();
+    try verifier.verifyModule(gpa, module);
+    return module;
+}
