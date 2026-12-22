@@ -377,6 +377,7 @@ test "x86-64 debug info describes units, functions, parameters, and types" {
         try std.testing.expect(std.mem.indexOf(u8, info, "i64") != null);
         try std.testing.expect(std.mem.indexOf(u8, info, "DW_TAG_formal_parameter") != null);
         try std.testing.expect(std.mem.indexOf(u8, info, "DW_TAG_variable") != null);
+        try std.testing.expect(std.mem.indexOf(u8, info, "DW_AT_location") != null);
         try std.testing.expect(std.mem.indexOf(u8, info, "DW_AT_decl_file") != null);
         try std.testing.expect(std.mem.indexOf(u8, info, "DW_AT_decl_line") != null);
 
@@ -408,6 +409,7 @@ test "x86-64 debug info describes units, functions, parameters, and types" {
         try std.testing.expect(std.mem.indexOf(u8, info, "DW_ATE_signed") != null);
         try std.testing.expect(std.mem.indexOf(u8, info, "DW_TAG_formal_parameter") != null);
         try std.testing.expect(std.mem.indexOf(u8, info, "DW_TAG_variable") != null);
+        try std.testing.expect(std.mem.indexOf(u8, info, "DW_AT_location") != null);
         try std.testing.expect(std.mem.indexOf(u8, info, "DW_AT_decl_file") != null);
         try std.testing.expect(std.mem.indexOf(u8, info, "DW_AT_decl_line") != null);
 

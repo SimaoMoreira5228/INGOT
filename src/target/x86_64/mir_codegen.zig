@@ -13,6 +13,7 @@ const mir_analysis = @import("../../mir/analysis.zig");
 const mir_edges = @import("mir_edges.zig");
 const mir_layout = @import("../../mir/layout.zig");
 const unwind_mod = @import("unwind.zig");
+const mir_debug = @import("../../mir/debug.zig");
 const debug_info = @import("../../emit/debug_info.zig");
 
 const Error = ct.Error;
@@ -711,6 +712,19 @@ pub fn compileFunction(
     const size = end - start;
     if (size > std.math.maxInt(u32)) return error.OutputTooLarge;
     const unwind = try unwind_mod.buildMirUnwind(&alloc, frame.frame_size, prologue_end);
+    if (recorder.locations) |locations| {
+        locations.* = .{
+            .values = try mir_debug.collectMirLocations(
+                arena,
+                func,
+                mir_func,
+                &alloc,
+                &frame,
+                @intCast(unwind.cfa_offset),
+                mir_config,
+            ),
+        };
+    }
     return .{
         .name = func.name,
         .offset = @intCast(start),

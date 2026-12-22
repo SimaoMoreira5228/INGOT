@@ -46,13 +46,19 @@ pub fn compileModule(gpa: std.mem.Allocator, module: *ir.Module, options: Compil
 
     var debug_lines: std.ArrayList(ct.DebugLine) = .empty;
     defer debug_lines.deinit(gpa);
-    const recorder = debug_info.Recorder{
-        .gpa = gpa,
-        .lines = if (options.debug_info) &debug_lines else null,
-    };
+    var debug_locations: []debug_info.DebugFunctionLocations = &.{};
+    if (options.debug_info) {
+        debug_locations = try arena.alloc(debug_info.DebugFunctionLocations, module.functions.items.len);
+        for (debug_locations) |*entry| entry.* = .{};
+    }
 
-    for (module.functions.items) |func| {
+    for (module.functions.items, 0..) |func, func_index| {
         if (!mir_codegen.supports(func)) return error.Unsupported;
+        const recorder = debug_info.Recorder{
+            .gpa = gpa,
+            .lines = if (options.debug_info) &debug_lines else null,
+            .locations = if (options.debug_info) &debug_locations[func_index] else null,
+        };
         const info = try mir_codegen.compileFunction(gpa, arena, func, &enc, &relocs, &traps, recorder);
         try functions.append(gpa, info);
     }
@@ -86,7 +92,7 @@ pub fn compileModule(gpa: std.mem.Allocator, module: *ir.Module, options: Compil
         &.{};
     errdefer debug_info.freeSourceFiles(gpa, source_files);
     const debug_data: debug_info.DebugInfo = if (options.debug_info)
-        try debug_info.collect(gpa, module, func_slice)
+        try debug_info.collect(gpa, module, func_slice, debug_locations)
     else
         .{};
     errdefer debug_info.freeDebug(gpa, &debug_data);

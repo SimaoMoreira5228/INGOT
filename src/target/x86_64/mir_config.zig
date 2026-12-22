@@ -1,6 +1,7 @@
 const mir_target = @import("../../mir/target.zig");
 const mir_lower = @import("../../mir/lower.zig");
 const mir_opt = @import("../../mir/opt.zig");
+const regalloc = @import("../../mir/regalloc.zig");
 const encode = @import("x86_64_gen");
 
 pub const gpr_pool = [_]u8{
@@ -43,6 +44,35 @@ pub const callee_gprs = [_]u8{
 pub fn regFromId(id: u8) error{InvalidRegister}!encode.Reg {
     if (id > @backingInt(encode.Reg.r15)) return error.InvalidRegister;
     return @fromBackingInt(@intCast(id));
+}
+
+pub fn dwarfRegNumber(reg: encode.Reg) u16 {
+    return switch (reg) {
+        .rax => 0,
+        .rdx => 1,
+        .rcx => 2,
+        .rbx => 3,
+        .rsi => 4,
+        .rdi => 5,
+        .rbp => 6,
+        .rsp => 7,
+        .r8 => 8,
+        .r9 => 9,
+        .r10 => 10,
+        .r11 => 11,
+        .r12 => 12,
+        .r13 => 13,
+        .r14 => 14,
+        .r15 => 15,
+    };
+}
+
+pub fn dwarfReg(location: regalloc.Location) ?u16 {
+    return switch (location) {
+        .gpr => |id| dwarfRegNumber(regFromId(id) catch return null),
+        .fpr => |xmm| if (xmm < 16) 17 + @as(u16, xmm) else null,
+        else => null,
+    };
 }
 
 pub const target_config = mir_target.Config{

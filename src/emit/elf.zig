@@ -2,7 +2,7 @@ const std = @import("std");
 const object_types = @import("object_types.zig");
 const eh_frame = @import("eh_frame.zig");
 const debug_line_builder = @import("debug_line.zig");
-const debug_info_builder = @import("debug_info.zig");
+const debug_info_builder = @import("dwarf_sections.zig");
 const elf_sections = @import("elf_sections.zig");
 
 const Arch = object_types.Arch;

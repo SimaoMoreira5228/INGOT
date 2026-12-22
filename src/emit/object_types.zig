@@ -66,6 +66,21 @@ pub const DebugType = struct {
     kind: DebugTypeKind,
 };
 
+pub const DebugLocation = union(enum) {
+    none,
+    reg: u16,
+    frame_offset: i64,
+};
+
+pub const DebugValueLocation = struct {
+    value_id: u32,
+    location: DebugLocation = .none,
+};
+
+pub const DebugFunctionLocations = struct {
+    values: []const DebugValueLocation = &.{},
+};
+
 pub const DebugParam = struct {
     name: ?[]const u8 = null,
     type_index: ?u32 = null,
@@ -73,6 +88,7 @@ pub const DebugParam = struct {
     decl_file: u32 = 0,
     decl_line: u32 = 0,
     decl_column: u32 = 0,
+    location: DebugLocation = .none,
 };
 
 pub const DebugLocal = struct {
@@ -82,6 +98,7 @@ pub const DebugLocal = struct {
     decl_file: u32 = 0,
     decl_line: u32 = 0,
     decl_column: u32 = 0,
+    location: DebugLocation = .none,
 };
 
 pub const DebugFunction = struct {
