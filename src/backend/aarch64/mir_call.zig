@@ -48,6 +48,8 @@ pub fn emitCall(ctx: anytype, inst: mir.Inst) !void {
         },
     }
 
+    try ctx.stackmap.record(ctx.enc.len());
+
     if (inst.ty.kind == .void) return;
     const dst = inst.dst orelse return error.MissingSlot;
     switch (inst.ty.kind) {

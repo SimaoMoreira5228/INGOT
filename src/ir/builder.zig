@@ -267,6 +267,11 @@ pub const FunctionBuilder = struct {
         return self.unary(.freeze, x, .{});
     }
 
+    pub fn safepointPoll(self: *FunctionBuilder) !*Value {
+        const void_ty = try self.func.module.ctx.typeVoid();
+        return self.emit(.safepoint_poll, void_ty, &.{}, .{}, .none);
+    }
+
     pub fn ptradd(self: *FunctionBuilder, base: *Value, offset: *Value, inbounds: bool) !*Value {
         const ops = [_]*Value{ base, offset };
         return self.emit(.ptradd, base.ty, &ops, .{ .inbounds = inbounds }, .none);

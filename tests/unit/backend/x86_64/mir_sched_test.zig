@@ -11,6 +11,7 @@ const mir_config = @import("../../../../src/backend/x86_64/mir_config.zig");
 const encode = @import("x86_64_gen");
 const ct = @import("../../../../src/backend/x86_64/codegen_types.zig");
 const debug_info = @import("../../../../src/emit/dwarf/debug_info.zig");
+const runtime_stackmap = @import("../../../../src/runtime/stackmap.zig");
 const aarch64_codegen = @import("../../../../src/backend/aarch64/codegen.zig");
 const riscv64_codegen = @import("../../../../src/backend/riscv64/codegen.zig");
 
@@ -292,6 +293,8 @@ fn compileText(
     defer relocs.deinit(gpa);
     var traps: std.ArrayList(ct.TrapInfo) = .empty;
     defer traps.deinit(gpa);
+    var stackmap_sites: std.ArrayList(runtime_stackmap.Site) = .empty;
+    defer stackmap_sites.deinit(gpa);
     const recorder = debug_info.Recorder{ .gpa = gpa };
     _ = try mir_codegen.compileFunction(
         gpa,
@@ -300,6 +303,7 @@ fn compileText(
         &enc,
         &relocs,
         &traps,
+        &stackmap_sites,
         recorder,
         opt_level,
         target_config,

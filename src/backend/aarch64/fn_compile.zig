@@ -633,6 +633,7 @@ pub const FnCompiler = struct {
             .ret => try self.lowerRet(v),
             .unreachable_ => try self.emitTrap(v.trap_code),
             .trap => try self.emitTrap(v.trap_code),
+            .safepoint_poll => return error.Unsupported,
             .check_null => try lower.lowerCheckNull(self, v),
             .check_bounds => try lower.lowerCheckBounds(self, v),
             .udiv_safe, .sdiv_safe, .urem_safe, .srem_safe => try lower.lowerScalar(self, v),

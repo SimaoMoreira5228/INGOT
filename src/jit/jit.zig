@@ -29,6 +29,7 @@ const Mapping = []align(std.heap.page_size_min) u8;
 pub const Jit = struct {
     gpa: std.mem.Allocator,
     symbols: std.StringHashMap(usize),
+    owned_symbols: std.ArrayList([]const u8) = .empty,
     mappings: std.ArrayList(Mapping),
 
     pub fn init(gpa: std.mem.Allocator) Jit {
@@ -46,6 +47,8 @@ pub const Jit = struct {
             }
         }
         self.mappings.deinit(self.gpa);
+        for (self.owned_symbols.items) |name| self.gpa.free(name);
+        self.owned_symbols.deinit(self.gpa);
         self.symbols.deinit();
     }
 
@@ -55,6 +58,15 @@ pub const Jit = struct {
         } else {
             return error.Unsupported;
         }
+    }
+
+    pub fn addHostSymbol(self: *Jit, name: []const u8, address: *const anyopaque) !void {
+        if (self.symbols.contains(name)) return error.DuplicateSymbol;
+        try self.owned_symbols.ensureUnusedCapacity(self.gpa, 1);
+        try self.symbols.ensureUnusedCapacity(1);
+        const owned = try self.gpa.dupe(u8, name);
+        self.owned_symbols.appendAssumeCapacity(owned);
+        self.symbols.putAssumeCapacity(owned, @intFromPtr(address));
     }
 
     pub fn lookup(self: *Jit, name: []const u8) ?*anyopaque {
@@ -78,6 +90,7 @@ pub const Jit = struct {
                 self.gpa.free(compiled.source_files);
             }
             debug_info.freeDebug(self.gpa, &compiled.debug);
+            if (compiled.stackmaps.len > 0) self.gpa.free(compiled.stackmaps);
         }
 
         if (compiled.text.len == 0 and compiled.data.len == 0 and

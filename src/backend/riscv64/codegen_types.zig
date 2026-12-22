@@ -28,6 +28,7 @@ pub const Error = error{
     InvalidRegister,
     UnsupportedScale,
     InvalidOperand,
+    MissingStackmapSite,
 } || verifier.Error || std.mem.Allocator.Error;
 
 pub const no_slot: u32 = std.math.maxInt(u32);

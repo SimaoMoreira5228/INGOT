@@ -11,6 +11,7 @@ pub const Alloc = ssa_alloc.Alloc;
 
 pub const Options = struct {
     opt_level: u8 = 0,
+    force_slots: ?[]const bool = null,
 };
 
 const BlockLayout = struct {
@@ -447,6 +448,7 @@ fn allocateClass(
     config: *const mir_target.Config,
     gpr_pool: []const u8,
     gpr_caller_count: usize,
+    forced_reps: []const bool,
     comptime is_float: bool,
 ) void {
     var used: [256]bool = @splat(false);
@@ -455,6 +457,10 @@ fn allocateClass(
     const caller_count = if (is_float) config.fpr_caller_count else gpr_caller_count;
 
     for (entries, 0..) |*entry, entry_index| {
+        if (entry.vreg < forced_reps.len and forced_reps[entry.vreg]) {
+            entry.location = .slot;
+            continue;
+        }
         const ty = func.vregs[entry.vreg].ty;
         const wants_fpr = ty.isFloat() or ty.isVector();
         if (ty.isVoid() or wants_fpr != is_float) continue;
@@ -554,18 +560,33 @@ pub fn allocateWithOptions(
     options: Options,
 ) !Alloc {
     if (options.opt_level >= 1) {
-        if (try ssa_alloc.tryAllocate(arena, func, config, options.opt_level)) |alloc| {
+        if (try ssa_alloc.tryAllocate(arena, func, config, options.opt_level, options.force_slots)) |alloc| {
             return alloc;
         }
     }
-    return allocateLinear(arena, func, config);
+    return allocateLinear(arena, func, config, options.force_slots);
 }
 
-fn allocateLinear(arena: std.mem.Allocator, func: *mir.Function, config: *const mir_target.Config) !Alloc {
+fn allocateLinear(
+    arena: std.mem.Allocator,
+    func: *mir.Function,
+    config: *const mir_target.Config,
+    force_slots: ?[]const bool,
+) !Alloc {
     const vcount = func.vregs.len;
     if (func.entry >= func.blocks.len and func.blocks.len != 0) return error.InvalidBlock;
 
     const representative = try mir_coalesce.coalesce(arena, func);
+    const forced_reps = try arena.alloc(bool, vcount);
+    @memset(forced_reps, false);
+    if (force_slots) |forced| {
+        for (0..vcount) |v| {
+            if (v >= forced.len or !forced[v]) continue;
+            const rep = representative[v];
+            if (rep < forced_reps.len) forced_reps[rep] = true;
+            forced_reps[v] = true;
+        }
+    }
     const skip_alloc = try collectFusedIcmpDsts(arena, func);
     const order = try collectRpo(arena, func);
     const layouts = try arena.alloc(BlockLayout, func.blocks.len);
@@ -665,8 +686,8 @@ fn allocateLinear(arena: std.mem.Allocator, func: *mir.Function, config: *const 
     const use_leaf_pool = !functionHasCall(func) and intParamCount(func) <= 1;
     const pool: []const u8 = if (use_leaf_pool) config.leaf_gpr_pool else config.gpr_pool;
     const caller_count: usize = if (use_leaf_pool) config.leaf_gpr_caller_count else config.gpr_caller_count;
-    allocateClass(entries, scratch, func, call_positions.items, config, pool, caller_count, true);
-    allocateClass(entries, scratch, func, call_positions.items, config, pool, caller_count, false);
+    allocateClass(entries, scratch, func, call_positions.items, config, pool, caller_count, forced_reps, true);
+    allocateClass(entries, scratch, func, call_positions.items, config, pool, caller_count, forced_reps, false);
 
     const locations = try arena.alloc(Location, vcount);
     @memset(locations, .unused);
@@ -679,25 +700,32 @@ fn allocateLinear(arena: std.mem.Allocator, func: *mir.Function, config: *const 
             locations[v] = locations[rep];
         }
     }
+    if (force_slots) |forced| {
+        for (0..vcount) |v| {
+            if (v >= forced.len or !forced[v]) continue;
+            locations[v] = .slot;
+            const rep = representative[v];
+            if (rep < locations.len) locations[rep] = .slot;
+        }
+        for (forced_reps, 0..) |is_forced, rep| {
+            if (is_forced and rep < locations.len) locations[rep] = .slot;
+        }
+    }
 
     const callee_used = try arena.alloc(bool, config.callee_gprs.len);
     @memset(callee_used, false);
     const callee_fpr_used = try arena.alloc(bool, config.callee_fprs.len);
     @memset(callee_fpr_used, false);
-    for (entries) |entry| {
-        switch (entry.location) {
+    for (locations) |location| {
+        switch (location) {
             .gpr => |reg| {
                 for (config.callee_gprs, 0..) |callee, callee_index| {
-                    if (reg == callee) {
-                        callee_used[callee_index] = true;
-                    }
+                    if (reg == callee) callee_used[callee_index] = true;
                 }
             },
             .fpr => |fpr| {
                 for (config.callee_fprs, 0..) |callee, callee_index| {
-                    if (fpr == callee) {
-                        callee_fpr_used[callee_index] = true;
-                    }
+                    if (fpr == callee) callee_fpr_used[callee_index] = true;
                 }
             },
             else => {},

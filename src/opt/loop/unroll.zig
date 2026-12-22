@@ -583,6 +583,7 @@ fn conditionHolds(
 pub fn isUnsupportedOp(op: ir.Op) bool {
     return switch (op) {
         .call,
+        .safepoint_poll,
         .alloca,
         .global_addr,
         .trap,

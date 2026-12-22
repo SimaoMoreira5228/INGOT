@@ -49,6 +49,7 @@ fn freeCompiled(gpa: std.mem.Allocator, compiled: CompiledModule) void {
         gpa.free(compiled.source_files);
     }
     debug_info.freeDebug(gpa, &compiled.debug);
+    if (compiled.stackmaps.len > 0) gpa.free(compiled.stackmaps);
 }
 
 pub fn emitObjectBytes(gpa: std.mem.Allocator, module: *ir.Module, options: CompileOptions) ![]u8 {
@@ -79,8 +80,9 @@ pub fn emitObjectBytesForArchFormat(
     const compiled = try compileModuleForArch(gpa, module, effective, arch);
     defer freeCompiled(gpa, compiled);
 
+    // NOTE: COFF and RDI outputs do not carry .ingot_stackmaps yet.
     return switch (format) {
-        .elf => elf.emitElf64ForArchDebug(
+        .elf => elf.emitElf64ForArchDebugStackmaps(
             gpa,
             arch,
             compiled.text,
@@ -92,6 +94,7 @@ pub fn emitObjectBytesForArchFormat(
             compiled.debug_lines,
             compiled.source_files,
             compiled.debug,
+            compiled.stackmaps,
         ),
         .coff => coff.emitCoff64ForArch(
             gpa,

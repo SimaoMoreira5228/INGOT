@@ -28,6 +28,7 @@ pub const Layout = struct {
     first_global_symbol: u32,
     has_debug_line: bool,
     has_debug_info: bool,
+    has_stackmaps: bool,
 
     text_name_off: u32,
     rela_text_name_off: u32,
@@ -39,6 +40,7 @@ pub const Layout = struct {
     shstrtab_name_off: u32,
     eh_frame_name_off: u32,
     rela_eh_frame_name_off: u32,
+    stackmaps_name_off: u32,
     debug_line_name_off: u32,
     rela_debug_line_name_off: u32,
     debug_info_name_off: u32,
@@ -66,6 +68,10 @@ pub const Layout = struct {
     strtab_bytes: usize,
     shstrtab_offset: usize,
     shstrtab_bytes: usize,
+
+    stackmaps_section: u16,
+    stackmaps_offset: usize,
+    stackmaps_bytes: usize,
 
     debug_line_section: u16,
     rela_debug_line_section: u16,
@@ -269,6 +275,22 @@ pub fn write(out: []u8, layout: Layout) void {
         8,
         rela_size,
     );
+
+    if (layout.has_stackmaps) {
+        putSectionHeader(
+            out,
+            headerAt(layout, layout.stackmaps_section),
+            layout.stackmaps_name_off,
+            1,
+            shf_alloc,
+            layout.stackmaps_offset,
+            layout.stackmaps_bytes,
+            0,
+            0,
+            4,
+            0,
+        );
+    }
 
     if (layout.has_debug_line) {
         putSectionHeader(

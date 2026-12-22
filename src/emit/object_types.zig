@@ -169,4 +169,5 @@ pub const CompiledModule = struct {
     debug_lines: []DebugLine = &.{},
     source_files: []const []const u8 = &.{},
     debug: DebugInfo = .{},
+    stackmaps: []u8 = &.{},
 };

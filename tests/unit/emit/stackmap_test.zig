@@ -1,0 +1,175 @@
+const std = @import("std");
+const ir = @import("../../../src/ir/ir.zig");
+const text = @import("../../../src/ir/text.zig");
+const object = @import("../../../src/emit/object.zig");
+const stackmap = @import("../../../src/runtime/stackmap.zig");
+const x86_codegen = @import("../../../src/backend/x86_64/codegen.zig");
+
+const alloc = std.testing.allocator;
+const Arch = object.Arch;
+
+const gc_source =
+    \\func @collect(%p: ref, %q: ref, %n: i64) -> ref gc "toy" {
+    \\entry:
+    \\  %v = call.i64 @ext_call(%n)
+    \\  safepoint.poll
+    \\  call.void @touch_ref(%p, %q)
+    \\  %r = call.ref @make_ref(%p)
+    \\  ret %r
+    \\}
+    \\
+;
+
+const plain_source =
+    \\func @plain(%x: i64) -> i64 {
+    \\entry:
+    \\  %a = add.i64 %x, 1
+    \\  ret %a
+    \\}
+    \\
+;
+
+const Section = struct {
+    section_type: u32,
+    flags: u64,
+    offset: usize,
+    size: usize,
+    addralign: u64,
+    bytes: []const u8,
+};
+
+fn readU16(bytes: []const u8, offset: usize) u16 {
+    return std.mem.readInt(u16, bytes[offset..][0..2], .little);
+}
+
+fn readU32(bytes: []const u8, offset: usize) u32 {
+    return std.mem.readInt(u32, bytes[offset..][0..4], .little);
+}
+
+fn readU64(bytes: []const u8, offset: usize) u64 {
+    return std.mem.readInt(u64, bytes[offset..][0..8], .little);
+}
+
+fn findSection(bytes: []const u8, name: []const u8) ?Section {
+    if (bytes.len < 64) return null;
+    const shoff: usize = @intCast(readU64(bytes, 40));
+    const count: usize = readU16(bytes, 60);
+    const shstrndx: usize = readU16(bytes, 62);
+    if (shstrndx >= count) return null;
+    const shstr_header = shoff + shstrndx * 64;
+    const shstr_offset: usize = @intCast(readU64(bytes, shstr_header + 24));
+    const shstr_size: usize = @intCast(readU64(bytes, shstr_header + 32));
+    if (shstr_offset + shstr_size > bytes.len) return null;
+    const shstr = bytes[shstr_offset..][0..shstr_size];
+
+    for (0..count) |index| {
+        const header = shoff + index * 64;
+        if (header + 64 > bytes.len) return null;
+        const name_off: usize = readU32(bytes, header);
+        if (name_off >= shstr.len) continue;
+        const end = std.mem.indexOfScalarPos(u8, shstr, name_off, 0) orelse continue;
+        if (!std.mem.eql(u8, shstr[name_off..end], name)) continue;
+        const section_offset: usize = @intCast(readU64(bytes, header + 24));
+        const section_size: usize = @intCast(readU64(bytes, header + 32));
+        if (section_offset + section_size > bytes.len) return null;
+        return .{
+            .section_type = readU32(bytes, header + 4),
+            .flags = readU64(bytes, header + 8),
+            .offset = section_offset,
+            .size = section_size,
+            .addralign = readU64(bytes, header + 48),
+            .bytes = bytes[section_offset..][0..section_size],
+        };
+    }
+    return null;
+}
+
+fn readWord(bytes: []const u8, offset: usize) u32 {
+    return std.mem.readInt(u32, bytes[offset..][0..4], .little);
+}
+
+test "elf objects emit decodable stackmaps for all targets" {
+    for ([_]Arch{ .x86_64, .aarch64, .riscv64 }) |arch| {
+        var ctx = try ir.Context.init(alloc);
+        defer ctx.deinit();
+        const module = try text.parseModule(alloc, &ctx, gc_source);
+        const bytes = try object.emitObjectBytesForArch(alloc, module, .{ .opt_level = 1 }, arch);
+        defer alloc.free(bytes);
+
+        const text_section = findSection(bytes, ".text").?;
+        const stackmap_section = findSection(bytes, ".ingot_stackmaps").?;
+        try std.testing.expectEqual(@as(u32, 1), stackmap_section.section_type);
+        try std.testing.expectEqual(@as(u64, 0x2), stackmap_section.flags);
+        try std.testing.expect(stackmap_section.addralign >= 4);
+        try std.testing.expectEqual(@as(usize, 0), stackmap_section.offset % 8);
+
+        const decoded = try stackmap.decode(alloc, stackmap_section.bytes);
+        defer decoded.deinit(alloc);
+        try std.testing.expectEqual(@as(usize, 4), decoded.entries.len);
+
+        const expected_root_counts = [_]usize{ 2, 2, 1, 0 };
+        for (decoded.entries, expected_root_counts, 0..) |entry, root_count, index| {
+            try std.testing.expect(entry.text_offset > 0);
+            try std.testing.expect(entry.text_offset <= text_section.bytes.len);
+            try std.testing.expect(entry.frame_size > 0);
+            try std.testing.expectEqual(root_count, entry.roots.len);
+            for (entry.roots) |root| {
+                try std.testing.expect(root >= 0);
+                try std.testing.expect(@as(u32, @intCast(root)) < entry.frame_size);
+            }
+            if (entry.roots.len > 1) {
+                try std.testing.expect(entry.roots[0] <= entry.roots[1]);
+            }
+            const offset: usize = entry.text_offset;
+            switch (arch) {
+                .x86_64 => {
+                    try std.testing.expect(offset >= 5);
+                    try std.testing.expectEqual(@as(u8, 0xE8), text_section.bytes[offset - 5]);
+                },
+                .aarch64 => {
+                    try std.testing.expect(offset >= 4);
+                    const word = readWord(text_section.bytes, offset - 4);
+                    try std.testing.expectEqual(@as(u32, 0x25), (word >> 26) & 0x3f);
+                },
+                .riscv64 => {
+                    try std.testing.expect(offset >= 4);
+                    const word = readWord(text_section.bytes, offset - 4);
+                    try std.testing.expectEqual(@as(u32, 0x67), word & 0x7f);
+                },
+            }
+            if (index > 0) {
+                try std.testing.expect(decoded.entries[index - 1].text_offset < entry.text_offset);
+            }
+        }
+    }
+}
+
+test "non-gc objects omit the stackmap section" {
+    var ctx = try ir.Context.init(alloc);
+    defer ctx.deinit();
+    const module = try text.parseModule(alloc, &ctx, plain_source);
+    const bytes = try object.emitObjectBytes(alloc, module, .{});
+    defer alloc.free(bytes);
+    try std.testing.expect(findSection(bytes, ".text") != null);
+    try std.testing.expect(findSection(bytes, ".ingot_stackmaps") == null);
+}
+
+test "compiled module exposes encoded stackmaps" {
+    var ctx = try ir.Context.init(alloc);
+    defer ctx.deinit();
+    const module = try text.parseModule(alloc, &ctx, gc_source);
+    const compiled = try x86_codegen.compileModule(alloc, module, .{ .opt_level = 1 });
+    defer {
+        alloc.free(compiled.text);
+        alloc.free(compiled.functions);
+        alloc.free(compiled.relocs);
+        alloc.free(compiled.data);
+        alloc.free(compiled.globals);
+        alloc.free(compiled.traps);
+        if (compiled.stackmaps.len > 0) alloc.free(compiled.stackmaps);
+    }
+    try std.testing.expect(compiled.stackmaps.len > 0);
+    const decoded = try stackmap.decode(alloc, compiled.stackmaps);
+    defer decoded.deinit(alloc);
+    try std.testing.expectEqual(@as(usize, 4), decoded.entries.len);
+}

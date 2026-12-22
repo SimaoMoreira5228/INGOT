@@ -9,6 +9,8 @@ const regalloc = @import("../../regalloc/regalloc.zig");
 const mir_frame = @import("../../mir/frame/layout.zig");
 const shrink = @import("../../mir/frame/shrink.zig");
 const debug_info = @import("../../emit/dwarf/debug_info.zig");
+const runtime_stackmap = @import("../../runtime/stackmap.zig");
+const mir_stackmap = @import("../../mir/stackmap.zig");
 
 const Error = ct.Error;
 const no_disp = mir_frame.no_disp;
@@ -73,6 +75,8 @@ pub const Emitter = struct {
     fixups: std.ArrayList(Fixup),
     use_counts: []const u32,
     recorder: debug_info.Recorder,
+    stackmap: runtime_stackmap.Builder,
+    root_sites: []const mir_stackmap.RootSite,
     current_block: u32 = 0,
     prologue_end: usize = 0,
     fallthrough_block: ?u32 = null,

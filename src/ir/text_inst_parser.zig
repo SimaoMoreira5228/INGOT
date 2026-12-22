@@ -197,6 +197,11 @@ fn parseInstructionBody(
     if (eq(root, "call")) return parseCall(p, func, block, lhs, rest);
     if (eq(root, "check")) return parseCheck(p, func, block, lhs, rest);
     if (eq(root, "trap")) return parseTrap(p, func, block, lhs, rest);
+    if (eq(root, "safepoint")) {
+        if (!eq(rest, "poll")) return error.UnknownOp;
+        const void_ty = try p.ctx.typeVoid();
+        return p.finishValue(func, block, lhs, .safepoint_poll, void_ty, &.{}, .{}, .none);
+    }
     if (eq(root, "extract")) return vector_parser.parseExtract(p, func, block, lhs, rest);
     if (eq(root, "splat")) return vector_parser.parseSplat(p, func, block, lhs, rest);
     if (eq(root, "insert")) return vector_parser.parseInsert(p, func, block, lhs, rest);

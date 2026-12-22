@@ -359,6 +359,12 @@ fn canShareDef(
     };
 }
 
+fn forcedAt(forced: ?[]const bool, index: usize) bool {
+    const flags = forced orelse return false;
+    if (index >= flags.len) return false;
+    return flags[index];
+}
+
 pub fn reducePressure(
     arena: std.mem.Allocator,
     func: *const mir.Function,
@@ -366,10 +372,14 @@ pub fn reducePressure(
     config: *const target.Config,
     opt_level: u8,
     prefer_remat_spill: bool,
+    forced: ?[]const bool,
 ) ![]bool {
     const vcount = analysis.vcount;
     const spilled = try arena.alloc(bool, vcount);
     @memset(spilled, false);
+    for (0..vcount) |v| {
+        if (forcedAt(forced, v)) spilled[v] = true;
+    }
     const is_fpr = try arena.alloc(bool, vcount);
     for (func.vregs, 0..) |info, index| {
         is_fpr[index] = usesFpr(info.ty);

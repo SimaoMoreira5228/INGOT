@@ -439,6 +439,7 @@ pub fn tryAllocate(
     func: *mir.Function,
     config: *const target.Config,
     opt_level: u8,
+    forced: ?[]const bool,
 ) !?Alloc {
     const initial = (try ssa_flow.analyze(arena, func)) orelse return null;
     const initial_spilled = try ssa_spill.reducePressure(
@@ -448,15 +449,16 @@ pub fn tryAllocate(
         config,
         opt_level,
         true,
+        forced,
     );
 
     const initial_vcount = initial.vcount;
     const removed = try arena.alloc(bool, initial_vcount);
     @memset(removed, false);
     if (opt_level >= 2) {
-        try ssa_rewrite.rematerialize(arena, func, &initial, initial_spilled, removed);
+        try ssa_rewrite.rematerialize(arena, func, &initial, initial_spilled, removed, forced);
     }
-    try ssa_rewrite.split(arena, func, &initial, initial_spilled, removed);
+    try ssa_rewrite.split(arena, func, &initial, initial_spilled, removed, forced);
 
     const final_analysis = (try ssa_flow.analyze(arena, func)) orelse return null;
     const final_spilled = try ssa_spill.reducePressure(
@@ -466,6 +468,12 @@ pub fn tryAllocate(
         config,
         opt_level,
         false,
+        forced,
     );
+    if (forced) |flags| {
+        for (0..@min(final_analysis.vcount, flags.len)) |v| {
+            if (flags[v]) final_spilled[v] = true;
+        }
+    }
     return try color(arena, func, &final_analysis, final_spilled, config);
 }

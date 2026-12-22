@@ -106,6 +106,7 @@ pub const Op = enum {
     splat,
     insert,
     shuffle,
+    safepoint_poll,
 
     pub fn isTerminator(self: Op) bool {
         return switch (self) {
@@ -134,6 +135,7 @@ pub const Op = enum {
             .check_bounds,
             .check_null,
             .trap,
+            .safepoint_poll,
             => false,
             else => true,
         };
@@ -342,6 +344,7 @@ pub const Function = struct {
     module: *Module,
     name: []const u8,
     cc: CallingConvention = .c,
+    gc_strategy: ?[]const u8 = null,
     ret_type: *const Type,
     params: std.ArrayList(*Value) = .empty,
     blocks: std.ArrayList(*Block) = .empty,
