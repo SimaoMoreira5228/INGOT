@@ -36,6 +36,30 @@ pub const AddrModeDecl = struct {
     fields: []const AddrField,
 };
 
+pub const VecElemKind = enum {
+    int,
+    float,
+};
+
+pub const VecLane = struct {
+    kind: VecElemKind,
+    bits: u16,
+};
+
+pub const VecOpDecl = struct {
+    name: []const u8,
+    lanes: []const VecLane,
+    cost: u16 = 1,
+};
+
+pub const VecUnitDecl = struct {
+    name: []const u8,
+    lanes: []const VecLane,
+    widths: []const u16,
+    partial: bool,
+    ops: []const VecOpDecl,
+};
+
 pub const OperandDecl = struct {
     name: []const u8,
     type_name: []const u8,
@@ -100,4 +124,5 @@ pub const Spec = struct {
     aliases: []const AliasDecl,
     addrmodes: []const AddrModeDecl,
     insts: []const Inst,
+    vecunits: []const VecUnitDecl = &.{},
 };

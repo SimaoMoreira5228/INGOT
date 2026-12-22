@@ -3,6 +3,7 @@ const mir_lower = @import("../../mir/lower.zig");
 const mir_opt = @import("../../mir/opt.zig");
 const regalloc = @import("../../mir/regalloc.zig");
 const encode = @import("x86_64_gen");
+const vector_meta = @import("vector_meta.zig");
 
 pub const gpr_pool = [_]u8{
     @backingInt(encode.Reg.r10),
@@ -92,7 +93,7 @@ pub const target_config = mir_target.Config{
 pub const lower_config = mir_lower.LowerConfig{
     .max_int_args = 6,
     .max_float_args = 8,
-    .allow_vectors = true,
+    .vector_gate = vector_meta.lowerGate(),
 };
 
 pub const opt_config = mir_opt.Config{

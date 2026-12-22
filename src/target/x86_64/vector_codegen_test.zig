@@ -9,6 +9,7 @@ const jit_mod = @import("../../jit/jit.zig");
 const codegen = @import("codegen.zig");
 const mir_codegen = @import("mir_codegen.zig");
 const mir_lower = @import("../../mir/lower.zig");
+const mir_config = @import("mir_config.zig");
 const encode = @import("x86_64_gen");
 
 const gpa = std.testing.allocator;
@@ -141,10 +142,9 @@ test "x86 mir supports local fixed vectors and rejects unsupported vector forms"
     try std.testing.expect(!mir_codegen.supports(module.findFunction("vec_wide").?));
 
     const local_fn = module.findFunction("vec_int_local").?;
-    const config = mir_lower.LowerConfig{ .max_int_args = 6, .max_float_args = 8, .allow_vectors = true };
     var arena_state = std.heap.ArenaAllocator.init(gpa);
     defer arena_state.deinit();
-    const lowered = try mir_lower.lower(arena_state.allocator(), local_fn, &config);
+    const lowered = try mir_lower.lower(arena_state.allocator(), local_fn, &mir_config.lower_config);
     try std.testing.expect(lowered.blocks.len > 0);
 }
 

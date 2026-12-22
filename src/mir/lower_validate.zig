@@ -6,13 +6,18 @@ const Type = ir.Type;
 const Value = ir.Value;
 const Function = ir.Function;
 
+pub const VectorGate = struct {
+    type_supported: *const fn (ty: *const Type) bool,
+    op_supported: *const fn (op: ir.Op, ty: *const Type) bool,
+};
+
 pub const LowerConfig = struct {
     max_int_args: usize,
     max_float_args: usize,
     int_widths: []const u16 = &.{ 1, 8, 16, 32, 64 },
     float_widths: []const u16 = &.{ 32, 64 },
     max_alloca_alignment: u32 = 16,
-    allow_vectors: bool = false,
+    vector_gate: ?VectorGate = null,
 };
 
 const no_vreg = mir.no_vreg;
@@ -39,13 +44,12 @@ pub fn mirTypeOf(ty: *const Type, config: *const LowerConfig) ?mir.MirType {
         .ptr => mir.MirType{ .kind = .ptr, .bits = 64 },
         .ref => mir.MirType{ .kind = .ref, .bits = 64 },
         .vector => blk: {
-            if (!config.allow_vectors) break :blk null;
+            const gate = config.vector_gate orelse break :blk null;
             if (ty.scalable or ty.lanes == 0 or ty.lanes > std.math.maxInt(u16)) break :blk null;
             const elem = ty.elem orelse break :blk null;
             if (elem.kind != .int and elem.kind != .float) break :blk null;
-            if (elem.bits != 32 and elem.bits != 64) break :blk null;
-            const total: u32 = @as(u32, elem.bits) * @as(u32, ty.lanes);
-            if (total != 64 and total != 128) break :blk null;
+            if (elem.bits == 0 or elem.bits > std.math.maxInt(u16)) break :blk null;
+            if (!gate.type_supported(ty)) break :blk null;
             const elem_kind: mir.TypeKind = if (elem.kind == .float) .float else .int;
             break :blk mir.MirType{
                 .kind = .vector,
@@ -94,6 +98,11 @@ pub fn callArgsSupported(args: []const *Value, config: *const LowerConfig) bool 
     return true;
 }
 
+fn vectorOpSupported(op: ir.Op, ty: *const Type, config: *const LowerConfig) bool {
+    const gate = config.vector_gate orelse return false;
+    return gate.op_supported(op, ty);
+}
+
 pub fn valueSupported(v: *const Value, config: *const LowerConfig) bool {
     if (mirTypeOf(v.ty, config) == null) return false;
     if (v.secret or v.frame_state.len != 0) return false;
@@ -132,7 +141,7 @@ pub fn valueSupported(v: *const Value, config: *const LowerConfig) bool {
         => {
             if (v.operands.len != 2) return false;
             if (!v.ty.eql(v.operands[0].ty) or !v.ty.eql(v.operands[1].ty)) return false;
-            if (v.ty.isVector()) return vectorElemSupported(v.ty, config, false);
+            if (v.ty.isVector()) return vectorElemSupported(v.ty, config, false) and vectorOpSupported(v.op, v.ty, config);
             return v.ty.isInt();
         },
         .udiv,
@@ -144,19 +153,19 @@ pub fn valueSupported(v: *const Value, config: *const LowerConfig) bool {
         .urem_safe,
         .srem_safe,
         => {
-            if (v.ty.isVector()) return false;
+            if (v.ty.isVector()) return vectorElemSupported(v.ty, config, false) and vectorOpSupported(v.op, v.ty, config);
             return v.operands.len == 2 and v.ty.isInt() and v.ty.eql(v.operands[0].ty) and v.ty.eql(v.operands[1].ty);
         },
         .fadd, .fsub, .fmul, .fdiv => {
             if (v.operands.len != 2) return false;
             if (!v.ty.eql(v.operands[0].ty) or !v.ty.eql(v.operands[1].ty)) return false;
-            if (v.ty.isVector()) return vectorElemSupported(v.ty, config, true);
+            if (v.ty.isVector()) return vectorElemSupported(v.ty, config, true) and vectorOpSupported(v.op, v.ty, config);
             return v.ty.kind == .float;
         },
         .fneg, .fabs => {
             if (v.operands.len != 1) return false;
             if (!v.ty.eql(v.operands[0].ty)) return false;
-            if (v.ty.isVector()) return vectorElemSupported(v.ty, config, true);
+            if (v.ty.isVector()) return vectorElemSupported(v.ty, config, true) and vectorOpSupported(v.op, v.ty, config);
             return v.ty.kind == .float;
         },
         .icmp => {
@@ -196,6 +205,7 @@ pub fn valueSupported(v: *const Value, config: *const LowerConfig) bool {
         .splat => {
             if (v.operands.len != 1) return false;
             if (!vectorElemSupported(v.ty, config, false) and !vectorElemSupported(v.ty, config, true)) return false;
+            if (!vectorOpSupported(.splat, v.ty, config)) return false;
             if (!scalarTypeSupported(v.operands[0].ty, config)) return false;
             const elem = v.ty.elem orelse return false;
             return v.operands[0].ty.eql(elem);
@@ -205,6 +215,7 @@ pub fn valueSupported(v: *const Value, config: *const LowerConfig) bool {
             const source_ty = v.operands[0].ty;
             if (!source_ty.isVector()) return false;
             if (!vectorElemSupported(source_ty, config, false) and !vectorElemSupported(source_ty, config, true)) return false;
+            if (!vectorOpSupported(.extract, source_ty, config)) return false;
             const elem = source_ty.elem orelse return false;
             if (!v.ty.eql(elem)) return false;
             if (!scalarTypeSupported(v.ty, config)) return false;
@@ -217,6 +228,7 @@ pub fn valueSupported(v: *const Value, config: *const LowerConfig) bool {
         .insert => {
             if (v.operands.len != 2) return false;
             if (!vectorElemSupported(v.ty, config, false) and !vectorElemSupported(v.ty, config, true)) return false;
+            if (!vectorOpSupported(.insert, v.ty, config)) return false;
             if (!v.ty.eql(v.operands[0].ty)) return false;
             const elem = v.ty.elem orelse return false;
             if (!v.operands[1].ty.eql(elem)) return false;
@@ -230,6 +242,7 @@ pub fn valueSupported(v: *const Value, config: *const LowerConfig) bool {
         .shuffle => {
             if (v.operands.len != 2) return false;
             if (!vectorElemSupported(v.ty, config, false) and !vectorElemSupported(v.ty, config, true)) return false;
+            if (!vectorOpSupported(.shuffle, v.ty, config)) return false;
             const lhs_ty = v.operands[0].ty;
             if (!lhs_ty.isVector()) return false;
             if (!vectorElemSupported(lhs_ty, config, false) and !vectorElemSupported(lhs_ty, config, true)) return false;
@@ -256,7 +269,9 @@ pub fn valueSupported(v: *const Value, config: *const LowerConfig) bool {
         },
         .freeze => {
             if (v.operands.len != 1) return false;
-            return typeSupported(v.ty, config) and v.ty.eql(v.operands[0].ty);
+            if (!typeSupported(v.ty, config)) return false;
+            if (v.ty.isVector() and !vectorOpSupported(.freeze, v.ty, config)) return false;
+            return v.ty.eql(v.operands[0].ty);
         },
         .ptradd => {
             if (v.operands.len != 2) return false;
@@ -286,6 +301,7 @@ pub fn valueSupported(v: *const Value, config: *const LowerConfig) bool {
         .load => {
             if (v.operands.len != 1) return false;
             if (!typeSupported(v.ty, config)) return false;
+            if (v.ty.isVector() and !vectorOpSupported(.load, v.ty, config)) return false;
             if (!v.operands[0].ty.isPointer()) return false;
             return v.extra == .memory;
         },
@@ -293,6 +309,7 @@ pub fn valueSupported(v: *const Value, config: *const LowerConfig) bool {
             if (v.operands.len != 2 or !v.ty.isVoid()) return false;
             if (!v.operands[0].ty.isPointer()) return false;
             if (!typeSupported(v.operands[1].ty, config)) return false;
+            if (v.operands[1].ty.isVector() and !vectorOpSupported(.store, v.operands[1].ty, config)) return false;
             return v.extra == .memory;
         },
         .call => {

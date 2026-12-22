@@ -24,6 +24,7 @@ pub fn generate(alloc: std.mem.Allocator, program: *const analyze.Program) EmitE
     try emitEnums(&out, program);
     try emitAliases(&out, program);
     try emitAddrModes(&out, program);
+    try emitVecUnits(&out, program);
     try emitInstTables(&out, program);
     try emitPatternTables(&out, program);
     try emitPatternApi(&out);
@@ -196,6 +197,108 @@ fn emitAddrModes(out: *Out, program: *const analyze.Program) EmitError!void {
         try out.print(" }} }},\n", .{});
     }
     try out.print("}};\n\n", .{});
+}
+
+fn emitVecLanes(out: *Out, lanes: []const ast.VecLane) EmitError!void {
+    try out.print("&.{{", .{});
+    for (lanes, 0..) |lane, i| {
+        if (i != 0) try out.print(", ", .{});
+        const kind = if (lane.kind == .int) "int" else "float";
+        try out.print(".{{ .elem_kind = .{s}, .bits = {d} }}", .{ kind, lane.bits });
+    }
+    try out.print("}}", .{});
+}
+
+fn emitVecUnits(out: *Out, program: *const analyze.Program) EmitError!void {
+    try out.print(
+        \\pub const VecElemKind = enum {{ int, float }};
+        \\
+        \\pub const VecLaneDesc = struct {{
+        \\    elem_kind: VecElemKind,
+        \\    bits: u16,
+        \\}};
+        \\
+        \\pub const VecOpDesc = struct {{
+        \\    name: []const u8,
+        \\    lanes: []const VecLaneDesc,
+        \\    cost: u16,
+        \\}};
+        \\
+        \\pub const VecUnitDesc = struct {{
+        \\    name: []const u8,
+        \\    lanes: []const VecLaneDesc,
+        \\    total_widths: []const u16,
+        \\    partial: bool,
+        \\    ops: []const VecOpDesc,
+        \\}};
+        \\
+        \\pub const vecunits = [_]VecUnitDesc{{
+        \\
+    , .{});
+    for (program.spec.vecunits) |unit| {
+        try out.print("    .{{ .name = \"{s}\", .lanes = ", .{unit.name});
+        try emitVecLanes(out, unit.lanes);
+        try out.print(", .total_widths = &.{{", .{});
+        for (unit.widths, 0..) |width, i| {
+            if (i != 0) try out.print(", ", .{});
+            try out.print("{d}", .{width});
+        }
+        try out.print(" }}, .partial = {}, .ops = &.{{", .{unit.partial});
+        for (unit.ops, 0..) |op, i| {
+            if (i != 0) try out.print(",", .{});
+            try out.print(" .{{ .name = \"{s}\", .lanes = ", .{op.name});
+            try emitVecLanes(out, op.lanes);
+            try out.print(", .cost = {d} }}", .{op.cost});
+        }
+        try out.print(" }} }},\n", .{});
+    }
+    try out.print(
+        \\}};
+        \\
+        \\pub fn findVecUnit(name: []const u8) ?*const VecUnitDesc {{
+        \\    for (&vecunits) |*unit| {{
+        \\        if (std.mem.eql(u8, unit.name, name)) return unit;
+        \\    }}
+        \\    return null;
+        \\}}
+        \\
+        \\fn vecLaneListHas(lanes: []const VecLaneDesc, elem_kind: VecElemKind, bits: u16) bool {{
+        \\    for (lanes) |lane| {{
+        \\        if (lane.elem_kind == elem_kind and lane.bits == bits) return true;
+        \\    }}
+        \\    return false;
+        \\}}
+        \\
+        \\pub fn vecUnitHasLane(unit: *const VecUnitDesc, elem_kind: VecElemKind, bits: u16) bool {{
+        \\    return vecLaneListHas(unit.lanes, elem_kind, bits);
+        \\}}
+        \\
+        \\pub fn vecUnitHasTotalWidth(unit: *const VecUnitDesc, bits: u16) bool {{
+        \\    for (unit.total_widths) |width| {{
+        \\        if (width == bits) return true;
+        \\    }}
+        \\    return false;
+        \\}}
+        \\
+        \\pub fn vecUnitSupports(unit: *const VecUnitDesc, op_name: []const u8, elem_kind: VecElemKind, bits: u16) bool {{
+        \\    for (unit.ops) |op| {{
+        \\        if (!std.mem.eql(u8, op.name, op_name)) continue;
+        \\        return vecLaneListHas(op.lanes, elem_kind, bits);
+        \\    }}
+        \\    return false;
+        \\}}
+        \\
+        \\pub fn vecUnitCost(unit: *const VecUnitDesc, op_name: []const u8, elem_kind: VecElemKind, bits: u16) ?u16 {{
+        \\    for (unit.ops) |op| {{
+        \\        if (!std.mem.eql(u8, op.name, op_name)) continue;
+        \\        if (!vecLaneListHas(op.lanes, elem_kind, bits)) return null;
+        \\        return op.cost;
+        \\    }}
+        \\    return null;
+        \\}}
+        \\
+        \\
+    , .{});
 }
 
 fn addrmodeBaseClassId(program: *const analyze.Program, addrmode_id: u8) u8 {
