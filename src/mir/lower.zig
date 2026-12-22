@@ -144,6 +144,7 @@ pub fn lower(arena: std.mem.Allocator, func: *const Function, config: *const Low
     const out = try arena.create(mir.Function);
     out.* = .{
         .name = func.name,
+        .gc_strategy = func.gc_strategy,
         .ret_ty = mirTypeOf(func.ret_type, config) orelse return error.Unsupported,
         .params = mir_params,
         .entry = entry_index,
@@ -445,6 +446,14 @@ fn lowerInst(
         },
         .unreachable_ => {
             return .{ .op = .unreachable_, .ty = ty, .source_loc = v.source_loc };
+        },
+        .safepoint_poll => {
+            return .{
+                .op = .call,
+                .ty = ty,
+                .extra = .{ .call = .{ .symbol = "ingot_gc_poll" } },
+                .source_loc = v.source_loc,
+            };
         },
         else => return error.Unsupported,
     }

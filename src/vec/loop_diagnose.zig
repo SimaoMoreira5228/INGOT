@@ -101,6 +101,12 @@ pub fn diagnose(
         }
         var cur = block.first;
         while (cur) |value| : (cur = value.next) {
+            if (value.op == .safepoint_poll) {
+                return .{
+                    .message = "legality: loop contains a safepoint poll",
+                    .hint = "move safepoint polls outside the loop before vectorizing",
+                };
+            }
             if (value.ty.isVector()) {
                 return .{
                     .message = "legality: loop already contains vector operations",

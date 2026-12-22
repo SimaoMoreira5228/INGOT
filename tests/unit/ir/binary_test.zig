@@ -192,7 +192,7 @@ test "binary round-trip empty module" {
     defer alloc.free(bytes);
     try std.testing.expect(bytes.len > 12);
     try std.testing.expectEqualSlices(u8, bytes[0..4], &format.magic);
-    try std.testing.expectEqual(@as(u8, 6), bytes[4]);
+    try std.testing.expectEqual(@as(u8, 7), bytes[4]);
     try std.testing.expectEqual(@as(u8, 0), bytes[5]);
     try std.testing.expectEqual(@as(u8, 0), bytes[6]);
     try std.testing.expectEqual(@as(u8, 0), bytes[7]);
@@ -471,6 +471,7 @@ fn buildRawModule(gpa: std.mem.Allocator, spec: RawModule) ![]u8 {
     try writer.writeString("f");
     try writer.writeU8(0);
     try writeRawVoidType(&writer);
+    try writer.writeOptionalString(null);
     try writer.writeU8(spec.entry_tag);
     if (spec.entry_tag == 1) {
         try writer.writeU32(spec.entry_block_id);
@@ -580,7 +581,7 @@ test "binary corrupt header and truncation" {
 }
 
 test "binary rejects unknown tags and invalid types" {
-    const unknown_op = @as(u8, @intCast(@backingInt(ir.Op.shuffle) + 1));
+    const unknown_op = @as(u8, @intCast(@backingInt(ir.Op.safepoint_poll) + 1));
     try expectRawError(error.InvalidOpTag, .{ .values = &.{.{ .op_tag = unknown_op }} });
     try expectRawError(error.InvalidExtraTag, .{ .values = &.{.{ .extra_tag = 200 }} });
 

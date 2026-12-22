@@ -69,6 +69,7 @@ pub fn vectorizeSlpWithRemarks(
 
     var changed = false;
     for (func.blocks.items) |block| {
+        if (blockHasSafepoint(block)) continue;
         var runs: std.ArrayList(Run) = .empty;
         defer {
             for (runs.items) |*run| {
@@ -95,6 +96,14 @@ pub fn vectorizeSlpWithRemarks(
 
     if (changed) edit.compactValues(func);
     return changed;
+}
+
+fn blockHasSafepoint(block: *const Block) bool {
+    var current = block.first;
+    while (current) |value| : (current = value.next) {
+        if (value.op == .safepoint_poll) return true;
+    }
+    return false;
 }
 
 fn countUses(uses: []u32, value: *const Value) void {

@@ -179,6 +179,9 @@ const Printer = struct {
         }
         try self.write(") -> ");
         try self.writeType(func.ret_type);
+        if (func.gc_strategy) |strategy| {
+            try self.print(" gc \"{s}\"", .{strategy});
+        }
         try self.write(" {\n");
 
         for (func.blocks.items) |block| {
@@ -461,6 +464,7 @@ const Printer = struct {
                 }
             },
             .unreachable_ => try self.write("unreachable"),
+            .safepoint_poll => try self.write("safepoint.poll"),
         }
 
         if (value.frame_state.len > 0) {

@@ -387,9 +387,17 @@ pub const Parser = struct {
         _ = try self.expect(.rparen);
         _ = try self.expect(.arrow);
         const ret_ty = try self.parseType();
+        var gc_strategy: ?[]const u8 = null;
+        if (self.peek().kind == .ident and eq(self.peek().text, "gc")) {
+            self.pos += 1;
+            const strategy_tok = try self.expect(.string);
+            if (strategy_tok.text.len == 0) return error.InvalidAttribute;
+            gc_strategy = try self.ctx.alloc.dupe(u8, strategy_tok.text);
+        }
         _ = try self.expect(.lbrace);
 
         const func = try self.module.createFunction(name_tok.text, cc, param_types.items, ret_ty);
+        func.gc_strategy = gc_strategy;
         self.value_map = std.StringHashMap(*ir.Value).init(self.gpa);
         defer self.value_map.deinit();
         self.block_map = std.StringHashMap(*ir.Block).init(self.gpa);

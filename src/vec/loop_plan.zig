@@ -120,6 +120,7 @@ pub fn analyze(
         }
         var cur = block.first;
         while (cur) |value| : (cur = value.next) {
+            if (value.op == .safepoint_poll) return null;
             if (value.ty.isVector()) return null;
         }
     }

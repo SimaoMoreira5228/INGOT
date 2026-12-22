@@ -18,6 +18,8 @@ const shrink = @import("../../mir/frame/shrink.zig");
 const mir_emit = @import("mir_emit.zig");
 const mir_debug = @import("../../mir/debug.zig");
 const debug_info = @import("../../emit/dwarf/debug_info.zig");
+const runtime_stackmap = @import("../../runtime/stackmap.zig");
+const mir_stackmap = @import("../../mir/stackmap.zig");
 
 const Error = ct.Error;
 const FunctionInfo = ct.FunctionInfo;
@@ -227,6 +229,14 @@ fn emitBlock(self: *Emitter, block_index: u32) Error!void {
                 }
             }
         }
+        if (inst.op == .call and self.func.gc_strategy != null) {
+            const roots = mir_stackmap.rootsAt(
+                self.root_sites,
+                block_index,
+                @intCast(index),
+            ) orelse return error.MissingStackmapSite;
+            self.stackmap.pending = roots;
+        }
         try mir_ops.emitInst(self, inst);
         index += 1;
     }
@@ -256,6 +266,7 @@ pub fn compileFunction(
     enc: *encode.Encoder,
     relocs: *std.ArrayList(ct.Reloc),
     traps: *std.ArrayList(ct.TrapInfo),
+    stackmap_sites: *std.ArrayList(runtime_stackmap.Site),
     recorder: debug_info.Recorder,
     opt_level: u8,
     target_config: *const mir_target.Config,
@@ -268,11 +279,12 @@ pub fn compileFunction(
             _ = try mir_sched.schedulePre(arena, mir_func, model, sched_config);
         }
     }
+    const stackmap_pre = try mir_stackmap.analyzeForAlloc(arena, mir_func);
     const alloc = try regalloc.allocateWithOptions(
         arena,
         mir_func,
         target_config,
-        .{ .opt_level = opt_level },
+        .{ .opt_level = opt_level, .force_slots = stackmap_pre.forced },
     );
 
     var max_params: usize = 0;
@@ -292,6 +304,12 @@ pub fn compileFunction(
             _ = try mir_sched.schedulePost(arena, mir_func, &alloc, &frame, model, sched_config);
         }
     }
+    const root_sites = try mir_stackmap.computeRootSites(
+        arena,
+        mir_func,
+        frame.value_disp,
+        alloc.locations,
+    );
     const use_counts = try mir_analysis.computeUseCounts(arena, mir_func);
 
     const callee_gpr_disp = try arena.alloc(i32, mir_config.callee_gprs.len);
@@ -345,6 +363,13 @@ pub fn compileFunction(
         .fixups = .empty,
         .use_counts = use_counts,
         .recorder = recorder,
+        .stackmap = .{
+            .gpa = gpa,
+            .sites = stackmap_sites,
+            .frame_size = @intCast(total_frame),
+            .enabled = mir_func.gc_strategy != null,
+        },
+        .root_sites = root_sites,
     };
     for (mir_func.blocks) |_| {
         try self.labels.append(arena, ct.no_label);

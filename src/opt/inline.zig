@@ -239,6 +239,7 @@ fn calleeRejectReason(func: *const Function) ?CalleeReject {
 }
 
 fn calleeAllowed(func: *const Function) bool {
+    if (func.gc_strategy != null) return false;
     if (!func.cc.isC()) return false;
     if (func.ret_type.isTuple()) return false;
     const entry = func.entry orelse return false;
@@ -268,6 +269,7 @@ fn inlineFunctionCalls(
     limits: InlineLimits,
     recorder: ?*remarks.Recorder,
 ) !bool {
+    if (caller.gc_strategy != null) return false;
     if (caller.entry == null) return false;
     if (caller.blocks.items.len == 0) return false;
 
@@ -349,6 +351,7 @@ fn maybeInlineCall(
             return false;
         },
     };
+    if (callee.gc_strategy != null) return false;
     const callee_index = graph.func_index.get(callee) orelse {
         try reporter.missedCalleeNotDefined(label, loc);
         return false;

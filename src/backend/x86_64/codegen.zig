@@ -12,6 +12,7 @@ const mir_config = @import("mir_config.zig");
 const unwind_mod = @import("unwind.zig");
 const mir_debug = @import("../../mir/debug.zig");
 const debug_info = @import("../../emit/dwarf/debug_info.zig");
+const runtime_stackmap = @import("../../runtime/stackmap.zig");
 const vec_unit = @import("vec_unit");
 
 const Type = types.Type;
@@ -60,6 +61,9 @@ pub fn compileModule(gpa: std.mem.Allocator, module: *ir.Module, options: Compil
     var traps: std.ArrayList(TrapInfo) = .empty;
     errdefer traps.deinit(gpa);
 
+    var stackmap_sites: std.ArrayList(runtime_stackmap.Site) = .empty;
+    defer stackmap_sites.deinit(gpa);
+
     var debug_lines: std.ArrayList(ct.DebugLine) = .empty;
     defer debug_lines.deinit(gpa);
     var debug_locations: []debug_info.DebugFunctionLocations = &.{};
@@ -81,6 +85,7 @@ pub fn compileModule(gpa: std.mem.Allocator, module: *ir.Module, options: Compil
             &enc,
             &relocs,
             &traps,
+            &stackmap_sites,
             recorder,
             options.opt_level,
         );
@@ -120,6 +125,11 @@ pub fn compileModule(gpa: std.mem.Allocator, module: *ir.Module, options: Compil
     else
         .{};
     errdefer debug_info.freeDebug(gpa, &debug_data);
+    const stackmap_bytes: []u8 = if (stackmap_sites.items.len == 0)
+        &.{}
+    else
+        try runtime_stackmap.encode(gpa, stackmap_sites.items);
+    errdefer if (stackmap_bytes.len > 0) gpa.free(stackmap_bytes);
 
     return .{
         .text = text,
@@ -131,6 +141,7 @@ pub fn compileModule(gpa: std.mem.Allocator, module: *ir.Module, options: Compil
         .debug_lines = line_slice,
         .source_files = source_files,
         .debug = debug_data,
+        .stackmaps = stackmap_bytes,
     };
 }
 
@@ -180,6 +191,7 @@ fn compileFunction(
     enc: *encode.Encoder,
     relocs: *std.ArrayList(Reloc),
     traps: *std.ArrayList(TrapInfo),
+    stackmap_sites: *std.ArrayList(runtime_stackmap.Site),
     recorder: debug_info.Recorder,
     opt_level: u8,
 ) Error!FunctionInfo {
@@ -191,6 +203,7 @@ fn compileFunction(
             enc,
             relocs,
             traps,
+            stackmap_sites,
             recorder,
             opt_level,
             &mir_config.target_config,

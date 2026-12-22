@@ -204,17 +204,24 @@ fn makeMove(
     };
 }
 
+fn forcedAt(forced: ?[]const bool, index: usize) bool {
+    const flags = forced orelse return false;
+    if (index >= flags.len) return false;
+    return flags[index];
+}
+
 pub fn rematerialize(
     arena: std.mem.Allocator,
     func: *mir.Function,
     analysis: *const ssa_flow.Analysis,
     spilled: []bool,
     removed: []bool,
+    forced: ?[]const bool,
 ) !void {
     const limit = analysis.vcount;
     for (0..limit) |vi| {
         const v: mir.VReg = @intCast(vi);
-        if (!spilled[vi] or analysis.ignored[vi]) continue;
+        if (!spilled[vi] or analysis.ignored[vi] or forcedAt(forced, vi)) continue;
         const def_ref = analysis.defs[vi];
         if (def_ref.kind != .inst) continue;
         const def_block = def_ref.block;
@@ -325,6 +332,7 @@ pub fn split(
     analysis: *const ssa_flow.Analysis,
     spilled: []bool,
     removed: []const bool,
+    forced: ?[]const bool,
 ) !void {
     const limit = analysis.vcount;
     const block_count = func.blocks.len;
@@ -333,7 +341,7 @@ pub fn split(
 
     for (0..limit) |vi| {
         const v: mir.VReg = @intCast(vi);
-        if (!spilled[vi] or removed[vi] or analysis.ignored[vi]) continue;
+        if (!spilled[vi] or removed[vi] or analysis.ignored[vi] or forcedAt(forced, vi)) continue;
         if (analysis.defs[vi].kind == .dead) continue;
         const def_block: ?u32 = switch (analysis.defs[vi].kind) {
             .function_param => null,

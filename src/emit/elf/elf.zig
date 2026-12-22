@@ -229,6 +229,36 @@ pub fn emitElf64ForArchDebug(
     source_files: []const []const u8,
     debug: object_types.DebugInfo,
 ) Error![]u8 {
+    return emitElf64ForArchDebugStackmaps(
+        gpa,
+        arch,
+        text,
+        functions,
+        relocs,
+        data,
+        globals,
+        traps,
+        debug_lines,
+        source_files,
+        debug,
+        &.{},
+    );
+}
+
+pub fn emitElf64ForArchDebugStackmaps(
+    gpa: std.mem.Allocator,
+    arch: Arch,
+    text: []const u8,
+    functions: []const FunctionInfo,
+    relocs: []const Reloc,
+    data: []const u8,
+    globals: []const GlobalInfo,
+    traps: []const TrapInfo,
+    debug_lines: []const DebugLine,
+    source_files: []const []const u8,
+    debug: object_types.DebugInfo,
+    stackmaps: []const u8,
+) Error![]u8 {
     for (relocs) |reloc| {
         _ = try relocType(arch, reloc.kind);
     }
@@ -265,6 +295,12 @@ pub fn emitElf64ForArchDebug(
     const has_debug_info = debug_relocs != null;
 
     var next_section: u16 = 11;
+    var stackmaps_section: u16 = 0;
+    const has_stackmaps = stackmaps.len > 0;
+    if (has_stackmaps) {
+        stackmaps_section = next_section;
+        next_section += 1;
+    }
     var debug_line_section: u16 = 0;
     var rela_debug_line_section: u16 = 0;
     if (has_debug_line) {
@@ -402,6 +438,10 @@ pub fn emitElf64ForArchDebug(
     const shstrtab_name_off = try appendName(&shstrtab, arena, ".shstrtab");
     const eh_frame_name_off = try appendName(&shstrtab, arena, ".eh_frame");
     const rela_eh_frame_name_off = try appendName(&shstrtab, arena, ".rela.eh_frame");
+    const stackmaps_name_off = if (has_stackmaps)
+        try appendName(&shstrtab, arena, ".ingot_stackmaps")
+    else
+        0;
     const debug_line_name_off = if (has_debug_line)
         try appendName(&shstrtab, arena, ".debug_line")
     else
@@ -440,6 +480,13 @@ pub fn emitElf64ForArchDebug(
     const rela_eh_frame_offset = try alignUp(try addSize(eh_frame_offset, eh_frame_bytes), 8);
     const rela_eh_frame_bytes = try mulSize(eh_relocs.len, rela_size);
     var after_debug = try addSize(rela_eh_frame_offset, rela_eh_frame_bytes);
+    var stackmaps_offset: usize = 0;
+    var stackmaps_bytes: usize = 0;
+    if (has_stackmaps) {
+        stackmaps_offset = try alignUp(after_debug, 8);
+        stackmaps_bytes = stackmaps.len;
+        after_debug = try addSize(stackmaps_offset, stackmaps_bytes);
+    }
     var debug_line_offset: usize = 0;
     var debug_line_bytes: usize = 0;
     var rela_debug_line_offset: usize = 0;
@@ -511,6 +558,9 @@ pub fn emitElf64ForArchDebug(
     }
     if (eh_frame_bytes > 0) {
         @memcpy(out[eh_frame_offset..][0..eh_frame_bytes], eh_frame_data.items);
+    }
+    if (stackmaps_bytes > 0) {
+        @memcpy(out[stackmaps_offset..][0..stackmaps_bytes], stackmaps);
     }
     if (debug_line_bytes > 0) {
         @memcpy(out[debug_line_offset..][0..debug_line_bytes], debug_line_data.items);
@@ -619,6 +669,8 @@ pub fn emitElf64ForArchDebug(
         .shstrtab_name_off = shstrtab_name_off,
         .eh_frame_name_off = eh_frame_name_off,
         .rela_eh_frame_name_off = rela_eh_frame_name_off,
+        .stackmaps_name_off = stackmaps_name_off,
+        .has_stackmaps = has_stackmaps,
         .debug_line_name_off = debug_line_name_off,
         .rela_debug_line_name_off = rela_debug_line_name_off,
         .debug_info_name_off = debug_info_name_off,
@@ -639,6 +691,9 @@ pub fn emitElf64ForArchDebug(
         .eh_frame_bytes = eh_frame_bytes,
         .rela_eh_frame_offset = rela_eh_frame_offset,
         .rela_eh_frame_bytes = rela_eh_frame_bytes,
+        .stackmaps_section = stackmaps_section,
+        .stackmaps_offset = stackmaps_offset,
+        .stackmaps_bytes = stackmaps_bytes,
         .symtab_offset = symtab_offset,
         .symtab_bytes = symtab_bytes,
         .strtab_offset = strtab_offset,

@@ -22,6 +22,7 @@ const loop_vec = @import("../vec/loop.zig");
 const vec_unit = @import("vec_unit");
 const loops_mod = @import("../analysis/loops.zig");
 const remarks = @import("../diagnostics/remarks.zig");
+const safepoint_polls = @import("safepoint_polls.zig");
 
 const max_iterations: usize = 16;
 
@@ -190,5 +191,9 @@ pub fn optimizeFunctionWithOptions(
         changed = changed or placed;
 
         if (!changed) break;
+    }
+
+    if (func.gc_strategy != null) {
+        _ = try safepoint_polls.insertPolls(temp, func);
     }
 }

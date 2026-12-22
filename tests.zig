@@ -36,6 +36,7 @@ test {
     _ = @import("tests/unit/emit/rdi_locations_test.zig");
     _ = @import("tests/unit/emit/rdi_test.zig");
     _ = @import("tests/unit/emit/riscv64_test.zig");
+    _ = @import("tests/unit/emit/stackmap_test.zig");
     _ = @import("tests/unit/interp/feature_test.zig");
     _ = @import("tests/unit/interp/interp_test.zig");
     _ = @import("tests/unit/interp/vector_test.zig");
@@ -43,6 +44,7 @@ test {
     _ = @import("tests/unit/ir/binary_test.zig");
     _ = @import("tests/unit/ir/callconv_test.zig");
     _ = @import("tests/unit/ir/features_test.zig");
+    _ = @import("tests/unit/ir/gc_test.zig");
     _ = @import("tests/unit/ir/ir_test.zig");
     _ = @import("tests/unit/ir/text_test.zig");
     _ = @import("tests/unit/ir/vector_test.zig");
@@ -50,10 +52,12 @@ test {
     _ = @import("tests/unit/jit/jit_callconv_test.zig");
     _ = @import("tests/unit/jit/jit_checked_test.zig");
     _ = @import("tests/unit/jit/jit_float_test.zig");
+    _ = @import("tests/unit/jit/jit_gc_test.zig");
     _ = @import("tests/unit/jit/jit_tail_test.zig");
     _ = @import("tests/unit/jit/jit_test.zig");
     _ = @import("tests/unit/mir/frame/shrink_test.zig");
     _ = @import("tests/unit/mir/shared_test.zig");
+    _ = @import("tests/unit/mir/stackmap_test.zig");
     _ = @import("tests/unit/opt/checks_test.zig");
     _ = @import("tests/unit/opt/gcm_test.zig");
     _ = @import("tests/unit/opt/inline_test.zig");
@@ -69,6 +73,7 @@ test {
     _ = @import("tests/unit/opt/reassociate_test.zig");
     _ = @import("tests/unit/opt/remarks_test.zig");
     _ = @import("tests/unit/opt/rewrite_test.zig");
+    _ = @import("tests/unit/opt/safepoint_polls_test.zig");
     _ = @import("tests/unit/opt/sccp_test.zig");
     _ = @import("tests/unit/opt/strength_test.zig");
     _ = @import("tests/unit/opt/threading_test.zig");
@@ -82,4 +87,5 @@ test {
     _ = @import("tests/unit/vec/loop_test.zig");
     _ = @import("tests/unit/vec/slp_edge_test.zig");
     _ = @import("tests/unit/vec/slp_test.zig");
+    _ = @import("tests/unit/runtime/stackmap_test.zig");
 }

@@ -361,6 +361,9 @@ pub fn valueSupported(v: *const Value, config: *const LowerConfig) bool {
         .unreachable_ => {
             return v.operands.len == 0 and v.ty.isVoid();
         },
+        .safepoint_poll => {
+            return v.operands.len == 0 and v.ty.isVoid() and v.extra == .none;
+        },
         else => return false,
     }
 }

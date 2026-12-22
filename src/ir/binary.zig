@@ -293,6 +293,7 @@ fn decodeFunctions(
         func.id = header.id;
         func.next_value_id = header.next_value_id;
         func.next_block_id = header.next_block_id;
+        func.gc_strategy = header.gc_strategy;
     }
 
     for (slices, 0..) |slice, index| {

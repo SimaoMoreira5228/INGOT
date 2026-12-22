@@ -13,6 +13,7 @@ pub const FunctionHeader = struct {
     name: []const u8,
     cc: ir.CallingConvention,
     ret_type: *const types.Type,
+    gc_strategy: ?[]const u8 = null,
     entry: ?u32,
     next_value_id: u32,
     next_block_id: u32,
@@ -27,6 +28,7 @@ pub fn encodeFunction(
     try writer.writeString(func.name);
     try encodeCallingConvention(writer, func.cc);
     try writer.writeType(func.ret_type, 0);
+    try writer.writeOptionalString(func.gc_strategy);
 
     if (func.entry) |entry| {
         if (entry.func != func) return error.InvalidBlockReference;
@@ -225,6 +227,7 @@ pub fn readFunctionHeader(reader: *format.Reader, ctx: *ir.Context) !FunctionHea
     const name = try reader.readString();
     const cc = try decodeCallingConvention(reader, ctx);
     const ret_type = try format.readType(reader, ctx, 0);
+    const gc_strategy = try reader.readOptionalString();
 
     const entry_tag = try reader.readU8();
     const entry: ?u32 = switch (entry_tag) {
@@ -240,6 +243,7 @@ pub fn readFunctionHeader(reader: *format.Reader, ctx: *ir.Context) !FunctionHea
         .name = name,
         .cc = cc,
         .ret_type = ret_type,
+        .gc_strategy = if (gc_strategy) |strategy| try ctx.alloc.dupe(u8, strategy) else null,
         .entry = entry,
         .next_value_id = next_value_id,
         .next_block_id = next_block_id,
@@ -677,7 +681,7 @@ fn readEdge(
 }
 
 fn decodeOp(tag: u8) !ir.Op {
-    if (tag > @backingInt(ir.Op.shuffle)) return error.InvalidOpTag;
+    if (tag > @backingInt(ir.Op.safepoint_poll)) return error.InvalidOpTag;
     return @fromBackingInt(@intCast(tag));
 }
 

@@ -171,6 +171,7 @@ fn evalValue(state: *State, results: []?Result, v: *ir.Value, depth: u32) Error!
             break :blk try evalStore(state, results, v);
         },
         .call => evalCall(state, results, v, depth),
+        .safepoint_poll => val.makeResult(v.ty, 0, false),
         .global_addr => evalGlobalAddr(state, v),
         .br, .brif, .ret, .trap, .unreachable_ => error.InvalidOperand,
         else => evalScalarOrVectorOp(state.alloc, results, v),
