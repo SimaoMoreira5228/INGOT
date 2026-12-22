@@ -283,6 +283,25 @@ pub fn build(b: *std.Build) void {
     cli_debug_check.addFileArg(sum_debug_obj);
     test_step.dependOn(&cli_debug_check.step);
 
+    const cli_compile_rdi = b.addRunArtifact(cli);
+    cli_compile_rdi.addArgs(&.{ "compile", "-g", "--format", "rdi" });
+    cli_compile_rdi.addFileArg(b.path("tests/ir/sum.ig"));
+    cli_compile_rdi.addArg("-o");
+    const sum_rdi = cli_compile_rdi.addOutputFileArg("sum.rdi");
+    test_step.dependOn(&cli_compile_rdi.step);
+
+    const cli_rdi_check = b.addSystemCommand(&.{
+        "sh",
+        "-c",
+        \\rdi="$1"
+        \\magic=$(od -An -tx1 -N8 "$rdi" | tr -d ' \n')
+        \\test "$magic" = "7261646462670000"
+        ,
+        "sh",
+    });
+    cli_rdi_check.addFileArg(sum_rdi);
+    test_step.dependOn(&cli_rdi_check.step);
+
     const cli_compile_aarch64 = b.addRunArtifact(cli);
     cli_compile_aarch64.addArgs(&.{ "compile", "--target", "aarch64-linux" });
     cli_compile_aarch64.addFileArg(b.path("tests/ir/sum.ig"));

@@ -86,8 +86,9 @@ fn printUsage(io: Io) !void {
         \\  interp [--func name] <file.ig> [-- args...]
         \\  run [--jit|--interp] [-O0|-O1|-O2|-O3|-Os] [--func name] <file.ig> [-- args...]
         \\  diff [-O0|-O1|-O2|-O3|-Os] [--func name] <file.ig> [-- args...]
-        \\  compile [-g] [-O0|-O1|-O2|-O3|-Os] [--target t] [--format elf|coff] <file.ig|.igb> -o <out.o>
+        \\  compile [-g] [-O0|-O1|-O2|-O3|-Os] [--target t] [--format elf|coff|rdi] <file.ig|.igb> -o <out>
         \\    targets: x86_64-linux, x86_64-windows, aarch64-linux, aarch64-windows, riscv64-linux
+        \\    rdi output requires an x86_64 target
         \\  encode <file.ig> -o <out.igb>
         \\  from-qbe <file.ssa> -o <out.ig|out.igb>
         \\  dump <file.ig|.igb>
@@ -302,6 +303,8 @@ fn cmdCompile(init: std.process.Init, args: []const []const u8) !void {
                 format = .elf;
             } else if (std.mem.eql(u8, value, "coff")) {
                 format = .coff;
+            } else if (std.mem.eql(u8, value, "rdi")) {
+                format = .rdi;
             } else {
                 return error.UnsupportedFormat;
             }
@@ -320,18 +323,24 @@ fn cmdCompile(init: std.process.Init, args: []const []const u8) !void {
 
     var resolved_format: object.ObjectFormat = .elf;
     if (format) |explicit_format| {
-        if (target_format) |mapped_format| {
-            if (explicit_format != mapped_format) return error.IncompatibleTargetFormat;
+        if (explicit_format == .rdi) {
+            resolved_format = .rdi;
+        } else {
+            if (target_format) |mapped_format| {
+                if (explicit_format != mapped_format) return error.IncompatibleTargetFormat;
+            }
+            resolved_format = explicit_format;
         }
-        resolved_format = explicit_format;
     } else if (target_format) |mapped_format| {
         resolved_format = mapped_format;
     }
+    if (resolved_format == .rdi and arch != .x86_64) return error.UnsupportedFormatForTarget;
     if (resolved_format == .coff and arch != .x86_64 and arch != .aarch64) return error.UnsupportedFormatForTarget;
 
     const in_path = input orelse return error.MissingInput;
     const out_path = output orelse return error.MissingOutput;
-    const module = if (debug_info)
+    const need_debug = debug_info or resolved_format == .rdi;
+    const module = if (need_debug)
         try loadModuleWithSource(init, in_path)
     else
         try loadModule(init, in_path);
@@ -340,7 +349,7 @@ fn cmdCompile(init: std.process.Init, args: []const []const u8) !void {
     const bytes = try object.emitObjectBytesForArchFormat(
         init.gpa,
         module,
-        .{ .opt_level = opt_level, .debug_info = debug_info },
+        .{ .opt_level = opt_level, .debug_info = need_debug },
         arch,
         resolved_format,
     );
