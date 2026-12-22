@@ -49,6 +49,8 @@ test {
     _ = @import("opt/threading_test.zig");
     _ = @import("opt/reassociate_test.zig");
     _ = @import("opt/checks_test.zig");
+    _ = @import("opt/strength_test.zig");
+    _ = @import("opt/unroll_test.zig");
     _ = @import("interp/interp_test.zig");
     _ = @import("interp/wide_test.zig");
     _ = @import("interp/feature_test.zig");

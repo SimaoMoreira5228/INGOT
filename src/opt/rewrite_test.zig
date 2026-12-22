@@ -185,7 +185,8 @@ test "rewrite identities fire and preserve integer semantics" {
 
     const untouched = opt.findFunction("untouched").?;
     try std.testing.expectEqual(@as(usize, 2), countOp(untouched, .add));
-    try std.testing.expectEqual(@as(usize, 1), countOp(untouched, .mul));
+    try std.testing.expectEqual(@as(usize, 0), countOp(untouched, .mul));
+    try std.testing.expectEqual(@as(usize, 1), countOp(untouched, .shl));
     try std.testing.expectEqual(@as(usize, 1), countOp(untouched, .sub));
 
     const nested = opt.findFunction("nested").?;
