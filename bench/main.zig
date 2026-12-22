@@ -180,11 +180,11 @@ fn run(init: std.process.Init) !void {
         try temp_dir.writeFile(io, .{ .sub_path = kernel_file, .data = kernel.source });
 
         try compileIngot(gpa, io, ingot, paths, kernel.opt_level);
-        try compileGcc(gpa, io, paths);
+        try compileGcc(gpa, io, paths, kernel.opt_level);
 
         var clang_measurement: ?Measurement = null;
         if (have_clang) {
-            try compileClang(gpa, io, paths);
+            try compileClang(gpa, io, paths, kernel.opt_level);
         }
 
         var qbe_measurement: ?Measurement = null;
@@ -275,12 +275,16 @@ fn compileIngot(gpa: Allocator, io: Io, ingot: []const u8, paths: KernelPaths, o
     try runChecked(gpa, io, &.{ "gcc", "-O2", paths.harness_c, paths.object, "-o", paths.ingot_exe }, "ingot link");
 }
 
-fn compileGcc(gpa: Allocator, io: Io, paths: KernelPaths) !void {
-    try runChecked(gpa, io, &.{ "gcc", "-O2", paths.harness_c, paths.kernel_c, "-o", paths.gcc_exe }, "gcc baseline");
+fn compileGcc(gpa: Allocator, io: Io, paths: KernelPaths, opt_level: u8) !void {
+    var opt_buf: [8]u8 = undefined;
+    const opt_flag = try std.fmt.bufPrint(&opt_buf, "-O{d}", .{opt_level});
+    try runChecked(gpa, io, &.{ "gcc", opt_flag, paths.harness_c, paths.kernel_c, "-o", paths.gcc_exe }, "gcc baseline");
 }
 
-fn compileClang(gpa: Allocator, io: Io, paths: KernelPaths) !void {
-    try runChecked(gpa, io, &.{ "clang", "-O2", paths.harness_c, paths.kernel_c, "-o", paths.clang_exe }, "clang baseline");
+fn compileClang(gpa: Allocator, io: Io, paths: KernelPaths, opt_level: u8) !void {
+    var opt_buf: [8]u8 = undefined;
+    const opt_flag = try std.fmt.bufPrint(&opt_buf, "-O{d}", .{opt_level});
+    try runChecked(gpa, io, &.{ "clang", opt_flag, paths.harness_c, paths.kernel_c, "-o", paths.clang_exe }, "clang baseline");
 }
 
 fn compileQbe(gpa: Allocator, io: Io, paths: KernelPaths) !void {
