@@ -10,6 +10,7 @@ const memory = @import("memory.zig");
 const sccp = @import("sccp.zig");
 const licm = @import("licm.zig");
 const threading = @import("threading.zig");
+const inliner = @import("inline.zig");
 const reassociate = @import("reassociate.zig");
 const checks = @import("checks.zig");
 const strength = @import("strength.zig");
@@ -33,11 +34,13 @@ pub fn optimizeModuleWithVecUnit(
     unit: ?*const vec_unit.VecUnit,
 ) !void {
     if (opt_level == 0) return;
+    _ = try inliner.inlineModule(gpa, module, opt_level);
     for (module.functions.items) |func| {
         try optimizeFunctionWithVecUnit(gpa, func, opt_level, unit);
     }
 }
 
+// NOTE: module-level inlining needs the call graph and runs only through optimizeModule.
 pub fn optimizeFunction(gpa: std.mem.Allocator, func: *ir.Function, opt_level: u8) !void {
     return optimizeFunctionWithVecUnit(gpa, func, opt_level, null);
 }
