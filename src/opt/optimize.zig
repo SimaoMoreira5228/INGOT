@@ -14,6 +14,7 @@ const inliner = @import("inline.zig");
 const reassociate = @import("reassociate.zig");
 const checks = @import("checks.zig");
 const strength = @import("strength.zig");
+const gcm = @import("gcm.zig");
 const unroll = @import("unroll.zig");
 const runtime_unroll = @import("runtime_unroll.zig");
 const slp = @import("../vec/slp.zig");
@@ -145,6 +146,12 @@ pub fn optimizeFunctionWithVecUnit(
 
         const checked = try checks.eliminateChecks(temp, func);
         changed = changed or checked;
+
+        const pre_placement_dce = try dce.deadCodeElimination(temp, func);
+        changed = changed or pre_placement_dce;
+
+        const placed = try gcm.placeFloatingValues(temp, func);
+        changed = changed or placed;
 
         if (!changed) break;
     }
