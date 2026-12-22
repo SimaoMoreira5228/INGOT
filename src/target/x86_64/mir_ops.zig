@@ -5,6 +5,7 @@ const mir_memory = @import("mir_memory.zig");
 const mir_call = @import("mir_call.zig");
 const mir_float = @import("mir_float.zig");
 const mir_isel = @import("mir_isel.zig");
+const mir_vector = @import("mir_vector.zig");
 
 fn loadImmToReg(ctx: anytype, reg: encode.Reg, value: u64) !void {
     if (value == 0) {
@@ -110,7 +111,13 @@ fn imm32Of(value: u64) i32 {
 
 pub fn emitInst(ctx: anytype, inst: mir.Inst) !void {
     switch (inst.op) {
-        .mov, .freeze => try emitMove(ctx, inst),
+        .mov, .freeze => {
+            if (inst.ty.isVector()) {
+                try mir_vector.emitMove(ctx, inst);
+            } else {
+                try emitMove(ctx, inst);
+            }
+        },
         .const_int, .const_null => try emitConstInt(ctx, inst),
         .const_float => try emitConstFloat(ctx, inst),
         .add,
@@ -130,9 +137,28 @@ pub fn emitInst(ctx: anytype, inst: mir.Inst) !void {
         .sdiv_safe,
         .urem_safe,
         .srem_safe,
-        => try emitIntBinary(ctx, inst),
-        .fadd, .fsub, .fmul, .fdiv => try mir_float.emitFloatBinary(ctx, inst),
-        .fneg, .fabs => try mir_float.emitFloatUnary(ctx, inst),
+        => {
+            if (inst.ty.isVector()) {
+                try mir_vector.emitIntBinary(ctx, inst);
+            } else {
+                try emitIntBinary(ctx, inst);
+            }
+        },
+        .fadd, .fsub, .fmul, .fdiv => {
+            if (inst.ty.isVector()) {
+                try mir_vector.emitFloatBinary(ctx, inst);
+            } else {
+                try mir_float.emitFloatBinary(ctx, inst);
+            }
+        },
+        .fneg, .fabs => {
+            if (inst.ty.isVector()) {
+                try mir_vector.emitFloatUnary(ctx, inst);
+            } else {
+                try mir_float.emitFloatUnary(ctx, inst);
+            }
+        },
+        .splat, .extract, .insert, .shuffle => try mir_vector.emitInst(ctx, inst),
         .icmp => try emitIcmp(ctx, inst),
         .fcmp => try mir_float.emitFcmp(ctx, inst),
         .sext, .zext, .trunc => try emitIntCast(ctx, inst),

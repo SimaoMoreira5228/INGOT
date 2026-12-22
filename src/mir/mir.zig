@@ -11,11 +11,14 @@ pub const TypeKind = enum {
     float,
     ptr,
     ref,
+    vector,
 };
 
 pub const MirType = struct {
     kind: TypeKind = .void,
     bits: u16 = 0,
+    lanes: u16 = 1,
+    elem_kind: TypeKind = .void,
 
     pub fn isVoid(self: MirType) bool {
         return self.kind == .void;
@@ -31,6 +34,22 @@ pub const MirType = struct {
 
     pub fn isPointer(self: MirType) bool {
         return self.kind == .ptr or self.kind == .ref;
+    }
+
+    pub fn isVector(self: MirType) bool {
+        return self.kind == .vector;
+    }
+
+    pub fn totalBits(self: MirType) u32 {
+        if (self.kind == .vector) {
+            return @as(u32, self.bits) * @as(u32, self.lanes);
+        }
+        if (self.isPointer()) return 64;
+        return self.bits;
+    }
+
+    pub fn eql(a: MirType, b: MirType) bool {
+        return a.kind == b.kind and a.bits == b.bits and a.lanes == b.lanes and a.elem_kind == b.elem_kind;
     }
 };
 
@@ -83,6 +102,11 @@ pub const Op = enum {
     select,
     freeze,
     ptradd,
+
+    splat,
+    extract,
+    insert,
+    shuffle,
 
     alloca,
     load,
@@ -143,6 +167,7 @@ pub const Extra = union(enum) {
     call: CallTarget,
     edge: Edge,
     brif: BrIfInfo,
+    shuffle: []const u32,
 };
 
 pub const ImmOperand = enum {

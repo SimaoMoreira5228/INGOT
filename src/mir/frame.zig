@@ -10,6 +10,7 @@ pub const FrameInfo = struct {
     value_disp: []i32,
     alloca_disp: []i32,
     temp_disp: []i32,
+    scratch_disp: i32 = no_disp,
     frame_size: u32,
 };
 
@@ -30,6 +31,14 @@ pub fn layoutFrame(
     const alloca_disp = try arena.alloc(i32, vcount);
     @memset(alloca_disp, no_disp);
 
+    var has_vector = false;
+    for (func.vregs) |info| {
+        if (info.ty.isVector()) {
+            has_vector = true;
+            break;
+        }
+    }
+
     var cursor: u64 = 0;
     for (func.vregs, 0..) |info, vreg| {
         if (info.ty.kind == .void) continue;
@@ -38,9 +47,12 @@ pub fn layoutFrame(
             else => continue,
         }
         if (vreg < alloc.representative.len and alloc.representative[vreg] != vreg) continue;
-        cursor = alignUp(cursor, config.word_size);
+        const vector_slot = info.ty.isVector();
+        const slot_alignment: u64 = if (vector_slot) 16 else config.word_size;
+        const slot_size: u64 = if (vector_slot) 16 else config.word_size;
+        cursor = alignUp(cursor, slot_alignment);
         value_disp[vreg] = @intCast(cursor);
-        cursor += config.word_size;
+        cursor += slot_size;
         if (cursor > target.max_frame_size) return error.OutputTooLarge;
     }
     for (func.vregs, 0..) |_, vreg| {
@@ -55,15 +67,25 @@ pub fn layoutFrame(
     const needs_temp = try edges.anyEdgeNeedsTemp(arena, func, alloc, value_disp);
     const temp_len: usize = if (needs_temp) max_params else 0;
     const temp_disp = try arena.alloc(i32, temp_len);
+    const temp_alignment: u64 = if (has_vector) 16 else config.word_size;
+    const temp_size: u64 = if (has_vector) 16 else config.word_size;
     for (temp_disp) |*disp| {
-        cursor = alignUp(cursor, config.word_size);
+        cursor = alignUp(cursor, temp_alignment);
         disp.* = @intCast(cursor);
-        cursor += config.word_size;
+        cursor += temp_size;
         if (cursor > target.max_frame_size) return error.OutputTooLarge;
     }
 
+    var scratch_disp: i32 = no_disp;
+    if (has_vector) {
+        cursor = alignUp(cursor, 16);
+        if (cursor + 48 > target.max_frame_size) return error.OutputTooLarge;
+        scratch_disp = @intCast(cursor);
+        cursor += 48;
+    }
+
     var has_call = false;
-    var max_align: u64 = config.word_size;
+    var max_align: u64 = if (has_vector) 16 else config.word_size;
     for (func.blocks) |block| {
         for (block.insts) |inst| {
             if (inst.op == .call) has_call = true;
@@ -108,6 +130,7 @@ pub fn layoutFrame(
         .value_disp = value_disp,
         .alloca_disp = alloca_disp,
         .temp_disp = temp_disp,
+        .scratch_disp = scratch_disp,
         .frame_size = @intCast(frame),
     };
 }

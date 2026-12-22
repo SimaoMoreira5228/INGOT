@@ -655,3 +655,88 @@ pub fn requireFloatMove(is_load: bool, from_slot: bool, bits: u16) !void {
     }
     _ = try requireInst(.MOVSDrr);
 }
+
+fn vectorOpBase(op: mir.Op) ![]const u8 {
+    return switch (op) {
+        .add => "add",
+        .sub => "sub",
+        .mul => "mul",
+        .and_ => "and",
+        .or_ => "or",
+        .xor => "xor",
+        .shl => "shl",
+        .lshr => "lshr",
+        .ashr => "ashr",
+        .fadd => "fadd",
+        .fsub => "fsub",
+        .fmul => "fmul",
+        .fdiv => "fdiv",
+        .fneg => "fneg",
+        .fabs => "fabs",
+        else => error.Unsupported,
+    };
+}
+
+pub fn requireVectorBinary(
+    op: mir.Op,
+    ty: mir.MirType,
+    expected: []const encode.InstId,
+) !encode.InstId {
+    if (!ty.isVector()) return error.Unsupported;
+    var name_buf: [64]u8 = undefined;
+    const base = try vectorOpBase(op);
+    const name = switch (op) {
+        .and_, .or_, .xor => std.fmt.bufPrint(&name_buf, "{s}.vec", .{base}) catch return error.OutputTooLarge,
+        .fadd, .fsub, .fmul, .fdiv => std.fmt.bufPrint(&name_buf, "{s}.vec.f{d}", .{ base, ty.bits }) catch return error.OutputTooLarge,
+        else => blk: {
+            const kind: []const u8 = if (ty.elem_kind == .float) "f" else "i";
+            break :blk std.fmt.bufPrint(&name_buf, "{s}.vec.{s}{d}", .{ base, kind, ty.bits }) catch return error.OutputTooLarge;
+        },
+    };
+    return requireOpName(name, 2, expected);
+}
+
+pub fn requireVectorUnary(
+    op: mir.Op,
+    ty: mir.MirType,
+    expected: []const encode.InstId,
+) !encode.InstId {
+    if (!ty.isVector()) return error.Unsupported;
+    var name_buf: [64]u8 = undefined;
+    const base = try vectorOpBase(op);
+    const name = std.fmt.bufPrint(&name_buf, "{s}.vec", .{base}) catch return error.OutputTooLarge;
+    return requireOpName(name, 1, expected);
+}
+
+pub fn requireVectorSplat(ty: mir.MirType, expected: []const encode.InstId) !encode.InstId {
+    if (!ty.isVector()) return error.Unsupported;
+    var name_buf: [32]u8 = undefined;
+    const name = std.fmt.bufPrint(&name_buf, "splat.vec{d}", .{ty.bits}) catch return error.OutputTooLarge;
+    return requireOpName(name, 1, expected);
+}
+
+pub fn requireVectorShift(
+    op: mir.Op,
+    ty: mir.MirType,
+    expected: []const encode.InstId,
+) !encode.InstId {
+    if (!ty.isVector() or ty.elem_kind != .int) return error.Unsupported;
+    var name_buf: [64]u8 = undefined;
+    const base = try vectorOpBase(op);
+    const name = std.fmt.bufPrint(&name_buf, "{s}.vec.i{d}", .{ base, ty.bits }) catch return error.OutputTooLarge;
+    return requireOpName(name, 2, expected);
+}
+
+pub fn requireVectorLoad(ty: mir.MirType, expected: []const encode.InstId) !encode.InstId {
+    if (!ty.isVector()) return error.Unsupported;
+    var name_buf: [32]u8 = undefined;
+    const name = std.fmt.bufPrint(&name_buf, "load.vec{d}", .{ty.totalBits()}) catch return error.OutputTooLarge;
+    return requireOpName(name, 1, expected);
+}
+
+pub fn requireVectorStore(ty: mir.MirType, expected: []const encode.InstId) !encode.InstId {
+    if (!ty.isVector()) return error.Unsupported;
+    var name_buf: [32]u8 = undefined;
+    const name = std.fmt.bufPrint(&name_buf, "store.vec{d}", .{ty.totalBits()}) catch return error.OutputTooLarge;
+    return requireOpName(name, 2, expected);
+}

@@ -126,7 +126,7 @@ const Coalescer = struct {
 };
 
 fn sameType(a: mir.MirType, b: mir.MirType) bool {
-    return a.kind == b.kind and a.bits == b.bits;
+    return a.kind == b.kind and a.bits == b.bits and a.lanes == b.lanes and a.elem_kind == b.elem_kind;
 }
 
 fn isCopyOp(op: mir.Op) bool {
@@ -372,6 +372,12 @@ fn instUsesVreg(inst: *const mir.Inst, vreg: mir.VReg) bool {
 
 fn instSafeAlias(inst: *const mir.Inst, vreg: mir.VReg) bool {
     if (!instUsesVreg(inst, vreg)) return true;
+    if (inst.ty.isVector()) {
+        return switch (inst.op) {
+            .mov, .freeze => inst.operands.len == 1 and inst.operands[0] == vreg,
+            else => false,
+        };
+    }
     switch (inst.op) {
         .mov, .freeze, .sext, .zext, .trunc, .bitcast => {
             return inst.operands.len == 1 and inst.operands[0] == vreg;
