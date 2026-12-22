@@ -5,7 +5,7 @@ const no_vreg: mir.VReg = std.math.maxInt(u32);
 const no_block: u32 = std.math.maxInt(u32);
 
 fn sameType(a: mir.MirType, b: mir.MirType) bool {
-    return a.kind == b.kind and a.bits == b.bits;
+    return a.kind == b.kind and a.bits == b.bits and a.lanes == b.lanes and a.elem_kind == b.elem_kind;
 }
 
 fn isPureSpeculatable(op: mir.Op) bool {
@@ -43,6 +43,10 @@ fn isPureSpeculatable(op: mir.Op) bool {
         .select,
         .ptradd,
         .global_addr,
+        .splat,
+        .extract,
+        .insert,
+        .shuffle,
         => true,
         else => false,
     };
@@ -291,6 +295,10 @@ fn simplifyDiamond(arena: std.mem.Allocator, func: *mir.Function) !bool {
                 break;
             }
             const param_ty = func.vregs[param].ty;
+            if (param_ty.isVector()) {
+                valid = false;
+                break;
+            }
             if (!sameType(param_ty, func.vregs[then_arg].ty)) {
                 valid = false;
                 break;

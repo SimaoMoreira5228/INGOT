@@ -2,10 +2,47 @@ const mir = @import("../../mir/mir.zig");
 const edges = @import("../../mir/edges.zig");
 const encode = @import("x86_64_gen");
 const mir_config = @import("mir_config.zig");
+const mir_isel = @import("mir_isel.zig");
 
 const LocRef = edges.LocRef;
 
+fn emitVectorMove(ctx: anytype, src: LocRef, dst: LocRef) !void {
+    switch (src) {
+        .fpr => |source| switch (dst) {
+            .fpr => |dest| {
+                if (source != dest) {
+                    _ = try mir_isel.requireInst(.MOVDQUrr);
+                    try encode.encode_MOVDQUrr(ctx.enc, dest, source);
+                }
+            },
+            .disp => |dest| {
+                _ = try mir_isel.requireInst(.MOVDQUmr);
+                try encode.encode_MOVDQUmr(ctx.enc, source, .{ .base = .rsp, .disp = dest });
+            },
+            .gpr => return error.Unsupported,
+        },
+        .disp => |source| switch (dst) {
+            .fpr => |dest| {
+                _ = try mir_isel.requireInst(.MOVDQUrm);
+                try encode.encode_MOVDQUrm(ctx.enc, dest, .{ .base = .rsp, .disp = source });
+            },
+            .disp => |dest| {
+                _ = try mir_isel.requireInst(.MOVDQUrm);
+                try encode.encode_MOVDQUrm(ctx.enc, 0, .{ .base = .rsp, .disp = source });
+                _ = try mir_isel.requireInst(.MOVDQUmr);
+                try encode.encode_MOVDQUmr(ctx.enc, 0, .{ .base = .rsp, .disp = dest });
+            },
+            .gpr => return error.Unsupported,
+        },
+        .gpr => return error.Unsupported,
+    }
+}
+
 fn emitLocMove(ctx: anytype, src: LocRef, dst: LocRef, ty: mir.MirType) !void {
+    if (ty.isVector()) {
+        try emitVectorMove(ctx, src, dst);
+        return;
+    }
     const is_f32 = ty.bits == 32;
 
     if (ty.isFloat()) {

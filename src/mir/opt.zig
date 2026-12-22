@@ -576,6 +576,10 @@ fn isRemovablePure(op: mir.Op) bool {
         .trunc,
         .bitcast,
         .ptradd,
+        .splat,
+        .extract,
+        .insert,
+        .shuffle,
         => true,
         else => false,
     };
@@ -597,7 +601,7 @@ fn countUses(
 }
 
 fn sameMirType(a: mir.MirType, b: mir.MirType) bool {
-    return a.kind == b.kind and a.bits == b.bits;
+    return a.kind == b.kind and a.bits == b.bits and a.lanes == b.lanes and a.elem_kind == b.elem_kind;
 }
 
 fn isAliasCopy(op: mir.Op) bool {

@@ -1,0 +1,395 @@
+const std = @import("std");
+const ir = @import("../ir/ir.zig");
+const mir = @import("mir.zig");
+
+const Type = ir.Type;
+const Value = ir.Value;
+const Function = ir.Function;
+
+pub const LowerConfig = struct {
+    max_int_args: usize,
+    max_float_args: usize,
+    int_widths: []const u16 = &.{ 1, 8, 16, 32, 64 },
+    float_widths: []const u16 = &.{ 32, 64 },
+    max_alloca_alignment: u32 = 16,
+    allow_vectors: bool = false,
+};
+
+const no_vreg = mir.no_vreg;
+const no_block: u32 = std.math.maxInt(u32);
+
+pub fn widthSupported(widths: []const u16, bits: u16) bool {
+    for (widths) |width| {
+        if (width == bits) return true;
+    }
+    return false;
+}
+
+pub fn mirTypeOf(ty: *const Type, config: *const LowerConfig) ?mir.MirType {
+    return switch (ty.kind) {
+        .void => mir.MirType{ .kind = .void, .bits = 0 },
+        .int => if (widthSupported(config.int_widths, ty.bits))
+            mir.MirType{ .kind = .int, .bits = ty.bits }
+        else
+            null,
+        .float => if (widthSupported(config.float_widths, ty.bits))
+            mir.MirType{ .kind = .float, .bits = ty.bits }
+        else
+            null,
+        .ptr => mir.MirType{ .kind = .ptr, .bits = 64 },
+        .ref => mir.MirType{ .kind = .ref, .bits = 64 },
+        .vector => blk: {
+            if (!config.allow_vectors) break :blk null;
+            if (ty.scalable or ty.lanes == 0 or ty.lanes > std.math.maxInt(u16)) break :blk null;
+            const elem = ty.elem orelse break :blk null;
+            if (elem.kind != .int and elem.kind != .float) break :blk null;
+            if (elem.bits != 32 and elem.bits != 64) break :blk null;
+            const total: u32 = @as(u32, elem.bits) * @as(u32, ty.lanes);
+            if (total != 64 and total != 128) break :blk null;
+            const elem_kind: mir.TypeKind = if (elem.kind == .float) .float else .int;
+            break :blk mir.MirType{
+                .kind = .vector,
+                .bits = elem.bits,
+                .lanes = @intCast(ty.lanes),
+                .elem_kind = elem_kind,
+            };
+        },
+        else => null,
+    };
+}
+
+pub fn scalarTypeSupported(ty: *const Type, config: *const LowerConfig) bool {
+    const mt = mirTypeOf(ty, config) orelse return false;
+    return mt.kind == .int or mt.kind == .float or mt.kind == .ptr or mt.kind == .ref;
+}
+
+pub fn typeSupported(ty: *const Type, config: *const LowerConfig) bool {
+    const mt = mirTypeOf(ty, config) orelse return false;
+    return mt.kind != .void;
+}
+
+pub fn vectorElemSupported(ty: *const Type, config: *const LowerConfig, expect_float: bool) bool {
+    const mt = mirTypeOf(ty, config) orelse return false;
+    if (mt.kind != .vector) return false;
+    return (mt.elem_kind == .float) == expect_float;
+}
+
+pub fn callArgsSupported(args: []const *Value, config: *const LowerConfig) bool {
+    var int_count: usize = 0;
+    var float_count: usize = 0;
+    for (args) |arg| {
+        const mt = mirTypeOf(arg.ty, config) orelse return false;
+        switch (mt.kind) {
+            .float => {
+                float_count += 1;
+                if (float_count > config.max_float_args) return false;
+            },
+            .int, .ptr, .ref => {
+                int_count += 1;
+                if (int_count > config.max_int_args) return false;
+            },
+            else => return false,
+        }
+    }
+    return true;
+}
+
+pub fn valueSupported(v: *const Value, config: *const LowerConfig) bool {
+    if (mirTypeOf(v.ty, config) == null) return false;
+    if (v.secret or v.frame_state.len != 0) return false;
+
+    switch (v.op) {
+        .param => {
+            if (scalarTypeSupported(v.ty, config)) return true;
+            if (v.block == null) return false;
+            if (!vectorElemSupported(v.ty, config, false) and !vectorElemSupported(v.ty, config, true)) return false;
+            return true;
+        },
+        .const_int => {
+            if (!v.ty.isInt()) return false;
+            const bytes = switch (v.extra) {
+                .int_const => |b| b,
+                else => return false,
+            };
+            return ir.intConstToU64(bytes) != null;
+        },
+        .const_float => {
+            if (v.ty.kind != .float or (v.ty.bits != 32 and v.ty.bits != 64)) return false;
+            return v.extra == .float_const;
+        },
+        .const_null => {
+            return v.ty.kind == .ptr;
+        },
+        .add,
+        .sub,
+        .mul,
+        .and_,
+        .or_,
+        .xor,
+        .shl,
+        .lshr,
+        .ashr,
+        => {
+            if (v.operands.len != 2) return false;
+            if (!v.ty.eql(v.operands[0].ty) or !v.ty.eql(v.operands[1].ty)) return false;
+            if (v.ty.isVector()) return vectorElemSupported(v.ty, config, false);
+            return v.ty.isInt();
+        },
+        .udiv,
+        .sdiv,
+        .urem,
+        .srem,
+        .udiv_safe,
+        .sdiv_safe,
+        .urem_safe,
+        .srem_safe,
+        => {
+            if (v.ty.isVector()) return false;
+            return v.operands.len == 2 and v.ty.isInt() and v.ty.eql(v.operands[0].ty) and v.ty.eql(v.operands[1].ty);
+        },
+        .fadd, .fsub, .fmul, .fdiv => {
+            if (v.operands.len != 2) return false;
+            if (!v.ty.eql(v.operands[0].ty) or !v.ty.eql(v.operands[1].ty)) return false;
+            if (v.ty.isVector()) return vectorElemSupported(v.ty, config, true);
+            return v.ty.kind == .float;
+        },
+        .fneg, .fabs => {
+            if (v.operands.len != 1) return false;
+            if (!v.ty.eql(v.operands[0].ty)) return false;
+            if (v.ty.isVector()) return vectorElemSupported(v.ty, config, true);
+            return v.ty.kind == .float;
+        },
+        .icmp => {
+            if (v.operands.len != 2 or !v.ty.isInt() or v.ty.bits != 1) return false;
+            if (v.extra != .cmp) return false;
+            if (!v.operands[0].ty.eql(v.operands[1].ty)) return false;
+            return v.operands[0].ty.isInt() or v.operands[0].ty.isPointer();
+        },
+        .fcmp => {
+            if (v.operands.len != 2 or !v.ty.isInt() or v.ty.bits != 1) return false;
+            if (v.extra != .cmp) return false;
+            return v.operands[0].ty.kind == .float and v.operands[0].ty.eql(v.operands[1].ty);
+        },
+        .sext, .zext, .trunc => {
+            if (v.operands.len != 1) return false;
+            return v.ty.isInt() and v.operands[0].ty.isInt();
+        },
+        .bitcast => {
+            if (v.operands.len != 1) return false;
+            if (!scalarTypeSupported(v.ty, config) or !scalarTypeSupported(v.operands[0].ty, config)) return false;
+            const bits = v.ty.totalBits();
+            if (bits == 0 or bits > 64) return false;
+            return bits == v.operands[0].ty.totalBits();
+        },
+        .sitofp, .uitofp => {
+            if (v.operands.len != 1) return false;
+            return v.operands[0].ty.isInt() and v.ty.kind == .float;
+        },
+        .fptosi, .fptoui => {
+            if (v.operands.len != 1) return false;
+            return v.operands[0].ty.kind == .float and v.ty.isInt();
+        },
+        .fpext, .fptrunc => {
+            if (v.operands.len != 1) return false;
+            return v.operands[0].ty.kind == .float and v.ty.kind == .float;
+        },
+        .splat => {
+            if (v.operands.len != 1) return false;
+            if (!vectorElemSupported(v.ty, config, false) and !vectorElemSupported(v.ty, config, true)) return false;
+            if (!scalarTypeSupported(v.operands[0].ty, config)) return false;
+            const elem = v.ty.elem orelse return false;
+            return v.operands[0].ty.eql(elem);
+        },
+        .extract => {
+            if (v.operands.len != 1) return false;
+            const source_ty = v.operands[0].ty;
+            if (!source_ty.isVector()) return false;
+            if (!vectorElemSupported(source_ty, config, false) and !vectorElemSupported(source_ty, config, true)) return false;
+            const elem = source_ty.elem orelse return false;
+            if (!v.ty.eql(elem)) return false;
+            if (!scalarTypeSupported(v.ty, config)) return false;
+            const lane = switch (v.extra) {
+                .extract_index => |index| index,
+                else => return false,
+            };
+            return lane < source_ty.lanes;
+        },
+        .insert => {
+            if (v.operands.len != 2) return false;
+            if (!vectorElemSupported(v.ty, config, false) and !vectorElemSupported(v.ty, config, true)) return false;
+            if (!v.ty.eql(v.operands[0].ty)) return false;
+            const elem = v.ty.elem orelse return false;
+            if (!v.operands[1].ty.eql(elem)) return false;
+            if (!scalarTypeSupported(v.operands[1].ty, config)) return false;
+            const lane = switch (v.extra) {
+                .insert_lane => |index| index,
+                else => return false,
+            };
+            return lane < v.ty.lanes;
+        },
+        .shuffle => {
+            if (v.operands.len != 2) return false;
+            if (!vectorElemSupported(v.ty, config, false) and !vectorElemSupported(v.ty, config, true)) return false;
+            const lhs_ty = v.operands[0].ty;
+            if (!lhs_ty.isVector()) return false;
+            if (!vectorElemSupported(lhs_ty, config, false) and !vectorElemSupported(lhs_ty, config, true)) return false;
+            if (!v.operands[1].ty.eql(lhs_ty)) return false;
+            const lhs_elem = lhs_ty.elem orelse return false;
+            const result_elem = v.ty.elem orelse return false;
+            if (!lhs_elem.eql(result_elem)) return false;
+            const mask = switch (v.extra) {
+                .shuffle => |indices| indices,
+                else => return false,
+            };
+            if (mask.len != v.ty.lanes) return false;
+            const source_lanes = @as(u64, lhs_ty.lanes) * 2;
+            for (mask) |lane| {
+                if (lane >= source_lanes) return false;
+            }
+            return true;
+        },
+        .select => {
+            if (v.operands.len != 3) return false;
+            if (!scalarTypeSupported(v.ty, config)) return false;
+            if (!v.ty.eql(v.operands[1].ty) or !v.ty.eql(v.operands[2].ty)) return false;
+            return v.operands[0].ty.isInt() and v.operands[0].ty.bits == 1;
+        },
+        .freeze => {
+            if (v.operands.len != 1) return false;
+            return typeSupported(v.ty, config) and v.ty.eql(v.operands[0].ty);
+        },
+        .ptradd => {
+            if (v.operands.len != 2) return false;
+            if (!v.ty.isPointer() or !v.operands[0].ty.eql(v.ty)) return false;
+            return v.operands[1].ty.isInt();
+        },
+        .alloca => {
+            if (v.ty.kind != .ptr or v.extra != .alloca) return false;
+            const info = v.extra.alloca;
+            if (info.elem_ty.isVoid() or !typeSupported(info.elem_ty, config)) return false;
+            if (info.alignment == 0 or !std.math.isPowerOfTwo(info.alignment) or info.alignment > config.max_alloca_alignment) return false;
+            if (v.operands.len == 0) return true;
+            if (v.operands.len != 1) return false;
+            const count = v.operands[0];
+            if (count.op != .const_int) return false;
+            if (!scalarTypeSupported(count.ty, config) or count.ty.bits > 64) return false;
+            const bytes = switch (count.extra) {
+                .int_const => |b| b,
+                else => return false,
+            };
+            const raw = ir.intConstToU64(bytes) orelse return false;
+            if (raw > std.math.maxInt(u32)) return false;
+            const elem_size = info.elem_ty.sizeBytes();
+            _ = std.math.mul(u64, elem_size, raw) catch return false;
+            return true;
+        },
+        .load => {
+            if (v.operands.len != 1) return false;
+            if (!typeSupported(v.ty, config)) return false;
+            if (!v.operands[0].ty.isPointer()) return false;
+            return v.extra == .memory;
+        },
+        .store => {
+            if (v.operands.len != 2 or !v.ty.isVoid()) return false;
+            if (!v.operands[0].ty.isPointer()) return false;
+            if (!typeSupported(v.operands[1].ty, config)) return false;
+            return v.extra == .memory;
+        },
+        .call => {
+            if (v.extra != .call) return false;
+            const info = v.extra.call;
+            switch (info.cc) {
+                .c => {},
+                else => return false,
+            }
+            if (info.tail) return false;
+            if (mirTypeOf(v.ty, config) == null) return false;
+            if (!v.ty.isVoid() and !scalarTypeSupported(v.ty, config)) return false;
+            const args: []const *Value = switch (info.callee) {
+                .indirect => blk: {
+                    if (v.operands.len == 0) return false;
+                    if (!v.operands[0].ty.isPointer()) return false;
+                    break :blk v.operands[1..];
+                },
+                .function => v.operands,
+                .symbol => |name| blk: {
+                    if (name.len == 0) return false;
+                    break :blk v.operands;
+                },
+            };
+            return callArgsSupported(args, config);
+        },
+        .global_addr => {
+            if (v.ty.kind != .ptr or v.operands.len != 0) return false;
+            if (v.extra != .global) return false;
+            return v.extra.global.name.len != 0;
+        },
+        .br => {
+            if (v.operands.len != 0 or !v.ty.isVoid()) return false;
+            if (v.extra != .br) return false;
+            return edgeSupported(v.extra.br);
+        },
+        .brif => {
+            if (v.operands.len != 1 or !v.ty.isVoid()) return false;
+            if (!v.operands[0].ty.isInt() or v.operands[0].ty.bits != 1) return false;
+            if (v.extra != .brif) return false;
+            return edgeSupported(v.extra.brif.then_edge) and edgeSupported(v.extra.brif.else_edge);
+        },
+        .ret => {
+            if (!v.ty.isVoid()) return false;
+            if (v.operands.len == 0) return true;
+            if (v.operands.len != 1) return false;
+            return scalarTypeSupported(v.operands[0].ty, config);
+        },
+        .unreachable_ => {
+            return v.operands.len == 0 and v.ty.isVoid();
+        },
+        else => return false,
+    }
+}
+
+pub fn edgeSupported(edge: ir.Edge) bool {
+    for (edge.args) |arg| {
+        if (arg == null) return false;
+    }
+    return true;
+}
+
+pub fn supports(func: *const Function, config: *const LowerConfig) bool {
+    switch (func.cc) {
+        .c => {},
+        else => return false,
+    }
+    if (mirTypeOf(func.ret_type, config) == null) return false;
+    if (func.ret_type.isVector()) return false;
+    if (func.entry == null) return false;
+    if (func.next_block_id == 0) return false;
+
+    var int_params: usize = 0;
+    var float_params: usize = 0;
+    for (func.params.items) |param| {
+        if (param.op != .param or param.block != null) return false;
+        if (!scalarTypeSupported(param.ty, config)) return false;
+        switch (param.ty.kind) {
+            .float => {
+                float_params += 1;
+                if (float_params > config.max_float_args) return false;
+            },
+            .int, .ptr, .ref => {
+                int_params += 1;
+                if (int_params > config.max_int_args) return false;
+            },
+            else => return false,
+        }
+    }
+
+    for (func.blocks.items) |block| {
+        if (block.id >= func.next_block_id) return false;
+    }
+
+    for (func.values.items) |v| {
+        if (!valueSupported(v, config)) return false;
+    }
+
+    return true;
+}

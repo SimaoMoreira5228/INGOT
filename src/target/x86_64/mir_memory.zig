@@ -195,13 +195,44 @@ pub fn emitAlloca(ctx: anytype, inst: mir.Inst) !void {
     try ctx.storeRaw(dst, .rax);
 }
 
+fn emitVectorLoadMemory(ctx: anytype, dst_xmm: u8, addr: AddrOperand, ty: mir.MirType) !void {
+    const expected: []const encode.InstId = if (ty.totalBits() == 128) &.{.MOVDQUrm} else &.{.MOVQrm};
+    const id = try mir_isel.requireVectorLoad(ty, expected);
+    switch (id) {
+        .MOVDQUrm => try encode.encode_MOVDQUrm(ctx.enc, dst_xmm, addr),
+        .MOVQrm => try encode.encode_MOVQrm(ctx.enc, dst_xmm, addr),
+        else => return error.Unsupported,
+    }
+}
+
+fn emitVectorStoreMemory(ctx: anytype, addr: AddrOperand, src_xmm: u8, ty: mir.MirType) !void {
+    const expected: []const encode.InstId = if (ty.totalBits() == 128) &.{.MOVDQUmr} else &.{.MOVQmr};
+    const id = try mir_isel.requireVectorStore(ty, expected);
+    switch (id) {
+        .MOVDQUmr => try encode.encode_MOVDQUmr(ctx.enc, src_xmm, addr),
+        .MOVQmr => try encode.encode_MOVQmr(ctx.enc, src_xmm, addr),
+        else => return error.Unsupported,
+    }
+}
+
 pub fn emitLoad(ctx: anytype, inst: mir.Inst) !void {
     const dst = inst.dst orelse return error.MissingSlot;
     const ty = ctx.func.vregs[dst].ty;
-    const bits: u16 = if (ty.isPointer()) 64 else ty.bits;
-    try validateLoad(ty, bits);
     const base_vreg: ?mir.VReg = if (inst.addr_alloca != null) null else inst.operands[0];
     const addr = try resolveAddress(ctx, inst, base_vreg);
+
+    if (ty.isVector()) {
+        if (try ctx.xmmLocation(dst)) |xdst| {
+            try emitVectorLoadMemory(ctx, xdst, addr, ty);
+            return;
+        }
+        try emitVectorLoadMemory(ctx, 0, addr, ty);
+        try ctx.storeVector(dst, 0);
+        return;
+    }
+
+    const bits: u16 = if (ty.isPointer()) 64 else ty.bits;
+    try validateLoad(ty, bits);
 
     if (ty.isFloat()) {
         if (try ctx.xmmLocation(dst)) |xdst| {
@@ -224,10 +255,27 @@ pub fn emitLoad(ctx: anytype, inst: mir.Inst) !void {
 pub fn emitStore(ctx: anytype, inst: mir.Inst) !void {
     const value = if (inst.addr_alloca != null) inst.operands[0] else inst.operands[1];
     const ty = ctx.func.vregs[value].ty;
-    const bits: u16 = if (ty.isPointer()) 64 else ty.bits;
-    try validateStore(ty, bits);
     const base_vreg: ?mir.VReg = if (inst.addr_alloca != null) null else inst.operands[0];
     const addr = try resolveAddress(ctx, inst, base_vreg);
+
+    if (ty.isVector()) {
+        switch (try ctx.locationOf(value)) {
+            .fpr => |xmm| {
+                try emitVectorStoreMemory(ctx, addr, xmm, ty);
+                return;
+            },
+            .slot => {
+                try ctx.loadVector(value, 0);
+                try emitVectorStoreMemory(ctx, addr, 0, ty);
+                return;
+            },
+            .gpr => return error.Unsupported,
+            .unused => return error.MissingSlot,
+        }
+    }
+
+    const bits: u16 = if (ty.isPointer()) 64 else ty.bits;
+    try validateStore(ty, bits);
 
     const value_location = try ctx.locationOf(value);
     switch (value_location) {

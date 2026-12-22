@@ -211,6 +211,45 @@ pub const Emitter = struct {
         }
     }
 
+    pub fn scratchDisp(self: *const Emitter, offset: i32) Error!i32 {
+        if (self.frame.scratch_disp == no_disp) return error.MissingSlot;
+        return std.math.add(i32, self.frame.scratch_disp, offset) catch return error.OutputTooLarge;
+    }
+
+    pub fn loadVector(self: *Emitter, vreg: mir.VReg, dst_xmm: u8) Error!void {
+        const location = try self.locationOf(vreg);
+        switch (location) {
+            .fpr => |xmm| if (xmm != dst_xmm) {
+                _ = try mir_isel.requireInst(.MOVDQUrr);
+                try encode.encode_MOVDQUrr(self.enc, dst_xmm, xmm);
+            },
+            .slot => {
+                const disp = try self.valueDisp(vreg);
+                _ = try mir_isel.requireInst(.MOVDQUrm);
+                try encode.encode_MOVDQUrm(self.enc, dst_xmm, .{ .base = .rsp, .disp = disp });
+            },
+            .gpr => return error.Unsupported,
+            .unused => return error.MissingSlot,
+        }
+    }
+
+    pub fn storeVector(self: *Emitter, vreg: mir.VReg, src_xmm: u8) Error!void {
+        const location = try self.locationOf(vreg);
+        switch (location) {
+            .fpr => |xmm| if (xmm != src_xmm) {
+                _ = try mir_isel.requireInst(.MOVDQUrr);
+                try encode.encode_MOVDQUrr(self.enc, xmm, src_xmm);
+            },
+            .slot => {
+                const disp = try self.valueDisp(vreg);
+                _ = try mir_isel.requireInst(.MOVDQUmr);
+                try encode.encode_MOVDQUmr(self.enc, src_xmm, .{ .base = .rsp, .disp = disp });
+            },
+            .gpr => return error.Unsupported,
+            .unused => return error.MissingSlot,
+        }
+    }
+
     pub fn canonicalizeReg(self: *Emitter, reg: encode.Reg, bits: u16) Error!void {
         switch (bits) {
             1 => {

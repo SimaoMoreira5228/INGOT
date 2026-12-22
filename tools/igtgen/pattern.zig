@@ -45,7 +45,7 @@ fn isValidPatternOp(name: []const u8) bool {
         "uitofp",      "fptosi",      "fptoui",  "fpext",       "fptrunc", "select",    "freeze",
         "ptradd",      "load",        "store",   "call",        "param",   "const_int", "const",
         "const_float", "copy",        "alloca",  "global_addr", "br",      "brif",      "ret",
-        "trap",        "unreachable", "extract",
+        "trap",        "unreachable", "extract", "splat",       "insert",  "shuffle",
     };
     for (known) |candidate| {
         if (std.mem.eql(u8, base, candidate)) return true;

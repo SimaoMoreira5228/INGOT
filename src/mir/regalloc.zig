@@ -469,7 +469,8 @@ fn allocateClass(
 
     for (entries, 0..) |*entry, entry_index| {
         const ty = func.vregs[entry.vreg].ty;
-        if (ty.isVoid() or ty.isFloat() != is_float) continue;
+        const wants_fpr = ty.isFloat() or ty.isVector();
+        if (ty.isVoid() or wants_fpr != is_float) continue;
 
         var j: usize = 0;
         while (j < active_len) {
