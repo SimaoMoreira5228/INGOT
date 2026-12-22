@@ -38,20 +38,28 @@ const section_traps: u16 = 3;
 const text_section_symbol_index: u32 = 0;
 
 const machine_amd64: u16 = 0x8664;
+const machine_arm64: u16 = 0xAA64;
 
 const image_scn_cnt_code: u32 = 0x00000020;
 const image_scn_cnt_initialized_data: u32 = 0x00000040;
 const image_scn_mem_execute: u32 = 0x20000000;
 const image_scn_mem_read: u32 = 0x40000000;
 const image_scn_mem_write: u32 = 0x80000000;
+const image_scn_align_4bytes: u32 = 0x00300000;
 const image_scn_align_8bytes: u32 = 0x00400000;
 const image_scn_align_16bytes: u32 = 0x00500000;
 
-const characteristics_text: u32 =
+const characteristics_text_x86_64: u32 =
     image_scn_cnt_code |
     image_scn_mem_execute |
     image_scn_mem_read |
     image_scn_align_16bytes;
+
+const characteristics_text_aarch64: u32 =
+    image_scn_cnt_code |
+    image_scn_mem_execute |
+    image_scn_mem_read |
+    image_scn_align_4bytes;
 
 const characteristics_data: u32 =
     image_scn_cnt_initialized_data |
@@ -66,6 +74,10 @@ const characteristics_traps: u32 =
 
 const image_rel_amd64_addr64: u16 = 0x0001;
 const image_rel_amd64_rel32: u16 = 0x0004;
+const image_rel_arm64_branch26: u16 = 0x0003;
+const image_rel_arm64_pagebase_rel21: u16 = 0x0004;
+const image_rel_arm64_pageoffset_12a: u16 = 0x0006;
+const image_rel_arm64_addr64: u16 = 0x000E;
 
 const image_sym_class_external: u8 = 2;
 const image_sym_class_static: u8 = 3;
@@ -110,6 +122,10 @@ fn putU32(buf: []u8, offset: usize, value: u32) void {
     @memcpy(buf[offset..][0..4], &bytes);
 }
 
+fn readU32(buf: []const u8, offset: usize) u32 {
+    return std.mem.readInt(u32, buf[offset..][0..4], .little);
+}
+
 fn putI32(buf: []u8, offset: usize, value: i32) void {
     var bytes: [4]u8 = undefined;
     std.mem.writeInt(i32, &bytes, value, .little);
@@ -131,10 +147,50 @@ fn appendString(list: *std.ArrayList(u8), alloc: std.mem.Allocator, text: []cons
     return offset;
 }
 
-fn relocType(kind: RelocKind) Error!u16 {
-    return switch (kind) {
-        .call32, .jump32, .pc32 => image_rel_amd64_rel32,
-        else => error.RelocationArchMismatch,
+fn validateArch(arch: Arch) Error!void {
+    switch (arch) {
+        .x86_64, .aarch64 => {},
+        .riscv64 => return error.UnsupportedArch,
+    }
+}
+
+fn machineFor(arch: Arch) Error!u16 {
+    return switch (arch) {
+        .x86_64 => machine_amd64,
+        .aarch64 => machine_arm64,
+        .riscv64 => error.UnsupportedArch,
+    };
+}
+
+fn textCharacteristicsFor(arch: Arch) Error!u32 {
+    return switch (arch) {
+        .x86_64 => characteristics_text_x86_64,
+        .aarch64 => characteristics_text_aarch64,
+        .riscv64 => error.UnsupportedArch,
+    };
+}
+
+fn relocType(arch: Arch, kind: RelocKind) Error!u16 {
+    return switch (arch) {
+        .x86_64 => switch (kind) {
+            .call32, .jump32, .pc32 => image_rel_amd64_rel32,
+            else => error.RelocationArchMismatch,
+        },
+        .aarch64 => switch (kind) {
+            .call26, .jump26 => image_rel_arm64_branch26,
+            .adr_prel_pg_hi21 => image_rel_arm64_pagebase_rel21,
+            .add_abs_lo12_nc => image_rel_arm64_pageoffset_12a,
+            else => error.RelocationArchMismatch,
+        },
+        .riscv64 => error.UnsupportedArch,
+    };
+}
+
+fn trapRelocTypeFor(arch: Arch) Error!u16 {
+    return switch (arch) {
+        .x86_64 => image_rel_amd64_addr64,
+        .aarch64 => image_rel_arm64_addr64,
+        .riscv64 => error.UnsupportedArch,
     };
 }
 
@@ -144,11 +200,72 @@ fn relocFieldValue(addend: i64) Error!i32 {
     return @intCast(field);
 }
 
-fn validateReloc(reloc: Reloc, text_len: usize) Error!void {
-    _ = try relocType(reloc.kind);
+fn arm64AddendBits(addend: i64) Error!u32 {
+    const limit = @as(i64, 1) << 20;
+    if (addend < -limit or addend >= limit) return error.InvalidRelocation;
+    const signed: i32 = @intCast(addend);
+    return @bitCast(signed);
+}
+
+fn validateX86Reloc(reloc: Reloc, text_len: usize) Error!void {
+    _ = try relocType(.x86_64, reloc.kind);
     const end = std.math.add(usize, @as(usize, reloc.offset), 4) catch return error.InvalidRelocation;
     if (end > text_len) return error.InvalidRelocation;
     _ = try relocFieldValue(reloc.addend);
+}
+
+fn validateArm64Reloc(reloc: Reloc, text_len: usize) Error!void {
+    _ = try relocType(.aarch64, reloc.kind);
+    if (reloc.offset % 4 != 0) return error.InvalidRelocation;
+    const end = std.math.add(usize, @as(usize, reloc.offset), 4) catch return error.InvalidRelocation;
+    if (end > text_len) return error.InvalidRelocation;
+    switch (reloc.kind) {
+        .call26, .jump26 => {
+            if (reloc.addend != 0) return error.InvalidRelocation;
+        },
+        .adr_prel_pg_hi21, .add_abs_lo12_nc => {
+            _ = try arm64AddendBits(reloc.addend);
+        },
+        else => return error.RelocationArchMismatch,
+    }
+}
+
+fn validateReloc(arch: Arch, reloc: Reloc, text_len: usize) Error!void {
+    switch (arch) {
+        .x86_64 => try validateX86Reloc(reloc, text_len),
+        .aarch64 => try validateArm64Reloc(reloc, text_len),
+        .riscv64 => return error.UnsupportedArch,
+    }
+}
+
+fn arm64InstructionWord(word: u32, reloc: Reloc) Error!u32 {
+    switch (reloc.kind) {
+        .call26, .jump26 => return word & 0xFC000000,
+        .adr_prel_pg_hi21 => {
+            const addend = try arm64AddendBits(reloc.addend);
+            const immediate = addend & 0x001FFFFF;
+            const mask: u32 = (@as(u32, 3) << 29) | (@as(u32, 0x1FFFFC) << 3);
+            const encoded = ((immediate & 3) << 29) | ((immediate & 0x1FFFFC) << 3);
+            return (word & ~mask) | encoded;
+        },
+        .add_abs_lo12_nc => {
+            const addend = try arm64AddendBits(reloc.addend);
+            const mask: u32 = @as(u32, 0xFFF) << 10;
+            return (word & ~mask) | ((addend & 0xFFF) << 10);
+        },
+        else => return error.RelocationArchMismatch,
+    }
+}
+
+fn writeRelocField(out: []u8, field_offset: usize, arch: Arch, reloc: Reloc) Error!void {
+    switch (arch) {
+        .x86_64 => putI32(out, field_offset, try relocFieldValue(reloc.addend)),
+        .aarch64 => {
+            const word = readU32(out, field_offset);
+            putU32(out, field_offset, try arm64InstructionWord(word, reloc));
+        },
+        .riscv64 => return error.UnsupportedArch,
+    }
 }
 
 fn writeSectionHeader(
@@ -210,10 +327,10 @@ pub fn emitCoff64ForArch(
     globals: []const GlobalInfo,
     traps: []const TrapInfo,
 ) Error![]u8 {
-    if (arch != .x86_64) return error.UnsupportedArch;
+    try validateArch(arch);
 
     for (relocs) |reloc| {
-        try validateReloc(reloc, text.len);
+        try validateReloc(arch, reloc, text.len);
     }
 
     _ = try u32Value(text.len);
@@ -322,7 +439,7 @@ pub fn emitCoff64ForArch(
     errdefer gpa.free(out);
     @memset(out, 0);
 
-    putU16(out, 0, machine_amd64);
+    putU16(out, 0, try machineFor(arch));
     putU16(out, 2, @intCast(section_count));
     putU32(out, 4, 0);
     putU32(out, 8, symtab_offset_u32);
@@ -339,7 +456,7 @@ pub fn emitCoff64ForArch(
 
     for (relocs) |reloc| {
         const field_offset = text_offset + @as(usize, reloc.offset);
-        putI32(out, field_offset, try relocFieldValue(reloc.addend));
+        try writeRelocField(out, field_offset, arch, reloc);
     }
 
     for (traps, 0..) |trap, i| {
@@ -356,14 +473,15 @@ pub fn emitCoff64ForArch(
         const base = text_relocs_offset + i * reloc_entry_size;
         putU32(out, base + 0, reloc.offset);
         putU32(out, base + 4, reloc_symbol_indices[i]);
-        putU16(out, base + 8, try relocType(reloc.kind));
+        putU16(out, base + 8, try relocType(arch, reloc.kind));
     }
 
+    const trap_reloc_type = try trapRelocTypeFor(arch);
     for (traps, 0..) |_, i| {
         const base = traps_relocs_offset + i * reloc_entry_size;
         putU32(out, base + 0, @intCast(i * trap_entry_size));
         putU32(out, base + 4, text_section_symbol_index);
-        putU16(out, base + 8, image_rel_amd64_addr64);
+        putU16(out, base + 8, trap_reloc_type);
     }
 
     for (symbols.items, 0..) |symbol, i| {
@@ -384,7 +502,7 @@ pub fn emitCoff64ForArch(
         text_offset_u32,
         text_reloc_pointer,
         reloc_count,
-        characteristics_text,
+        try textCharacteristicsFor(arch),
     );
 
     writeSectionHeader(

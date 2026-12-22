@@ -300,6 +300,29 @@ pub fn build(b: *std.Build) void {
     cli_coff_check.addFileArg(sum_coff_obj);
     test_step.dependOn(&cli_coff_check.step);
 
+    const cli_compile_arm64_windows = b.addRunArtifact(cli);
+    cli_compile_arm64_windows.addArgs(&.{ "compile", "--target", "aarch64-windows" });
+    cli_compile_arm64_windows.addFileArg(b.path("tests/ir/globals.ig"));
+    cli_compile_arm64_windows.addArg("-o");
+    const globals_arm64_windows_obj = cli_compile_arm64_windows.addOutputFileArg("globals_arm64_windows.o");
+    test_step.dependOn(&cli_compile_arm64_windows.step);
+
+    const cli_arm64_coff_check = b.addSystemCommand(&.{
+        "sh",
+        "-c",
+        \\obj="$1"
+        \\magic=$(od -An -tx1 -N2 "$obj" | tr -d ' \n')
+        \\test "$magic" = "64aa"
+        \\if command -v llvm-readobj >/dev/null 2>&1; then
+        \\  llvm-readobj --file-headers --sections --symbols --relocations "$obj" >/dev/null
+        \\  llvm-readobj --file-headers "$obj" | grep -q "IMAGE_FILE_MACHINE_ARM64"
+        \\fi
+        ,
+        "sh",
+    });
+    cli_arm64_coff_check.addFileArg(globals_arm64_windows_obj);
+    test_step.dependOn(&cli_arm64_coff_check.step);
+
     const bench_mod = b.createModule(.{
         .root_source_file = b.path("bench/main.zig"),
         .target = target,
