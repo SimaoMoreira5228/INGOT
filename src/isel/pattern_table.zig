@@ -2,6 +2,7 @@ const std = @import("std");
 const ir = @import("../ir/ir.zig");
 const x86 = @import("x86_64_gen");
 const aarch64 = @import("aarch64_gen");
+const riscv64 = @import("riscv64_gen");
 
 fn patternName(op: ir.Op, bits: u16, pred: ?ir.CmpPred, buf: []u8) ?[]const u8 {
     return switch (op) {
@@ -71,12 +72,23 @@ pub fn selectAArch64(op: ir.Op, bits: u16, pred: ?ir.CmpPred, out: []aarch64.Mat
     return out[0..count];
 }
 
+pub fn selectRiscv64(op: ir.Op, bits: u16, pred: ?ir.CmpPred, out: []riscv64.Match) []riscv64.Match {
+    var buf: [64]u8 = undefined;
+    const name = patternName(op, bits, pred, &buf) orelse return out[0..0];
+    const count = riscv64.matchOp(out, name, opArity(op));
+    return out[0..count];
+}
+
 fn firstX86(matches: []const x86.Match) []const u8 {
     return x86.instDesc(matches[0].inst).name;
 }
 
 fn firstAArch64(matches: []const aarch64.Match) []const u8 {
     return aarch64.instDesc(matches[0].inst).name;
+}
+
+fn firstRiscv64(matches: []const riscv64.Match) []const u8 {
+    return riscv64.instDesc(matches[0].inst).name;
 }
 
 test "isel pattern tables select instructions for Mid IR operations" {
@@ -130,6 +142,31 @@ test "isel pattern tables select instructions for Mid IR operations" {
     const a64_ret = selectAArch64(.ret, 0, null, &a64_matches);
     try std.testing.expect(a64_ret.len > 0);
     try std.testing.expectEqualStrings("RET", firstAArch64(a64_ret));
+
+    var rv_matches: [32]riscv64.Match = undefined;
+    const rv_add = selectRiscv64(.add, 64, null, &rv_matches);
+    try std.testing.expect(rv_add.len > 0);
+    try std.testing.expectEqualStrings("ADD", firstRiscv64(rv_add));
+
+    const rv_add32 = selectRiscv64(.add, 32, null, &rv_matches);
+    try std.testing.expect(rv_add32.len > 0);
+    try std.testing.expectEqualStrings("ADDW", firstRiscv64(rv_add32));
+
+    const rv_load = selectRiscv64(.load, 64, null, &rv_matches);
+    try std.testing.expect(rv_load.len > 0);
+    try std.testing.expectEqualStrings("LD", firstRiscv64(rv_load));
+
+    const rv_store = selectRiscv64(.store, 64, null, &rv_matches);
+    try std.testing.expect(rv_store.len > 0);
+    try std.testing.expectEqualStrings("SD", firstRiscv64(rv_store));
+
+    const rv_fadd = selectRiscv64(.fadd, 64, null, &rv_matches);
+    try std.testing.expect(rv_fadd.len > 0);
+    try std.testing.expectEqualStrings("FADD64", firstRiscv64(rv_fadd));
+
+    const rv_ret = selectRiscv64(.ret, 0, null, &rv_matches);
+    try std.testing.expect(rv_ret.len > 0);
+    try std.testing.expectEqualStrings("RET", firstRiscv64(rv_ret));
 }
 
 test "generated pattern tree matcher and register class tables" {

@@ -3,6 +3,7 @@ const std = @import("std");
 pub const TargetKind = enum {
     x86_64,
     aarch64,
+    riscv64,
 };
 
 pub const RegClass = struct {
@@ -53,7 +54,7 @@ pub const EncOp = union(enum) {
     rip_rel: struct { reg: []const u8 },
     imm: struct { width: u8, operand: []const u8 },
     word_base: u32,
-    bitfield: struct { operand: []const u8, lsb: u6, width: u6, scale: u8 },
+    bitfield: struct { operand: []const u8, lsb: u6, width: u6, scale: u8, src_lsb: u8 = 0, src_width: u8 = 0 },
 };
 
 pub const FlagList = struct {

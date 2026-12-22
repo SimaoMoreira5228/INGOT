@@ -1,0 +1,749 @@
+target riscv64 {
+  regclass gpr64 = [zero ra sp gp tp t0 t1 t2 s0 s1 a0 a1 a2 a3 a4 a5 a6 a7 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11 t3 t4 t5 t6] caller [ra t0 t1 t2 a0 a1 a2 a3 a4 a5 a6 a7 t3 t4 t5 t6] callee [sp s0 s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11]
+  regclass gpr32 = [zero ra sp gp tp t0 t1 t2 s0 s1 a0 a1 a2 a3 a4 a5 a6 a7 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11 t3 t4 t5 t6] caller [ra t0 t1 t2 a0 a1 a2 a3 a4 a5 a6 a7 t3 t4 t5 t6] callee [sp s0 s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11]
+  regclass fpr32 = [ft0 ft1 ft2 ft3 ft4 ft5 ft6 ft7 fs0 fs1 fa0 fa1 fa2 fa3 fa4 fa5 fa6 fa7 fs2 fs3 fs4 fs5 fs6 fs7 fs8 fs9 fs10 fs11 ft8 ft9 ft10 ft11] caller [ft0..ft11 fa0..fa7] callee [fs0..fs11]
+  regclass fpr64 = [ft0 ft1 ft2 ft3 ft4 ft5 ft6 ft7 fs0 fs1 fa0 fa1 fa2 fa3 fa4 fa5 fa6 fa7 fs2 fs3 fs4 fs5 fs6 fs7 fs8 fs9 fs10 fs11 ft8 ft9 ft10 ft11] caller [ft0..ft11 fa0..fa7] callee [fs0..fs11]
+
+  alias x0 = zero, x1 = ra, x2 = sp, x3 = gp, x4 = tp, x5 = t0, x6 = t1, x7 = t2, x8 = s0, x9 = s1, x10 = a0, x11 = a1, x12 = a2, x13 = a3, x14 = a4, x15 = a5
+  alias x16 = a6, x17 = a7, x18 = s2, x19 = s3, x20 = s4, x21 = s5, x22 = s6, x23 = s7, x24 = s8, x25 = s9, x26 = s10, x27 = s11, x28 = t3, x29 = t4, x30 = t5, x31 = t6
+  alias f0 = ft0, f1 = ft1, f2 = ft2, f3 = ft3, f4 = ft4, f5 = ft5, f6 = ft6, f7 = ft7, f8 = fs0, f9 = fs1, f10 = fa0, f11 = fa1, f12 = fa2, f13 = fa3, f14 = fa4, f15 = fa5
+  alias f16 = fa6, f17 = fa7, f18 = fs2, f19 = fs3, f20 = fs4, f21 = fs5, f22 = fs6, f23 = fs7, f24 = fs8, f25 = fs9, f26 = fs10, f27 = fs11, f28 = ft8, f29 = ft9, f30 = ft10, f31 = ft11
+
+  inst NOP() {
+    encode: 0x00000013
+    asm: "nop"
+  }
+  inst RET() {
+    encode: 0x00008067
+    pattern: (ret) unverified
+    asm: "ret"
+  }
+  inst ECALL() {
+    encode: 0x00000073
+    asm: "ecall"
+  }
+  inst EBREAK() {
+    encode: 0x00100073
+    asm: "ebreak"
+  }
+  inst LUI(rd: gpr64, imm: u20) {
+    encode: 0x00000037 | rd@7:5 | imm@12:20
+    sched: alu, lat 1
+    pattern: (const.i64 imm) unverified
+    asm: "lui {rd}, {imm}"
+  }
+  inst AUIPC(rd: gpr64, imm: u20) {
+    encode: 0x00000017 | rd@7:5 | imm@12:20
+    sched: alu, lat 1
+    pattern: (global_addr rd) unverified
+    asm: "auipc {rd}, {imm}"
+  }
+  inst JAL(rd: gpr64, imm: i21) {
+    encode: 0x0000006F | rd@7:5 | imm[19]@31:1:2 | imm[9:0]@21:10:2 | imm[10]@20:1:2 | imm[18:11]@12:8:2
+    sched: control, lat 1
+    pattern: (call imm) unverified
+    asm: "jal {rd}, {imm}"
+  }
+  inst JALR(rd: gpr64, rs1: gpr64, imm: i12) {
+    encode: 0x00000067 | rd@7:5 | rs1@15:5 | imm@20:12
+    sched: control, lat 1
+    pattern: (call rs1) unverified
+    asm: "jalr {rd}, {imm}({rs1})"
+  }
+  inst BEQ(rs1: gpr64, rs2: gpr64, imm: i13) {
+    encode: 0x00000063 | imm[11]@31:1:2 | imm[9:4]@25:6:2 | rs2@20:5 | rs1@15:5 | imm[3:0]@8:4:2 | imm[10]@7:1:2
+    sched: control, lat 1
+    pattern: (brif (icmp.eq.i64 rs1 rs2) imm) unverified
+    asm: "beq {rs1}, {rs2}, {imm}"
+  }
+  inst BNE(rs1: gpr64, rs2: gpr64, imm: i13) {
+    encode: 0x00001063 | imm[11]@31:1:2 | imm[9:4]@25:6:2 | rs2@20:5 | rs1@15:5 | imm[3:0]@8:4:2 | imm[10]@7:1:2
+    sched: control, lat 1
+    pattern: (brif (icmp.ne.i64 rs1 rs2) imm) unverified
+    asm: "bne {rs1}, {rs2}, {imm}"
+  }
+  inst BLT(rs1: gpr64, rs2: gpr64, imm: i13) {
+    encode: 0x00004063 | imm[11]@31:1:2 | imm[9:4]@25:6:2 | rs2@20:5 | rs1@15:5 | imm[3:0]@8:4:2 | imm[10]@7:1:2
+    sched: control, lat 1
+    pattern: (brif (icmp.slt.i64 rs1 rs2) imm) unverified
+    asm: "blt {rs1}, {rs2}, {imm}"
+  }
+  inst BGE(rs1: gpr64, rs2: gpr64, imm: i13) {
+    encode: 0x00005063 | imm[11]@31:1:2 | imm[9:4]@25:6:2 | rs2@20:5 | rs1@15:5 | imm[3:0]@8:4:2 | imm[10]@7:1:2
+    sched: control, lat 1
+    pattern: (brif (icmp.sge.i64 rs1 rs2) imm) unverified
+    asm: "bge {rs1}, {rs2}, {imm}"
+  }
+  inst BLTU(rs1: gpr64, rs2: gpr64, imm: i13) {
+    encode: 0x00006063 | imm[11]@31:1:2 | imm[9:4]@25:6:2 | rs2@20:5 | rs1@15:5 | imm[3:0]@8:4:2 | imm[10]@7:1:2
+    sched: control, lat 1
+    pattern: (brif (icmp.ult.i64 rs1 rs2) imm) unverified
+    asm: "bltu {rs1}, {rs2}, {imm}"
+  }
+  inst BGEU(rs1: gpr64, rs2: gpr64, imm: i13) {
+    encode: 0x00007063 | imm[11]@31:1:2 | imm[9:4]@25:6:2 | rs2@20:5 | rs1@15:5 | imm[3:0]@8:4:2 | imm[10]@7:1:2
+    sched: control, lat 1
+    pattern: (brif (icmp.uge.i64 rs1 rs2) imm) unverified
+    asm: "bgeu {rs1}, {rs2}, {imm}"
+  }
+  inst LB(rd: gpr64, rs1: gpr64, imm: i12) {
+    encode: 0x00000003 | rd@7:5 | rs1@15:5 | imm@20:12
+    sched: mem, lat 4
+    pattern: (load.i8 rs1) unverified
+    asm: "lb {rd}, {imm}({rs1})"
+  }
+  inst LBU(rd: gpr64, rs1: gpr64, imm: i12) {
+    encode: 0x00004003 | rd@7:5 | rs1@15:5 | imm@20:12
+    sched: mem, lat 4
+    pattern: (load.i8 rs1) unverified
+    asm: "lbu {rd}, {imm}({rs1})"
+  }
+  inst LH(rd: gpr64, rs1: gpr64, imm: i12) {
+    encode: 0x00001003 | rd@7:5 | rs1@15:5 | imm@20:12
+    sched: mem, lat 4
+    pattern: (load.i16 rs1) unverified
+    asm: "lh {rd}, {imm}({rs1})"
+  }
+  inst LHU(rd: gpr64, rs1: gpr64, imm: i12) {
+    encode: 0x00005003 | rd@7:5 | rs1@15:5 | imm@20:12
+    sched: mem, lat 4
+    pattern: (load.i16 rs1) unverified
+    asm: "lhu {rd}, {imm}({rs1})"
+  }
+  inst LW(rd: gpr64, rs1: gpr64, imm: i12) {
+    encode: 0x00002003 | rd@7:5 | rs1@15:5 | imm@20:12
+    sched: mem, lat 4
+    pattern: (load.i32 rs1) unverified
+    asm: "lw {rd}, {imm}({rs1})"
+  }
+  inst LWU(rd: gpr64, rs1: gpr64, imm: i12) {
+    encode: 0x00006003 | rd@7:5 | rs1@15:5 | imm@20:12
+    sched: mem, lat 4
+    pattern: (load.i32 rs1) unverified
+    asm: "lwu {rd}, {imm}({rs1})"
+  }
+  inst LD(rd: gpr64, rs1: gpr64, imm: i12) {
+    encode: 0x00003003 | rd@7:5 | rs1@15:5 | imm@20:12
+    sched: mem, lat 4
+    pattern: (load.i64 rs1) unverified
+    asm: "ld {rd}, {imm}({rs1})"
+  }
+  inst SB(rs2: gpr64, rs1: gpr64, imm: i12) {
+    encode: 0x00000023 | imm[11:5]@25:7 | rs2@20:5 | rs1@15:5 | imm[4:0]@7:5
+    sched: mem, lat 1
+    pattern: (store.i8 rs1 rs2) unverified
+    asm: "sb {rs2}, {imm}({rs1})"
+  }
+  inst SH(rs2: gpr64, rs1: gpr64, imm: i12) {
+    encode: 0x00001023 | imm[11:5]@25:7 | rs2@20:5 | rs1@15:5 | imm[4:0]@7:5
+    sched: mem, lat 1
+    pattern: (store.i16 rs1 rs2) unverified
+    asm: "sh {rs2}, {imm}({rs1})"
+  }
+  inst SW(rs2: gpr64, rs1: gpr64, imm: i12) {
+    encode: 0x00002023 | imm[11:5]@25:7 | rs2@20:5 | rs1@15:5 | imm[4:0]@7:5
+    sched: mem, lat 1
+    pattern: (store.i32 rs1 rs2) unverified
+    asm: "sw {rs2}, {imm}({rs1})"
+  }
+  inst SD(rs2: gpr64, rs1: gpr64, imm: i12) {
+    encode: 0x00003023 | imm[11:5]@25:7 | rs2@20:5 | rs1@15:5 | imm[4:0]@7:5
+    sched: mem, lat 1
+    pattern: (store.i64 rs1 rs2) unverified
+    asm: "sd {rs2}, {imm}({rs1})"
+  }
+  inst ADD(rd: gpr64, rs1: gpr64, rs2: gpr64) {
+    encode: 0x00000033 | rd@7:5 | rs1@15:5 | rs2@20:5
+    sched: alu, lat 1
+    pattern: (add.i64 rs1 rs2)
+    semantics: (add.i64 rs1 rs2)
+    asm: "add {rd}, {rs1}, {rs2}"
+  }
+  inst SUB(rd: gpr64, rs1: gpr64, rs2: gpr64) {
+    encode: 0x40000033 | rd@7:5 | rs1@15:5 | rs2@20:5
+    sched: alu, lat 1
+    pattern: (sub.i64 rs1 rs2)
+    semantics: (sub.i64 rs1 rs2)
+    asm: "sub {rd}, {rs1}, {rs2}"
+  }
+  inst SLL(rd: gpr64, rs1: gpr64, rs2: gpr64) {
+    encode: 0x00001033 | rd@7:5 | rs1@15:5 | rs2@20:5
+    sched: alu, lat 1
+    pattern: (shl.i64 rs1 rs2)
+    semantics: (shl.i64 rs1 (and.i64 rs2 (const 63)))
+    asm: "sll {rd}, {rs1}, {rs2}"
+  }
+  inst SLT(rd: gpr64, rs1: gpr64, rs2: gpr64) {
+    encode: 0x00002033 | rd@7:5 | rs1@15:5 | rs2@20:5
+    sched: alu, lat 1
+    pattern: (icmp.slt.i64 rs1 rs2)
+    semantics: (icmp.slt.i64 rs1 rs2)
+    asm: "slt {rd}, {rs1}, {rs2}"
+  }
+  inst SLTU(rd: gpr64, rs1: gpr64, rs2: gpr64) {
+    encode: 0x00003033 | rd@7:5 | rs1@15:5 | rs2@20:5
+    sched: alu, lat 1
+    pattern: (icmp.ult.i64 rs1 rs2)
+    semantics: (icmp.ult.i64 rs1 rs2)
+    asm: "sltu {rd}, {rs1}, {rs2}"
+  }
+  inst XOR(rd: gpr64, rs1: gpr64, rs2: gpr64) {
+    encode: 0x00004033 | rd@7:5 | rs1@15:5 | rs2@20:5
+    sched: alu, lat 1
+    pattern: (xor.i64 rs1 rs2)
+    semantics: (xor.i64 rs1 rs2)
+    asm: "xor {rd}, {rs1}, {rs2}"
+  }
+  inst SRL(rd: gpr64, rs1: gpr64, rs2: gpr64) {
+    encode: 0x00005033 | rd@7:5 | rs1@15:5 | rs2@20:5
+    sched: alu, lat 1
+    pattern: (lshr.i64 rs1 rs2)
+    semantics: (lshr.i64 rs1 (and.i64 rs2 (const 63)))
+    asm: "srl {rd}, {rs1}, {rs2}"
+  }
+  inst SRA(rd: gpr64, rs1: gpr64, rs2: gpr64) {
+    encode: 0x40005033 | rd@7:5 | rs1@15:5 | rs2@20:5
+    sched: alu, lat 1
+    pattern: (ashr.i64 rs1 rs2)
+    semantics: (ashr.i64 rs1 (and.i64 rs2 (const 63)))
+    asm: "sra {rd}, {rs1}, {rs2}"
+  }
+  inst OR(rd: gpr64, rs1: gpr64, rs2: gpr64) {
+    encode: 0x00006033 | rd@7:5 | rs1@15:5 | rs2@20:5
+    sched: alu, lat 1
+    pattern: (or.i64 rs1 rs2)
+    semantics: (or.i64 rs1 rs2)
+    asm: "or {rd}, {rs1}, {rs2}"
+  }
+  inst AND(rd: gpr64, rs1: gpr64, rs2: gpr64) {
+    encode: 0x00007033 | rd@7:5 | rs1@15:5 | rs2@20:5
+    sched: alu, lat 1
+    pattern: (and.i64 rs1 rs2)
+    semantics: (and.i64 rs1 rs2)
+    asm: "and {rd}, {rs1}, {rs2}"
+  }
+  inst ADDW(rd: gpr32, rs1: gpr32, rs2: gpr32) {
+    encode: 0x0000003B | rd@7:5 | rs1@15:5 | rs2@20:5
+    sched: alu, lat 1
+    pattern: (add.i32 rs1 rs2)
+    semantics: (add.i32 rs1 rs2)
+    asm: "addw {rd}, {rs1}, {rs2}"
+  }
+  inst SUBW(rd: gpr32, rs1: gpr32, rs2: gpr32) {
+    encode: 0x4000003B | rd@7:5 | rs1@15:5 | rs2@20:5
+    sched: alu, lat 1
+    pattern: (sub.i32 rs1 rs2)
+    semantics: (sub.i32 rs1 rs2)
+    asm: "subw {rd}, {rs1}, {rs2}"
+  }
+  inst SLLW(rd: gpr32, rs1: gpr32, rs2: gpr32) {
+    encode: 0x0000103B | rd@7:5 | rs1@15:5 | rs2@20:5
+    sched: alu, lat 1
+    pattern: (shl.i32 rs1 rs2)
+    semantics: (shl.i32 rs1 (and.i32 rs2 (const 31)))
+    asm: "sllw {rd}, {rs1}, {rs2}"
+  }
+  inst SRLW(rd: gpr32, rs1: gpr32, rs2: gpr32) {
+    encode: 0x0000503B | rd@7:5 | rs1@15:5 | rs2@20:5
+    sched: alu, lat 1
+    pattern: (lshr.i32 rs1 rs2)
+    semantics: (lshr.i32 rs1 (and.i32 rs2 (const 31)))
+    asm: "srlw {rd}, {rs1}, {rs2}"
+  }
+  inst SRAW(rd: gpr32, rs1: gpr32, rs2: gpr32) {
+    encode: 0x4000503B | rd@7:5 | rs1@15:5 | rs2@20:5
+    sched: alu, lat 1
+    pattern: (ashr.i32 rs1 rs2)
+    semantics: (ashr.i32 rs1 (and.i32 rs2 (const 31)))
+    asm: "sraw {rd}, {rs1}, {rs2}"
+  }
+  inst MUL(rd: gpr64, rs1: gpr64, rs2: gpr64) {
+    encode: 0x02000033 | rd@7:5 | rs1@15:5 | rs2@20:5
+    sched: mul, lat 3
+    pattern: (mul.i64 rs1 rs2)
+    semantics: (mul.i64 rs1 rs2)
+    asm: "mul {rd}, {rs1}, {rs2}"
+  }
+  inst MULW(rd: gpr32, rs1: gpr32, rs2: gpr32) {
+    encode: 0x0200003B | rd@7:5 | rs1@15:5 | rs2@20:5
+    sched: mul, lat 3
+    pattern: (mul.i32 rs1 rs2)
+    semantics: (mul.i32 rs1 rs2)
+    asm: "mulw {rd}, {rs1}, {rs2}"
+  }
+  inst DIV(rd: gpr64, rs1: gpr64, rs2: gpr64) {
+    encode: 0x02004033 | rd@7:5 | rs1@15:5 | rs2@20:5
+    sched: div, lat 20
+    pattern: (sdiv.i64 rs1 rs2)
+    semantics: (select.i64 (icmp.eq.i64 rs2 (const 0)) (const -1) (select.i64 (icmp.eq.i64 rs2 (const -1)) (select.i64 (icmp.eq.i64 rs1 (shl.i64 (const 1) (const 63))) (shl.i64 (const 1) (const 63)) (sdiv.i64 rs1 rs2)) (sdiv.i64 rs1 rs2)))
+    asm: "div {rd}, {rs1}, {rs2}"
+  }
+  inst DIVU(rd: gpr64, rs1: gpr64, rs2: gpr64) {
+    encode: 0x02005033 | rd@7:5 | rs1@15:5 | rs2@20:5
+    sched: div, lat 20
+    pattern: (udiv.i64 rs1 rs2)
+    semantics: (select.i64 (icmp.eq.i64 rs2 (const 0)) (const -1) (udiv.i64 rs1 rs2))
+    asm: "divu {rd}, {rs1}, {rs2}"
+  }
+  inst REM(rd: gpr64, rs1: gpr64, rs2: gpr64) {
+    encode: 0x02006033 | rd@7:5 | rs1@15:5 | rs2@20:5
+    sched: div, lat 20
+    pattern: (srem.i64 rs1 rs2)
+    semantics: (select.i64 (icmp.eq.i64 rs2 (const 0)) rs1 (select.i64 (icmp.eq.i64 rs2 (const -1)) (select.i64 (icmp.eq.i64 rs1 (shl.i64 (const 1) (const 63))) (const 0) (srem.i64 rs1 rs2)) (srem.i64 rs1 rs2)))
+    asm: "rem {rd}, {rs1}, {rs2}"
+  }
+  inst REMU(rd: gpr64, rs1: gpr64, rs2: gpr64) {
+    encode: 0x02007033 | rd@7:5 | rs1@15:5 | rs2@20:5
+    sched: div, lat 20
+    pattern: (urem.i64 rs1 rs2)
+    semantics: (select.i64 (icmp.eq.i64 rs2 (const 0)) rs1 (urem.i64 rs1 rs2))
+    asm: "remu {rd}, {rs1}, {rs2}"
+  }
+  inst DIVW(rd: gpr32, rs1: gpr32, rs2: gpr32) {
+    encode: 0x0200403B | rd@7:5 | rs1@15:5 | rs2@20:5
+    sched: div, lat 20
+    pattern: (sdiv.i32 rs1 rs2)
+    semantics: (select.i32 (icmp.eq.i32 rs2 (const 0)) (const -1) (select.i32 (icmp.eq.i32 rs2 (const -1)) (select.i32 (icmp.eq.i32 rs1 (shl.i32 (const 1) (const 31))) (shl.i32 (const 1) (const 31)) (sdiv.i32 rs1 rs2)) (sdiv.i32 rs1 rs2)))
+    asm: "divw {rd}, {rs1}, {rs2}"
+  }
+  inst DIVUW(rd: gpr32, rs1: gpr32, rs2: gpr32) {
+    encode: 0x0200503B | rd@7:5 | rs1@15:5 | rs2@20:5
+    sched: div, lat 20
+    pattern: (udiv.i32 rs1 rs2)
+    semantics: (select.i32 (icmp.eq.i32 rs2 (const 0)) (const -1) (udiv.i32 rs1 rs2))
+    asm: "divuw {rd}, {rs1}, {rs2}"
+  }
+  inst REMW(rd: gpr32, rs1: gpr32, rs2: gpr32) {
+    encode: 0x0200603B | rd@7:5 | rs1@15:5 | rs2@20:5
+    sched: div, lat 20
+    pattern: (srem.i32 rs1 rs2)
+    semantics: (select.i32 (icmp.eq.i32 rs2 (const 0)) rs1 (select.i32 (icmp.eq.i32 rs2 (const -1)) (select.i32 (icmp.eq.i32 rs1 (shl.i32 (const 1) (const 31))) (const 0) (srem.i32 rs1 rs2)) (srem.i32 rs1 rs2)))
+    asm: "remw {rd}, {rs1}, {rs2}"
+  }
+  inst REMUW(rd: gpr32, rs1: gpr32, rs2: gpr32) {
+    encode: 0x0200703B | rd@7:5 | rs1@15:5 | rs2@20:5
+    sched: div, lat 20
+    pattern: (urem.i32 rs1 rs2)
+    semantics: (select.i32 (icmp.eq.i32 rs2 (const 0)) rs1 (urem.i32 rs1 rs2))
+    asm: "remuw {rd}, {rs1}, {rs2}"
+  }
+  inst ADDI(rd: gpr64, rs1: gpr64, imm: i12) {
+    encode: 0x00000013 | rd@7:5 | rs1@15:5 | imm@20:12
+    sched: alu, lat 1
+    pattern: (add.i64 rs1 (sext.i12.i64 imm))
+    semantics: (add.i64 rs1 (sext.i12.i64 imm))
+    asm: "addi {rd}, {rs1}, {imm}"
+  }
+  inst ADDIW(rd: gpr32, rs1: gpr32, imm: i12) {
+    encode: 0x0000001B | rd@7:5 | rs1@15:5 | imm@20:12
+    sched: alu, lat 1
+    pattern: (add.i32 rs1 (sext.i12.i32 imm))
+    semantics: (add.i32 rs1 (sext.i12.i32 imm))
+    asm: "addiw {rd}, {rs1}, {imm}"
+  }
+  inst SLTI(rd: gpr64, rs1: gpr64, imm: i12) {
+    encode: 0x00002013 | rd@7:5 | rs1@15:5 | imm@20:12
+    sched: alu, lat 1
+    pattern: (icmp.slt.i64 rs1 (sext.i12.i64 imm))
+    semantics: (icmp.slt.i64 rs1 (sext.i12.i64 imm))
+    asm: "slti {rd}, {rs1}, {imm}"
+  }
+  inst SLTIU(rd: gpr64, rs1: gpr64, imm: i12) {
+    encode: 0x00003013 | rd@7:5 | rs1@15:5 | imm@20:12
+    sched: alu, lat 1
+    pattern: (icmp.ult.i64 rs1 (sext.i12.i64 imm))
+    semantics: (icmp.ult.i64 rs1 (sext.i12.i64 imm))
+    asm: "sltiu {rd}, {rs1}, {imm}"
+  }
+  inst XORI(rd: gpr64, rs1: gpr64, imm: i12) {
+    encode: 0x00004013 | rd@7:5 | rs1@15:5 | imm@20:12
+    sched: alu, lat 1
+    pattern: (xor.i64 rs1 (sext.i12.i64 imm))
+    semantics: (xor.i64 rs1 (sext.i12.i64 imm))
+    asm: "xori {rd}, {rs1}, {imm}"
+  }
+  inst ORI(rd: gpr64, rs1: gpr64, imm: i12) {
+    encode: 0x00006013 | rd@7:5 | rs1@15:5 | imm@20:12
+    sched: alu, lat 1
+    pattern: (or.i64 rs1 (sext.i12.i64 imm))
+    semantics: (or.i64 rs1 (sext.i12.i64 imm))
+    asm: "ori {rd}, {rs1}, {imm}"
+  }
+  inst ANDI(rd: gpr64, rs1: gpr64, imm: i12) {
+    encode: 0x00007013 | rd@7:5 | rs1@15:5 | imm@20:12
+    sched: alu, lat 1
+    pattern: (and.i64 rs1 (sext.i12.i64 imm))
+    semantics: (and.i64 rs1 (sext.i12.i64 imm))
+    asm: "andi {rd}, {rs1}, {imm}"
+  }
+  inst SLLI(rd: gpr64, rs1: gpr64, shamt: u6) {
+    encode: 0x00001013 | rd@7:5 | rs1@15:5 | shamt@20:6
+    sched: alu, lat 1
+    pattern: (shl.i64 rs1 shamt)
+    semantics: (shl.i64 rs1 shamt)
+    asm: "slli {rd}, {rs1}, {shamt}"
+  }
+  inst SRLI(rd: gpr64, rs1: gpr64, shamt: u6) {
+    encode: 0x00005013 | rd@7:5 | rs1@15:5 | shamt@20:6
+    sched: alu, lat 1
+    pattern: (lshr.i64 rs1 shamt)
+    semantics: (lshr.i64 rs1 shamt)
+    asm: "srli {rd}, {rs1}, {shamt}"
+  }
+  inst SRAI(rd: gpr64, rs1: gpr64, shamt: u6) {
+    encode: 0x40005013 | rd@7:5 | rs1@15:5 | shamt@20:6
+    sched: alu, lat 1
+    pattern: (ashr.i64 rs1 shamt)
+    semantics: (ashr.i64 rs1 shamt)
+    asm: "srai {rd}, {rs1}, {shamt}"
+  }
+  inst SLLIW(rd: gpr32, rs1: gpr32, shamt: u5) {
+    encode: 0x0000101B | rd@7:5 | rs1@15:5 | shamt@20:5
+    sched: alu, lat 1
+    pattern: (shl.i32 rs1 shamt)
+    semantics: (shl.i32 rs1 shamt)
+    asm: "slliw {rd}, {rs1}, {shamt}"
+  }
+  inst SRLIW(rd: gpr32, rs1: gpr32, shamt: u5) {
+    encode: 0x0000501B | rd@7:5 | rs1@15:5 | shamt@20:5
+    sched: alu, lat 1
+    pattern: (lshr.i32 rs1 shamt)
+    semantics: (lshr.i32 rs1 shamt)
+    asm: "srliw {rd}, {rs1}, {shamt}"
+  }
+  inst SRAIW(rd: gpr32, rs1: gpr32, shamt: u5) {
+    encode: 0x4000501B | rd@7:5 | rs1@15:5 | shamt@20:5
+    sched: alu, lat 1
+    pattern: (ashr.i32 rs1 shamt)
+    semantics: (ashr.i32 rs1 shamt)
+    asm: "sraiw {rd}, {rs1}, {shamt}"
+  }
+  inst FADD32(rd: fpr32, rs1: fpr32, rs2: fpr32) {
+    encode: 0x00007053 | rd@7:5 | rs1@15:5 | rs2@20:5
+    sched: fpu, lat 3
+    pattern: (fadd.f32 rs1 rs2)
+    semantics: (fadd.f32 rs1 rs2)
+    asm: "fadd.s {rd}, {rs1}, {rs2}"
+  }
+  inst FADD64(rd: fpr64, rs1: fpr64, rs2: fpr64) {
+    encode: 0x02007053 | rd@7:5 | rs1@15:5 | rs2@20:5
+    sched: fpu, lat 3
+    pattern: (fadd.f64 rs1 rs2)
+    semantics: (fadd.f64 rs1 rs2)
+    asm: "fadd.d {rd}, {rs1}, {rs2}"
+  }
+  inst FSUB32(rd: fpr32, rs1: fpr32, rs2: fpr32) {
+    encode: 0x08007053 | rd@7:5 | rs1@15:5 | rs2@20:5
+    sched: fpu, lat 3
+    pattern: (fsub.f32 rs1 rs2)
+    semantics: (fsub.f32 rs1 rs2)
+    asm: "fsub.s {rd}, {rs1}, {rs2}"
+  }
+  inst FSUB64(rd: fpr64, rs1: fpr64, rs2: fpr64) {
+    encode: 0x0A007053 | rd@7:5 | rs1@15:5 | rs2@20:5
+    sched: fpu, lat 3
+    pattern: (fsub.f64 rs1 rs2)
+    semantics: (fsub.f64 rs1 rs2)
+    asm: "fsub.d {rd}, {rs1}, {rs2}"
+  }
+  inst FMUL32(rd: fpr32, rs1: fpr32, rs2: fpr32) {
+    encode: 0x10007053 | rd@7:5 | rs1@15:5 | rs2@20:5
+    sched: fpu, lat 3
+    pattern: (fmul.f32 rs1 rs2)
+    semantics: (fmul.f32 rs1 rs2)
+    asm: "fmul.s {rd}, {rs1}, {rs2}"
+  }
+  inst FMUL64(rd: fpr64, rs1: fpr64, rs2: fpr64) {
+    encode: 0x12007053 | rd@7:5 | rs1@15:5 | rs2@20:5
+    sched: fpu, lat 3
+    pattern: (fmul.f64 rs1 rs2)
+    semantics: (fmul.f64 rs1 rs2)
+    asm: "fmul.d {rd}, {rs1}, {rs2}"
+  }
+  inst FDIV32(rd: fpr32, rs1: fpr32, rs2: fpr32) {
+    encode: 0x18007053 | rd@7:5 | rs1@15:5 | rs2@20:5
+    sched: fpu, lat 10
+    pattern: (fdiv.f32 rs1 rs2)
+    semantics: (fdiv.f32 rs1 rs2)
+    asm: "fdiv.s {rd}, {rs1}, {rs2}"
+  }
+  inst FDIV64(rd: fpr64, rs1: fpr64, rs2: fpr64) {
+    encode: 0x1A007053 | rd@7:5 | rs1@15:5 | rs2@20:5
+    sched: fpu, lat 10
+    pattern: (fdiv.f64 rs1 rs2)
+    semantics: (fdiv.f64 rs1 rs2)
+    asm: "fdiv.d {rd}, {rs1}, {rs2}"
+  }
+  inst FABS32(rd: fpr32, rs1: fpr32) {
+    encode: 0x20002053 | rd@7:5 | rs1@15:5 | rs1@20:5
+    sched: fpu, lat 1
+    pattern: (fabs.f32 rs1)
+    semantics: (fabs.f32 rs1)
+    asm: "fabs.s {rd}, {rs1}"
+  }
+  inst FABS64(rd: fpr64, rs1: fpr64) {
+    encode: 0x22002053 | rd@7:5 | rs1@15:5 | rs1@20:5
+    sched: fpu, lat 1
+    pattern: (fabs.f64 rs1)
+    semantics: (fabs.f64 rs1)
+    asm: "fabs.d {rd}, {rs1}"
+  }
+  inst FNEG32(rd: fpr32, rs1: fpr32) {
+    encode: 0x20001053 | rd@7:5 | rs1@15:5 | rs1@20:5
+    sched: fpu, lat 1
+    pattern: (fneg.f32 rs1)
+    semantics: (fneg.f32 rs1)
+    asm: "fneg.s {rd}, {rs1}"
+  }
+  inst FNEG64(rd: fpr64, rs1: fpr64) {
+    encode: 0x22001053 | rd@7:5 | rs1@15:5 | rs1@20:5
+    sched: fpu, lat 1
+    pattern: (fneg.f64 rs1)
+    semantics: (fneg.f64 rs1)
+    asm: "fneg.d {rd}, {rs1}"
+  }
+  inst FSGNJ32(rd: fpr32, rs1: fpr32, rs2: fpr32) {
+    encode: 0x20000053 | rd@7:5 | rs1@15:5 | rs2@20:5
+    sched: fpu, lat 1
+    asm: "fsgnj.s {rd}, {rs1}, {rs2}"
+  }
+  inst FSGNJ64(rd: fpr64, rs1: fpr64, rs2: fpr64) {
+    encode: 0x22000053 | rd@7:5 | rs1@15:5 | rs2@20:5
+    sched: fpu, lat 1
+    asm: "fsgnj.d {rd}, {rs1}, {rs2}"
+  }
+  inst FSGNJN32(rd: fpr32, rs1: fpr32, rs2: fpr32) {
+    encode: 0x20001053 | rd@7:5 | rs1@15:5 | rs2@20:5
+    sched: fpu, lat 1
+    asm: "fsgnjn.s {rd}, {rs1}, {rs2}"
+  }
+  inst FSGNJN64(rd: fpr64, rs1: fpr64, rs2: fpr64) {
+    encode: 0x22001053 | rd@7:5 | rs1@15:5 | rs2@20:5
+    sched: fpu, lat 1
+    asm: "fsgnjn.d {rd}, {rs1}, {rs2}"
+  }
+  inst FSGNJX32(rd: fpr32, rs1: fpr32, rs2: fpr32) {
+    encode: 0x20002053 | rd@7:5 | rs1@15:5 | rs2@20:5
+    sched: fpu, lat 1
+    asm: "fsgnjx.s {rd}, {rs1}, {rs2}"
+  }
+  inst FSGNJX64(rd: fpr64, rs1: fpr64, rs2: fpr64) {
+    encode: 0x22002053 | rd@7:5 | rs1@15:5 | rs2@20:5
+    sched: fpu, lat 1
+    asm: "fsgnjx.d {rd}, {rs1}, {rs2}"
+  }
+  inst FEQ32(rd: gpr64, rs1: fpr32, rs2: fpr32) {
+    encode: 0xA0002053 | rd@7:5 | rs1@15:5 | rs2@20:5
+    sched: fpu, lat 2
+    pattern: (fcmp.oeq.f32 rs1 rs2) unverified
+    asm: "feq.s {rd}, {rs1}, {rs2}"
+  }
+  inst FEQ64(rd: gpr64, rs1: fpr64, rs2: fpr64) {
+    encode: 0xA2002053 | rd@7:5 | rs1@15:5 | rs2@20:5
+    sched: fpu, lat 2
+    pattern: (fcmp.oeq.f64 rs1 rs2) unverified
+    asm: "feq.d {rd}, {rs1}, {rs2}"
+  }
+  inst FLT32(rd: gpr64, rs1: fpr32, rs2: fpr32) {
+    encode: 0xA0001053 | rd@7:5 | rs1@15:5 | rs2@20:5
+    sched: fpu, lat 2
+    pattern: (fcmp.olt.f32 rs1 rs2) unverified
+    asm: "flt.s {rd}, {rs1}, {rs2}"
+  }
+  inst FLT64(rd: gpr64, rs1: fpr64, rs2: fpr64) {
+    encode: 0xA2001053 | rd@7:5 | rs1@15:5 | rs2@20:5
+    sched: fpu, lat 2
+    pattern: (fcmp.olt.f64 rs1 rs2) unverified
+    asm: "flt.d {rd}, {rs1}, {rs2}"
+  }
+  inst FLE32(rd: gpr64, rs1: fpr32, rs2: fpr32) {
+    encode: 0xA0000053 | rd@7:5 | rs1@15:5 | rs2@20:5
+    sched: fpu, lat 2
+    pattern: (fcmp.ole.f32 rs1 rs2) unverified
+    asm: "fle.s {rd}, {rs1}, {rs2}"
+  }
+  inst FLE64(rd: gpr64, rs1: fpr64, rs2: fpr64) {
+    encode: 0xA2000053 | rd@7:5 | rs1@15:5 | rs2@20:5
+    sched: fpu, lat 2
+    pattern: (fcmp.ole.f64 rs1 rs2) unverified
+    asm: "fle.d {rd}, {rs1}, {rs2}"
+  }
+  inst FCVT_W_S(rd: gpr32, rs1: fpr32) {
+    encode: 0xC0007053 | rd@7:5 | rs1@15:5
+    sched: fpu, lat 4
+    pattern: (fptosi.f32 rs1)
+    semantics: (fptosi.f32 rs1)
+    asm: "fcvt.w.s {rd}, {rs1}"
+  }
+  inst FCVT_WU_S(rd: gpr32, rs1: fpr32) {
+    encode: 0xC0107053 | rd@7:5 | rs1@15:5
+    sched: fpu, lat 4
+    pattern: (fptoui.f32 rs1)
+    semantics: (fptoui.f32 rs1)
+    asm: "fcvt.wu.s {rd}, {rs1}"
+  }
+  inst FCVT_L_S(rd: gpr64, rs1: fpr32) {
+    encode: 0xC0207053 | rd@7:5 | rs1@15:5
+    sched: fpu, lat 4
+    pattern: (fptosi.f32 rs1)
+    semantics: (fptosi.f32 rs1)
+    asm: "fcvt.l.s {rd}, {rs1}"
+  }
+  inst FCVT_LU_S(rd: gpr64, rs1: fpr32) {
+    encode: 0xC0307053 | rd@7:5 | rs1@15:5
+    sched: fpu, lat 4
+    pattern: (fptoui.f32 rs1)
+    semantics: (fptoui.f32 rs1)
+    asm: "fcvt.lu.s {rd}, {rs1}"
+  }
+  inst FCVT_W_D(rd: gpr32, rs1: fpr64) {
+    encode: 0xC2007053 | rd@7:5 | rs1@15:5
+    sched: fpu, lat 4
+    pattern: (fptosi.f64 rs1)
+    semantics: (fptosi.f64 rs1)
+    asm: "fcvt.w.d {rd}, {rs1}"
+  }
+  inst FCVT_WU_D(rd: gpr32, rs1: fpr64) {
+    encode: 0xC2107053 | rd@7:5 | rs1@15:5
+    sched: fpu, lat 4
+    pattern: (fptoui.f64 rs1)
+    semantics: (fptoui.f64 rs1)
+    asm: "fcvt.wu.d {rd}, {rs1}"
+  }
+  inst FCVT_L_D(rd: gpr64, rs1: fpr64) {
+    encode: 0xC2207053 | rd@7:5 | rs1@15:5
+    sched: fpu, lat 4
+    pattern: (fptosi.f64 rs1)
+    semantics: (fptosi.f64 rs1)
+    asm: "fcvt.l.d {rd}, {rs1}"
+  }
+  inst FCVT_LU_D(rd: gpr64, rs1: fpr64) {
+    encode: 0xC2307053 | rd@7:5 | rs1@15:5
+    sched: fpu, lat 4
+    pattern: (fptoui.f64 rs1)
+    semantics: (fptoui.f64 rs1)
+    asm: "fcvt.lu.d {rd}, {rs1}"
+  }
+  inst FCVT_S_W(rd: fpr32, rs1: gpr32) {
+    encode: 0xD0007053 | rd@7:5 | rs1@15:5
+    sched: fpu, lat 4
+    pattern: (sitofp.f32 rs1)
+    semantics: (sitofp.f32 rs1)
+    asm: "fcvt.s.w {rd}, {rs1}"
+  }
+  inst FCVT_S_WU(rd: fpr32, rs1: gpr32) {
+    encode: 0xD0107053 | rd@7:5 | rs1@15:5
+    sched: fpu, lat 4
+    pattern: (uitofp.f32 rs1)
+    semantics: (uitofp.f32 rs1)
+    asm: "fcvt.s.wu {rd}, {rs1}"
+  }
+  inst FCVT_S_L(rd: fpr32, rs1: gpr64) {
+    encode: 0xD0207053 | rd@7:5 | rs1@15:5
+    sched: fpu, lat 4
+    pattern: (sitofp.f32 rs1)
+    semantics: (sitofp.f32 rs1)
+    asm: "fcvt.s.l {rd}, {rs1}"
+  }
+  inst FCVT_S_LU(rd: fpr32, rs1: gpr64) {
+    encode: 0xD0307053 | rd@7:5 | rs1@15:5
+    sched: fpu, lat 4
+    pattern: (uitofp.f32 rs1)
+    semantics: (uitofp.f32 rs1)
+    asm: "fcvt.s.lu {rd}, {rs1}"
+  }
+  inst FCVT_D_W(rd: fpr64, rs1: gpr32) {
+    encode: 0xD2000053 | rd@7:5 | rs1@15:5
+    sched: fpu, lat 4
+    pattern: (sitofp.f64 rs1)
+    semantics: (sitofp.f64 rs1)
+    asm: "fcvt.d.w {rd}, {rs1}"
+  }
+  inst FCVT_D_WU(rd: fpr64, rs1: gpr32) {
+    encode: 0xD2100053 | rd@7:5 | rs1@15:5
+    sched: fpu, lat 4
+    pattern: (uitofp.f64 rs1)
+    semantics: (uitofp.f64 rs1)
+    asm: "fcvt.d.wu {rd}, {rs1}"
+  }
+  inst FCVT_D_L(rd: fpr64, rs1: gpr64) {
+    encode: 0xD2207053 | rd@7:5 | rs1@15:5
+    sched: fpu, lat 4
+    pattern: (sitofp.f64 rs1)
+    semantics: (sitofp.f64 rs1)
+    asm: "fcvt.d.l {rd}, {rs1}"
+  }
+  inst FCVT_D_LU(rd: fpr64, rs1: gpr64) {
+    encode: 0xD2307053 | rd@7:5 | rs1@15:5
+    sched: fpu, lat 4
+    pattern: (uitofp.f64 rs1)
+    semantics: (uitofp.f64 rs1)
+    asm: "fcvt.d.lu {rd}, {rs1}"
+  }
+  inst FCVT_S_D(rd: fpr32, rs1: fpr64) {
+    encode: 0x40107053 | rd@7:5 | rs1@15:5
+    sched: fpu, lat 4
+    pattern: (fptrunc.f64 rs1)
+    semantics: (fptrunc.f64 rs1)
+    asm: "fcvt.s.d {rd}, {rs1}"
+  }
+  inst FCVT_D_S(rd: fpr64, rs1: fpr32) {
+    encode: 0x42000053 | rd@7:5 | rs1@15:5
+    sched: fpu, lat 4
+    pattern: (fpext.f32 rs1)
+    semantics: (fpext.f32 rs1)
+    asm: "fcvt.d.s {rd}, {rs1}"
+  }
+  inst FMV_X_W(rd: gpr32, rs1: fpr32) {
+    encode: 0xE0000053 | rd@7:5 | rs1@15:5
+    sched: fpu, lat 1
+    pattern: (bitcast.i32 rs1)
+    semantics: (bitcast.i32 rs1)
+    asm: "fmv.x.w {rd}, {rs1}"
+  }
+  inst FMV_X_D(rd: gpr64, rs1: fpr64) {
+    encode: 0xE2000053 | rd@7:5 | rs1@15:5
+    sched: fpu, lat 1
+    pattern: (bitcast.i64 rs1)
+    semantics: (bitcast.i64 rs1)
+    asm: "fmv.x.d {rd}, {rs1}"
+  }
+  inst FMV_W_X(rd: fpr32, rs1: gpr32) {
+    encode: 0xF0000053 | rd@7:5 | rs1@15:5
+    sched: fpu, lat 1
+    pattern: (bitcast.f32 rs1)
+    semantics: (bitcast.f32 rs1)
+    asm: "fmv.w.x {rd}, {rs1}"
+  }
+  inst FMV_D_X(rd: fpr64, rs1: gpr64) {
+    encode: 0xF2000053 | rd@7:5 | rs1@15:5
+    sched: fpu, lat 1
+    pattern: (bitcast.f64 rs1)
+    semantics: (bitcast.f64 rs1)
+    asm: "fmv.d.x {rd}, {rs1}"
+  }
+  inst FLW(rd: fpr32, rs1: gpr64, imm: i12) {
+    encode: 0x00002007 | rd@7:5 | rs1@15:5 | imm@20:12
+    sched: mem, lat 4
+    pattern: (load.f32 rs1) unverified
+    asm: "flw {rd}, {imm}({rs1})"
+  }
+  inst FLD(rd: fpr64, rs1: gpr64, imm: i12) {
+    encode: 0x00003007 | rd@7:5 | rs1@15:5 | imm@20:12
+    sched: mem, lat 4
+    pattern: (load.f64 rs1) unverified
+    asm: "fld {rd}, {imm}({rs1})"
+  }
+  inst FSW(rs2: fpr32, rs1: gpr64, imm: i12) {
+    encode: 0x00002027 | imm[11:5]@25:7 | rs2@20:5 | rs1@15:5 | imm[4:0]@7:5
+    sched: mem, lat 1
+    pattern: (store.f32 rs1 rs2) unverified
+    asm: "fsw {rs2}, {imm}({rs1})"
+  }
+  inst FSD(rs2: fpr64, rs1: gpr64, imm: i12) {
+    encode: 0x00003027 | imm[11:5]@25:7 | rs2@20:5 | rs1@15:5 | imm[4:0]@7:5
+    sched: mem, lat 1
+    pattern: (store.f64 rs1 rs2) unverified
+    asm: "fsd {rs2}, {imm}({rs1})"
+  }
+}

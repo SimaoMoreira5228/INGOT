@@ -208,15 +208,21 @@ const Parser = struct {
         };
     }
 
-    fn parseAlias(self: *Parser) ParseError!ast.AliasDecl {
-        const name = try self.expectIdent();
-        try self.expectPunct(.equals);
-        const target = try self.expectIdent();
+    fn parseAliasList(self: *Parser) ParseError![]const ast.AliasDecl {
+        var aliases: std.ArrayList(ast.AliasDecl) = .empty;
+        while (true) {
+            const name = try self.expectIdent();
+            try self.expectPunct(.equals);
+            const target = try self.expectIdent();
+            try aliases.append(self.alloc, .{
+                .name = name,
+                .target = target,
+            });
+            if (self.cur().kind != .comma) break;
+            _ = self.advance();
+        }
         try self.expectLineEnd();
-        return .{
-            .name = name,
-            .target = target,
-        };
+        return aliases.toOwnedSlice(self.alloc);
     }
 
     fn parseAddrMode(self: *Parser) ParseError!ast.AddrModeDecl {
@@ -411,6 +417,61 @@ const Parser = struct {
                 .lsb = @intCast(lsb_value),
                 .width = @intCast(width_value),
                 .scale = @intCast(scale),
+                .src_lsb = 0,
+                .src_width = @intCast(width_value),
+            } });
+        }
+        try self.expectLineEnd();
+        return ops.toOwnedSlice(self.alloc);
+    }
+
+    fn parseRiscvEncoding(self: *Parser) ParseError![]const ast.EncOp {
+        var ops: std.ArrayList(ast.EncOp) = .empty;
+        const base = try self.parseWord();
+        try ops.append(self.alloc, .{ .word_base = base });
+        while (self.cur().kind != .newline and self.cur().kind != .eof) {
+            try self.expectPunct(.pipe);
+            const operand = try self.expectIdent();
+            var src_lsb: u32 = 0;
+            var src_width: u32 = 0;
+            var explicit_source = false;
+            if (self.cur().kind == .lbracket) {
+                _ = self.advance();
+                const high = try self.parseDecimal(u32);
+                var low = high;
+                if (self.cur().kind == .colon) {
+                    _ = self.advance();
+                    low = try self.parseDecimal(u32);
+                }
+                _ = try self.expectKind(.rbracket);
+                if (high < low or high > 63 or low > 63) return error.InvalidSyntax;
+                src_lsb = low;
+                src_width = high - low + 1;
+                explicit_source = true;
+            }
+            try self.expectPunct(.at);
+            const lsb_value = try self.parseDecimal(u32);
+            if (lsb_value > 31) return error.InvalidSyntax;
+            try self.expectPunct(.colon);
+            const width_value = try self.parseDecimal(u32);
+            if (width_value == 0 or width_value > 32) return error.InvalidSyntax;
+            var scale: u32 = 1;
+            if (self.cur().kind == .colon) {
+                _ = self.advance();
+                scale = try self.parseDecimal(u32);
+                if (scale == 0) return error.InvalidSyntax;
+            }
+            if (!explicit_source) {
+                src_lsb = 0;
+                src_width = width_value;
+            }
+            try ops.append(self.alloc, .{ .bitfield = .{
+                .operand = operand,
+                .lsb = @intCast(lsb_value),
+                .width = @intCast(width_value),
+                .scale = @intCast(scale),
+                .src_lsb = @intCast(src_lsb),
+                .src_width = @intCast(src_width),
             } });
         }
         try self.expectLineEnd();
@@ -548,6 +609,7 @@ const Parser = struct {
                 encode_ops = switch (self.kind) {
                     .x86_64 => try self.parseX86Encoding(),
                     .aarch64 => try self.parseAarch64Encoding(),
+                    .riscv64 => try self.parseRiscvEncoding(),
                 };
             } else if (std.mem.eql(u8, directive, "flags")) {
                 flags = try self.parseFlagsLine();
@@ -588,6 +650,8 @@ const Parser = struct {
             self.kind = .x86_64;
         } else if (std.mem.eql(u8, target_name, "aarch64")) {
             self.kind = .aarch64;
+        } else if (std.mem.eql(u8, target_name, "riscv64")) {
+            self.kind = .riscv64;
         } else {
             return error.InvalidTarget;
         }
@@ -612,7 +676,8 @@ const Parser = struct {
             } else if (std.mem.eql(u8, keyword, "enum")) {
                 try enums.append(self.alloc, try self.parseEnumDecl());
             } else if (std.mem.eql(u8, keyword, "alias")) {
-                try aliases.append(self.alloc, try self.parseAlias());
+                const list = try self.parseAliasList();
+                try aliases.appendSlice(self.alloc, list);
             } else if (std.mem.eql(u8, keyword, "addrmode")) {
                 try addrmodes.append(self.alloc, try self.parseAddrMode());
             } else if (std.mem.eql(u8, keyword, "inst")) {
