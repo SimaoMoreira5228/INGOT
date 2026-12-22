@@ -50,6 +50,7 @@ test {
     _ = @import("opt/memory_test.zig");
     _ = @import("opt/jit_opt_test.zig");
     _ = @import("opt/threading_test.zig");
+    _ = @import("opt/inline_test.zig");
     _ = @import("opt/reassociate_test.zig");
     _ = @import("opt/checks_test.zig");
     _ = @import("opt/strength_test.zig");

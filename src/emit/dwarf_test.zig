@@ -12,7 +12,7 @@ const debug_source =
     \\entry:
     \\  %slot = alloca.i64, align 8, loc 0:10:3
     \\  store.i64 %slot, %a, align 8, loc 0:11:3
-    \\  %v = load.i64 %slot, align 8, loc 0:12:3
+    \\  %v = load.i64 %slot, align 8, volatile, loc 0:12:3
     \\  %s = add.i64 %v, %b, loc 0:13:5
     \\  ret %s, loc 0:14:3
     \\}
