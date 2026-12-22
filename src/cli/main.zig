@@ -87,7 +87,7 @@ fn printUsage(io: Io) !void {
         \\  run [--jit|--interp] [-O0|-O1|-O2|-O3|-Os] [--func name] <file.ig> [-- args...]
         \\  diff [-O0|-O1|-O2|-O3|-Os] [--func name] <file.ig> [-- args...]
         \\  compile [-O0|-O1|-O2|-O3|-Os] [--target t] [--format elf|coff] <file.ig|.igb> -o <out.o>
-        \\    targets: x86_64-linux, x86_64-windows, aarch64-linux, riscv64-linux
+        \\    targets: x86_64-linux, x86_64-windows, aarch64-linux, aarch64-windows, riscv64-linux
         \\  encode <file.ig> -o <out.igb>
         \\  from-qbe <file.ssa> -o <out.ig|out.igb>
         \\  dump <file.ig|.igb>
@@ -268,6 +268,9 @@ fn cmdCompile(init: std.process.Init, args: []const []const u8) !void {
             } else if (std.mem.eql(u8, target, "aarch64-linux")) {
                 arch = .aarch64;
                 target_format = .elf;
+            } else if (std.mem.eql(u8, target, "aarch64-windows")) {
+                arch = .aarch64;
+                target_format = .coff;
             } else if (std.mem.eql(u8, target, "riscv64-linux")) {
                 arch = .riscv64;
                 target_format = .elf;
@@ -305,7 +308,7 @@ fn cmdCompile(init: std.process.Init, args: []const []const u8) !void {
     } else if (target_format) |mapped_format| {
         resolved_format = mapped_format;
     }
-    if (resolved_format == .coff and arch != .x86_64) return error.UnsupportedFormatForTarget;
+    if (resolved_format == .coff and arch != .x86_64 and arch != .aarch64) return error.UnsupportedFormatForTarget;
 
     const in_path = input orelse return error.MissingInput;
     const out_path = output orelse return error.MissingOutput;

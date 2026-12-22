@@ -1,10 +1,6 @@
 const std = @import("std");
 const coff = @import("coff.zig");
-const object = @import("object.zig");
-const object_types = @import("object_types.zig");
 const codegen = @import("../target/x86_64/codegen.zig");
-const ir = @import("../ir/ir.zig");
-const text_mod = @import("../ir/text.zig");
 
 const ParsedSection = struct {
     name_raw: [8]u8,
@@ -380,10 +376,10 @@ test "COFF encodes REL32 addends and rejects invalid input" {
     defer std.testing.allocator.free(again);
     try std.testing.expectEqualSlices(u8, bytes, again);
 
-    try std.testing.expectError(
-        error.UnsupportedArch,
-        coff.emitCoff64ForArch(std.testing.allocator, .aarch64, &.{}, &.{}, &.{}, &.{}, &.{}, &.{}),
-    );
+    const arm_empty = try coff.emitCoff64ForArch(std.testing.allocator, .aarch64, &.{}, &.{}, &.{}, &.{}, &.{}, &.{});
+    defer std.testing.allocator.free(arm_empty);
+    try std.testing.expectEqual(@as(u16, 0xAA64), readU16(arm_empty, 0));
+
     try std.testing.expectError(
         error.UnsupportedArch,
         coff.emitCoff64ForArch(std.testing.allocator, .riscv64, &.{}, &.{}, &.{}, &.{}, &.{}, &.{}),
@@ -441,219 +437,253 @@ test "COFF encodes REL32 addends and rejects invalid input" {
     );
 }
 
-test "object emitter selects COFF for x86_64 and keeps ELF default" {
-    var ctx = try ir.Context.init(std.testing.allocator);
-    defer ctx.deinit();
-    const source =
-        \\global @counter: i64 = 7
-        \\extern @external_fn: i64
-        \\func @inc(%x: i64) -> i64 {
-        \\entry:
-        \\  %p = global.addr @counter
-        \\  %v = load.i64 %p, align 8
-        \\  %s = add.i64 %v, %x
-        \\  %e = call.i64 @external_fn(%s)
-        \\  store.i64 %p, %e, align 8
-        \\  ret %e
-        \\}
-        \\func @sites(%p: ptr, %i: i64, %len: i64) -> void {
-        \\entry:
-        \\  check.null %p, trap 2
-        \\  check.bounds %i, %len, trap 1
-        \\  trap 42
-        \\}
-    ;
-    const mod = try text_mod.parseModule(std.testing.allocator, &ctx, source);
+test "COFF ARM64 object header, sections, symbols, relocations, and trap table" {
+    const text = [_]u8{
+        0x09, 0x00, 0x00, 0x90,
+        0x29, 0x01, 0x00, 0x91,
+        0x00, 0x00, 0x00, 0x94,
+        0x00, 0x00, 0x00, 0x14,
+    };
+    const functions = [_]codegen.FunctionInfo{
+        .{ .name = "arm_function_long_name", .offset = 0, .size = 16 },
+    };
+    const data = [_]u8{
+        7, 0, 0, 0, 0, 0, 0, 0,
+        9, 0, 0, 0, 0, 0, 0, 0,
+    };
+    const globals = [_]codegen.GlobalInfo{
+        .{ .name = "arm_counter_long_name", .offset = 0, .size = 8, .alignment = 8 },
+    };
+    const relocs = [_]codegen.Reloc{
+        .{ .offset = 0, .symbol = "arm_counter_long_name", .kind = .adr_prel_pg_hi21, .addend = 0 },
+        .{ .offset = 4, .symbol = "arm_counter_long_name", .kind = .add_abs_lo12_nc, .addend = 0 },
+        .{ .offset = 8, .symbol = "external_call_long_name", .kind = .call26, .addend = 0 },
+        .{ .offset = 12, .symbol = "arm_function_long_name", .kind = .jump26, .addend = 0 },
+    };
+    const traps = [_]codegen.TrapInfo{
+        .{ .offset = 4, .code = 42, .line = 7, .column = 9 },
+        .{ .offset = 12, .code = 3 },
+    };
 
-    const coff_bytes = try object.emitObjectBytesForArchFormat(
+    const bytes = try coff.emitCoff64ForArch(
         std.testing.allocator,
-        mod,
-        .{},
-        .x86_64,
-        .coff,
-    );
-    defer std.testing.allocator.free(coff_bytes);
-    try std.testing.expectEqual(@as(u16, 0x8664), readU16(coff_bytes, 0));
-    try std.testing.expectEqual(@as(u16, 3), readU16(coff_bytes, 2));
-    try std.testing.expectEqualStrings(".ingot_traps", sectionName(coff_bytes, parseSection(coff_bytes, 2)));
-    try std.testing.expect(std.mem.indexOf(u8, coff_bytes, "external_fn") != null);
-
-    const default_bytes = try object.emitObjectBytes(std.testing.allocator, mod, .{});
-    defer std.testing.allocator.free(default_bytes);
-    try std.testing.expectEqualSlices(u8, "\x7fELF", default_bytes[0..4]);
-
-    const elf_aarch64 = try object.emitObjectBytesForArchFormat(
-        std.testing.allocator,
-        mod,
-        .{},
         .aarch64,
-        .elf,
+        &text,
+        &functions,
+        &relocs,
+        &data,
+        &globals,
+        &traps,
     );
-    defer std.testing.allocator.free(elf_aarch64);
-    try std.testing.expectEqualSlices(u8, "\x7fELF", elf_aarch64[0..4]);
-    try std.testing.expectEqual(@as(u16, 183), readU16(elf_aarch64, 18));
+    defer std.testing.allocator.free(bytes);
 
-    try std.testing.expectError(
-        error.Unsupported,
-        object.emitObjectBytesForArchFormat(std.testing.allocator, mod, .{}, .aarch64, .coff),
-    );
-    try std.testing.expectError(
-        error.Unsupported,
-        object.emitObjectBytesForArchFormat(std.testing.allocator, mod, .{}, .riscv64, .coff),
-    );
-}
+    try std.testing.expectEqualSlices(u8, &.{ 0x64, 0xAA }, bytes[0..2]);
+    try std.testing.expectEqual(@as(u16, 0xAA64), readU16(bytes, 0));
+    try std.testing.expectEqual(@as(u16, 3), readU16(bytes, 2));
+    try std.testing.expectEqual(@as(u32, 0), readU32(bytes, 4));
+    try std.testing.expectEqual(@as(u32, 4), symbolCount(bytes));
+    try std.testing.expectEqual(@as(u16, 0), readU16(bytes, 16));
+    try std.testing.expectEqual(@as(u16, 0), readU16(bytes, 18));
 
-fn toolAvailable(io: std.Io, argv: []const []const u8) !bool {
-    const result = std.process.run(std.testing.allocator, io, .{ .argv = argv }) catch |err| switch (err) {
-        error.FileNotFound => return false,
-        else => return err,
+    const strtab_offset = stringTableOffset(bytes);
+    try std.testing.expectEqual(@as(u32, @intCast(bytes.len - strtab_offset)), readU32(bytes, strtab_offset));
+    try std.testing.expectEqualStrings(".ingot_traps", readCString(bytes, strtab_offset + 4));
+
+    const text_section = parseSection(bytes, 0);
+    try std.testing.expectEqualStrings(".text", sectionName(bytes, text_section));
+    try std.testing.expectEqual(@as(u32, text.len), text_section.virtual_size);
+    try std.testing.expectEqual(@as(u32, text.len), text_section.size_of_raw_data);
+    try std.testing.expectEqual(@as(u32, 0), text_section.pointer_to_raw_data % 16);
+    try std.testing.expectEqual(@as(u32, 4), text_section.number_of_relocations);
+    try std.testing.expect(text_section.pointer_to_relocations != 0);
+    try std.testing.expectEqual(@as(u32, 0x60300020), text_section.characteristics);
+    try std.testing.expectEqualSlices(u8, &text, bytes[text_section.pointer_to_raw_data..][0..text.len]);
+
+    const data_section = parseSection(bytes, 1);
+    try std.testing.expectEqualStrings(".data", sectionName(bytes, data_section));
+    try std.testing.expectEqual(@as(u32, data.len), data_section.size_of_raw_data);
+    try std.testing.expectEqual(@as(u32, 0), data_section.pointer_to_raw_data % 16);
+    try std.testing.expectEqual(@as(u32, 0xC0500040), data_section.characteristics);
+    try std.testing.expectEqualSlices(u8, &data, bytes[data_section.pointer_to_raw_data..][0..data.len]);
+
+    const traps_section = parseSection(bytes, 2);
+    try std.testing.expectEqual(@as(u8, '/'), traps_section.name_raw[0]);
+    try std.testing.expectEqual(@as(u32, 0), traps_section.pointer_to_raw_data % 8);
+    try std.testing.expectEqualStrings(".ingot_traps", sectionName(bytes, traps_section));
+    try std.testing.expectEqual(@as(u32, 48), traps_section.virtual_size);
+    try std.testing.expectEqual(@as(u32, 48), traps_section.size_of_raw_data);
+    try std.testing.expectEqual(@as(u16, 2), traps_section.number_of_relocations);
+    try std.testing.expectEqual(@as(u32, 0x40400040), traps_section.characteristics);
+
+    const expected_symbols = [_]struct {
+        name: []const u8,
+        value: u32,
+        section: u16,
+        sym_type: u16,
+        storage: u8,
+    }{
+        .{ .name = ".text", .value = 0, .section = 1, .sym_type = 0, .storage = 3 },
+        .{ .name = "arm_function_long_name", .value = 0, .section = 1, .sym_type = 0x20, .storage = 2 },
+        .{ .name = "arm_counter_long_name", .value = 0, .section = 2, .sym_type = 0, .storage = 2 },
+        .{ .name = "external_call_long_name", .value = 0, .section = 0, .sym_type = 0, .storage = 2 },
     };
-    defer std.testing.allocator.free(result.stdout);
-    defer std.testing.allocator.free(result.stderr);
-    return result.term.success();
-}
-
-const link_source =
-    \\global @counter: i64 = 7
-    \\extern @external_fn: i64
-    \\func @answer() -> i64 {
-    \\entry:
-    \\  %v = const.i64 42
-    \\  ret %v
-    \\}
-    \\func @caller(%x: i64) -> i64 {
-    \\entry:
-    \\  %p = global.addr @counter
-    \\  %v = load.i64 %p, align 8
-    \\  %s = add.i64 %v, %x
-    \\  %e = call.i64 @external_fn(%s)
-    \\  store.i64 %p, %e, align 8
-    \\  ret %e
-    \\}
-    \\func @sites(%p: ptr, %i: i64, %len: i64) -> void {
-    \\entry:
-    \\  check.null %p, trap 2
-    \\  check.bounds %i, %len, trap 1
-    \\  trap 42
-    \\}
-;
-
-fn emitLinkObject(alloc: std.mem.Allocator) ![]u8 {
-    var ctx = try ir.Context.init(alloc);
-    defer ctx.deinit();
-    const mod = try text_mod.parseModule(alloc, &ctx, link_source);
-    return object.emitObjectBytesForArchFormat(alloc, mod, .{}, .x86_64, .coff);
-}
-
-test "COFF object is accepted by llvm-readobj and llvm-objdump" {
-    const alloc = std.testing.allocator;
-    const io = std.testing.io;
-
-    if (!try toolAvailable(io, &.{ "llvm-readobj", "--version" })) return;
-
-    const bytes = try emitLinkObject(alloc);
-    defer alloc.free(bytes);
-
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    try tmp.dir.writeFile(io, .{ .sub_path = "case.obj", .data = bytes });
-    const object_path = try tmp.dir.realPathFileAlloc(io, "case.obj", alloc);
-    defer alloc.free(object_path);
-
-    const readobj = try std.process.run(alloc, io, .{
-        .argv = &.{
-            "llvm-readobj",
-            "--file-headers",
-            "--sections",
-            "--symbols",
-            "--relocations",
-            object_path,
-        },
-    });
-    defer alloc.free(readobj.stdout);
-    defer alloc.free(readobj.stderr);
-    if (!readobj.term.success()) {
-        std.debug.print("llvm-readobj failed: {s}\n", .{readobj.stderr});
-        return error.TestUnexpectedResult;
+    const symtab_offset = symbolTableOffset(bytes);
+    for (expected_symbols, 0..) |expected, i| {
+        const symbol = parseSymbol(bytes, i);
+        try std.testing.expectEqualStrings(expected.name, symbol.name);
+        try std.testing.expectEqual(expected.value, symbol.value);
+        try std.testing.expectEqual(expected.section, symbol.section);
+        try std.testing.expectEqual(expected.sym_type, symbol.sym_type);
+        try std.testing.expectEqual(expected.storage, symbol.storage_class);
+        try std.testing.expectEqual(@as(u8, 0), symbol.aux_count);
     }
-    const expected = [_][]const u8{
-        "Format: COFF-x86-64",
-        "IMAGE_FILE_MACHINE_AMD64",
-        ".ingot_traps",
-        "IMAGE_REL_AMD64_REL32",
-        "IMAGE_REL_AMD64_ADDR64",
-        "external_fn",
-        "counter",
+    for (1..4) |i| {
+        const offset = readU32(bytes, symtab_offset + i * 18 + 4);
+        try std.testing.expect(offset >= 4);
+        try std.testing.expectEqualStrings(expected_symbols[i].name, readCString(bytes, strtab_offset + @as(usize, offset)));
+    }
+
+    const expected_relocs = [_]ParsedReloc{
+        .{ .offset = 0, .symbol_index = 2, .rel_type = 4 },
+        .{ .offset = 4, .symbol_index = 2, .rel_type = 6 },
+        .{ .offset = 8, .symbol_index = 3, .rel_type = 3 },
+        .{ .offset = 12, .symbol_index = 1, .rel_type = 3 },
     };
-    for (expected) |needle| {
-        try std.testing.expect(std.mem.indexOf(u8, readobj.stdout, needle) != null);
+    const expected_words = [_]u32{ 0x90000009, 0x91000129, 0x94000000, 0x14000000 };
+    for (expected_relocs, expected_words, 0..) |expected, word, i| {
+        const reloc = parseReloc(bytes, text_section.pointer_to_relocations + i * 10);
+        try std.testing.expectEqual(expected.offset, reloc.offset);
+        try std.testing.expectEqual(expected.symbol_index, reloc.symbol_index);
+        try std.testing.expectEqual(expected.rel_type, reloc.rel_type);
+        try std.testing.expectEqual(word, readU32(bytes, text_section.pointer_to_raw_data + expected.offset));
     }
 
-    if (!try toolAvailable(io, &.{ "llvm-objdump", "--version" })) return;
-
-    const objdump = try std.process.run(alloc, io, .{
-        .argv = &.{ "llvm-objdump", "-d", "-r", object_path },
-    });
-    defer alloc.free(objdump.stdout);
-    defer alloc.free(objdump.stderr);
-    if (!objdump.term.success()) {
-        std.debug.print("llvm-objdump failed: {s}\n", .{objdump.stderr});
-        return error.TestUnexpectedResult;
+    const traps_offset = traps_section.pointer_to_raw_data;
+    try std.testing.expectEqual(@as(u64, 4), readU64(bytes, traps_offset));
+    try std.testing.expectEqual(@as(u16, 42), readU16(bytes, traps_offset + 8));
+    try std.testing.expectEqual(@as(u32, 7), readU32(bytes, traps_offset + 12));
+    try std.testing.expectEqual(@as(u32, 9), readU32(bytes, traps_offset + 16));
+    try std.testing.expectEqual(@as(u64, 12), readU64(bytes, traps_offset + 24));
+    try std.testing.expectEqual(@as(u16, 3), readU16(bytes, traps_offset + 32));
+    for (0..2) |i| {
+        const reloc = parseReloc(bytes, traps_section.pointer_to_relocations + i * 10);
+        try std.testing.expectEqual(@as(u32, @intCast(i * 24)), reloc.offset);
+        try std.testing.expectEqual(@as(u32, 0), reloc.symbol_index);
+        try std.testing.expectEqual(@as(u16, 0x000E), reloc.rel_type);
     }
-    try std.testing.expect(std.mem.indexOf(u8, objdump.stdout, "IMAGE_REL_AMD64_REL32") != null);
-    try std.testing.expect(std.mem.indexOf(u8, objdump.stdout, "callq") != null);
+
+    const again = try coff.emitCoff64ForArch(
+        std.testing.allocator,
+        .aarch64,
+        &text,
+        &functions,
+        &relocs,
+        &data,
+        &globals,
+        &traps,
+    );
+    defer std.testing.allocator.free(again);
+    try std.testing.expectEqualSlices(u8, bytes, again);
 }
 
-test "COFF object links with a Windows toolchain" {
-    const alloc = std.testing.allocator;
-    const io = std.testing.io;
+test "COFF ARM64 encodes relocation addends in instructions and rejects invalid input" {
+    const text = [_]u8{
+        0x09, 0x00, 0x00, 0x90,
+        0x29, 0x01, 0x00, 0x91,
+        0x00, 0x00, 0x00, 0x94,
+        0x00, 0x00, 0x00, 0x14,
+    };
+    const functions = [_]codegen.FunctionInfo{
+        .{ .name = "arm_fn", .offset = 0, .size = 16 },
+    };
+    const relocs = [_]codegen.Reloc{
+        .{ .offset = 0, .symbol = "arm_counter", .kind = .adr_prel_pg_hi21, .addend = 0x1004 },
+        .{ .offset = 4, .symbol = "arm_counter", .kind = .add_abs_lo12_nc, .addend = 0x1004 },
+        .{ .offset = 8, .symbol = "external_fn", .kind = .call26, .addend = 0 },
+        .{ .offset = 12, .symbol = "arm_fn", .kind = .jump26, .addend = 0 },
+    };
 
-    var link_argv: []const []const u8 = &.{};
-    if (try toolAvailable(io, &.{ "x86_64-w64-mingw32-gcc", "--version" })) {
-        link_argv = &.{"x86_64-w64-mingw32-gcc"};
-    } else if (try toolAvailable(io, &.{ "zig", "version" })) {
-        link_argv = &.{ "zig", "cc", "-target", "x86_64-windows-gnu" };
-    } else {
-        return;
-    }
+    const bytes = try coff.emitCoff64ForArch(
+        std.testing.allocator,
+        .aarch64,
+        &text,
+        &functions,
+        &relocs,
+        &.{},
+        &.{},
+        &.{},
+    );
+    defer std.testing.allocator.free(bytes);
 
-    const bytes = try emitLinkObject(alloc);
-    defer alloc.free(bytes);
+    const text_section = parseSection(bytes, 0);
+    const base = text_section.pointer_to_raw_data;
+    try std.testing.expectEqual(@as(u32, 0x90008029), readU32(bytes, base));
+    try std.testing.expectEqual(@as(u32, 0x91001129), readU32(bytes, base + 4));
+    try std.testing.expectEqual(@as(u32, 0x94000000), readU32(bytes, base + 8));
+    try std.testing.expectEqual(@as(u32, 0x14000000), readU32(bytes, base + 12));
 
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    try tmp.dir.writeFile(io, .{ .sub_path = "case.obj", .data = bytes });
-    const harness =
-        \\long external_fn(long x) { return x; }
-        \\long answer(void);
-        \\long caller(long x);
-        \\int main(void) {
-        \\    return answer() == 42 && caller(2) == 9 ? 0 : 1;
-        \\}
-    ;
-    try tmp.dir.writeFile(io, .{ .sub_path = "harness.c", .data = harness });
+    const negative_reloc = [_]codegen.Reloc{
+        .{ .offset = 4, .symbol = "arm_counter", .kind = .add_abs_lo12_nc, .addend = -4 },
+    };
+    const negative_bytes = try coff.emitCoff64ForArch(
+        std.testing.allocator,
+        .aarch64,
+        &text,
+        &functions,
+        &negative_reloc,
+        &.{},
+        &.{},
+        &.{},
+    );
+    defer std.testing.allocator.free(negative_bytes);
+    const negative_base = parseSection(negative_bytes, 0).pointer_to_raw_data;
+    try std.testing.expectEqual(@as(u32, 0x913FF129), readU32(negative_bytes, negative_base + 4));
 
-    const object_path = try tmp.dir.realPathFileAlloc(io, "case.obj", alloc);
-    defer alloc.free(object_path);
-    const harness_path = try tmp.dir.realPathFileAlloc(io, "harness.c", alloc);
-    defer alloc.free(harness_path);
-    const exe_path = try std.fmt.allocPrint(alloc, "{s}.exe", .{object_path});
-    defer alloc.free(exe_path);
+    const call_addend = [_]codegen.Reloc{
+        .{ .offset = 8, .symbol = "external_fn", .kind = .call26, .addend = 4 },
+    };
+    try std.testing.expectError(
+        error.InvalidRelocation,
+        coff.emitCoff64ForArch(std.testing.allocator, .aarch64, &text, &functions, &call_addend, &.{}, &.{}, &.{}),
+    );
 
-    var argv: std.ArrayList([]const u8) = .empty;
-    defer argv.deinit(alloc);
-    try argv.appendSlice(alloc, link_argv);
-    try argv.appendSlice(alloc, &.{ harness_path, object_path, "-o", exe_path });
+    const unaligned = [_]codegen.Reloc{
+        .{ .offset = 2, .symbol = "arm_counter", .kind = .adr_prel_pg_hi21, .addend = 0 },
+    };
+    try std.testing.expectError(
+        error.InvalidRelocation,
+        coff.emitCoff64ForArch(std.testing.allocator, .aarch64, &text, &functions, &unaligned, &.{}, &.{}, &.{}),
+    );
 
-    const link = try std.process.run(alloc, io, .{ .argv = argv.items });
-    defer alloc.free(link.stdout);
-    defer alloc.free(link.stderr);
-    if (!link.term.success()) {
-        std.debug.print("Windows link failed: {s}\n", .{link.stderr});
-        return error.TestUnexpectedResult;
-    }
+    const past_end = [_]codegen.Reloc{
+        .{ .offset = 16, .symbol = "arm_counter", .kind = .add_abs_lo12_nc, .addend = 0 },
+    };
+    try std.testing.expectError(
+        error.InvalidRelocation,
+        coff.emitCoff64ForArch(std.testing.allocator, .aarch64, &text, &functions, &past_end, &.{}, &.{}, &.{}),
+    );
 
-    const linked = try std.Io.Dir.cwd().readFileAlloc(io, exe_path, alloc, .limited(64 * 1024 * 1024));
-    defer alloc.free(linked);
-    try std.testing.expectEqualSlices(u8, "MZ", linked[0..2]);
+    const addend_too_large = [_]codegen.Reloc{
+        .{ .offset = 0, .symbol = "arm_counter", .kind = .adr_prel_pg_hi21, .addend = 1 << 20 },
+    };
+    try std.testing.expectError(
+        error.InvalidRelocation,
+        coff.emitCoff64ForArch(std.testing.allocator, .aarch64, &text, &functions, &addend_too_large, &.{}, &.{}, &.{}),
+    );
+
+    const wrong_arch_kind = [_]codegen.Reloc{
+        .{ .offset = 0, .symbol = "arm_counter", .kind = .call32, .addend = -4 },
+    };
+    try std.testing.expectError(
+        error.RelocationArchMismatch,
+        coff.emitCoff64ForArch(std.testing.allocator, .aarch64, &text, &functions, &wrong_arch_kind, &.{}, &.{}, &.{}),
+    );
+
+    const x86_with_aarch64_kind = [_]codegen.Reloc{
+        .{ .offset = 0, .symbol = "arm_counter", .kind = .call26, .addend = 0 },
+    };
+    try std.testing.expectError(
+        error.RelocationArchMismatch,
+        coff.emitCoff64(std.testing.allocator, &text, &functions, &x86_with_aarch64_kind, &.{}, &.{}, &.{}),
+    );
 }

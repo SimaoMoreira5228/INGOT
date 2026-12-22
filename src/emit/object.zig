@@ -63,7 +63,7 @@ pub fn emitObjectBytesForArchFormat(
     arch: Arch,
     format: ObjectFormat,
 ) ![]u8 {
-    if (format == .coff and arch != .x86_64) return error.Unsupported;
+    if (format == .coff and arch != .x86_64 and arch != .aarch64) return error.Unsupported;
 
     const compiled = try compileModuleForArch(gpa, module, options, arch);
     defer freeCompiled(gpa, compiled);
