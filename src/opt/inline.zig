@@ -1,6 +1,8 @@
 const std = @import("std");
 const ir = @import("../ir/ir.zig");
 const edit = @import("edit.zig");
+const remarks = @import("../diagnostics/remarks.zig");
+const inline_remarks = @import("inline_remarks.zig");
 
 const Allocator = std.mem.Allocator;
 const Value = ir.Value;
@@ -29,6 +31,7 @@ const CallGraph = struct {
     scc_of: []u32,
     call_counts: []u32,
     callee_allowed: []bool,
+    recursive: []const bool,
 };
 
 const Tarjan = struct {
@@ -75,6 +78,15 @@ const Tarjan = struct {
 const unvisited: u32 = std.math.maxInt(u32);
 
 pub fn inlineModule(gpa: Allocator, module: *Module, opt_level: u8) !bool {
+    return inlineModuleWithRemarks(gpa, module, opt_level, null);
+}
+
+pub fn inlineModuleWithRemarks(
+    gpa: Allocator,
+    module: *Module,
+    opt_level: u8,
+    recorder: ?*remarks.Recorder,
+) !bool {
     if (opt_level == 0) return false;
     if (module.functions.items.len == 0) return false;
 
@@ -89,7 +101,7 @@ pub fn inlineModule(gpa: Allocator, module: *Module, opt_level: u8) !bool {
     for (graph.sccs) |scc| {
         for (scc) |func_index| {
             const caller = module.functions.items[func_index];
-            const inlined = try inlineFunctionCalls(temp, caller, func_index, &graph, limits);
+            const inlined = try inlineFunctionCalls(temp, caller, func_index, &graph, limits, recorder);
             changed = changed or inlined;
         }
     }
@@ -192,7 +204,38 @@ fn buildCallGraph(temp: Allocator, module: *Module) !CallGraph {
         .scc_of = scc_of,
         .call_counts = call_counts,
         .callee_allowed = callee_allowed,
+        .recursive = recursive,
     };
+}
+
+const CalleeReject = enum {
+    calling_convention,
+    tuple_return,
+    entry_shape,
+    secret,
+    frame_state,
+    tail_call,
+};
+
+fn calleeRejectReason(func: *const Function) ?CalleeReject {
+    if (!func.cc.isC()) return .calling_convention;
+    if (func.ret_type.isTuple()) return .tuple_return;
+    const entry = func.entry orelse return .entry_shape;
+    if (func.blocks.items.len == 0) return .entry_shape;
+    if (entry.params.items.len != 0) return .entry_shape;
+
+    for (func.params.items) |param| {
+        if (param.secret) return .secret;
+        if (param.frame_state.len != 0) return .frame_state;
+    }
+    for (func.values.items) |v| {
+        if (v.secret) return .secret;
+        if (v.frame_state.len != 0) return .frame_state;
+        if (v.op == .call and v.extra == .call) {
+            if (v.extra.call.tail) return .tail_call;
+        }
+    }
+    return null;
 }
 
 fn calleeAllowed(func: *const Function) bool {
@@ -223,6 +266,7 @@ fn inlineFunctionCalls(
     caller_index: u32,
     graph: *const CallGraph,
     limits: InlineLimits,
+    recorder: ?*remarks.Recorder,
 ) !bool {
     if (caller.entry == null) return false;
     if (caller.blocks.items.len == 0) return false;
@@ -239,11 +283,12 @@ fn inlineFunctionCalls(
     }
     if (sites.items.len == 0) return false;
 
+    const reporter = inline_remarks.Reporter.init(temp, caller, recorder);
     var caller_cost = analyzeFunction(caller).cost;
     var changed = false;
     for (sites.items) |call| {
         if (call.block == null) continue;
-        if (!try maybeInlineCall(temp, caller, call, caller_index, graph, limits, &caller_cost)) continue;
+        if (!try maybeInlineCall(temp, caller, call, caller_index, graph, limits, &caller_cost, &reporter)) continue;
         changed = true;
     }
 
@@ -261,51 +306,150 @@ fn maybeInlineCall(
     graph: *const CallGraph,
     limits: InlineLimits,
     caller_cost: *u64,
+    reporter: *const inline_remarks.Reporter,
 ) !bool {
     if (call.block == null) return false;
     if (call.next == null) return false;
     if (call.extra != .call) return false;
     const info = call.extra.call;
-    if (info.tail) return false;
-    if (!info.cc.isC()) return false;
-    if (call.secret) return false;
-    if (call.frame_state.len != 0) return false;
+    const label = if (reporter.rec != null) try calleeLabel(temp, info.callee) else "";
+    const loc = call.source_loc;
+
+    if (info.tail) {
+        try reporter.missedTail(label, loc);
+        return false;
+    }
+    if (!info.cc.isC()) {
+        try reporter.missedCallingConvention(label, inline_remarks.callingConventionName(info.cc), loc);
+        return false;
+    }
+    if (call.secret) {
+        try reporter.missedSecretSite(label, loc);
+        return false;
+    }
+    if (call.frame_state.len != 0) {
+        try reporter.missedFrameStateSite(label, loc);
+        return false;
+    }
     for (call.operands) |arg| {
-        if (arg.secret) return false;
+        if (arg.secret) {
+            try reporter.missedSecretArg(label, loc);
+            return false;
+        }
     }
 
     const callee = switch (info.callee) {
         .function => |f| f,
-        else => return false,
+        .symbol => {
+            try reporter.missedSymbol(label, loc);
+            return false;
+        },
+        .indirect => {
+            try reporter.missedIndirect(loc);
+            return false;
+        },
     };
-    const callee_index = graph.func_index.get(callee) orelse return false;
-    if (callee_index == caller_index) return false;
-    if (graph.scc_of[callee_index] == graph.scc_of[caller_index]) return false;
-    if (!graph.callee_allowed[callee_index]) return false;
-    if (callee == caller) return false;
-    if (!call.ty.eql(callee.ret_type)) return false;
-    if (call.operands.len != callee.params.items.len) return false;
+    const callee_index = graph.func_index.get(callee) orelse {
+        try reporter.missedCalleeNotDefined(label, loc);
+        return false;
+    };
+    if (callee_index == caller_index or callee == caller) {
+        try reporter.missedRecursionSelf(label, loc);
+        return false;
+    }
+    if (graph.scc_of[callee_index] == graph.scc_of[caller_index]) {
+        try reporter.missedRecursionMutual(label, loc);
+        return false;
+    }
+    if (!graph.callee_allowed[callee_index]) {
+        if (reporter.rec != null) {
+            if (graph.recursive[callee_index]) {
+                const scc_index = graph.scc_of[callee_index];
+                if (graph.sccs[scc_index].len > 1) {
+                    try reporter.missedCalleeRecursionMutual(label, loc);
+                } else {
+                    try reporter.missedCalleeRecursionSelf(label, loc);
+                }
+                return false;
+            }
+            const reason = calleeRejectReason(callee) orelse .entry_shape;
+            switch (reason) {
+                .calling_convention => try reporter.missedCallingConvention(
+                    label,
+                    inline_remarks.callingConventionName(callee.cc),
+                    loc,
+                ),
+                .tuple_return => try reporter.missedTupleReturn(label, loc),
+                .entry_shape => try reporter.missedEntryShape(label, loc),
+                .secret => try reporter.missedSecretCallee(label, loc),
+                .frame_state => try reporter.missedFrameStateCallee(label, loc),
+                .tail_call => try reporter.missedTailCallee(label, loc),
+            }
+        }
+        return false;
+    }
+    if (!call.ty.eql(callee.ret_type)) {
+        try reporter.missedSignature(label, loc);
+        return false;
+    }
+    if (call.operands.len != callee.params.items.len) {
+        try reporter.missedSignature(label, loc);
+        return false;
+    }
     for (call.operands, callee.params.items) |arg, param| {
-        if (!arg.ty.eql(param.ty)) return false;
+        if (!arg.ty.eql(param.ty)) {
+            try reporter.missedSignature(label, loc);
+            return false;
+        }
     }
 
     const stats = analyzeFunction(callee);
-    if (stats.blocks == 0) return false;
-    if (stats.blocks > max_callee_blocks) return false;
-    if (stats.values > max_callee_values) return false;
-    if (stats.cost == 0) return false;
+    if (stats.blocks == 0) {
+        try reporter.missedEntryShape(label, loc);
+        return false;
+    }
+    if (stats.blocks > max_callee_blocks) {
+        try reporter.missedBlocks(label, stats.blocks, max_callee_blocks, loc);
+        return false;
+    }
+    if (stats.values > max_callee_values) {
+        try reporter.missedValues(label, stats.values, max_callee_values, loc);
+        return false;
+    }
+    if (stats.cost == 0) {
+        try reporter.missedZeroCost(label, loc);
+        return false;
+    }
 
     var callee_limit = limits.callee_cost_limit;
     if (graph.call_counts[callee_index] == 1) {
         callee_limit = callee_limit *| single_site_multiplier;
     }
-    if (stats.cost > callee_limit) return false;
-    if (caller_cost.* > limits.caller_growth_limit) return false;
-    if (stats.cost > limits.caller_growth_limit - caller_cost.*) return false;
+    if (stats.cost > callee_limit) {
+        try reporter.missedCostLimit(label, stats.cost, callee_limit, loc);
+        return false;
+    }
+    if (caller_cost.* > limits.caller_growth_limit) {
+        try reporter.missedGrowth(label, caller_cost.*, stats.cost, limits.caller_growth_limit, loc);
+        return false;
+    }
+    if (stats.cost > limits.caller_growth_limit - caller_cost.*) {
+        try reporter.missedGrowth(label, caller_cost.*, stats.cost, limits.caller_growth_limit, loc);
+        return false;
+    }
 
     try performInline(temp, caller, call, callee);
+    try reporter.applied(label, stats.cost, stats.blocks, stats.values, loc);
     caller_cost.* += stats.cost;
     return true;
+}
+
+fn calleeLabel(temp: Allocator, callee: ir.Callee) ![]const u8 {
+    return switch (callee) {
+        .function => |func| try std.fmt.allocPrint(temp, "@{s}", .{func.name}),
+        .symbol => |name| try std.fmt.allocPrint(temp, "@{s}", .{name}),
+        .indirect => "indirect",
+    };
 }
 
 fn performInline(

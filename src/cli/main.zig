@@ -26,6 +26,7 @@ const Command = enum {
     encode,
     from_qbe,
     dump,
+    explain,
 };
 
 pub fn main(init: std.process.Init) !void {
@@ -59,6 +60,7 @@ fn run(init: std.process.Init) !void {
         .encode => try cmdEncode(init, args[2..]),
         .from_qbe => try cmdFromQbe(init, args[2..]),
         .dump => try cmdDump(init, args[2..]),
+        .explain => try cmdExplain(init, args[2..]),
     }
 }
 
@@ -73,6 +75,7 @@ fn parseCommand(s: []const u8) ?Command {
     if (std.mem.eql(u8, s, "encode")) return .encode;
     if (std.mem.eql(u8, s, "from-qbe")) return .from_qbe;
     if (std.mem.eql(u8, s, "dump")) return .dump;
+    if (std.mem.eql(u8, s, "explain")) return .explain;
     return null;
 }
 
@@ -92,6 +95,8 @@ fn printUsage(io: Io) !void {
         \\  encode <file.ig> -o <out.igb>
         \\  from-qbe <file.ssa> -o <out.ig|out.igb>
         \\  dump <file.ig|.igb>
+        \\  explain --why-not <vectorized|inlined> [-O0|-O1|-O2|-O3] [--target t] <file.ig|.igb> [selector]
+        \\    selector: @func[:loop.N] or @caller -> @callee
         \\  version
         \\
     );
@@ -249,6 +254,67 @@ fn cmdDump(init: std.process.Init, args: []const []const u8) !void {
     const out = try text.printModule(init.gpa, module);
     defer init.gpa.free(out);
     try writeStdout(init.io, out);
+}
+
+fn cmdExplain(init: std.process.Init, args: []const []const u8) !void {
+    var input: ?[]const u8 = null;
+    var why_not: ?[]const u8 = null;
+    var opt_level: u8 = 3;
+    var target: []const u8 = "x86_64-linux";
+    var selector_tokens: std.ArrayList([]const u8) = .empty;
+    defer selector_tokens.deinit(init.gpa);
+
+    var i: usize = 0;
+    while (i < args.len) : (i += 1) {
+        const arg = args[i];
+        if (std.mem.eql(u8, arg, "--why-not")) {
+            i += 1;
+            if (i >= args.len) return error.MissingWhyNot;
+            why_not = args[i];
+        } else if (std.mem.eql(u8, arg, "--target")) {
+            i += 1;
+            if (i >= args.len) return error.MissingTarget;
+            target = args[i];
+        } else if (parseOptFlag(arg)) |level| {
+            opt_level = level;
+        } else if (std.mem.startsWith(u8, arg, "-")) {
+            return error.UnknownOption;
+        } else if (input == null) {
+            input = arg;
+        } else {
+            try selector_tokens.append(init.gpa, arg);
+        }
+    }
+
+    const kind = why_not orelse return error.MissingWhyNot;
+    if (!ingot.remarks.isValidWhyNot(kind)) return error.InvalidWhyNot;
+    const path = input orelse return error.MissingInput;
+    const unit = try explainVecUnit(target);
+    const selector = if (selector_tokens.items.len == 0)
+        null
+    else
+        try std.mem.join(init.gpa, " ", selector_tokens.items);
+    defer if (selector) |selector_text| init.gpa.free(selector_text);
+
+    const module = try loadModuleWithSource(init, path);
+    defer destroyModuleContext(moduleContext(module));
+
+    var recorder = ingot.remarks.Recorder.init(init.gpa);
+    defer recorder.deinit();
+    try ingot.opt.optimizeModuleWithOptions(init.gpa, module, opt_level, .{
+        .unit = unit,
+        .remarks = &recorder,
+    });
+
+    const output = try ingot.remarks.formatExplain(init.gpa, recorder.remarks.items, kind, selector);
+    defer init.gpa.free(output);
+    try writeStdout(init.io, output);
+}
+
+fn explainVecUnit(target: []const u8) !?*const ingot.encode.VecUnitDesc {
+    if (std.mem.startsWith(u8, target, "x86_64")) return ingot.encode.findVecUnit("sse");
+    if (std.mem.startsWith(u8, target, "aarch64") or std.mem.startsWith(u8, target, "riscv64")) return null;
+    return error.UnsupportedTarget;
 }
 
 fn writeStdout(io: Io, bytes: []const u8) !void {

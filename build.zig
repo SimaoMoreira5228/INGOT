@@ -208,6 +208,31 @@ pub fn build(b: *std.Build) void {
     const run_capi_compile_test = b.addRunArtifact(capi_compile_test);
     test_step.dependOn(&run_capi_compile_test.step);
 
+    const cli_explain_check = b.addSystemCommand(&.{
+        "sh",
+        "-c",
+        \\cli="$1"
+        \\fixture="$2"
+        \\vec=$("$cli" explain --why-not vectorized "$fixture" @vecadd:loop.1)
+        \\printf '%s\n' "$vec" | grep -q '^# loop.1 in @vecadd was vectorized:'
+        \\printf '%s\n' "$vec" | grep -q 'vectorized with v4xi32 (4 lanes), scalar epilogue'
+        \\bad=$("$cli" explain --why-not vectorized "$fixture" @badloop:loop.1)
+        \\printf '%s\n' "$bad" | grep -q '^# loop.1 in @badloop was not vectorized:'
+        \\printf '%s\n' "$bad" | grep -q 'legality: loop body contains a call'
+        \\inl=$("$cli" explain --why-not inlined "$fixture" '@caller -> @add1')
+        \\printf '%s\n' "$inl" | grep -q '^# @caller -> @add1 was inlined:'
+        \\tail=$("$cli" explain --why-not inlined "$fixture" '@tailcaller -> @add1')
+        \\printf '%s\n' "$tail" | grep -q '^# @tailcaller -> @add1 was not inlined:'
+        \\printf '%s\n' "$tail" | grep -q 'tail call'
+        \\none=$("$cli" explain --why-not vectorized -O0 "$fixture")
+        \\printf '%s\n' "$none" | grep -q '^# no remarks matched$'
+        ,
+        "sh",
+    });
+    cli_explain_check.addArtifactArg(cli);
+    cli_explain_check.addFileArg(b.path("tests/ir/explain.ig"));
+    test_step.dependOn(&cli_explain_check.step);
+
     const cli_diff_sum = b.addRunArtifact(cli);
     cli_diff_sum.addArgs(&.{ "diff", "--func", "sum" });
     cli_diff_sum.addFileArg(b.path("tests/ir/sum.ig"));
