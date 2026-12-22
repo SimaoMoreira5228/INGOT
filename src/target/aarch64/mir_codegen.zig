@@ -329,10 +329,16 @@ pub fn compileFunction(
     relocs: *std.ArrayList(ct.Reloc),
     traps: *std.ArrayList(ct.TrapInfo),
     recorder: debug_info.Recorder,
+    opt_level: u8,
 ) Error!FunctionInfo {
     const mir_func = try mir_lower.lower(arena, func, &mir_config.lower_config);
     try mir_opt.optimize(arena, mir_func, &mir_config.opt_config);
-    const alloc = try regalloc.allocate(arena, mir_func, &mir_config.target_config);
+    const alloc = try regalloc.allocateWithOptions(
+        arena,
+        mir_func,
+        &mir_config.target_config,
+        .{ .opt_level = opt_level },
+    );
 
     var max_params: usize = 0;
     for (mir_func.blocks) |block| {

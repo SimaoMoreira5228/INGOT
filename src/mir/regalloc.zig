@@ -3,27 +3,14 @@ const mir = @import("mir.zig");
 const mir_analysis = @import("analysis.zig");
 const mir_coalesce = @import("coalesce.zig");
 const mir_target = @import("target.zig");
+const ssa_alloc = @import("ssa_alloc.zig");
 
-pub const Location = union(enum) {
-    gpr: u8,
-    fpr: u8,
-    slot,
-    unused,
-};
+pub const Location = ssa_alloc.Location;
+pub const Entry = ssa_alloc.Entry;
+pub const Alloc = ssa_alloc.Alloc;
 
-pub const Entry = struct {
-    vreg: mir.VReg,
-    start: u32,
-    end: u32,
-    location: Location = .slot,
-};
-
-pub const Alloc = struct {
-    locations: []Location,
-    entries: []Entry,
-    callee_used: []bool,
-    callee_fpr_used: []bool,
-    representative: []mir.VReg,
+pub const Options = struct {
+    opt_level: u8 = 0,
 };
 
 const BlockLayout = struct {
@@ -557,6 +544,24 @@ fn intParamCount(func: *const mir.Function) usize {
 }
 
 pub fn allocate(arena: std.mem.Allocator, func: *mir.Function, config: *const mir_target.Config) !Alloc {
+    return allocateWithOptions(arena, func, config, .{});
+}
+
+pub fn allocateWithOptions(
+    arena: std.mem.Allocator,
+    func: *mir.Function,
+    config: *const mir_target.Config,
+    options: Options,
+) !Alloc {
+    if (options.opt_level >= 1) {
+        if (try ssa_alloc.tryAllocate(arena, func, config, options.opt_level)) |alloc| {
+            return alloc;
+        }
+    }
+    return allocateLinear(arena, func, config);
+}
+
+fn allocateLinear(arena: std.mem.Allocator, func: *mir.Function, config: *const mir_target.Config) !Alloc {
     const vcount = func.vregs.len;
     if (func.entry >= func.blocks.len and func.blocks.len != 0) return error.InvalidBlock;
 
