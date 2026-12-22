@@ -1,4 +1,4 @@
-const mir = @import("../../mir/mir.zig");
+const mir = @import("mir.zig");
 
 pub fn addEdgeUses(counts: []u32, edge: mir.Edge) void {
     for (edge.args) |arg| {

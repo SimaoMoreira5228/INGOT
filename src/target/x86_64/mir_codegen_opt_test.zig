@@ -5,10 +5,11 @@ const builder_mod = @import("../../ir/builder.zig");
 const jit_mod = @import("../../jit/jit.zig");
 const interp = @import("../../interp/interp.zig");
 const mir = @import("../../mir/mir.zig");
-const mir_lower = @import("mir_lower.zig");
-const mir_opt = @import("mir_opt.zig");
-const mir_regalloc = @import("mir_regalloc.zig");
-const mir_frame = @import("mir_frame.zig");
+const mir_lower = @import("../../mir/lower.zig");
+const mir_opt = @import("../../mir/opt.zig");
+const mir_regalloc = @import("../../mir/regalloc.zig");
+const mir_frame = @import("../../mir/frame.zig");
+const mir_config = @import("mir_config.zig");
 
 const Jit = jit_mod.Jit;
 const FunctionBuilder = builder_mod.FunctionBuilder;
@@ -29,9 +30,9 @@ fn lowerOptimized(func: *const ir.Function) !Lowered {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     errdefer arena.deinit();
     const allocator = arena.allocator();
-    const mir_func = try mir_lower.lower(allocator, func);
-    try mir_opt.optimize(allocator, mir_func);
-    const alloc = try mir_regalloc.allocate(allocator, mir_func);
+    const mir_func = try mir_lower.lower(allocator, func, &mir_config.lower_config);
+    try mir_opt.optimize(allocator, mir_func, &mir_config.opt_config);
+    const alloc = try mir_regalloc.allocate(allocator, mir_func, &mir_config.target_config);
     return .{
         .arena = arena,
         .mir_func = mir_func,
@@ -45,8 +46,8 @@ fn locationEql(a: mir_regalloc.Location, b: mir_regalloc.Location) bool {
             .gpr => |br| ar == br,
             else => false,
         },
-        .xmm => |ax| switch (b) {
-            .xmm => |bx| ax == bx,
+        .fpr => |ax| switch (b) {
+            .fpr => |bx| ax == bx,
             else => false,
         },
         .slot => switch (b) {
@@ -207,7 +208,7 @@ test "mir coalesces loop-carried integer and float params" {
                 const arg_loc = lowered_float.alloc.locations[arg];
                 try std.testing.expect(locationEql(param_loc, arg_loc));
                 if (lowered_float.mir_func.vregs[param].ty.isFloat()) {
-                    try std.testing.expect(param_loc == .xmm);
+                    try std.testing.expect(param_loc == .fpr);
                 } else {
                     try std.testing.expect(param_loc == .gpr);
                 }
@@ -433,7 +434,13 @@ test "mir prologue uses rsp frame slots and aligns calls" {
     for (id_lowered.mir_func.blocks) |block| {
         id_max_params = @max(id_max_params, block.params.len);
     }
-    const id_frame = try mir_frame.layoutFrame(id_lowered.arena.allocator(), id_lowered.mir_func, &id_lowered.alloc, id_max_params);
+    const id_frame = try mir_frame.layoutFrame(
+        id_lowered.arena.allocator(),
+        id_lowered.mir_func,
+        &id_lowered.alloc,
+        id_max_params,
+        &mir_config.target_config,
+    );
     try std.testing.expectEqual(@as(u32, 0), id_frame.frame_size);
 
     var call_lowered = try lowerOptimized(with_call);
@@ -442,7 +449,13 @@ test "mir prologue uses rsp frame slots and aligns calls" {
     for (call_lowered.mir_func.blocks) |block| {
         call_max_params = @max(call_max_params, block.params.len);
     }
-    const call_frame = try mir_frame.layoutFrame(call_lowered.arena.allocator(), call_lowered.mir_func, &call_lowered.alloc, call_max_params);
+    const call_frame = try mir_frame.layoutFrame(
+        call_lowered.arena.allocator(),
+        call_lowered.mir_func,
+        &call_lowered.alloc,
+        call_max_params,
+        &mir_config.target_config,
+    );
     var call_callee_count: usize = 0;
     for (call_lowered.alloc.callee_used) |used| {
         if (used) call_callee_count += 1;
@@ -455,7 +468,13 @@ test "mir prologue uses rsp frame slots and aligns calls" {
     for (alloca_lowered.mir_func.blocks) |block| {
         alloca_max_params = @max(alloca_max_params, block.params.len);
     }
-    const alloca_frame = try mir_frame.layoutFrame(alloca_lowered.arena.allocator(), alloca_lowered.mir_func, &alloca_lowered.alloc, alloca_max_params);
+    const alloca_frame = try mir_frame.layoutFrame(
+        alloca_lowered.arena.allocator(),
+        alloca_lowered.mir_func,
+        &alloca_lowered.alloc,
+        alloca_max_params,
+        &mir_config.target_config,
+    );
     try std.testing.expect(alloca_frame.frame_size > 0);
     var saw_alloca = false;
     for (alloca_frame.alloca_disp) |disp| {

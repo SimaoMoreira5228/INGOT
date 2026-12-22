@@ -1,7 +1,11 @@
 const std = @import("std");
-const mir = @import("../../mir/mir.zig");
-const mir_analysis = @import("mir_analysis.zig");
-const mir_cfg = @import("mir_cfg.zig");
+const mir = @import("mir.zig");
+const mir_analysis = @import("analysis.zig");
+const mir_cfg = @import("cfg.zig");
+
+pub const Config = struct {
+    immediate_bits: u16,
+};
 
 const DefRef = struct {
     block: u32,
@@ -42,10 +46,12 @@ fn signExtendTo64(value: u64, bits: u16) u64 {
     return masked | ~((sign_bit - 1) | sign_bit);
 }
 
-fn fitsImm32(value: u64, bits: u16) bool {
-    if (bits < 64) return true;
+fn fitsImmediate(value: u64, bits: u16, config: *const Config) bool {
+    if (bits <= config.immediate_bits) return true;
+    if (config.immediate_bits >= 64) return true;
     const signed: i64 = @bitCast(value);
-    return signed >= std.math.minInt(i32) and signed <= std.math.maxInt(i32);
+    const limit: i64 = @as(i64, 1) << @intCast(config.immediate_bits - 1);
+    return signed >= -limit and signed <= limit - 1;
 }
 
 fn fitsDisp(value: u64) ?i32 {
@@ -318,6 +324,7 @@ fn foldIntBinary(
     is_const: []const bool,
     values: []const u64,
     inst: *mir.Inst,
+    config: *const Config,
 ) !void {
     if (inst.operands.len != 2) return;
     var lhs = inst.operands[0];
@@ -335,7 +342,7 @@ fn foldIntBinary(
     if (!is_const[rhs]) return;
     const value = values[rhs];
     if (inst.op != .shl and inst.op != .lshr and inst.op != .ashr) {
-        if (!fitsImm32(value, inst.ty.bits)) return;
+        if (!fitsImmediate(value, inst.ty.bits, config)) return;
     }
     inst.operands = try singleOperand(arena, lhs);
     inst.imm = value;
@@ -375,6 +382,7 @@ fn foldIcmp(
     is_const: []const bool,
     values: []const u64,
     inst: *mir.Inst,
+    config: *const Config,
 ) !void {
     if (inst.operands.len != 2) return;
     const pred = switch (inst.extra) {
@@ -403,7 +411,7 @@ fn foldIcmp(
     } else if (lhs_ty.bits < 64) {
         effective = maskToBits(raw, lhs_ty.bits);
     }
-    if (!fitsImm32(effective, 64)) return;
+    if (!fitsImmediate(effective, 64, config)) return;
 
     inst.operands = try singleOperand(arena, lhs);
     inst.imm = effective;
@@ -529,6 +537,7 @@ fn transformInst(
     defs: []const ?DefRef,
     constants: *const Constants,
     original: mir.Inst,
+    config: *const Config,
 ) !mir.Inst {
     if (try simplifyBoolCompare(arena, func, defs, constants, original)) |simplified| {
         return simplified;
@@ -536,9 +545,9 @@ fn transformInst(
     var inst = original;
     switch (original.op) {
         .add, .sub, .mul, .and_, .or_, .xor, .shl, .lshr, .ashr => {
-            try foldIntBinary(arena, constants.is_const, constants.values, &inst);
+            try foldIntBinary(arena, constants.is_const, constants.values, &inst, config);
         },
-        .icmp => try foldIcmp(arena, func, constants.is_const, constants.values, &inst),
+        .icmp => try foldIcmp(arena, func, constants.is_const, constants.values, &inst, config),
         .ptradd => try foldPtrAdd(arena, func, constants.is_const, constants.values, &inst),
         .load, .store => try foldMemory(arena, func, defs, constants, &inst),
         else => {},
@@ -698,7 +707,7 @@ fn eliminateDead(
     }
 }
 
-pub fn optimize(arena: std.mem.Allocator, func: *mir.Function) !void {
+pub fn optimize(arena: std.mem.Allocator, func: *mir.Function, config: *const Config) !void {
     const constants = try computeConstants(arena, func);
     const defs = try collectDefs(arena, func);
 
@@ -709,7 +718,7 @@ pub fn optimize(arena: std.mem.Allocator, func: *mir.Function) !void {
 
     for (func.blocks, 0..) |block, block_index| {
         for (block.insts) |inst| {
-            const transformed = try transformInst(arena, func, defs, &constants, inst);
+            const transformed = try transformInst(arena, func, defs, &constants, inst, config);
             try lists[block_index].append(arena, transformed);
         }
     }

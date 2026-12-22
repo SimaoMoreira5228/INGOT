@@ -1,6 +1,6 @@
 const std = @import("std");
-const mir = @import("../../mir/mir.zig");
-const mir_analysis = @import("mir_analysis.zig");
+const mir = @import("mir.zig");
+const mir_analysis = @import("analysis.zig");
 
 const Flow = struct {
     use_set: []bool,

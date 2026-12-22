@@ -5,9 +5,10 @@ const builder_mod = @import("../../ir/builder.zig");
 const interp = @import("../../interp/interp.zig");
 const jit_mod = @import("../../jit/jit.zig");
 const mir = @import("../../mir/mir.zig");
-const mir_lower = @import("mir_lower.zig");
-const mir_opt = @import("mir_opt.zig");
-const mir_regalloc = @import("mir_regalloc.zig");
+const mir_lower = @import("../../mir/lower.zig");
+const mir_opt = @import("../../mir/opt.zig");
+const mir_regalloc = @import("../../mir/regalloc.zig");
+const mir_config = @import("mir_config.zig");
 
 const Jit = jit_mod.Jit;
 const FunctionBuilder = builder_mod.FunctionBuilder;
@@ -26,9 +27,9 @@ fn lowerOptimized(func: *const ir.Function) !struct {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     errdefer arena.deinit();
     const allocator = arena.allocator();
-    const mir_func = try mir_lower.lower(allocator, func);
-    try mir_opt.optimize(allocator, mir_func);
-    const alloc = try mir_regalloc.allocate(allocator, mir_func);
+    const mir_func = try mir_lower.lower(allocator, func, &mir_config.lower_config);
+    try mir_opt.optimize(allocator, mir_func, &mir_config.opt_config);
+    const alloc = try mir_regalloc.allocate(allocator, mir_func, &mir_config.target_config);
     return .{
         .arena = arena,
         .mir_func = mir_func,

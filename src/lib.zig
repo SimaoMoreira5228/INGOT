@@ -72,4 +72,5 @@ test {
     _ = @import("jit/jit_tail_test.zig");
     _ = @import("jit/jit_callconv_test.zig");
     _ = @import("qbe_test.zig");
+    _ = @import("mir/shared_test.zig");
 }

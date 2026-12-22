@@ -1,6 +1,7 @@
 const std = @import("std");
 const mir = @import("../../mir/mir.zig");
 const encode = @import("x86_64_gen");
+const mir_config = @import("mir_config.zig");
 
 const AddrOperand = encode.AddrMode;
 
@@ -20,7 +21,7 @@ fn resolveAddress(ctx: anytype, inst: mir.Inst, base_vreg: ?mir.VReg) !AddrOpera
         const vreg = base_vreg orelse return error.MissingSlot;
         const location = try ctx.locationOf(vreg);
         switch (location) {
-            .gpr => |reg| base = reg,
+            .gpr => |id| base = try mir_config.regFromId(id),
             .slot => {
                 try ctx.loadRaw(vreg, .rcx);
                 base = .rcx;
@@ -33,7 +34,7 @@ fn resolveAddress(ctx: anytype, inst: mir.Inst, base_vreg: ?mir.VReg) !AddrOpera
     if (inst.addr_index) |index_vreg| {
         const location = try ctx.locationOf(index_vreg);
         switch (location) {
-            .gpr => |reg| index_reg = reg,
+            .gpr => |id| index_reg = try mir_config.regFromId(id),
             .slot => {
                 const scratch: encode.Reg = if (base == .rcx) .rdx else .rcx;
                 try ctx.loadRaw(index_vreg, scratch);
@@ -174,11 +175,12 @@ pub fn emitStore(ctx: anytype, inst: mir.Inst) !void {
 
     const value_location = try ctx.locationOf(value);
     switch (value_location) {
-        .gpr => |reg| {
+        .gpr => |id| {
+            const reg = try mir_config.regFromId(id);
             try emitStoreBits(ctx, addr, reg, ty);
             return;
         },
-        .xmm => |xmm| {
+        .fpr => |xmm| {
             if (ty.kind != .float) return error.Unsupported;
             try emitStoreFloat(ctx, addr, xmm, ty);
             return;

@@ -1,17 +1,12 @@
 const std = @import("std");
-const mir = @import("../../mir/mir.zig");
-const encode = @import("x86_64_gen");
-const mir_analysis = @import("mir_analysis.zig");
-const mir_coalesce = @import("mir_coalesce.zig");
-
-pub const pool_gprs = [_]encode.Reg{ .r10, .r11, .rbx, .rbp, .r12, .r13, .r14, .r15 };
-const leaf_pool_gprs = [_]encode.Reg{ .r10, .r11, .rdi, .rsi, .r8, .r9, .rbx, .rbp, .r12, .r13, .r14, .r15 };
-pub const pool_xmms = [_]u8{ 8, 9, 10, 11, 12, 13, 14, 15 };
-pub const callee_gprs = [_]encode.Reg{ .rbx, .rbp, .r12, .r13, .r14, .r15 };
+const mir = @import("mir.zig");
+const mir_analysis = @import("analysis.zig");
+const mir_coalesce = @import("coalesce.zig");
+const mir_target = @import("target.zig");
 
 pub const Location = union(enum) {
-    gpr: encode.Reg,
-    xmm: u8,
+    gpr: u8,
+    fpr: u8,
     slot,
     unused,
 };
@@ -26,7 +21,8 @@ pub const Entry = struct {
 pub const Alloc = struct {
     locations: []Location,
     entries: []Entry,
-    callee_used: [callee_gprs.len]bool,
+    callee_used: []bool,
+    callee_fpr_used: []bool,
     representative: []mir.VReg,
 };
 
@@ -372,32 +368,32 @@ fn sortEntries(entries: []Entry) void {
     }
 }
 
-fn gprPoolIndex(reg: encode.Reg, pool: []const encode.Reg) usize {
+fn poolIndex(reg: u8, pool: []const u8) ?usize {
     for (pool, 0..) |candidate, i| {
         if (candidate == reg) return i;
     }
-    return 0;
+    return null;
 }
 
-fn markUsed(used: []bool, location: Location, pool: []const encode.Reg, comptime is_float: bool) void {
+fn markUsed(used: []bool, location: Location, pool: []const u8, comptime is_float: bool) void {
     switch (location) {
         .gpr => |reg| if (!is_float) {
-            used[gprPoolIndex(reg, pool)] = true;
+            if (poolIndex(reg, pool)) |index| used[index] = true;
         },
-        .xmm => |xmm| if (is_float) {
-            used[xmm - 8] = true;
+        .fpr => |fpr| if (is_float) {
+            if (poolIndex(fpr, pool)) |index| used[index] = true;
         },
         .slot, .unused => {},
     }
 }
 
-fn clearUsed(used: []bool, location: Location, pool: []const encode.Reg, comptime is_float: bool) void {
+fn clearUsed(used: []bool, location: Location, pool: []const u8, comptime is_float: bool) void {
     switch (location) {
         .gpr => |reg| if (!is_float) {
-            used[gprPoolIndex(reg, pool)] = false;
+            if (poolIndex(reg, pool)) |index| used[index] = false;
         },
-        .xmm => |xmm| if (is_float) {
-            used[xmm - 8] = false;
+        .fpr => |fpr| if (is_float) {
+            if (poolIndex(fpr, pool)) |index| used[index] = false;
         },
         .slot, .unused => {},
     }
@@ -410,37 +406,35 @@ fn crossesCall(start: u32, end: u32, call_positions: []const u32) bool {
     return false;
 }
 
-const caller_gpr_count: usize = 2;
-const leaf_caller_gpr_count: usize = 6;
+fn idInPool(reg: u8, pool: []const u8) bool {
+    for (pool) |candidate| {
+        if (candidate == reg) return true;
+    }
+    return false;
+}
 
-fn locationIsCallee(location: Location) bool {
+fn locationIsCallee(config: *const mir_target.Config, location: Location) bool {
     return switch (location) {
-        .gpr => |reg| blk: {
-            for (callee_gprs) |callee| {
-                if (reg == callee) break :blk true;
-            }
-            break :blk false;
-        },
+        .gpr => |reg| idInPool(reg, config.callee_gprs),
+        .fpr => |fpr| idInPool(fpr, config.callee_fprs),
         else => false,
     };
 }
 
-fn poolLocation(pool: []const encode.Reg, pool_index: usize, comptime is_float: bool) Location {
+fn poolLocation(pool: []const u8, pool_index: usize, comptime is_float: bool) Location {
     if (is_float) {
-        return .{ .xmm = pool_xmms[pool_index] };
+        return .{ .fpr = pool[pool_index] };
     }
     return .{ .gpr = pool[pool_index] };
 }
 
 fn findFreePoolIndex(
-    pool: []const encode.Reg,
+    pool: []const u8,
     used: []const bool,
     crossing: bool,
     caller_count: usize,
-    comptime is_float: bool,
 ) ?usize {
     if (crossing) {
-        if (is_float) return null;
         var pool_index = caller_count;
         while (pool_index < pool.len) : (pool_index += 1) {
             if (!used[pool_index]) return pool_index;
@@ -449,14 +443,7 @@ fn findFreePoolIndex(
     }
 
     var pool_index: usize = 0;
-    if (is_float) {
-        while (pool_index < pool_xmms.len) : (pool_index += 1) {
-            if (!used[pool_index]) return pool_index;
-        }
-        return null;
-    }
-
-    while (pool_index < caller_count) : (pool_index += 1) {
+    while (pool_index < caller_count and pool_index < pool.len) : (pool_index += 1) {
         if (!used[pool_index]) return pool_index;
     }
     while (pool_index < pool.len) : (pool_index += 1) {
@@ -470,12 +457,15 @@ fn allocateClass(
     scratch: []usize,
     func: *const mir.Function,
     call_positions: []const u32,
-    pool: []const encode.Reg,
-    caller_count: usize,
+    config: *const mir_target.Config,
+    gpr_pool: []const u8,
+    gpr_caller_count: usize,
     comptime is_float: bool,
 ) void {
-    var used: [16]bool = @splat(false);
+    var used: [256]bool = @splat(false);
     var active_len: usize = 0;
+    const pool = if (is_float) config.fpr_pool else gpr_pool;
+    const caller_count = if (is_float) config.fpr_caller_count else gpr_caller_count;
 
     for (entries, 0..) |*entry, entry_index| {
         const ty = func.vregs[entry.vreg].ty;
@@ -494,12 +484,8 @@ fn allocateClass(
         }
 
         const crossing = crossesCall(entry.start, entry.end, call_positions);
-        if (is_float and crossing) {
-            entry.location = .slot;
-            continue;
-        }
 
-        if (findFreePoolIndex(pool, &used, crossing, caller_count, is_float)) |pool_index| {
+        if (findFreePoolIndex(pool, &used, crossing, caller_count)) |pool_index| {
             entry.location = poolLocation(pool, pool_index, is_float);
             markUsed(&used, entry.location, pool, is_float);
             scratch[active_len] = entry_index;
@@ -512,7 +498,7 @@ fn allocateClass(
         for (scratch[0..active_len], 0..) |active_index, slot| {
             const candidate = entries[active_index];
             if (crossing) {
-                if (!locationIsCallee(candidate.location)) continue;
+                if (!locationIsCallee(config, candidate.location)) continue;
             } else if (crossesCall(candidate.start, candidate.end, call_positions)) {
                 continue;
             }
@@ -569,7 +555,7 @@ fn intParamCount(func: *const mir.Function) usize {
     return count;
 }
 
-pub fn allocate(arena: std.mem.Allocator, func: *mir.Function) !Alloc {
+pub fn allocate(arena: std.mem.Allocator, func: *mir.Function, config: *const mir_target.Config) !Alloc {
     const vcount = func.vregs.len;
     if (func.entry >= func.blocks.len and func.blocks.len != 0) return error.InvalidBlock;
 
@@ -671,10 +657,10 @@ pub fn allocate(arena: std.mem.Allocator, func: *mir.Function) !Alloc {
 
     const scratch = try arena.alloc(usize, entries.len);
     const use_leaf_pool = !functionHasCall(func) and intParamCount(func) <= 1;
-    const pool: []const encode.Reg = if (use_leaf_pool) &leaf_pool_gprs else &pool_gprs;
-    const caller_count: usize = if (use_leaf_pool) leaf_caller_gpr_count else caller_gpr_count;
-    allocateClass(entries, scratch, func, call_positions.items, pool, caller_count, true);
-    allocateClass(entries, scratch, func, call_positions.items, pool, caller_count, false);
+    const pool: []const u8 = if (use_leaf_pool) config.leaf_gpr_pool else config.gpr_pool;
+    const caller_count: usize = if (use_leaf_pool) config.leaf_gpr_caller_count else config.gpr_caller_count;
+    allocateClass(entries, scratch, func, call_positions.items, config, pool, caller_count, true);
+    allocateClass(entries, scratch, func, call_positions.items, config, pool, caller_count, false);
 
     const locations = try arena.alloc(Location, vcount);
     @memset(locations, .unused);
@@ -688,13 +674,23 @@ pub fn allocate(arena: std.mem.Allocator, func: *mir.Function) !Alloc {
         }
     }
 
-    var callee_used: [callee_gprs.len]bool = @splat(false);
+    const callee_used = try arena.alloc(bool, config.callee_gprs.len);
+    @memset(callee_used, false);
+    const callee_fpr_used = try arena.alloc(bool, config.callee_fprs.len);
+    @memset(callee_fpr_used, false);
     for (entries) |entry| {
         switch (entry.location) {
             .gpr => |reg| {
-                for (callee_gprs, 0..) |callee, callee_index| {
+                for (config.callee_gprs, 0..) |callee, callee_index| {
                     if (reg == callee) {
                         callee_used[callee_index] = true;
+                    }
+                }
+            },
+            .fpr => |fpr| {
+                for (config.callee_fprs, 0..) |callee, callee_index| {
+                    if (fpr == callee) {
+                        callee_fpr_used[callee_index] = true;
                     }
                 }
             },
@@ -706,6 +702,7 @@ pub fn allocate(arena: std.mem.Allocator, func: *mir.Function) !Alloc {
         .locations = locations,
         .entries = entries,
         .callee_used = callee_used,
+        .callee_fpr_used = callee_fpr_used,
         .representative = representative,
     };
 }
