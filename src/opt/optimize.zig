@@ -9,8 +9,11 @@ const mem2reg = @import("mem2reg.zig");
 const memory = @import("memory.zig");
 const sccp = @import("sccp.zig");
 const licm = @import("licm.zig");
+const threading = @import("threading.zig");
+const reassociate = @import("reassociate.zig");
+const checks = @import("checks.zig");
 
-const max_iterations: usize = 8;
+const max_iterations: usize = 16;
 
 pub fn optimizeModule(gpa: std.mem.Allocator, module: *ir.Module, opt_level: u8) !void {
     if (opt_level == 0) return;
@@ -29,6 +32,9 @@ pub fn optimizeFunction(gpa: std.mem.Allocator, func: *ir.Function, opt_level: u
     var iteration: usize = 0;
     while (iteration < max_iterations) : (iteration += 1) {
         var changed = false;
+
+        const threaded = try threading.threadJumps(temp, func);
+        changed = changed or threaded;
 
         const promoted = try mem2reg.promoteScalarAllocas(temp, func);
         changed = changed or promoted;
@@ -59,6 +65,12 @@ pub fn optimizeFunction(gpa: std.mem.Allocator, func: *ir.Function, opt_level: u
 
         const hoisted = try licm.hoistLoopInvariants(temp, func);
         changed = changed or hoisted;
+
+        const reassociated = try reassociate.reassociate(temp, func);
+        changed = changed or reassociated;
+
+        const checked = try checks.eliminateChecks(temp, func);
+        changed = changed or checked;
 
         if (!changed) break;
     }

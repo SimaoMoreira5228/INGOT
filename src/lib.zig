@@ -46,6 +46,9 @@ test {
     _ = @import("opt/mem2reg_qbe_test.zig");
     _ = @import("opt/memory_test.zig");
     _ = @import("opt/jit_opt_test.zig");
+    _ = @import("opt/threading_test.zig");
+    _ = @import("opt/reassociate_test.zig");
+    _ = @import("opt/checks_test.zig");
     _ = @import("interp/interp_test.zig");
     _ = @import("interp/wide_test.zig");
     _ = @import("interp/feature_test.zig");
