@@ -271,6 +271,35 @@ pub fn build(b: *std.Build) void {
     _ = cli_compile_riscv64.addOutputFileArg("sum_riscv64.o");
     test_step.dependOn(&cli_compile_riscv64.step);
 
+    const cli_compile_coff = b.addRunArtifact(cli);
+    cli_compile_coff.addArgs(&.{ "compile", "--format", "coff" });
+    cli_compile_coff.addFileArg(b.path("tests/ir/sum.ig"));
+    cli_compile_coff.addArg("-o");
+    const sum_coff_obj = cli_compile_coff.addOutputFileArg("sum_coff.o");
+    test_step.dependOn(&cli_compile_coff.step);
+
+    const cli_compile_windows = b.addRunArtifact(cli);
+    cli_compile_windows.addArgs(&.{ "compile", "--target", "x86_64-windows" });
+    cli_compile_windows.addFileArg(b.path("tests/ir/globals.ig"));
+    cli_compile_windows.addArg("-o");
+    _ = cli_compile_windows.addOutputFileArg("globals_windows.o");
+    test_step.dependOn(&cli_compile_windows.step);
+
+    const cli_coff_check = b.addSystemCommand(&.{
+        "sh",
+        "-c",
+        \\obj="$1"
+        \\magic=$(od -An -tx1 -N2 "$obj" | tr -d ' \n')
+        \\test "$magic" = "6486"
+        \\if command -v llvm-readobj >/dev/null 2>&1; then
+        \\  llvm-readobj --file-headers --sections --symbols --relocations "$obj" >/dev/null
+        \\fi
+        ,
+        "sh",
+    });
+    cli_coff_check.addFileArg(sum_coff_obj);
+    test_step.dependOn(&cli_coff_check.step);
+
     const bench_mod = b.createModule(.{
         .root_source_file = b.path("bench/main.zig"),
         .target = target,

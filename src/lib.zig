@@ -16,6 +16,7 @@ pub const aarch64_encode = @import("aarch64_gen");
 pub const riscv64 = @import("target/riscv64/codegen.zig");
 pub const riscv64_encode = @import("riscv64_gen");
 pub const elf = @import("emit/elf.zig");
+pub const coff = @import("emit/coff.zig");
 pub const object = @import("emit/object.zig");
 pub const jit = @import("jit/jit.zig");
 pub const capi = @import("capi/ingot_c.zig");
@@ -72,6 +73,7 @@ test {
     _ = @import("target/riscv64/encode_test.zig");
     _ = @import("target/riscv64/mir_test.zig");
     _ = @import("emit/elf_test.zig");
+    _ = @import("emit/coff_test.zig");
     _ = @import("emit/aarch64_test.zig");
     _ = @import("emit/riscv64_test.zig");
     _ = @import("aarch64_e2e_test.zig");

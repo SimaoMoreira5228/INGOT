@@ -4,9 +4,11 @@ const x86_codegen = @import("../target/x86_64/codegen.zig");
 const aarch64_codegen = @import("../target/aarch64/codegen.zig");
 const riscv64_codegen = @import("../target/riscv64/codegen.zig");
 const elf = @import("elf.zig");
+const coff = @import("coff.zig");
 const object_types = @import("object_types.zig");
 
 pub const Arch = object_types.Arch;
+pub const ObjectFormat = object_types.ObjectFormat;
 pub const CompileOptions = object_types.CompileOptions;
 pub const CompiledModule = object_types.CompiledModule;
 pub const FunctionInfo = object_types.FunctionInfo;
@@ -51,18 +53,43 @@ pub fn emitObjectBytesForArch(
     options: CompileOptions,
     arch: Arch,
 ) ![]u8 {
+    return emitObjectBytesForArchFormat(gpa, module, options, arch, .elf);
+}
+
+pub fn emitObjectBytesForArchFormat(
+    gpa: std.mem.Allocator,
+    module: *ir.Module,
+    options: CompileOptions,
+    arch: Arch,
+    format: ObjectFormat,
+) ![]u8 {
+    if (format == .coff and arch != .x86_64) return error.Unsupported;
+
     const compiled = try compileModuleForArch(gpa, module, options, arch);
     defer freeCompiled(gpa, compiled);
-    return elf.emitElf64ForArch(
-        gpa,
-        arch,
-        compiled.text,
-        compiled.functions,
-        compiled.relocs,
-        compiled.data,
-        compiled.globals,
-        compiled.traps,
-    );
+
+    return switch (format) {
+        .elf => elf.emitElf64ForArch(
+            gpa,
+            arch,
+            compiled.text,
+            compiled.functions,
+            compiled.relocs,
+            compiled.data,
+            compiled.globals,
+            compiled.traps,
+        ),
+        .coff => coff.emitCoff64ForArch(
+            gpa,
+            arch,
+            compiled.text,
+            compiled.functions,
+            compiled.relocs,
+            compiled.data,
+            compiled.globals,
+            compiled.traps,
+        ),
+    };
 }
 
 pub fn writeObjectFile(gpa: std.mem.Allocator, module: *ir.Module, options: CompileOptions, path: []const u8) !void {
