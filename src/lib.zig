@@ -73,6 +73,7 @@ test {
     _ = @import("target/x86_64/mir_opt_test.zig");
     _ = @import("target/x86_64/mir_codegen_opt_test.zig");
     _ = @import("target/x86_64/vector_codegen_test.zig");
+    _ = @import("target/x86_64/vector_meta_test.zig");
     _ = @import("target/aarch64/encode_test.zig");
     _ = @import("target/riscv64_spec_test.zig");
     _ = @import("isel/pattern_table.zig");

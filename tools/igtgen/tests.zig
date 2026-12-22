@@ -328,3 +328,46 @@ test "igtgen SMT verification accepts matching semantics and rejects swapped sem
         try std.testing.expectEqual(@as(usize, 1), summary.failed);
     }
 }
+test "igtgen parses vecunit metadata and emits queries" {
+    const source =
+        \\target x86_64 {
+        \\  regclass gpr64 = [rax rcx]
+        \\  enum cond = [o no]
+        \\  addrmode base_index_scale_disp {
+        \\    base: gpr64
+        \\    index: gpr64?
+        \\    scale: [1 2 4 8]
+        \\    disp: i32
+        \\  }
+        \\  vecunit test_sse {
+        \\    widths: [64 128]
+        \\    partial: false
+        \\    lanes: [i32 f64]
+        \\    op add: [i32] cost 2
+        \\    op fadd: [f64] cost 7
+        \\  }
+        \\}
+        \\
+    ;
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const alloc = arena_state.allocator();
+    const spec = try parser.parseSpec(alloc, source);
+    try std.testing.expectEqual(@as(usize, 1), spec.vecunits.len);
+    const unit = spec.vecunits[0];
+    try std.testing.expectEqualStrings("test_sse", unit.name);
+    try std.testing.expect(!unit.partial);
+    try std.testing.expectEqual(@as(usize, 2), unit.widths.len);
+    try std.testing.expectEqual(@as(u16, 128), unit.widths[1]);
+    try std.testing.expectEqual(@as(usize, 2), unit.lanes.len);
+    try std.testing.expectEqual(@as(usize, 2), unit.ops.len);
+    try std.testing.expectEqual(@as(u16, 7), unit.ops[1].cost);
+    const program = try analyze.analyze(alloc, &spec);
+    const generated = try emit.generate(alloc, &program);
+    try std.testing.expect(std.mem.indexOf(u8, generated, "pub const VecUnitDesc") != null);
+    try std.testing.expect(std.mem.indexOf(u8, generated, ".name = \"test_sse\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, generated, ".total_widths = &.{64, 128 }") != null);
+    try std.testing.expect(std.mem.indexOf(u8, generated, ".partial = false") != null);
+    try std.testing.expect(std.mem.indexOf(u8, generated, "pub fn vecUnitSupports") != null);
+    try std.testing.expect(std.mem.indexOf(u8, generated, "pub fn vecUnitCost") != null);
+}

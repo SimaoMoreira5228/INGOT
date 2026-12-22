@@ -1,6 +1,7 @@
 const std = @import("std");
 const ast = @import("ast.zig");
 const lexer = @import("lexer.zig");
+const vecunit_parser = @import("vecunit_parser.zig");
 
 pub const ParseError = lexer.ParseError;
 const Token = lexer.Token;
@@ -14,7 +15,7 @@ const Parser = struct {
     pos: usize = 0,
     kind: ast.TargetKind = .x86_64,
 
-    fn cur(self: *const Parser) Token {
+    pub fn cur(self: *const Parser) Token {
         return self.tokens[self.pos];
     }
 
@@ -24,19 +25,19 @@ const Parser = struct {
         return self.tokens[index];
     }
 
-    fn advance(self: *Parser) Token {
+    pub fn advance(self: *Parser) Token {
         const token = self.tokens[self.pos];
         if (token.kind != .eof) self.pos += 1;
         return token;
     }
 
-    fn expectKind(self: *Parser, kind: TokenKind) ParseError!Token {
+    pub fn expectKind(self: *Parser, kind: TokenKind) ParseError!Token {
         const token = self.cur();
         if (token.kind != kind) return error.UnexpectedToken;
         return self.advance();
     }
 
-    fn expectPunct(self: *Parser, kind: TokenKind) ParseError!void {
+    pub fn expectPunct(self: *Parser, kind: TokenKind) ParseError!void {
         _ = try self.expectKind(kind);
     }
 
@@ -46,16 +47,16 @@ const Parser = struct {
         _ = self.advance();
     }
 
-    fn expectIdent(self: *Parser) ParseError![]const u8 {
+    pub fn expectIdent(self: *Parser) ParseError![]const u8 {
         const token = try self.expectKind(.ident);
         return token.text;
     }
 
-    fn skipNewlines(self: *Parser) void {
+    pub fn skipNewlines(self: *Parser) void {
         while (self.cur().kind == .newline) _ = self.advance();
     }
 
-    fn expectLineEnd(self: *Parser) ParseError!void {
+    pub fn expectLineEnd(self: *Parser) ParseError!void {
         const token = self.cur();
         if (token.kind == .newline) {
             _ = self.advance();
@@ -65,7 +66,7 @@ const Parser = struct {
         return error.UnexpectedToken;
     }
 
-    fn parseDecimal(self: *Parser, comptime T: type) ParseError!T {
+    pub fn parseDecimal(self: *Parser, comptime T: type) ParseError!T {
         const token = try self.expectKind(.number);
         return std.fmt.parseInt(T, token.text, 10) catch return error.InvalidNumber;
     }
@@ -662,6 +663,7 @@ const Parser = struct {
         var aliases: std.ArrayList(ast.AliasDecl) = .empty;
         var addrmodes: std.ArrayList(ast.AddrModeDecl) = .empty;
         var insts: std.ArrayList(ast.Inst) = .empty;
+        var vecunits: std.ArrayList(ast.VecUnitDecl) = .empty;
         while (true) {
             self.skipNewlines();
             if (self.cur().kind == .rbrace) {
@@ -682,6 +684,12 @@ const Parser = struct {
                 try addrmodes.append(self.alloc, try self.parseAddrMode());
             } else if (std.mem.eql(u8, keyword, "inst")) {
                 try insts.append(self.alloc, try self.parseInst());
+            } else if (std.mem.eql(u8, keyword, "vecunit")) {
+                const unit = try vecunit_parser.parseVecUnit(self);
+                for (vecunits.items) |existing| {
+                    if (std.mem.eql(u8, existing.name, unit.name)) return error.InvalidSyntax;
+                }
+                try vecunits.append(self.alloc, unit);
             } else {
                 return error.InvalidSyntax;
             }
@@ -696,6 +704,7 @@ const Parser = struct {
             .aliases = try aliases.toOwnedSlice(self.alloc),
             .addrmodes = try addrmodes.toOwnedSlice(self.alloc),
             .insts = try insts.toOwnedSlice(self.alloc),
+            .vecunits = try vecunits.toOwnedSlice(self.alloc),
         };
     }
 };

@@ -14,6 +14,34 @@ target x86_64 {
     disp: i32
   }
 
+  vecunit sse {
+    widths: [64 128]
+    partial: false
+    lanes: [i32 i64 f32 f64]
+    op add: [i32 i64] cost 1
+    op sub: [i32 i64] cost 1
+    op mul: [i32 i64] cost 5
+    op and: [i32 i64] cost 1
+    op or: [i32 i64] cost 1
+    op xor: [i32 i64] cost 1
+    op shl: [i32 i64] cost 1
+    op lshr: [i32 i64] cost 1
+    op ashr: [i32 i64] cost 1
+    op fadd: [f32 f64] cost 3
+    op fsub: [f32 f64] cost 3
+    op fmul: [f32 f64] cost 3
+    op fdiv: [f32 f64] cost 10
+    op fneg: [f32 f64] cost 1
+    op fabs: [f32 f64] cost 1
+    op splat: [i32 i64 f32 f64] cost 1
+    op extract: [i32 i64 f32 f64] cost 1
+    op insert: [i32 i64 f32 f64] cost 1
+    op shuffle: [i32 i64 f32 f64] cost 1
+    op load: [i32 i64 f32 f64] cost 1
+    op store: [i32 i64 f32 f64] cost 1
+    op freeze: [i32 i64 f32 f64] cost 1
+  }
+
   inst MOV64rr(dst: gpr64, src: gpr64) {
     encode: REX.W 89 /r(src, dst)
     sched: alu, lat 1
