@@ -5,6 +5,7 @@ const encode = @import("aarch64_gen");
 const mir_config = @import("mir_config.zig");
 const regalloc = @import("../../mir/regalloc.zig");
 const mir_frame = @import("../../mir/frame.zig");
+const shrink = @import("../../mir/shrink.zig");
 const debug_info = @import("../../emit/debug_info.zig");
 
 const Error = ct.Error;
@@ -39,6 +40,8 @@ pub const Emitter = struct {
     func: *const mir.Function,
     alloc: *const regalloc.Alloc,
     frame: FrameInfo,
+    plan: shrink.Plan,
+    start: usize,
     callee_gpr_disp: []i32,
     callee_fpr_disp: []i32,
     total_frame: u32,
@@ -46,6 +49,8 @@ pub const Emitter = struct {
     fixups: std.ArrayList(Fixup),
     use_counts: []const u32,
     recorder: debug_info.Recorder,
+    current_block: u32 = 0,
+    prologue_end: usize = 0,
     fallthrough_block: ?u32 = null,
 
     pub fn recordLine(self: *Emitter, loc: ?@import("../../ir/ir.zig").SourceLoc) Error!void {

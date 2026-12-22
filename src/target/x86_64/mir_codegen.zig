@@ -15,7 +15,7 @@ const regalloc = @import("../../mir/regalloc.zig");
 const mir_frame = @import("../../mir/frame.zig");
 const mir_analysis = @import("../../mir/analysis.zig");
 const mir_edges = @import("mir_edges.zig");
-const mir_layout = @import("../../mir/layout.zig");
+const shrink = @import("../../mir/shrink.zig");
 const unwind_mod = @import("unwind.zig");
 const mir_debug = @import("../../mir/debug.zig");
 const debug_info = @import("../../emit/debug_info.zig");
@@ -40,10 +40,14 @@ pub const Emitter = struct {
     func: *const mir.Function,
     alloc: *const regalloc.Alloc,
     frame: FrameInfo,
+    plan: shrink.Plan,
+    start: usize,
     labels: std.ArrayList(usize),
     fixups: std.ArrayList(Fixup),
     use_counts: []const u32,
     recorder: debug_info.Recorder,
+    current_block: u32 = 0,
+    prologue_end: usize = 0,
     fallthrough_block: ?u32 = null,
     override_vreg: ?mir.VReg = null,
     override_location: regalloc.Location = .unused,
@@ -364,7 +368,7 @@ pub const Emitter = struct {
         }
     }
 
-    fn emitPrologue(self: *Emitter) Error!void {
+    fn emitFramePrologue(self: *Emitter) Error!void {
         for (mir_config.callee_gprs, 0..) |id, i| {
             if (!self.alloc.callee_used[i]) continue;
             const reg = try mir_config.regFromId(id);
@@ -377,6 +381,14 @@ pub const Emitter = struct {
                 try encode.encode_SUB64ri32(self.enc, .rsp, @bitCast(self.frame.frame_size));
             }
         }
+    }
+
+    fn emitPrologue(self: *Emitter) Error!void {
+        if (self.plan.frameless or self.plan.prologue_block != null) {
+            try mir_call.storeParams(self);
+            return;
+        }
+        try self.emitFramePrologue();
         try mir_call.storeParams(self);
     }
 
@@ -421,7 +433,9 @@ pub const Emitter = struct {
                 else => return error.Unsupported,
             }
         }
-        try self.emitEpilogue();
+        if (!self.plan.isFast(self.current_block)) {
+            try self.emitEpilogue();
+        }
         try encode.encode_RET64(self.enc);
     }
 
@@ -596,7 +610,14 @@ pub const Emitter = struct {
     fn emitBlock(self: *Emitter, block_index: u32) Error!void {
         if (block_index >= self.func.blocks.len) return error.InvalidBlock;
         const block = &self.func.blocks[block_index];
+        self.current_block = block_index;
         try self.bindBlock(block_index);
+        if (self.plan.prologue_block) |prologue_block| {
+            if (prologue_block == block_index) {
+                try self.emitFramePrologue();
+                self.prologue_end = self.enc.len() - self.start;
+            }
+        }
 
         var terminated = false;
         var index: usize = 0;
@@ -639,7 +660,7 @@ pub const Emitter = struct {
     }
 
     fn emitBlocks(self: *Emitter) Error!void {
-        const order = try mir_layout.blockOrder(self.arena, self.func);
+        const order = try shrink.blockOrder(self.arena, self.func, &self.plan);
         for (order, 0..) |block_index, order_index| {
             self.fallthrough_block = if (order_index + 1 < order.len) order[order_index + 1] else null;
             try self.emitBlock(block_index);
@@ -649,17 +670,6 @@ pub const Emitter = struct {
 
 pub fn supports(func: *const ir.Function) bool {
     return mir_lower.supports(func, &mir_config.lower_config);
-}
-
-fn computeUseCounts(arena: std.mem.Allocator, func: *const mir.Function) ![]u32 {
-    const counts = try arena.alloc(u32, func.vregs.len);
-    @memset(counts, 0);
-    for (func.blocks) |block| {
-        for (block.insts) |inst| {
-            mir_analysis.addInstUses(counts, inst);
-        }
-    }
-    return counts;
 }
 
 pub fn compileFunction(
@@ -699,7 +709,8 @@ pub fn compileFunction(
             _ = try mir_sched.schedulePost(arena, mir_func, &alloc, &frame, model, sched_config);
         }
     }
-    const use_counts = try computeUseCounts(arena, mir_func);
+    const use_counts = try mir_analysis.computeUseCounts(arena, mir_func);
+    const plan = try shrink.analyze(arena, mir_func, &alloc, &frame, target_config);
 
     try encode.padTo(enc, 16);
     const start = enc.len();
@@ -714,6 +725,8 @@ pub fn compileFunction(
         .func = mir_func,
         .alloc = &alloc,
         .frame = frame,
+        .plan = plan,
+        .start = start,
         .labels = .empty,
         .fixups = .empty,
         .use_counts = use_counts,
@@ -724,14 +737,14 @@ pub fn compileFunction(
     }
 
     try self.emitPrologue();
-    const prologue_end = enc.len() - start;
+    self.prologue_end = enc.len() - start;
     try self.emitBlocks();
     try self.resolveFixups();
 
     const end = enc.len();
     const size = end - start;
     if (size > std.math.maxInt(u32)) return error.OutputTooLarge;
-    const unwind = try unwind_mod.buildMirUnwind(&alloc, frame.frame_size, prologue_end);
+    const unwind = try unwind_mod.buildMirUnwind(&alloc, frame.frame_size, self.prologue_end);
     if (recorder.locations) |locations| {
         locations.* = .{
             .values = try mir_debug.collectMirLocations(

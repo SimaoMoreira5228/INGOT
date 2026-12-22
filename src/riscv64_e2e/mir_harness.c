@@ -13,6 +13,7 @@ extern int64_t rotate4(int64_t n);
 extern double mix_fn(int64_t a, double b);
 extern double apply_mix(double (*fn)(int64_t, double), int64_t a, double b);
 extern int64_t narrow_mix(int32_t a, int32_t b, int64_t c);
+extern int64_t shrink_fast(int64_t x);
 
 extern int64_t asm_call_pressure_gpr(int64_t seed, int64_t *out);
 extern int64_t asm_call_pressure_fpr(const double *args, int64_t *out);
@@ -325,6 +326,8 @@ int main(void) {
             CHECK(narrow_mix(vals[i][0], vals[i][1], c) == (int64_t)exp, 24);
         }
     }
+    CHECK(shrink_fast(0) == 42, 25);
+    CHECK(shrink_fast(9) == 10, 26);
     printf("ok\n");
     return 0;
 }

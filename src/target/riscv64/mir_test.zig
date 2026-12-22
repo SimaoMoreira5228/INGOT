@@ -371,9 +371,15 @@ test "riscv64 mir emits prologue, relocations, and records unreachable traps" {
         const end: usize = start + info.size;
         try std.testing.expectEqual(@as(u32, 0), info.offset % 16);
         const first = std.mem.readInt(u32, compiled.text[start..][0..4], .little);
-        try std.testing.expectEqual(@as(u32, 0x13), first & 0x7F);
-        try std.testing.expectEqual(@as(u32, R.sp), (first >> 7) & 31);
-        try std.testing.expectEqual(@as(u32, R.sp), (first >> 15) & 31);
+        const first_opcode = first & 0x7F;
+        const first_rd: u32 = (first >> 7) & 31;
+        const first_rs1: u32 = (first >> 15) & 31;
+        const adjusts_sp = first_opcode == 0x13 and first_rd == R.sp and first_rs1 == R.sp;
+        if (std.mem.eql(u8, info.name, "with_call")) {
+            try std.testing.expect(adjusts_sp);
+        } else {
+            try std.testing.expect(!adjusts_sp);
+        }
         const last = std.mem.readInt(u32, compiled.text[end - 4 .. end][0..4], .little);
         if (std.mem.eql(u8, info.name, "dead")) {
             try std.testing.expectEqual(@as(u32, 0x00100073), last);

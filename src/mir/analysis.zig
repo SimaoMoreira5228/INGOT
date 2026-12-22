@@ -1,4 +1,16 @@
+const std = @import("std");
 const mir = @import("mir.zig");
+
+pub fn computeUseCounts(arena: std.mem.Allocator, func: *const mir.Function) ![]u32 {
+    const counts = try arena.alloc(u32, func.vregs.len);
+    @memset(counts, 0);
+    for (func.blocks) |block| {
+        for (block.insts) |inst| {
+            addInstUses(counts, inst);
+        }
+    }
+    return counts;
+}
 
 pub fn addEdgeUses(counts: []u32, edge: mir.Edge) void {
     for (edge.args) |arg| {
