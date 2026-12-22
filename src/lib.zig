@@ -104,4 +104,8 @@ test {
     _ = @import("jit/jit_callconv_test.zig");
     _ = @import("qbe_test.zig");
     _ = @import("mir/shared_test.zig");
+    _ = @import("mir/ssa_alloc_test.zig");
+    _ = @import("mir/ssa_rewrite_test.zig");
+    _ = @import("target/ssa_alloc_codegen_test.zig");
+    _ = @import("target/x86_64/mir_ssa_alloc_test.zig");
 }

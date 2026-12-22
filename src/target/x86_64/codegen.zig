@@ -73,7 +73,16 @@ pub fn compileModule(gpa: std.mem.Allocator, module: *ir.Module, options: Compil
             .lines = if (options.debug_info) &debug_lines else null,
             .locations = if (options.debug_info) &debug_locations[func_index] else null,
         };
-        const info = try compileFunction(gpa, arena, func, &enc, &relocs, &traps, recorder);
+        const info = try compileFunction(
+            gpa,
+            arena,
+            func,
+            &enc,
+            &relocs,
+            &traps,
+            recorder,
+            options.opt_level,
+        );
         try functions.append(gpa, info);
     }
 
@@ -171,9 +180,19 @@ fn compileFunction(
     relocs: *std.ArrayList(Reloc),
     traps: *std.ArrayList(TrapInfo),
     recorder: debug_info.Recorder,
+    opt_level: u8,
 ) Error!FunctionInfo {
     if (mir_codegen.supports(func)) {
-        return mir_codegen.compileFunction(gpa, arena, func, enc, relocs, traps, recorder);
+        return mir_codegen.compileFunction(
+            gpa,
+            arena,
+            func,
+            enc,
+            relocs,
+            traps,
+            recorder,
+            opt_level,
+        );
     }
 
     var custom: ?abi.Convention = null;
