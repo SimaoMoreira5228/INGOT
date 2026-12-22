@@ -16,7 +16,9 @@ const strength = @import("strength.zig");
 const unroll = @import("unroll.zig");
 const runtime_unroll = @import("runtime_unroll.zig");
 const slp = @import("../vec/slp.zig");
+const loop_vec = @import("../vec/loop.zig");
 const vec_unit = @import("vec_unit");
+const loops_mod = @import("../analysis/loops.zig");
 
 const max_iterations: usize = 16;
 
@@ -76,6 +78,36 @@ pub fn optimizeFunctionWithVecUnit(
 
         const reduced = try strength.reduceStrength(temp, func);
         changed = changed or reduced;
+
+        if (opt_level >= 3) {
+            var has_loops = false;
+            if (func.entry != null) {
+                if (loops_mod.Loops.compute(temp, func)) |computed_value| {
+                    var computed = computed_value;
+                    has_loops = computed.loops.len > 0;
+                    computed.deinit();
+                } else |err| switch (err) {
+                    error.OutOfMemory => return error.OutOfMemory,
+                    error.MissingEntry => {},
+                }
+            }
+            if (has_loops) {
+                const pre_dce = try dce.deadCodeElimination(temp, func);
+                changed = changed or pre_dce;
+                const pre_cfg = try cfg.simplifyCfg(temp, func);
+                changed = changed or pre_cfg;
+                const pre_mem2reg = try mem2reg.promoteScalarAllocas(temp, func);
+                changed = changed or pre_mem2reg;
+                const pre_memory = try memory.optimizeMemory(temp, func);
+                changed = changed or pre_memory;
+                const pre_mem2reg_again = try mem2reg.promoteScalarAllocas(temp, func);
+                changed = changed or pre_mem2reg_again;
+                const pre_cfg_again = try cfg.simplifyCfg(temp, func);
+                changed = changed or pre_cfg_again;
+                const loop_vectorized = try loop_vec.vectorizeLoops(temp, func, opt_level, unit);
+                changed = changed or loop_vectorized;
+            }
+        }
 
         const unrolled = try unroll.unrollLoops(temp, func);
         changed = changed or unrolled;

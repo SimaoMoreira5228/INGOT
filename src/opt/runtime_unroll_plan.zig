@@ -4,6 +4,7 @@ const int_arith = @import("../ir/int_arith.zig");
 const loops_mod = @import("../analysis/loops.zig");
 const dominators = @import("../analysis/dominators.zig");
 const unroll = @import("unroll.zig");
+const loop_memory = @import("../vec/loop_memory.zig");
 
 const Value = ir.Value;
 const Block = ir.Block;
@@ -90,6 +91,7 @@ pub fn analyzeCanonical(
         const block = blocks_by_id[block_id] orelse return null;
         if (block.name) |name| {
             if (std.mem.startsWith(u8, name, marker_prefix)) return null;
+            if (std.mem.startsWith(u8, name, loop_memory.marker_prefix)) return null;
         }
         if (!dom.dominatesId(header.id, block.id)) return null;
     }

@@ -4,6 +4,7 @@ const int_arith = @import("../ir/int_arith.zig");
 const loops_mod = @import("../analysis/loops.zig");
 const dominators = @import("../analysis/dominators.zig");
 const edit = @import("edit.zig");
+const loop_memory = @import("../vec/loop_memory.zig");
 
 const Value = ir.Value;
 const Block = ir.Block;
@@ -105,6 +106,9 @@ fn tryUnrollLoop(
     for (loop.blocks) |block_id| {
         if (block_id >= blocks_by_id.len) return false;
         const block = blocks_by_id[block_id] orelse return false;
+        if (block.name) |name| {
+            if (std.mem.startsWith(u8, name, loop_memory.marker_prefix)) return false;
+        }
         if (block == header) continue;
 
         for (block.preds.items) |pred| {
