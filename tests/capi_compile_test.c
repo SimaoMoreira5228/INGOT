@@ -24,8 +24,13 @@ int main(void) {
     assert(f != NULL);
 
     ig_builder *b = ig_builder_new(f);
+    assert(ig_module_add_source_file(m, "capi_compile_test.c") == 0);
+    assert(ig_module_add_source_file(m, "capi_compile_test.c") == 0);
+    assert(ig_builder_set_loc(b, 99, 1, 1) != IG_OK);
+    assert(ig_builder_set_loc(b, 0, 1, 5) == IG_OK);
     ig_value *a = ig_builder_use(b, ig_builder_param_var(b, 0));
     ig_value *c = ig_builder_use(b, ig_builder_param_var(b, 1));
+    assert(ig_builder_set_loc(b, 0, 2, 5) == IG_OK);
     ig_value *sum = ig_add(b, a, c, 0);
     assert(sum != NULL);
     assert(ig_builder_ret(b, sum) == IG_OK);
@@ -106,6 +111,26 @@ int main(void) {
     assert(object[2] == 'L');
     assert(object[3] == 'F');
     ig_free(object);
+
+    ig_options debug_options = {0};
+    debug_options.debug_info = 1;
+    uint8_t *debug_object = NULL;
+    size_t debug_size = 0;
+    status = ig_compile_object_mem(m, target, &debug_options, &debug_object, &debug_size);
+    if (status != IG_OK) {
+        fprintf(stderr, "compile debug object failed: %s\n", ig_status_string(status));
+        return 1;
+    }
+    assert(debug_object != NULL);
+    int saw_debug_line = 0;
+    int saw_eh_frame = 0;
+    for (size_t i = 0; i + 11 <= debug_size; i++) {
+        if (memcmp(debug_object + i, ".debug_line", 11) == 0) saw_debug_line = 1;
+        if (memcmp(debug_object + i, ".eh_frame", 9) == 0) saw_eh_frame = 1;
+    }
+    assert(saw_debug_line);
+    assert(saw_eh_frame);
+    ig_free(debug_object);
 
     ig_jit *jit = ig_jit_new(ctx, target);
     assert(jit != NULL);

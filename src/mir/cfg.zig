@@ -343,6 +343,7 @@ fn simplifyDiamond(arena: std.mem.Allocator, func: *mir.Function) !bool {
                 .dst = select_vreg,
                 .ty = func.vregs[param].ty,
                 .operands = operands,
+                .source_loc = term.source_loc,
             });
             new_args[i] = select_vreg;
         }
@@ -353,6 +354,7 @@ fn simplifyDiamond(arena: std.mem.Allocator, func: *mir.Function) !bool {
                 .target = join_index,
                 .args = new_args,
             } },
+            .source_loc = then_term.source_loc,
         });
         func.blocks[header_index].insts = try insts.toOwnedSlice(arena);
 

@@ -27,6 +27,7 @@ const Builder = struct {
         extra: ir.Extra,
     ) !*Value {
         const value = try self.func.newValue(op, ty, operands, flags, extra);
+        value.source_loc = self.before.source_loc;
         edit.insertBefore(self.block, self.before, value);
         return value;
     }

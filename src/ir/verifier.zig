@@ -38,6 +38,7 @@ pub const Error = error{
     DuplicateCallConv,
     InvalidCallConv,
     UndefinedCallConv,
+    InvalidSourceLoc,
     OutOfMemory,
 };
 
@@ -103,6 +104,7 @@ pub fn verifyFunction(gpa: std.mem.Allocator, func: *Function) Error!void {
         if (!p.isParam() or p.block != null) return error.InvalidParam;
         if (p.param_index != i) return error.InvalidParam;
         if (p.ty.isVoid() or p.ty.isTuple()) return error.InvalidFunctionType;
+        try verifySourceLoc(func.module, p);
     }
 
     for (func.blocks.items) |block| {
@@ -123,6 +125,7 @@ fn verifyBlock(func: *Function, block: *Block) Error!void {
         if (p.block != block) return error.InvalidParam;
         if (p.param_index != i) return error.InvalidParam;
         if (p.ty.isVoid() or p.ty.isTuple()) return error.TypeMismatch;
+        try verifySourceLoc(func.module, p);
     }
 
     var count: usize = 0;
@@ -191,7 +194,13 @@ fn validateTupleType(ty: *const Type) Error!void {
     }
 }
 
+fn verifySourceLoc(module: *Module, v: *const Value) Error!void {
+    const loc = v.source_loc orelse return;
+    if (loc.file >= module.source_files.items.len) return error.InvalidSourceLoc;
+}
+
 fn verifyValue(func: *Function, v: *Value) Error!void {
+    try verifySourceLoc(func.module, v);
     for (v.frame_state) |fs| {
         if (!valueBelongsToFunction(func, fs)) return error.InvalidOperand;
     }

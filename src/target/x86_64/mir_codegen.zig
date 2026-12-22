@@ -12,6 +12,8 @@ const mir_frame = @import("../../mir/frame.zig");
 const mir_analysis = @import("../../mir/analysis.zig");
 const mir_edges = @import("mir_edges.zig");
 const mir_layout = @import("../../mir/layout.zig");
+const unwind_mod = @import("unwind.zig");
+const debug_info = @import("../../emit/debug_info.zig");
 
 const Error = ct.Error;
 const FunctionInfo = ct.FunctionInfo;
@@ -36,9 +38,14 @@ pub const Emitter = struct {
     labels: std.ArrayList(usize),
     fixups: std.ArrayList(Fixup),
     use_counts: []const u32,
+    recorder: debug_info.Recorder,
     fallthrough_block: ?u32 = null,
     override_vreg: ?mir.VReg = null,
     override_location: regalloc.Location = .unused,
+
+    pub fn recordLine(self: *Emitter, loc: ?ir.SourceLoc) Error!void {
+        try self.recorder.record(self.enc.len(), loc);
+    }
 
     pub fn allocaDisp(self: *const Emitter, vreg: mir.VReg) Error!i32 {
         if (vreg >= self.frame.alloca_disp.len) return error.MissingSlot;
@@ -579,6 +586,7 @@ pub const Emitter = struct {
             self.override_location = .unused;
         }
         try mir_ops.emitInst(self, inst);
+        try self.recordLine(next.source_loc);
         try mir_ops.emitInst(self, next);
         return true;
     }
@@ -592,6 +600,7 @@ pub const Emitter = struct {
         var index: usize = 0;
         while (index < block.insts.len) {
             const inst = block.insts[index];
+            try self.recordLine(inst.source_loc);
             if (inst.op.isTerminator()) {
                 try self.emitTerminator(inst);
                 terminated = true;
@@ -658,6 +667,7 @@ pub fn compileFunction(
     enc: *encode.Encoder,
     relocs: *std.ArrayList(ct.Reloc),
     traps: *std.ArrayList(ct.TrapInfo),
+    recorder: debug_info.Recorder,
 ) Error!FunctionInfo {
     const mir_func = try mir_lower.lower(arena, func, &mir_config.lower_config);
     try mir_opt.optimize(arena, mir_func, &mir_config.opt_config);
@@ -686,21 +696,25 @@ pub fn compileFunction(
         .labels = .empty,
         .fixups = .empty,
         .use_counts = use_counts,
+        .recorder = recorder,
     };
     for (mir_func.blocks) |_| {
         try self.labels.append(arena, ct.no_label);
     }
 
     try self.emitPrologue();
+    const prologue_end = enc.len() - start;
     try self.emitBlocks();
     try self.resolveFixups();
 
     const end = enc.len();
     const size = end - start;
     if (size > std.math.maxInt(u32)) return error.OutputTooLarge;
+    const unwind = try unwind_mod.buildMirUnwind(&alloc, frame.frame_size, prologue_end);
     return .{
         .name = func.name,
         .offset = @intCast(start),
         .size = @intCast(size),
+        .unwind = unwind,
     };
 }

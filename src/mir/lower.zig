@@ -502,6 +502,7 @@ fn lowerInst(
             .ty = ty,
             .operands = operands,
             .extra = extra,
+            .source_loc = v.source_loc,
         };
     }
 
@@ -515,7 +516,7 @@ fn lowerInst(
             const raw = ir.intConstToU64(bytes) orelse return error.Unsupported;
             const bits = v.ty.bits;
             const masked: u64 = if (bits == 64) raw else raw & ((@as(u64, 1) << @intCast(bits)) - 1);
-            return .{ .op = .const_int, .dst = dst, .ty = ty, .imm = masked };
+            return .{ .op = .const_int, .dst = dst, .ty = ty, .imm = masked, .source_loc = v.source_loc };
         },
         .const_float => {
             const raw = switch (v.extra) {
@@ -523,10 +524,10 @@ fn lowerInst(
                 else => return error.Unsupported,
             };
             const value: u64 = if (v.ty.bits == 32) @as(u32, @truncate(raw)) else raw;
-            return .{ .op = .const_float, .dst = dst, .ty = ty, .imm = value };
+            return .{ .op = .const_float, .dst = dst, .ty = ty, .imm = value, .source_loc = v.source_loc };
         },
         .const_null => {
-            return .{ .op = .const_null, .dst = dst, .ty = ty, .imm = 0 };
+            return .{ .op = .const_null, .dst = dst, .ty = ty, .imm = 0, .source_loc = v.source_loc };
         },
         .alloca => {
             const info = switch (v.extra) {
@@ -560,6 +561,7 @@ fn lowerInst(
                 .dst = dst,
                 .ty = ty,
                 .extra = .{ .alloca = .{ .alignment = info.alignment, .bytes = bytes } },
+                .source_loc = v.source_loc,
             };
         },
         .load, .store => {
@@ -569,6 +571,7 @@ fn lowerInst(
                 .dst = dst,
                 .ty = ty,
                 .operands = operands,
+                .source_loc = v.source_loc,
             };
         },
         .call => {
@@ -604,6 +607,7 @@ fn lowerInst(
                 .ty = ty,
                 .operands = operands,
                 .extra = .{ .call = target },
+                .source_loc = v.source_loc,
             };
         },
         .global_addr => {
@@ -617,6 +621,7 @@ fn lowerInst(
                 .dst = dst,
                 .ty = ty,
                 .extra = .{ .symbol = global.name },
+                .source_loc = v.source_loc,
             };
         },
         .br => {
@@ -628,6 +633,7 @@ fn lowerInst(
                 .op = .br,
                 .ty = ty,
                 .extra = .{ .edge = try lowerEdge(arena, edge, map, block_map) },
+                .source_loc = v.source_loc,
             };
         },
         .brif => {
@@ -644,6 +650,7 @@ fn lowerInst(
                     .then_edge = try lowerEdge(arena, info.then_edge, map, block_map),
                     .else_edge = try lowerEdge(arena, info.else_edge, map, block_map),
                 } },
+                .source_loc = v.source_loc,
             };
         },
         .ret => {
@@ -652,10 +659,11 @@ fn lowerInst(
                 .op = .ret,
                 .ty = ty,
                 .operands = operands,
+                .source_loc = v.source_loc,
             };
         },
         .unreachable_ => {
-            return .{ .op = .unreachable_, .ty = ty };
+            return .{ .op = .unreachable_, .ty = ty, .source_loc = v.source_loc };
         },
         else => return error.Unsupported,
     }

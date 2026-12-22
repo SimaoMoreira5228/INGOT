@@ -5,6 +5,7 @@ const encode = @import("aarch64_gen");
 const mir_config = @import("mir_config.zig");
 const regalloc = @import("../../mir/regalloc.zig");
 const mir_frame = @import("../../mir/frame.zig");
+const debug_info = @import("../../emit/debug_info.zig");
 
 const Error = ct.Error;
 const no_disp = mir_frame.no_disp;
@@ -44,7 +45,12 @@ pub const Emitter = struct {
     labels: std.ArrayList(usize),
     fixups: std.ArrayList(Fixup),
     use_counts: []const u32,
+    recorder: debug_info.Recorder,
     fallthrough_block: ?u32 = null,
+
+    pub fn recordLine(self: *Emitter, loc: ?@import("../../ir/ir.zig").SourceLoc) Error!void {
+        try self.recorder.record(self.enc.len(), loc);
+    }
 
     pub fn locationOf(self: *const Emitter, vreg: mir.VReg) Error!regalloc.Location {
         if (vreg >= self.alloc.locations.len) return error.MissingSlot;

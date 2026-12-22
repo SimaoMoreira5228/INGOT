@@ -73,6 +73,7 @@ test {
     _ = @import("target/riscv64/encode_test.zig");
     _ = @import("target/riscv64/mir_test.zig");
     _ = @import("emit/elf_test.zig");
+    _ = @import("emit/dwarf_test.zig");
     _ = @import("emit/coff_test.zig");
     _ = @import("emit/coff_toolchain_test.zig");
     _ = @import("emit/aarch64_test.zig");

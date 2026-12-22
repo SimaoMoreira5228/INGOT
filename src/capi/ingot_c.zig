@@ -118,6 +118,7 @@ pub fn statusFromError(err: anyerror) Status {
             error.DuplicateCallConv,
             error.InvalidCallConv,
             error.UndefinedCallConv,
+            error.InvalidSourceLoc,
             => .verify,
             else => .invalid_argument,
         },

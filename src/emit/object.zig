@@ -41,6 +41,11 @@ fn freeCompiled(gpa: std.mem.Allocator, compiled: CompiledModule) void {
     gpa.free(compiled.data);
     gpa.free(compiled.globals);
     gpa.free(compiled.traps);
+    if (compiled.debug_lines.len > 0) gpa.free(compiled.debug_lines);
+    if (compiled.source_files.len > 0) {
+        for (compiled.source_files) |path| gpa.free(path);
+        gpa.free(compiled.source_files);
+    }
 }
 
 pub fn emitObjectBytes(gpa: std.mem.Allocator, module: *ir.Module, options: CompileOptions) ![]u8 {
@@ -69,7 +74,7 @@ pub fn emitObjectBytesForArchFormat(
     defer freeCompiled(gpa, compiled);
 
     return switch (format) {
-        .elf => elf.emitElf64ForArch(
+        .elf => elf.emitElf64ForArchDebug(
             gpa,
             arch,
             compiled.text,
@@ -78,6 +83,8 @@ pub fn emitObjectBytesForArchFormat(
             compiled.data,
             compiled.globals,
             compiled.traps,
+            compiled.debug_lines,
+            compiled.source_files,
         ),
         .coff => coff.emitCoff64ForArch(
             gpa,

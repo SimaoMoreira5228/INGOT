@@ -1,3 +1,5 @@
+const std = @import("std");
+
 pub const Arch = enum {
     x86_64,
     aarch64,
@@ -14,10 +16,42 @@ pub const CompileOptions = struct {
     debug_info: bool = false,
 };
 
+pub const SavedReg = struct {
+    reg: u16 = 0,
+    cfa_offset: i32 = 0,
+};
+
+pub const max_saved_regs: usize = 32;
+
+pub const UnwindInfo = struct {
+    prologue_end: u32 = 0,
+    cfa_offset: u32 = 8,
+    saved_regs: [max_saved_regs]SavedReg = std.mem.zeroes([max_saved_regs]SavedReg),
+    saved_count: u8 = 0,
+
+    pub fn addSavedReg(self: *UnwindInfo, reg: u16, cfa_offset: i32) error{OutputTooLarge}!void {
+        if (self.saved_count >= max_saved_regs) return error.OutputTooLarge;
+        self.saved_regs[self.saved_count] = .{ .reg = reg, .cfa_offset = cfa_offset };
+        self.saved_count += 1;
+    }
+
+    pub fn saved(self: *const UnwindInfo) []const SavedReg {
+        return self.saved_regs[0..self.saved_count];
+    }
+};
+
 pub const FunctionInfo = struct {
     name: []const u8,
     offset: u32,
     size: u32,
+    unwind: UnwindInfo = .{},
+};
+
+pub const DebugLine = struct {
+    offset: u32,
+    file: u32,
+    line: u32,
+    column: u32,
 };
 
 pub const RelocKind = enum {
@@ -65,4 +99,6 @@ pub const CompiledModule = struct {
     data: []u8,
     globals: []GlobalInfo,
     traps: []TrapInfo,
+    debug_lines: []DebugLine = &.{},
+    source_files: []const []const u8 = &.{},
 };

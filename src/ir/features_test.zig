@@ -569,3 +569,40 @@ test "builder tuple checked trap attributes and tail APIs" {
     defer alloc.free(decoded_text);
     try std.testing.expectEqualStrings(printed, decoded_text);
 }
+
+test "binary round-trip source locations and reject invalid file index" {
+    var ctx = try ir.Context.init(alloc);
+    defer ctx.deinit();
+    const source =
+        \\file @0 "src/a.c"
+        \\file @1 "src/b.c"
+        \\func @f(%x: i64) -> i64 {
+        \\  entry:
+        \\    %y = add.i64 %x, %x, loc 1:10:2
+        \\    ret %y, loc 0:11:3
+        \\}
+        \\
+    ;
+    const module = try text.parseModule(alloc, &ctx, source);
+    const bytes = try binary.encodeModule(alloc, module);
+    defer alloc.free(bytes);
+    const decoded = try binary.decodeModule(alloc, &ctx, bytes);
+    try verifier.verifyModule(alloc, decoded);
+    const reencoded = try binary.encodeModule(alloc, decoded);
+    defer alloc.free(reencoded);
+    try std.testing.expectEqualSlices(u8, bytes, reencoded);
+    try std.testing.expectEqual(@as(usize, 2), decoded.source_files.items.len);
+    try std.testing.expectEqualStrings("src/a.c", decoded.source_files.items[0]);
+    try std.testing.expectEqualStrings("src/b.c", decoded.source_files.items[1]);
+    const func = decoded.findFunction("f").?;
+    const add_value = func.values.items[1];
+    try std.testing.expectEqual(@as(u32, 1), add_value.source_loc.?.file);
+    try std.testing.expectEqual(@as(u32, 10), add_value.source_loc.?.line);
+    try std.testing.expectEqual(@as(u32, 2), add_value.source_loc.?.column);
+    try std.testing.expectEqual(@as(u32, 0), func.values.items[2].source_loc.?.file);
+
+    func.values.items[1].source_loc.?.file = 7;
+    const bad = try binary.encodeModule(alloc, decoded);
+    defer alloc.free(bad);
+    try std.testing.expectError(error.InvalidSourceLoc, binary.decodeModule(alloc, &ctx, bad));
+}

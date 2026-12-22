@@ -5,6 +5,7 @@ const opt = @import("../../opt/optimize.zig");
 const encode = @import("riscv64_gen");
 const ct = @import("codegen_types.zig");
 const mir_codegen = @import("mir_codegen.zig");
+const debug_info = @import("../../emit/debug_info.zig");
 
 const Function = ir.Function;
 const alignUpU64 = ct.alignUpU64;
@@ -43,9 +44,16 @@ pub fn compileModule(gpa: std.mem.Allocator, module: *ir.Module, options: Compil
     var traps: std.ArrayList(TrapInfo) = .empty;
     errdefer traps.deinit(gpa);
 
+    var debug_lines: std.ArrayList(ct.DebugLine) = .empty;
+    defer debug_lines.deinit(gpa);
+    const recorder = debug_info.Recorder{
+        .gpa = gpa,
+        .lines = if (options.debug_info) &debug_lines else null,
+    };
+
     for (module.functions.items) |func| {
         if (!mir_codegen.supports(func)) return error.Unsupported;
-        const info = try mir_codegen.compileFunction(gpa, arena, func, &enc, &relocs, &traps);
+        const info = try mir_codegen.compileFunction(gpa, arena, func, &enc, &relocs, &traps, recorder);
         try functions.append(gpa, info);
     }
 
@@ -67,6 +75,16 @@ pub fn compileModule(gpa: std.mem.Allocator, module: *ir.Module, options: Compil
     errdefer gpa.free(data_slice);
     const global_slice = try globals.toOwnedSlice(gpa);
     errdefer gpa.free(global_slice);
+    const line_slice: []ct.DebugLine = if (options.debug_info and debug_lines.items.len > 0)
+        try debug_lines.toOwnedSlice(gpa)
+    else
+        &.{};
+    errdefer if (line_slice.len > 0) gpa.free(line_slice);
+    const source_files: []const []const u8 = if (options.debug_info)
+        try debug_info.copySourceFiles(gpa, module)
+    else
+        &.{};
+    errdefer debug_info.freeSourceFiles(gpa, source_files);
 
     return .{
         .text = text,
@@ -75,6 +93,8 @@ pub fn compileModule(gpa: std.mem.Allocator, module: *ir.Module, options: Compil
         .data = data_slice,
         .globals = global_slice,
         .traps = trap_slice,
+        .debug_lines = line_slice,
+        .source_files = source_files,
     };
 }
 
@@ -119,7 +139,8 @@ pub fn compileFunction(
     enc: *encode.Encoder,
     relocs: *std.ArrayList(Reloc),
     traps: *std.ArrayList(TrapInfo),
+    recorder: debug_info.Recorder,
 ) Error!FunctionInfo {
     if (!mir_codegen.supports(func)) return error.Unsupported;
-    return mir_codegen.compileFunction(gpa, arena, func, enc, relocs, traps);
+    return mir_codegen.compileFunction(gpa, arena, func, enc, relocs, traps, recorder);
 }

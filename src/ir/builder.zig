@@ -12,6 +12,7 @@ pub const Extra = ir.Extra;
 pub const CmpPred = ir.CmpPred;
 pub const CallingConvention = ir.CallingConvention;
 pub const MemoryInfo = ir.MemoryInfo;
+pub const SourceLoc = ir.SourceLoc;
 
 pub const Var = struct {
     id: u32,
@@ -49,6 +50,7 @@ pub const FunctionBuilder = struct {
     defs: std.AutoHashMap(DefKey, *Value),
     incomplete: std.AutoHashMap(u32, std.ArrayList(IncompletePhi)),
     next_var_id: u32 = 0,
+    source_loc: ?SourceLoc = null,
 
     pub fn init(func: *Function) !FunctionBuilder {
         const alloc = func.module.ctx.alloc;
@@ -69,6 +71,10 @@ pub const FunctionBuilder = struct {
 
     pub fn at(self: *FunctionBuilder, block: *Block) void {
         self.current = block;
+    }
+
+    pub fn setSourceLoc(self: *FunctionBuilder, loc: ?SourceLoc) void {
+        self.source_loc = loc;
     }
 
     pub fn newVar(self: *FunctionBuilder, ty: *const Type, name: ?[]const u8) !*Var {
@@ -187,6 +193,7 @@ pub const FunctionBuilder = struct {
             if (last.isTerminator()) return error.BlockTerminated;
         }
         const v = try self.func.newValue(op, ty, operands, flags, extra);
+        v.source_loc = self.source_loc;
         try self.func.appendInst(self.current, v);
         return v;
     }
@@ -395,6 +402,7 @@ pub const FunctionBuilder = struct {
         const void_ty = try self.func.module.ctx.typeVoid();
         const term = try self.func.newValue(.trap, void_ty, &.{}, .{}, .none);
         term.trap_code = trap_code;
+        term.source_loc = self.source_loc;
         try self.func.appendInst(self.current, term);
         return term;
     }
@@ -435,6 +443,7 @@ pub const FunctionBuilder = struct {
         for (args, 0..) |arg, i| edge_args[i] = arg;
 
         const v = try self.func.newValue(.br, try self.func.module.ctx.typeVoid(), &.{}, .{}, .{ .br = .{ .block = target, .args = edge_args } });
+        v.source_loc = self.source_loc;
         try self.func.appendInst(self.current, v);
         try self.func.addPred(target, self.current, .br);
         return v;
@@ -474,6 +483,7 @@ pub const FunctionBuilder = struct {
                 .else_edge = .{ .block = else_block, .args = else_edge_args },
             } },
         );
+        v.source_loc = self.source_loc;
         try self.func.appendInst(self.current, v);
         try self.func.addPred(then_block, self.current, .then_);
         try self.func.addPred(else_block, self.current, .else_);
@@ -492,6 +502,7 @@ pub const FunctionBuilder = struct {
             count = 1;
         }
         const term = try self.func.newValue(.ret, void_ty, ops[0..count], .{}, .none);
+        term.source_loc = self.source_loc;
         try self.func.appendInst(self.current, term);
         return term;
     }
@@ -502,6 +513,7 @@ pub const FunctionBuilder = struct {
         }
         const void_ty = try self.func.module.ctx.typeVoid();
         const term = try self.func.newValue(.ret, void_ty, values, .{}, .none);
+        term.source_loc = self.source_loc;
         try self.func.appendInst(self.current, term);
         return term;
     }
@@ -512,6 +524,7 @@ pub const FunctionBuilder = struct {
         }
         const void_ty = try self.func.module.ctx.typeVoid();
         const term = try self.func.newValue(.unreachable_, void_ty, &.{}, .{}, .none);
+        term.source_loc = self.source_loc;
         try self.func.appendInst(self.current, term);
         return term;
     }
