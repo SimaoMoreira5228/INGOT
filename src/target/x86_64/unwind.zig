@@ -6,24 +6,7 @@ const mir_config = @import("mir_config.zig");
 const regalloc = @import("../../mir/regalloc.zig");
 
 pub fn dwarfReg(reg: encode.Reg) u16 {
-    return switch (reg) {
-        .rax => 0,
-        .rdx => 1,
-        .rcx => 2,
-        .rbx => 3,
-        .rsi => 4,
-        .rdi => 5,
-        .rbp => 6,
-        .rsp => 7,
-        .r8 => 8,
-        .r9 => 9,
-        .r10 => 10,
-        .r11 => 11,
-        .r12 => 12,
-        .r13 => 13,
-        .r14 => 14,
-        .r15 => 15,
-    };
+    return mir_config.dwarfRegNumber(reg);
 }
 
 pub fn buildMirUnwind(

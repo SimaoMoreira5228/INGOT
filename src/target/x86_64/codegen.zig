@@ -9,6 +9,7 @@ const ct = @import("codegen_types.zig");
 const fn_compile = @import("fn_compile.zig");
 const mir_codegen = @import("mir_codegen.zig");
 const unwind_mod = @import("unwind.zig");
+const mir_debug = @import("../../mir/debug.zig");
 const debug_info = @import("../../emit/debug_info.zig");
 
 const Type = types.Type;
@@ -54,12 +55,18 @@ pub fn compileModule(gpa: std.mem.Allocator, module: *ir.Module, options: Compil
 
     var debug_lines: std.ArrayList(ct.DebugLine) = .empty;
     defer debug_lines.deinit(gpa);
-    const recorder = debug_info.Recorder{
-        .gpa = gpa,
-        .lines = if (options.debug_info) &debug_lines else null,
-    };
+    var debug_locations: []debug_info.DebugFunctionLocations = &.{};
+    if (options.debug_info) {
+        debug_locations = try arena.alloc(debug_info.DebugFunctionLocations, module.functions.items.len);
+        for (debug_locations) |*entry| entry.* = .{};
+    }
 
-    for (module.functions.items) |func| {
+    for (module.functions.items, 0..) |func, func_index| {
+        const recorder = debug_info.Recorder{
+            .gpa = gpa,
+            .lines = if (options.debug_info) &debug_lines else null,
+            .locations = if (options.debug_info) &debug_locations[func_index] else null,
+        };
         const info = try compileFunction(gpa, arena, func, &enc, &relocs, &traps, recorder);
         try functions.append(gpa, info);
     }
@@ -93,7 +100,7 @@ pub fn compileModule(gpa: std.mem.Allocator, module: *ir.Module, options: Compil
         &.{};
     errdefer debug_info.freeSourceFiles(gpa, source_files);
     const debug_data: debug_info.DebugInfo = if (options.debug_info)
-        try debug_info.collect(gpa, module, func_slice)
+        try debug_info.collect(gpa, module, func_slice, debug_locations)
     else
         .{};
     errdefer debug_info.freeDebug(gpa, &debug_data);
@@ -276,6 +283,12 @@ fn compileFunction(
     const size = end - start;
     if (size > std.math.maxInt(u32)) return error.OutputTooLarge;
     const unwind = try unwind_mod.buildFallbackUnwind(self.preserved, self.preserve_slots, frame, prologue_end);
+    if (recorder.locations) |locations| {
+        const stack_align: u32 = if (self.custom) |conv| @max(@as(u32, 16), conv.stack_align) else 16;
+        if (stack_align <= 16) {
+            locations.* = .{ .values = try mir_debug.collectSlotLocations(arena, func, self.slots, 16) };
+        }
+    }
 
     return .{
         .name = func.name,

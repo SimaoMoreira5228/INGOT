@@ -1,6 +1,8 @@
+const std = @import("std");
 const ir = @import("../ir/ir.zig");
 
 pub const VReg = u32;
+pub const no_vreg: VReg = std.math.maxInt(u32);
 pub const CmpPred = ir.CmpPred;
 
 pub const TypeKind = enum {
@@ -175,4 +177,5 @@ pub const Function = struct {
     entry: u32,
     blocks: []Block,
     vregs: []VRegInfo,
+    value_vregs: []const VReg = &.{},
 };

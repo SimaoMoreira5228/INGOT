@@ -1,6 +1,7 @@
 const mir_target = @import("../../mir/target.zig");
 const mir_lower = @import("../../mir/lower.zig");
 const mir_opt = @import("../../mir/opt.zig");
+const regalloc = @import("../../mir/regalloc.zig");
 const encode = @import("riscv64_gen");
 
 const R = encode.Regs;
@@ -88,6 +89,14 @@ pub fn regFromId(id: u8) error{InvalidRegister}!encode.Reg {
 pub fn fprFromId(id: u8) error{InvalidRegister}!encode.FReg {
     if (id > F.ft11) return error.InvalidRegister;
     return @intCast(id);
+}
+
+pub fn dwarfReg(location: regalloc.Location) ?u16 {
+    return switch (location) {
+        .gpr => |id| if (id <= 31) @as(u16, id) else null,
+        .fpr => |id| if (id <= 31) 32 + @as(u16, id) else null,
+        else => null,
+    };
 }
 
 pub const target_config = mir_target.Config{

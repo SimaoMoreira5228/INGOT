@@ -22,7 +22,7 @@ pub const LowerConfig = struct {
     max_alloca_alignment: u32 = 16,
 };
 
-const no_vreg: mir.VReg = std.math.maxInt(u32);
+const no_vreg = mir.no_vreg;
 const no_block: u32 = std.math.maxInt(u32);
 
 fn widthSupported(widths: []const u16, bits: u16) bool {
@@ -424,6 +424,7 @@ pub fn lower(arena: std.mem.Allocator, func: *const Function, config: *const Low
         .entry = entry_index,
         .blocks = mir_blocks,
         .vregs = try arena.dupe(mir.VRegInfo, vreg_infos.items),
+        .value_vregs = map,
     };
     return out;
 }
