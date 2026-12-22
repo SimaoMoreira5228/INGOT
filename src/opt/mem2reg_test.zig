@@ -684,11 +684,16 @@ test "optimized mem2reg modules round-trip through text and binary" {
 
     const once = try text.printModule(alloc, module);
     defer alloc.free(once);
-    try optimize.optimizeModule(alloc, module, 3);
+    try optimize.optimizeModule(alloc, module, 1);
+    try verifier.verifyModule(alloc, module);
+    const printed_once = try text.printModule(alloc, module);
+    defer alloc.free(printed_once);
+    try std.testing.expectEqualStrings(once, printed_once);
+
+    try optimize.optimizeModule(alloc, module, 2);
     try verifier.verifyModule(alloc, module);
     const printed = try text.printModule(alloc, module);
     defer alloc.free(printed);
-    try std.testing.expectEqualStrings(once, printed);
     const reparsed = try parseModule(&ctx, printed);
     try verifier.verifyModule(alloc, reparsed);
 

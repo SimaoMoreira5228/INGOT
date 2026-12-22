@@ -14,8 +14,8 @@ const Loops = loops_mod.Loops;
 const Dominators = dominators.Dominators;
 
 const max_trip_count: usize = 16;
-const max_loop_blocks: usize = 16;
-const max_loop_instructions: usize = 128;
+pub const max_loop_blocks: usize = 16;
+pub const max_loop_instructions: usize = 128;
 
 pub fn unrollLoops(temp: std.mem.Allocator, func: *Function) !bool {
     if (func.entry == null) return false;
@@ -379,7 +379,7 @@ fn mappedTarget(
     return iter_clones[target.id] orelse return error.InvalidEdge;
 }
 
-fn createCloneBlock(func: *Function, original: *Block) !*Block {
+pub fn createCloneBlock(func: *Function, original: *Block) !*Block {
     const clone = try func.createBlock(null);
     for (original.params.items) |param| {
         _ = try clone.addParam(param.ty, null);
@@ -387,7 +387,7 @@ fn createCloneBlock(func: *Function, original: *Block) !*Block {
     return clone;
 }
 
-fn createCloneInstructions(
+pub fn createCloneInstructions(
     func: *Function,
     original: *Block,
     clone: *Block,
@@ -407,7 +407,7 @@ fn createCloneInstructions(
     }
 }
 
-fn linkCloneOperands(
+pub fn linkCloneOperands(
     alloc: std.mem.Allocator,
     original: *Block,
     value_map: []const ?*Value,
@@ -432,7 +432,7 @@ fn linkCloneOperands(
     }
 }
 
-fn buildMappedEdge(
+pub fn buildMappedEdge(
     alloc: std.mem.Allocator,
     value_map: []const ?*Value,
     edge: Edge,
@@ -447,13 +447,13 @@ fn buildMappedEdge(
     return .{ .block = target, .args = args };
 }
 
-fn appendBr(func: *Function, block: *Block, void_ty: *const ir.Type, edge: Edge, loc: ?ir.SourceLoc) !void {
+pub fn appendBr(func: *Function, block: *Block, void_ty: *const ir.Type, edge: Edge, loc: ?ir.SourceLoc) !void {
     const term = try func.newValue(.br, void_ty, &.{}, .{}, .{ .br = edge });
     term.source_loc = loc;
     try func.appendInst(block, term);
 }
 
-fn appendBrIf(
+pub fn appendBrIf(
     func: *Function,
     block: *Block,
     void_ty: *const ir.Type,
@@ -473,7 +473,7 @@ fn appendBrIf(
     try func.appendInst(block, term);
 }
 
-fn mapValue(value_map: []const ?*Value, value: *Value) *Value {
+pub fn mapValue(value_map: []const ?*Value, value: *Value) *Value {
     const id: usize = @intCast(value.id);
     if (id < value_map.len) {
         if (value_map[id]) |mapped| return mapped;
@@ -481,7 +481,7 @@ fn mapValue(value_map: []const ?*Value, value: *Value) *Value {
     return value;
 }
 
-fn removeBlockFromFunction(func: *Function, block: *Block) void {
+pub fn removeBlockFromFunction(func: *Function, block: *Block) void {
     for (func.blocks.items, 0..) |candidate, index| {
         if (candidate == block) {
             _ = func.blocks.orderedRemove(index);
@@ -490,7 +490,7 @@ fn removeBlockFromFunction(func: *Function, block: *Block) void {
     }
 }
 
-fn hasOutsideUses(func: *Function, loop: *const Loop) bool {
+pub fn hasOutsideUses(func: *Function, loop: *const Loop) bool {
     for (func.blocks.items) |block| {
         if (loops_mod.contains(loop, block.id)) continue;
         var cur = block.first;
@@ -522,7 +522,7 @@ fn edgeUsesLoop(edge: Edge, loop: *const Loop) bool {
     return false;
 }
 
-fn definedInLoop(value: *const Value, loop: *const Loop) bool {
+pub fn definedInLoop(value: *const Value, loop: *const Loop) bool {
     const block = value.block orelse return false;
     return loops_mod.contains(loop, block.id);
 }
@@ -576,7 +576,7 @@ fn conditionHolds(
     };
 }
 
-fn isUnsupportedOp(op: ir.Op) bool {
+pub fn isUnsupportedOp(op: ir.Op) bool {
     return switch (op) {
         .call,
         .alloca,
@@ -607,18 +607,18 @@ fn isUnsupportedOp(op: ir.Op) bool {
     };
 }
 
-fn isHeaderParam(value: *const Value, header: *Block) bool {
+pub fn isHeaderParam(value: *const Value, header: *Block) bool {
     if (value.op != .param or value.block != header) return false;
     return !value.secret and value.frame_state.len == 0 and value.trap_code == 0;
 }
 
-fn isConstOp(value: *const Value) bool {
+pub fn isConstOp(value: *const Value) bool {
     if (value.op != .const_int) return false;
     if (value.secret or value.frame_state.len != 0 or value.trap_code != 0) return false;
     return constBytes(value) != null;
 }
 
-fn constBytes(value: *const Value) ?[]const u8 {
+pub fn constBytes(value: *const Value) ?[]const u8 {
     return switch (value.extra) {
         .int_const => |bytes| bytes,
         else => null,

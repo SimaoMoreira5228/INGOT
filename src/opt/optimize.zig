@@ -14,6 +14,7 @@ const reassociate = @import("reassociate.zig");
 const checks = @import("checks.zig");
 const strength = @import("strength.zig");
 const unroll = @import("unroll.zig");
+const runtime_unroll = @import("runtime_unroll.zig");
 
 const max_iterations: usize = 16;
 
@@ -58,6 +59,11 @@ pub fn optimizeFunction(gpa: std.mem.Allocator, func: *ir.Function, opt_level: u
 
         const unrolled = try unroll.unrollLoops(temp, func);
         changed = changed or unrolled;
+
+        if (opt_level >= 2) {
+            const runtime_unrolled = try runtime_unroll.runtimeUnrollLoops(temp, func);
+            changed = changed or runtime_unrolled;
+        }
 
         const removed = try dce.deadCodeElimination(temp, func);
         changed = changed or removed;
