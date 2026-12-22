@@ -59,6 +59,8 @@ test {
     _ = @import("opt/vector_test.zig");
     _ = @import("vec/slp_test.zig");
     _ = @import("vec/slp_edge_test.zig");
+    _ = @import("vec/loop_test.zig");
+    _ = @import("vec/loop_edge_test.zig");
     _ = @import("interp/interp_test.zig");
     _ = @import("interp/wide_test.zig");
     _ = @import("interp/feature_test.zig");

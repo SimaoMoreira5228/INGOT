@@ -11,6 +11,7 @@ const Kernel = struct {
     source: []const u8,
     n: u64,
     expected: u64,
+    opt_level: u8 = 2,
 };
 
 const kernels = [_]Kernel{
@@ -49,6 +50,13 @@ const kernels = [_]Kernel{
         .source = @embedFile("kernels/dot.c"),
         .n = 5_000_000,
         .expected = 85095767552,
+    },
+    .{
+        .name = "vecadd",
+        .source = @embedFile("kernels/vecadd.c"),
+        .n = 65536,
+        .expected = 1441792010092566,
+        .opt_level = 3,
     },
 };
 
@@ -171,7 +179,7 @@ fn run(init: std.process.Init) !void {
         const kernel_file = try std.fmt.allocPrint(arena, "{s}.c", .{kernel.name});
         try temp_dir.writeFile(io, .{ .sub_path = kernel_file, .data = kernel.source });
 
-        try compileIngot(gpa, io, ingot, paths);
+        try compileIngot(gpa, io, ingot, paths, kernel.opt_level);
         try compileGcc(gpa, io, paths);
 
         var clang_measurement: ?Measurement = null;
@@ -258,10 +266,12 @@ fn artifactPath(alloc: Allocator, root: []const u8, stem: []const u8, suffix: []
     return try joinPath(alloc, root, file_name);
 }
 
-fn compileIngot(gpa: Allocator, io: Io, ingot: []const u8, paths: KernelPaths) !void {
+fn compileIngot(gpa: Allocator, io: Io, ingot: []const u8, paths: KernelPaths, opt_level: u8) !void {
+    var opt_buf: [8]u8 = undefined;
+    const opt_flag = try std.fmt.bufPrint(&opt_buf, "-O{d}", .{opt_level});
     try runChecked(gpa, io, &.{ "cproc", "-emit-qbe", "-o", paths.qbe, paths.kernel_c }, "cproc");
     try runChecked(gpa, io, &.{ ingot, "from-qbe", paths.qbe, "-o", paths.ir }, "ingot from-qbe");
-    try runChecked(gpa, io, &.{ ingot, "compile", "-O2", paths.ir, "-o", paths.object }, "ingot compile");
+    try runChecked(gpa, io, &.{ ingot, "compile", opt_flag, paths.ir, "-o", paths.object }, "ingot compile");
     try runChecked(gpa, io, &.{ "gcc", "-O2", paths.harness_c, paths.object, "-o", paths.ingot_exe }, "ingot link");
 }
 
