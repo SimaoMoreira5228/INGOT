@@ -1,0 +1,240 @@
+const std = @import("std");
+const mir = @import("../../mir/mir.zig");
+const encode = @import("aarch64_gen");
+const move_imm = @import("move_imm.zig");
+const mir_isel = @import("mir_isel.zig");
+
+const R = encode.Regs;
+
+fn addDisp(ctx: anytype, reg: encode.Reg, disp: i64) !void {
+    if (disp == 0) return;
+    if (disp > 0 and disp <= 4095) {
+        try encode.encode_ADD64ri(ctx.enc, reg, reg, @intCast(disp));
+        return;
+    }
+    if (disp < 0 and -disp <= 4095) {
+        try encode.encode_SUB64ri(ctx.enc, reg, reg, @intCast(-disp));
+        return;
+    }
+    move_imm.emit(ctx.enc, R.x17, @bitCast(disp)) catch return error.InvalidImmediate;
+    try encode.encode_ADD64rr(ctx.enc, reg, reg, R.x17);
+}
+
+fn scaleIndex(ctx: anytype, reg: encode.Reg, scale: u8) !void {
+    switch (scale) {
+        1 => return,
+        2 => try encode.encode_ADD64rr(ctx.enc, reg, reg, reg),
+        4 => {
+            try encode.encode_ADD64rr(ctx.enc, reg, reg, reg);
+            try encode.encode_ADD64rr(ctx.enc, reg, reg, reg);
+        },
+        8 => {
+            try encode.encode_ADD64rr(ctx.enc, reg, reg, reg);
+            try encode.encode_ADD64rr(ctx.enc, reg, reg, reg);
+            try encode.encode_ADD64rr(ctx.enc, reg, reg, reg);
+        },
+        else => return error.UnsupportedScale,
+    }
+}
+
+fn computeAddress(ctx: anytype, inst: mir.Inst, base_vreg: ?mir.VReg, out_reg: encode.Reg) !void {
+    if (inst.addr_alloca) |alloca_vreg| {
+        const alloca_disp = try ctx.allocaDisp(alloca_vreg);
+        try encode.encode_ADD64ri(ctx.enc, out_reg, R.sp, 0);
+        const disp = @as(i64, alloca_disp) + @as(i64, inst.addr_disp);
+        try addDisp(ctx, out_reg, disp);
+    } else {
+        const base = base_vreg orelse return error.MissingSlot;
+        try ctx.loadGprWithScratch(base, out_reg, R.x17);
+        try addDisp(ctx, out_reg, @as(i64, inst.addr_disp));
+    }
+
+    if (inst.addr_index) |index_vreg| {
+        try ctx.loadGprWithScratch(index_vreg, R.x17, R.x8);
+        const index_ty = ctx.func.vregs[index_vreg].ty;
+        if (index_ty.kind == .int and index_ty.bits < 64) {
+            try ctx.signExtend64(R.x17, index_ty.bits);
+        }
+        try scaleIndex(ctx, R.x17, inst.addr_scale);
+        try encode.encode_ADD64rr(ctx.enc, out_reg, out_reg, R.x17);
+    }
+}
+
+fn bitsFor(ty: mir.MirType) u16 {
+    if (ty.isPointer()) return 64;
+    return ty.bits;
+}
+
+fn loadName(buf: []u8, ty: mir.MirType, bits: u16) ![]const u8 {
+    const kind: []const u8 = if (ty.isFloat()) "f" else "i";
+    const name_bits: u16 = if (!ty.isFloat() and bits == 1) 8 else bits;
+    return mir_isel.patternName(buf, "load", kind, name_bits);
+}
+
+fn storeName(buf: []u8, ty: mir.MirType, bits: u16) ![]const u8 {
+    const kind: []const u8 = if (ty.isFloat()) "f" else "i";
+    const name_bits: u16 = if (!ty.isFloat() and bits == 1) 8 else bits;
+    return mir_isel.patternName(buf, "store", kind, name_bits);
+}
+
+pub fn emitAlloca(ctx: anytype, inst: mir.Inst) !void {
+    const dst = inst.dst orelse return error.MissingSlot;
+    const disp = try ctx.allocaDisp(dst);
+    if (try ctx.gprLocation(dst)) |dreg| {
+        if (disp >= 0 and disp <= 4095) {
+            try encode.encode_ADD64ri(ctx.enc, dreg, R.sp, @intCast(disp));
+        } else {
+            move_imm.emit(ctx.enc, dreg, @intCast(disp)) catch return error.InvalidImmediate;
+            try encode.encode_ADD64rr(ctx.enc, dreg, R.sp, dreg);
+        }
+        return;
+    }
+    if (disp >= 0 and disp <= 4095) {
+        try encode.encode_ADD64ri(ctx.enc, R.x16, R.sp, @intCast(disp));
+    } else {
+        move_imm.emit(ctx.enc, R.x16, @intCast(disp)) catch return error.InvalidImmediate;
+        try encode.encode_ADD64rr(ctx.enc, R.x16, R.sp, R.x16);
+    }
+    try ctx.storeRaw(dst, R.x16);
+}
+
+pub fn emitLoad(ctx: anytype, inst: mir.Inst) !void {
+    const dst = inst.dst orelse return error.MissingSlot;
+    const ty = ctx.func.vregs[dst].ty;
+    const bits = bitsFor(ty);
+    const base_vreg: ?mir.VReg = if (inst.addr_alloca != null) null else inst.operands[0];
+    try computeAddress(ctx, inst, base_vreg, R.x16);
+
+    var name_buf: [32]u8 = undefined;
+    if (ty.isFloat()) {
+        if (bits != 32 and bits != 64) return error.Unsupported;
+        const name = try loadName(&name_buf, ty, bits);
+        const expected: []const encode.InstId = if (bits == 32) &.{.LDRSrt} else &.{.LDRDrt};
+        const id = try mir_isel.requireOpName(name, 1, expected);
+        if (try ctx.fprLocation(dst)) |dreg| {
+            switch (id) {
+                .LDRSrt => try encode.encode_LDRSrt(ctx.enc, dreg, R.x16, 0),
+                .LDRDrt => try encode.encode_LDRDrt(ctx.enc, dreg, R.x16, 0),
+                else => return error.Unsupported,
+            }
+            return;
+        }
+        switch (id) {
+            .LDRSrt => try encode.encode_LDRSrt(ctx.enc, 0, R.x16, 0),
+            .LDRDrt => try encode.encode_LDRDrt(ctx.enc, 0, R.x16, 0),
+            else => return error.Unsupported,
+        }
+        try ctx.storeXmm(dst, 0);
+        return;
+    }
+
+    const name = try loadName(&name_buf, ty, bits);
+    const expected: []const encode.InstId = switch (bits) {
+        1, 8 => &.{.LDR8rt},
+        16 => &.{.LDR16rt},
+        32 => &.{.LDR32rt},
+        64 => &.{.LDR64rt},
+        else => return error.Unsupported,
+    };
+    const id = try mir_isel.requireOpName(name, 1, expected);
+    const out_reg: encode.Reg = (try ctx.gprLocation(dst)) orelse R.x17;
+    switch (id) {
+        .LDR8rt => try encode.encode_LDR8rt(ctx.enc, out_reg, R.x16, 0),
+        .LDR16rt => try encode.encode_LDR16rt(ctx.enc, out_reg, R.x16, 0),
+        .LDR32rt => try encode.encode_LDR32rt(ctx.enc, out_reg, R.x16, 0),
+        .LDR64rt => try encode.encode_LDR64rt(ctx.enc, out_reg, R.x16, 0),
+        else => return error.Unsupported,
+    }
+    if (bits == 1) {
+        try ctx.canonicalizeReg(out_reg, 1);
+    }
+    if (try ctx.gprLocation(dst) == null) {
+        try ctx.storeRaw(dst, out_reg);
+    }
+}
+
+pub fn emitStore(ctx: anytype, inst: mir.Inst) !void {
+    const value = if (inst.addr_alloca != null) inst.operands[0] else inst.operands[1];
+    const ty = ctx.func.vregs[value].ty;
+    const bits = bitsFor(ty);
+    const base_vreg: ?mir.VReg = if (inst.addr_alloca != null) null else inst.operands[0];
+    try computeAddress(ctx, inst, base_vreg, R.x16);
+
+    var name_buf: [32]u8 = undefined;
+    if (ty.isFloat()) {
+        if (bits != 32 and bits != 64) return error.Unsupported;
+        const name = try storeName(&name_buf, ty, bits);
+        const expected: []const encode.InstId = if (bits == 32) &.{.STRSrt} else &.{.STRDrt};
+        const id = try mir_isel.requireOpName(name, 2, expected);
+        const value_reg: encode.FReg = if (try ctx.fprLocation(value)) |reg| reg else blk: {
+            try ctx.loadSlotFprUsing(0, try ctx.valueDisp(value), bits, R.x8);
+            break :blk 0;
+        };
+        switch (id) {
+            .STRSrt => try encode.encode_STRSrt(ctx.enc, value_reg, R.x16, 0),
+            .STRDrt => try encode.encode_STRDrt(ctx.enc, value_reg, R.x16, 0),
+            else => return error.Unsupported,
+        }
+        return;
+    }
+
+    const name = try storeName(&name_buf, ty, bits);
+    const expected: []const encode.InstId = switch (bits) {
+        1, 8 => &.{.STR8rt},
+        16 => &.{.STR16rt},
+        32 => &.{.STR32rt},
+        64 => &.{.STR64rt},
+        else => return error.Unsupported,
+    };
+    const id = try mir_isel.requireOpName(name, 2, expected);
+    const value_reg: encode.Reg = if (try ctx.gprLocation(value)) |reg| reg else blk: {
+        const location = try ctx.locationOf(value);
+        switch (location) {
+            .slot => try ctx.loadSlotGprUsing(R.x17, try ctx.valueDisp(value), R.x8),
+            else => return error.Unsupported,
+        }
+        break :blk R.x17;
+    };
+    switch (id) {
+        .STR8rt => try encode.encode_STR8rt(ctx.enc, value_reg, R.x16, 0),
+        .STR16rt => try encode.encode_STR16rt(ctx.enc, value_reg, R.x16, 0),
+        .STR32rt => try encode.encode_STR32rt(ctx.enc, value_reg, R.x16, 0),
+        .STR64rt => try encode.encode_STR64rt(ctx.enc, value_reg, R.x16, 0),
+        else => return error.Unsupported,
+    }
+}
+
+pub fn emitGlobalAddr(ctx: anytype, inst: mir.Inst) !void {
+    const dst = inst.dst orelse return error.MissingSlot;
+    const symbol = switch (inst.extra) {
+        .symbol => |s| s,
+        else => return error.Unsupported,
+    };
+    _ = try mir_isel.requireOpName("global_addr", 1, &.{.ADRP});
+    const dst_gpr = try ctx.gprLocation(dst);
+    const target_reg: encode.Reg = dst_gpr orelse R.x16;
+
+    const adrp_offset = ctx.enc.len();
+    try encode.encode_ADRP(ctx.enc, target_reg, 0, 0);
+    if (adrp_offset > std.math.maxInt(u32)) return error.OutputTooLarge;
+    try ctx.relocs.append(ctx.gpa, .{
+        .offset = @intCast(adrp_offset),
+        .symbol = symbol,
+        .kind = .adr_prel_pg_hi21,
+        .addend = 0,
+    });
+
+    const add_offset = ctx.enc.len();
+    try encode.encode_ADD64ri(ctx.enc, target_reg, target_reg, 0);
+    if (add_offset > std.math.maxInt(u32)) return error.OutputTooLarge;
+    try ctx.relocs.append(ctx.gpa, .{
+        .offset = @intCast(add_offset),
+        .symbol = symbol,
+        .kind = .add_abs_lo12_nc,
+        .addend = 0,
+    });
+
+    if (dst_gpr == null) {
+        try ctx.storeRaw(dst, target_reg);
+    }
+}

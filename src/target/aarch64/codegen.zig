@@ -7,6 +7,7 @@ const encode = @import("aarch64_gen");
 const abi = @import("abi.zig");
 const ct = @import("codegen_types.zig");
 const fn_compile = @import("fn_compile.zig");
+const mir_codegen = @import("mir_codegen.zig");
 
 const Type = types.Type;
 const Function = ir.Function;
@@ -125,6 +126,10 @@ fn compileFunction(
     relocs: *std.ArrayList(Reloc),
     traps: *std.ArrayList(TrapInfo),
 ) Error!FunctionInfo {
+    if (mir_codegen.supports(func)) {
+        return mir_codegen.compileFunction(gpa, arena, func, enc, relocs, traps);
+    }
+
     var custom = try abi.resolveConvention(arena, func);
     var preserved: []abi.Preserved = &.{};
     if (custom) |*conv| {

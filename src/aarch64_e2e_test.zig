@@ -11,6 +11,8 @@ const callconv_ir = @embedFile("aarch64_e2e/callconv.ig");
 const callconv_harness = @embedFile("aarch64_e2e/callconv_harness.c");
 const tail_ir = @embedFile("aarch64_e2e/tail.ig");
 const tail_harness = @embedFile("aarch64_e2e/tail_harness.c");
+const mir_ir = @embedFile("aarch64_e2e/mir.ig");
+const mir_harness = @embedFile("aarch64_e2e/mir_harness.c");
 
 fn toolAvailable(io: std.Io, argv: []const []const u8) !bool {
     const result = std.process.run(std.testing.allocator, io, .{ .argv = argv }) catch |err| switch (err) {
@@ -95,4 +97,8 @@ test "aarch64 custom conventions, preserved registers, and indirect calls run un
 
 test "aarch64 guaranteed tail calls run under qemu" {
     try runAarch64Case(tail_ir, tail_harness);
+}
+
+test "aarch64 MIR pressure, memory, globals, indirect calls, and narrow widths run under qemu" {
+    try runAarch64Case(mir_ir, mir_harness);
 }
