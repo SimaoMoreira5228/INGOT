@@ -45,6 +45,7 @@ test {
     _ = @import("opt/rewrite_test.zig");
     _ = @import("opt/sccp_test.zig");
     _ = @import("opt/licm_test.zig");
+    _ = @import("opt/gcm_test.zig");
     _ = @import("opt/mem2reg_test.zig");
     _ = @import("opt/mem2reg_qbe_test.zig");
     _ = @import("opt/memory_test.zig");
