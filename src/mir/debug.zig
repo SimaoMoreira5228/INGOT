@@ -2,8 +2,8 @@ const std = @import("std");
 const ir = @import("../ir/ir.zig");
 const object_types = @import("../emit/object_types.zig");
 const mir = @import("mir.zig");
-const regalloc = @import("regalloc.zig");
-const frame = @import("frame.zig");
+const regalloc = @import("../regalloc/regalloc.zig");
+const frame = @import("frame/layout.zig");
 
 const DebugLocation = object_types.DebugLocation;
 const DebugValueLocation = object_types.DebugValueLocation;

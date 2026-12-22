@@ -1,6 +1,6 @@
 const std = @import("std");
 const mir = @import("mir.zig");
-const regalloc = @import("regalloc.zig");
+const regalloc = @import("../regalloc/regalloc.zig");
 const target = @import("target.zig");
 
 pub const LocRef = union(enum) {

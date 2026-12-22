@@ -44,16 +44,6 @@ pub fn build(b: *std.Build) void {
         .name = "igtgen",
         .root_module = igtgen_mod,
     });
-    const igtgen_test_mod = b.createModule(.{
-        .root_source_file = b.path("tools/igtgen/tests.zig"),
-        .target = target,
-        .optimize = optimize,
-        .link_libc = true,
-    });
-    igtgen_test_mod.addImport("igrc_smt", igrc_smt_mod);
-    const igtgen_tests = b.addTest(.{ .root_module = igtgen_test_mod });
-    const run_igtgen_tests = b.addRunArtifact(igtgen_tests);
-
     const x86_gen_run = b.addRunArtifact(igtgen);
     x86_gen_run.addArg("--zig");
     const x86_generated_file = x86_gen_run.addOutputFileArg("x86_64_gen.zig");
@@ -153,18 +143,20 @@ pub fn build(b: *std.Build) void {
     });
     b.installArtifact(cli);
 
+    const test_imports = rule_imports ++ [_]std.Build.Module.Import{
+        .{ .name = "igrc_smt", .module = igrc_smt_mod },
+    };
     const test_mod = b.createModule(.{
-        .root_source_file = b.path("src/lib.zig"),
+        .root_source_file = b.path("tests.zig"),
         .target = target,
         .optimize = optimize,
         .link_libc = true,
-        .imports = &rule_imports,
+        .imports = &test_imports,
     });
     const unit_tests = b.addTest(.{ .root_module = test_mod });
     const run_unit_tests = b.addRunArtifact(unit_tests);
     const test_step = b.step("test", "Run unit tests");
     test_step.dependOn(&run_unit_tests.step);
-    test_step.dependOn(&run_igtgen_tests.step);
 
     const verify_run = b.addRunArtifact(igrc);
     verify_run.addArg("--smt");

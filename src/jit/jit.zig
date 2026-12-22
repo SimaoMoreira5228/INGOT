@@ -1,8 +1,8 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const ir = @import("../ir/ir.zig");
-const codegen = @import("../target/x86_64/codegen.zig");
-const debug_info = @import("../emit/debug_info.zig");
+const codegen = @import("../backend/x86_64/codegen.zig");
+const debug_info = @import("../emit/dwarf/debug_info.zig");
 
 pub const CompileOptions = codegen.CompileOptions;
 

@@ -1,5 +1,5 @@
 const std = @import("std");
-const sched_mod = @import("sched_model.zig");
+const sched_mod = @import("../sched/model.zig");
 
 pub const no_disp: i32 = std.math.minInt(i32);
 pub const max_frame_size: u64 = @intCast(std.math.maxInt(i32) - 16);

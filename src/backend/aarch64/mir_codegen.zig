@@ -1,0 +1,496 @@
+const std = @import("std");
+const ir = @import("../../ir/ir.zig");
+const mir = @import("../../mir/mir.zig");
+const ct = @import("codegen_types.zig");
+const encode = @import("aarch64_gen");
+const mir_config = @import("mir_config.zig");
+const mir_ops = @import("mir_ops.zig");
+const mir_isel = @import("mir_isel.zig");
+const mir_lower = @import("../../mir/lower.zig");
+const mir_opt = @import("../../mir/opt.zig");
+const mir_sched = @import("../../sched/sched.zig");
+const mir_target = @import("../../mir/target.zig");
+const regalloc = @import("../../regalloc/regalloc.zig");
+const mir_frame = @import("../../mir/frame/layout.zig");
+const mir_analysis = @import("../../mir/analysis.zig");
+const mir_edges = @import("mir_edges.zig");
+const shrink = @import("../../mir/frame/shrink.zig");
+const mir_emit = @import("mir_emit.zig");
+const mir_debug = @import("../../mir/debug.zig");
+const debug_info = @import("../../emit/dwarf/debug_info.zig");
+
+const Error = ct.Error;
+const FunctionInfo = ct.FunctionInfo;
+const no_disp = mir_frame.no_disp;
+const Emitter = mir_emit.Emitter;
+const R = encode.Regs;
+const int_arg_regs = [_]encode.Reg{
+    R.x0, R.x1, R.x2, R.x3, R.x4, R.x5, R.x6, R.x7,
+};
+
+fn spillParams(self: *Emitter) Error!void {
+    var int_index: usize = 0;
+    var float_index: usize = 0;
+    for (self.func.params) |vreg| {
+        if (vreg >= self.func.vregs.len) return error.MissingSlot;
+        const ty = self.func.vregs[vreg].ty;
+        const location = try self.locationOf(vreg);
+        switch (ty.kind) {
+            .float => {
+                if (ty.bits != 32 and ty.bits != 64) return error.Unsupported;
+                if (float_index >= 8) return error.Unsupported;
+                const src: encode.FReg = @intCast(float_index);
+                float_index += 1;
+                switch (location) {
+                    .fpr => |id| {
+                        const dst = try mir_config.fprFromId(id);
+                        try self.moveFprBits(dst, src, ty.bits);
+                    },
+                    .slot => try self.storeSlotFpr(src, try self.valueDisp(vreg), ty.bits),
+                    .gpr, .unused => return error.Unsupported,
+                }
+            },
+            .ptr, .ref => {
+                if (int_index >= int_arg_regs.len) return error.Unsupported;
+                const src = int_arg_regs[int_index];
+                int_index += 1;
+                switch (location) {
+                    .gpr => |id| {
+                        const dst = try mir_config.regFromId(id);
+                        try self.emitMoveGpr(dst, src);
+                    },
+                    .slot => try self.storeSlotGpr(src, try self.valueDisp(vreg)),
+                    .fpr, .unused => return error.Unsupported,
+                }
+            },
+            .int => {
+                if (ty.bits != 1 and ty.bits != 8 and ty.bits != 16 and ty.bits != 32 and ty.bits != 64) {
+                    return error.Unsupported;
+                }
+                if (int_index >= int_arg_regs.len) return error.Unsupported;
+                const src = int_arg_regs[int_index];
+                int_index += 1;
+                switch (location) {
+                    .gpr => |id| {
+                        const dst = try mir_config.regFromId(id);
+                        try self.emitMoveGpr(dst, src);
+                        try self.canonicalizeReg(dst, ty.bits);
+                    },
+                    .slot => {
+                        try self.emitMoveGpr(R.x16, src);
+                        try self.canonicalizeReg(R.x16, ty.bits);
+                        try self.storeSlotGpr(R.x16, try self.valueDisp(vreg));
+                    },
+                    .fpr, .unused => return error.Unsupported,
+                }
+            },
+            else => return error.Unsupported,
+        }
+    }
+}
+
+fn subSp(self: *Emitter, bytes: u32) Error!void {
+    if (bytes == 0) return;
+    if (bytes <= 4095) {
+        try encode.encode_SUB64ri(self.enc, R.sp, R.sp, @intCast(bytes));
+        return;
+    }
+    try encode.encode_ADD64ri(self.enc, R.x16, R.sp, 0);
+    try self.emitSubConstant(R.x16, bytes);
+    try encode.encode_ADD64ri(self.enc, R.sp, R.x16, 0);
+}
+
+fn addSp(self: *Emitter, bytes: u32) Error!void {
+    if (bytes == 0) return;
+    if (bytes <= 4095) {
+        try encode.encode_ADD64ri(self.enc, R.sp, R.sp, @intCast(bytes));
+        return;
+    }
+    try encode.encode_ADD64ri(self.enc, R.x16, R.sp, 0);
+    try self.emitAddConstant(R.x16, bytes);
+    try encode.encode_ADD64ri(self.enc, R.sp, R.x16, 0);
+}
+
+fn emitFramePrologue(self: *Emitter) Error!void {
+    try encode.encode_STP64pre(self.enc, R.x29, R.x30, R.sp, -16);
+    try encode.encode_ADD64ri(self.enc, R.x29, R.sp, 0);
+    try subSp(self, self.total_frame);
+
+    for (mir_config.callee_gprs, 0..) |id, i| {
+        if (!self.alloc.callee_used[i]) continue;
+        const reg = try mir_config.regFromId(id);
+        try self.storeSlotGpr(reg, self.callee_gpr_disp[i]);
+    }
+    for (mir_config.callee_fprs, 0..) |id, i| {
+        if (!self.alloc.callee_fpr_used[i]) continue;
+        const fpr = try mir_config.fprFromId(id);
+        try self.storeSlotFpr(fpr, self.callee_fpr_disp[i], 64);
+    }
+}
+
+fn emitPrologue(self: *Emitter) Error!void {
+    try emitFramePrologue(self);
+    try spillParams(self);
+}
+
+fn emitFrameEpilogue(self: *Emitter) Error!void {
+    for (mir_config.callee_gprs, 0..) |id, i| {
+        if (!self.alloc.callee_used[i]) continue;
+        const reg = try mir_config.regFromId(id);
+        try self.loadSlotGpr(reg, self.callee_gpr_disp[i]);
+    }
+    for (mir_config.callee_fprs, 0..) |id, i| {
+        if (!self.alloc.callee_fpr_used[i]) continue;
+        const fpr = try mir_config.fprFromId(id);
+        try self.loadSlotFpr(fpr, self.callee_fpr_disp[i], 64);
+    }
+    try addSp(self, self.total_frame);
+    try encode.encode_LDP64post(self.enc, R.x29, R.x30, R.sp, 16);
+}
+
+fn edgeHasCopies(self: *const Emitter, edge: mir.Edge) Error!bool {
+    return mir_edges.edgeHasCopies(self, edge);
+}
+
+fn emitEdgeCopies(self: *Emitter, edge: mir.Edge) Error!void {
+    return mir_edges.emitEdgeCopies(self, edge);
+}
+
+fn emitRet(self: *Emitter, inst: mir.Inst) Error!void {
+    _ = try mir_isel.requireOpName("ret", 0, &.{.RET});
+    const ret_ty = self.func.ret_ty;
+    if (ret_ty.kind != .void) {
+        if (inst.operands.len != 1) return error.Unsupported;
+        const value = inst.operands[0];
+        switch (ret_ty.kind) {
+            .float => try self.loadFloat(value, 0),
+            .int => {
+                try self.loadRaw(value, R.x0);
+                try self.canonicalizeReg(R.x0, ret_ty.bits);
+            },
+            .ptr, .ref => try self.loadRaw(value, R.x0),
+            else => return error.Unsupported,
+        }
+    }
+    if (!self.plan.isFast(self.current_block)) {
+        try emitFrameEpilogue(self);
+    }
+    try encode.encode_RET(self.enc);
+}
+
+fn emitFusedBranch(
+    self: *Emitter,
+    cond: encode.Condition,
+    info: mir.BrIfInfo,
+) Error!void {
+    _ = try mir_isel.requireOpName("brif", 2, &.{.BCC});
+    if (info.then_edge.target >= self.func.blocks.len) return error.InvalidBlock;
+    if (info.else_edge.target >= self.func.blocks.len) return error.InvalidBlock;
+    const then_label = info.then_edge.target;
+    const else_target = info.else_edge.target;
+
+    if (self.fallthrough_block != null and self.fallthrough_block.? == else_target) {
+        if (!try edgeHasCopies(self, info.then_edge)) {
+            try self.emitBcc(cond, then_label);
+            try emitEdgeCopies(self, info.else_edge);
+            return;
+        }
+        const else_label = try self.newLabel();
+        try self.emitBcc(encode.invertCondition(cond), else_label);
+        try emitEdgeCopies(self, info.then_edge);
+        try self.emitJmp(then_label);
+        try self.bindLabel(else_label);
+        try emitEdgeCopies(self, info.else_edge);
+        return;
+    }
+
+    if (self.fallthrough_block != null and self.fallthrough_block.? == then_label) {
+        if (!try edgeHasCopies(self, info.else_edge)) {
+            try self.emitBcc(encode.invertCondition(cond), else_target);
+            try emitEdgeCopies(self, info.then_edge);
+            return;
+        }
+        const then_local = try self.newLabel();
+        try self.emitBcc(cond, then_local);
+        try emitEdgeCopies(self, info.else_edge);
+        try self.emitJmp(else_target);
+        try self.bindLabel(then_local);
+        try emitEdgeCopies(self, info.then_edge);
+        return;
+    }
+
+    const else_label = try self.newLabel();
+    try self.emitBcc(encode.invertCondition(cond), else_label);
+    try emitEdgeCopies(self, info.then_edge);
+    try self.emitJmp(then_label);
+    try self.bindLabel(else_label);
+    try emitEdgeCopies(self, info.else_edge);
+    try self.emitJmp(else_target);
+}
+
+fn emitSimpleBranch(self: *Emitter, inst: mir.Inst) Error!void {
+    const info = switch (inst.extra) {
+        .brif => |b| b,
+        else => return error.Unsupported,
+    };
+    const cond_vreg = inst.operands[0];
+    const cond_reg: encode.Reg = if (try self.gprLocation(cond_vreg)) |reg| reg else blk: {
+        try self.loadRaw(cond_vreg, R.x16);
+        break :blk R.x16;
+    };
+    try encode.encode_CMP64rr(self.enc, cond_reg, R.xzr);
+    try emitFusedBranch(self, .ne, info);
+}
+
+fn emitTerminator(self: *Emitter, inst: mir.Inst) Error!void {
+    switch (inst.op) {
+        .br => {
+            _ = try mir_isel.requireOpName("br", 1, &.{.B});
+            const edge = switch (inst.extra) {
+                .edge => |e| e,
+                else => return error.Unsupported,
+            };
+            if (edge.target >= self.func.blocks.len) return error.InvalidBlock;
+            try emitEdgeCopies(self, edge);
+            if (self.fallthrough_block == null or self.fallthrough_block.? != edge.target) {
+                try self.emitJmp(edge.target);
+            }
+        },
+        .brif => try emitSimpleBranch(self, inst),
+        .ret => try emitRet(self, inst),
+        .unreachable_ => try self.emitTrap(0),
+        else => return error.Unsupported,
+    }
+}
+
+fn emitBlock(self: *Emitter, block_index: u32) Error!void {
+    if (block_index >= self.func.blocks.len) return error.InvalidBlock;
+    const block = &self.func.blocks[block_index];
+    if (block_index >= self.labels.items.len) return error.InvalidBlock;
+    self.current_block = block_index;
+    self.labels.items[block_index] = self.enc.len();
+    if (self.plan.prologue_block) |prologue_block| {
+        if (prologue_block == block_index) {
+            try emitFramePrologue(self);
+            self.prologue_end = self.enc.len() - self.start;
+        }
+    }
+
+    var terminated = false;
+    var index: usize = 0;
+    while (index < block.insts.len) {
+        const inst = block.insts[index];
+        try self.recordLine(inst.source_loc);
+        if (inst.op.isTerminator()) {
+            try emitTerminator(self, inst);
+            terminated = true;
+            break;
+        }
+        if (inst.op == .icmp) {
+            if (inst.dst) |dst| {
+                if (dst < self.use_counts.len and self.use_counts[dst] == 1 and index + 1 < block.insts.len) {
+                    const next = block.insts[index + 1];
+                    if (next.op == .brif and next.operands.len > 0 and next.operands[0] == dst) {
+                        const info = switch (next.extra) {
+                            .brif => |b| b,
+                            else => return error.Unsupported,
+                        };
+                        const cond = try mir_ops.emitIcmpFlags(self, inst);
+                        try emitFusedBranch(self, cond, info);
+                        terminated = true;
+                        break;
+                    }
+                }
+            }
+        }
+        try mir_ops.emitInst(self, inst);
+        index += 1;
+    }
+    if (!terminated) return error.MissingTerminator;
+}
+
+fn emitBlocks(self: *Emitter) Error!void {
+    const order = try shrink.blockOrder(self.arena, self.func, &self.plan);
+    for (order, 0..) |block_index, order_index| {
+        self.fallthrough_block = if (order_index + 1 < order.len) order[order_index + 1] else null;
+        try emitBlock(self, block_index);
+    }
+}
+
+pub fn supports(func: *const ir.Function) bool {
+    return mir_lower.supports(func, &mir_config.lower_config);
+}
+
+fn alignUp(value: u64, alignment: u64) u64 {
+    return (value + alignment - 1) & ~(alignment - 1);
+}
+
+pub fn compileFunction(
+    gpa: std.mem.Allocator,
+    arena: std.mem.Allocator,
+    func: *const ir.Function,
+    enc: *encode.Encoder,
+    relocs: *std.ArrayList(ct.Reloc),
+    traps: *std.ArrayList(ct.TrapInfo),
+    recorder: debug_info.Recorder,
+    opt_level: u8,
+    target_config: *const mir_target.Config,
+) Error!FunctionInfo {
+    const mir_func = try mir_lower.lower(arena, func, &mir_config.lower_config);
+    try mir_opt.optimize(arena, mir_func, &mir_config.opt_config);
+    if (opt_level >= 1) {
+        if (target_config.sched_model) |model| {
+            const sched_config = mir_sched.Config.fromTarget(target_config);
+            _ = try mir_sched.schedulePre(arena, mir_func, model, sched_config);
+        }
+    }
+    const alloc = try regalloc.allocateWithOptions(
+        arena,
+        mir_func,
+        target_config,
+        .{ .opt_level = opt_level },
+    );
+
+    var max_params: usize = 0;
+    for (mir_func.blocks) |block| {
+        max_params = @max(max_params, block.params.len);
+    }
+    const frame = try mir_frame.layoutFrame(
+        arena,
+        mir_func,
+        &alloc,
+        max_params,
+        target_config,
+    );
+    if (opt_level >= 1) {
+        if (target_config.sched_model) |model| {
+            const sched_config = mir_sched.Config.fromTarget(target_config);
+            _ = try mir_sched.schedulePost(arena, mir_func, &alloc, &frame, model, sched_config);
+        }
+    }
+    const use_counts = try mir_analysis.computeUseCounts(arena, mir_func);
+
+    const callee_gpr_disp = try arena.alloc(i32, mir_config.callee_gprs.len);
+    @memset(callee_gpr_disp, no_disp);
+    const callee_fpr_disp = try arena.alloc(i32, mir_config.callee_fprs.len);
+    @memset(callee_fpr_disp, no_disp);
+    var cursor: u64 = frame.frame_size;
+    for (alloc.callee_used, 0..) |used, i| {
+        if (!used) continue;
+        cursor = alignUp(cursor, 8);
+        callee_gpr_disp[i] = @intCast(cursor);
+        cursor += 8;
+    }
+    for (alloc.callee_fpr_used, 0..) |used, i| {
+        if (!used) continue;
+        cursor = alignUp(cursor, 8);
+        callee_fpr_disp[i] = @intCast(cursor);
+        cursor += 8;
+    }
+    const total_frame = alignUp(cursor, 16);
+    if (total_frame > ct.max_frame_size) return error.OutputTooLarge;
+
+    const plan = try shrink.analyze(arena, mir_func, &alloc, &frame, target_config);
+
+    try encode.padTo(enc, 16);
+    const start = enc.len();
+    if (start > std.math.maxInt(u32)) return error.OutputTooLarge;
+
+    var self = Emitter{
+        .gpa = gpa,
+        .arena = arena,
+        .enc = enc,
+        .relocs = relocs,
+        .traps = traps,
+        .func = mir_func,
+        .alloc = &alloc,
+        .frame = frame,
+        .plan = plan,
+        .start = start,
+        .callee_gpr_disp = callee_gpr_disp,
+        .callee_fpr_disp = callee_fpr_disp,
+        .total_frame = @intCast(total_frame),
+        .labels = .empty,
+        .fixups = .empty,
+        .use_counts = use_counts,
+        .recorder = recorder,
+    };
+    for (mir_func.blocks) |_| {
+        try self.labels.append(arena, ct.no_label);
+    }
+
+    if (plan.frameless or plan.prologue_block != null) {
+        try spillParams(&self);
+    } else {
+        try emitPrologue(&self);
+    }
+    self.prologue_end = enc.len() - start;
+    try emitBlocks(&self);
+    try self.resolveFixups();
+
+    const end = enc.len();
+    const size = end - start;
+    if (size > std.math.maxInt(u32)) return error.OutputTooLarge;
+    const unwind = try buildUnwind(
+        &alloc,
+        callee_gpr_disp,
+        callee_fpr_disp,
+        total_frame,
+        plan.frameless,
+        self.prologue_end,
+    );
+    if (recorder.locations) |locations| {
+        locations.* = .{
+            .values = try mir_debug.collectMirLocations(
+                arena,
+                func,
+                mir_func,
+                &alloc,
+                &frame,
+                @intCast(unwind.cfa_offset),
+                mir_config,
+            ),
+        };
+    }
+    return .{
+        .name = func.name,
+        .offset = @intCast(start),
+        .size = @intCast(size),
+        .unwind = unwind,
+    };
+}
+
+fn buildUnwind(
+    alloc: *const regalloc.Alloc,
+    callee_gpr_disp: []const i32,
+    callee_fpr_disp: []const i32,
+    total_frame: u64,
+    frameless: bool,
+    prologue_end: usize,
+) Error!ct.UnwindInfo {
+    var unwind: ct.UnwindInfo = .{};
+    if (frameless) {
+        unwind.cfa_offset = 0;
+        unwind.prologue_end = 0;
+        return unwind;
+    }
+    if (total_frame + 16 > std.math.maxInt(u32)) return error.OutputTooLarge;
+    unwind.cfa_offset = @intCast(16 + total_frame);
+    if (prologue_end > std.math.maxInt(u32)) return error.OutputTooLarge;
+    unwind.prologue_end = @intCast(prologue_end);
+    try unwind.addSavedReg(29, 16);
+    try unwind.addSavedReg(30, 8);
+    for (alloc.callee_used, 0..) |used, i| {
+        if (!used) continue;
+        if (callee_gpr_disp[i] < 0) return error.MissingSlot;
+        const offset: i32 = @as(i32, @intCast(16 + total_frame)) - callee_gpr_disp[i];
+        try unwind.addSavedReg(@intCast(mir_config.callee_gprs[i]), offset);
+    }
+    for (alloc.callee_fpr_used, 0..) |used, i| {
+        if (!used) continue;
+        if (callee_fpr_disp[i] < 0) return error.MissingSlot;
+        const offset: i32 = @as(i32, @intCast(16 + total_frame)) - callee_fpr_disp[i];
+        try unwind.addSavedReg(64 + @as(u16, mir_config.callee_fprs[i]), offset);
+    }
+    return unwind;
+}

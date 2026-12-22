@@ -1,13 +1,13 @@
 const std = @import("std");
 const ir = @import("../ir/ir.zig");
-const x86_codegen = @import("../target/x86_64/codegen.zig");
-const aarch64_codegen = @import("../target/aarch64/codegen.zig");
-const riscv64_codegen = @import("../target/riscv64/codegen.zig");
-const elf = @import("elf.zig");
-const coff = @import("coff.zig");
-const rdi = @import("rdi.zig");
+const x86_codegen = @import("../backend/x86_64/codegen.zig");
+const aarch64_codegen = @import("../backend/aarch64/codegen.zig");
+const riscv64_codegen = @import("../backend/riscv64/codegen.zig");
+const elf = @import("elf/elf.zig");
+const coff = @import("coff/coff.zig");
+const rdi = @import("rdi/rdi.zig");
 const object_types = @import("object_types.zig");
-const debug_info = @import("debug_info.zig");
+const debug_info = @import("dwarf/debug_info.zig");
 
 pub const Arch = object_types.Arch;
 pub const ObjectFormat = object_types.ObjectFormat;

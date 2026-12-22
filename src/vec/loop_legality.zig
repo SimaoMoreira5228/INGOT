@@ -1,7 +1,7 @@
 const std = @import("std");
 const ir = @import("../ir/ir.zig");
 const loops_mod = @import("../analysis/loops.zig");
-const unroll = @import("../opt/unroll.zig");
+const unroll = @import("../opt/loop/unroll.zig");
 const loop_memory = @import("loop_memory.zig");
 
 const Value = ir.Value;
