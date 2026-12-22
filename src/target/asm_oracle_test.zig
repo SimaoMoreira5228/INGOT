@@ -1,12 +1,14 @@
 const std = @import("std");
 const x86 = @import("x86_64_gen");
 const aarch64 = @import("aarch64_gen");
+const riscv64 = @import("riscv64_gen");
 const elf = @import("../emit/elf.zig");
 const object_types = @import("../emit/object_types.zig");
 
 const Target = enum {
     x86_64,
     aarch64,
+    riscv64,
 };
 
 const RunResult = struct {
@@ -108,7 +110,11 @@ fn normalizeAsm(alloc: std.mem.Allocator, text: []const u8, target: Target) ![]u
 fn verifyLlvmMc(comptime mod: type, target: Target) !void {
     const alloc = std.testing.allocator;
     const io = std.testing.io;
-    const triple: []const u8 = if (target == .x86_64) "--triple=x86_64" else "--triple=aarch64";
+    const triple: []const u8 = switch (target) {
+        .x86_64 => "--triple=x86_64",
+        .aarch64 => "--triple=aarch64",
+        .riscv64 => "--triple=riscv64",
+    };
     if (!try toolAvailable(io, &.{ "llvm-mc", "--version" })) return;
 
     var enc = mod.Encoder.init(alloc);
@@ -138,8 +144,19 @@ fn verifyLlvmMc(comptime mod: type, target: Target) !void {
         try names.append(alloc, mod.instDesc(id).name);
     }
 
-    const argv = [_][]const u8{ "llvm-mc", "--disassemble", triple };
-    const result = try runWithInput(alloc, &argv, input.items);
+    var argv_buf: [5][]const u8 = undefined;
+    var argc: usize = 0;
+    argv_buf[argc] = "llvm-mc";
+    argc += 1;
+    argv_buf[argc] = "--disassemble";
+    argc += 1;
+    argv_buf[argc] = triple;
+    argc += 1;
+    if (target == .riscv64) {
+        argv_buf[argc] = "-mattr=+m,+f,+d";
+        argc += 1;
+    }
+    const result = try runWithInput(alloc, argv_buf[0..argc], input.items);
     defer alloc.free(result.stdout);
     defer alloc.free(result.stderr);
     if (!result.success) {
@@ -176,6 +193,10 @@ test "x86 generated disassembly matches llvm-mc for every spec form" {
 
 test "aarch64 generated disassembly matches llvm-mc for every spec form" {
     try verifyLlvmMc(aarch64, .aarch64);
+}
+
+test "riscv64 generated disassembly matches llvm-mc for every spec form" {
+    try verifyLlvmMc(riscv64, .riscv64);
 }
 
 fn verifyObjdump(comptime mod: type, target: Target, ids: []const mod.InstId) !void {

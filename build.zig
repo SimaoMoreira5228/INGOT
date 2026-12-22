@@ -64,6 +64,11 @@ pub fn build(b: *std.Build) void {
     const aarch64_generated_file = aarch64_gen_run.addOutputFileArg("aarch64_gen.zig");
     aarch64_gen_run.addFileArg(b.path("targets/aarch64/aarch64.igt"));
 
+    const riscv64_gen_run = b.addRunArtifact(igtgen);
+    riscv64_gen_run.addArg("--zig");
+    const riscv64_generated_file = riscv64_gen_run.addOutputFileArg("riscv64_gen.zig");
+    riscv64_gen_run.addFileArg(b.path("targets/riscv64/riscv64.igt"));
+
     const x86_gen_mod = b.createModule(.{
         .root_source_file = x86_generated_file,
         .target = target,
@@ -74,11 +79,17 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
+    const riscv64_gen_mod = b.createModule(.{
+        .root_source_file = riscv64_generated_file,
+        .target = target,
+        .optimize = optimize,
+    });
 
     const rule_imports = [_]std.Build.Module.Import{
         .{ .name = "rules_generated", .module = generated_mod },
         .{ .name = "x86_64_gen", .module = x86_gen_mod },
         .{ .name = "aarch64_gen", .module = aarch64_gen_mod },
+        .{ .name = "riscv64_gen", .module = riscv64_gen_mod },
     };
 
     const static_mod = b.createModule(.{
@@ -156,6 +167,7 @@ pub fn build(b: *std.Build) void {
     verify_patterns_run.addArg("--smt");
     verify_patterns_run.addFileArg(b.path("targets/x86_64/x86_64.igt"));
     verify_patterns_run.addFileArg(b.path("targets/aarch64/aarch64.igt"));
+    verify_patterns_run.addFileArg(b.path("targets/riscv64/riscv64.igt"));
     const verify_patterns_step = b.step("verify-patterns", "Verify isel patterns with Z3");
     verify_patterns_step.dependOn(&verify_patterns_run.step);
 

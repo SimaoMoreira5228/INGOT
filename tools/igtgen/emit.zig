@@ -4,8 +4,10 @@ const analyze = @import("analyze.zig");
 const out_mod = @import("out.zig");
 const emit_x86 = @import("emit_x86.zig");
 const emit_aarch64 = @import("emit_aarch64.zig");
+const emit_riscv64 = @import("emit_riscv64.zig");
 const emit_x86_asm = @import("emit_x86_asm.zig");
 const emit_aarch64_asm = @import("emit_aarch64_asm.zig");
+const emit_riscv64_asm = @import("emit_riscv64_asm.zig");
 
 const Out = out_mod.Out;
 const EmitError = out_mod.EmitError;
@@ -16,6 +18,7 @@ pub fn generate(alloc: std.mem.Allocator, program: *const analyze.Program) EmitE
     switch (program.spec.kind) {
         .x86_64 => try emit_x86.emitTypes(&out, program),
         .aarch64 => try emit_aarch64.emitTypes(&out, program),
+        .riscv64 => try emit_riscv64.emitTypes(&out, program),
     }
     try emitRegClasses(&out, program);
     try emitEnums(&out, program);
@@ -38,6 +41,12 @@ pub fn generate(alloc: std.mem.Allocator, program: *const analyze.Program) EmitE
             try emit_aarch64.emitGenericEncoder(&out, program);
             try emit_aarch64.emitDecoder(&out, program);
             try emit_aarch64_asm.emit(&out, program);
+        },
+        .riscv64 => {
+            try emit_riscv64.emitEncoders(&out, program);
+            try emit_riscv64.emitGenericEncoder(&out, program);
+            try emit_riscv64.emitDecoder(&out, program);
+            try emit_riscv64_asm.emit(&out, program);
         },
     }
     try emitDisassemble(&out, program);

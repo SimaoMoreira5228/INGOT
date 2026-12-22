@@ -216,6 +216,74 @@ fn z3Available() bool {
     return result.term.success();
 }
 
+test "igtgen parses generates and verifies riscv64 split-immediate and alias forms" {
+    const source =
+        \\target riscv64 {
+        \\  regclass gpr64 = [r0..r31]
+        \\  alias x0 = r0, x10 = r10, x11 = r11
+        \\  inst ADD(rd: gpr64, rs1: gpr64, rs2: gpr64) {
+        \\    encode: 0x00000033 | rd@7:5 | rs1@15:5 | rs2@20:5
+        \\    sched: alu, lat 1
+        \\    pattern: (add.i64 rs1 rs2)
+        \\    semantics: (add.i64 rs1 rs2)
+        \\    asm: "add {rd}, {rs1}, {rs2}"
+        \\  }
+        \\  inst SW(rs2: gpr64, rs1: gpr64, imm: i12) {
+        \\    encode: 0x00002023 | imm[11:5]@25:7 | rs2@20:5 | rs1@15:5 | imm[4:0]@7:5
+        \\    sched: mem, lat 1
+        \\    asm: "sw {rs2}, {imm}({rs1})"
+        \\  }
+        \\  inst FABS(rd: gpr64, rs1: gpr64) {
+        \\    encode: 0x20002053 | rd@7:5 | rs1@15:5 | rs1@20:5
+        \\    sched: alu, lat 1
+        \\    asm: "fabs {rd}, {rs1}"
+        \\  }
+        \\}
+        \\
+    ;
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const alloc = arena_state.allocator();
+    const spec = try parser.parseSpec(alloc, source);
+    try std.testing.expectEqual(@as(usize, 3), spec.aliases.len);
+    const program = try analyze.analyze(alloc, &spec);
+    const generated = try emit.generate(alloc, &program);
+    try std.testing.expect(std.mem.indexOf(u8, generated, "pub fn encode_SW") != null);
+    try std.testing.expect(std.mem.indexOf(u8, generated, "pub fn encode_FABS") != null);
+    try std.testing.expect(std.mem.indexOf(u8, generated, "pub fn decode(bytes: []const u8) ?Decoded") != null);
+    try std.testing.expect(std.mem.indexOf(u8, generated, "fn appendAsm") != null);
+    try std.testing.expect(std.mem.indexOf(u8, generated, "pub const @\"x10\": Reg = 10;") != null);
+    if (z3Available()) {
+        const summary = try verify.verifySpec(alloc, std.testing.io, "/usr/bin/z3", &program);
+        try std.testing.expectEqual(@as(usize, 1), summary.verified);
+        try std.testing.expectEqual(@as(usize, 0), summary.failed);
+    }
+}
+
+test "igtgen rejects riscv64 overlapping alias forms in the wrong order" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const alloc = arena_state.allocator();
+    const source =
+        \\target riscv64 {
+        \\  regclass gpr64 = [r0..r31]
+        \\  inst GENERAL(rd: gpr64, rs1: gpr64, rs2: gpr64) {
+        \\    encode: 0x20002053 | rd@7:5 | rs1@15:5 | rs2@20:5
+        \\    sched: alu, lat 1
+        \\    asm: "general {rd}, {rs1}, {rs2}"
+        \\  }
+        \\  inst ALIAS(rd: gpr64, rs1: gpr64) {
+        \\    encode: 0x20002053 | rd@7:5 | rs1@15:5 | rs1@20:5
+        \\    sched: alu, lat 1
+        \\    asm: "alias {rd}, {rs1}"
+        \\  }
+        \\}
+        \\
+    ;
+    const spec = try parser.parseSpec(alloc, source);
+    try std.testing.expectError(error.AmbiguousEncoding, analyze.analyze(alloc, &spec));
+}
+
 test "igtgen SMT verification accepts matching semantics and rejects swapped semantics" {
     if (!z3Available()) return;
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);

@@ -13,6 +13,7 @@ pub const codegen = @import("target/x86_64/codegen.zig");
 pub const encode = @import("x86_64_gen");
 pub const aarch64 = @import("target/aarch64/codegen.zig");
 pub const aarch64_encode = @import("aarch64_gen");
+pub const riscv64_encode = @import("riscv64_gen");
 pub const elf = @import("emit/elf.zig");
 pub const object = @import("emit/object.zig");
 pub const jit = @import("jit/jit.zig");
@@ -58,6 +59,7 @@ test {
     _ = @import("target/x86_64/mir_opt_test.zig");
     _ = @import("target/x86_64/mir_codegen_opt_test.zig");
     _ = @import("target/aarch64/encode_test.zig");
+    _ = @import("target/riscv64_spec_test.zig");
     _ = @import("isel/pattern_table.zig");
     _ = @import("target/aarch64/codegen_test.zig");
     _ = @import("emit/elf_test.zig");

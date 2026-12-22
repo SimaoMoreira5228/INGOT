@@ -100,11 +100,28 @@ pub const A64Form = struct {
     fields: []const A64Field,
 };
 
+pub const RiscvField = struct {
+    operand: u8,
+    lsb: u6,
+    width: u6,
+    src_lsb: u8,
+    src_width: u8,
+    scale: u16,
+};
+
+pub const RiscvForm = struct {
+    fixed: u32,
+    mask: u32,
+    fields: []const RiscvField,
+    has_reg_alias: bool,
+};
+
 pub const InstInfo = struct {
     ast_inst: *const ast.Inst,
     operands: []const Operand,
     x86: ?X86Form = null,
     a64: ?A64Form = null,
+    riscv: ?RiscvForm = null,
 };
 
 pub const Program = struct {
@@ -518,6 +535,141 @@ fn analyzeA64(b: *Builder, operands: []const Operand, ops: []const ast.EncOp) An
     };
 }
 
+fn fieldMask(lsb: u6, width: u6) AnalyzeError!u32 {
+    const end: u32 = @as(u32, lsb) + @as(u32, width);
+    if (end > 32) return error.InvalidEncoding;
+    const width_mask: u32 = if (width == 32)
+        0xFFFFFFFF
+    else
+        (@as(u32, 1) << @as(u5, @intCast(width))) - 1;
+    return width_mask << @as(u5, @intCast(lsb));
+}
+
+fn analyzeRiscv(b: *Builder, operands: []const Operand, ops: []const ast.EncOp) AnalyzeError!RiscvForm {
+    if (ops.len == 0) return error.InvalidEncoding;
+    const base: u32 = switch (ops[0]) {
+        .word_base => |value| value,
+        else => return error.InvalidEncoding,
+    };
+    var fields: std.ArrayList(RiscvField) = .empty;
+    const used = try b.alloc.alloc(bool, operands.len);
+    @memset(used, false);
+    const source_coverage = try b.alloc.alloc(u128, operands.len);
+    @memset(source_coverage, 0);
+    const source_bits = try b.alloc.alloc(u8, operands.len);
+    @memset(source_bits, 0);
+    const scales = try b.alloc.alloc(u16, operands.len);
+    @memset(scales, 0);
+
+    var union_mask: u32 = 0;
+    var has_reg_alias = false;
+    var i: usize = 1;
+    while (i < ops.len) : (i += 1) {
+        const op = ops[i];
+        switch (op) {
+            .bitfield => |field| {
+                const idx = findOperand(operands, field.operand) orelse return error.UnknownOperand;
+                const ty = operands[idx].ty;
+                if (field.scale == 0) return error.InvalidEncoding;
+                if (field.src_width == 0 or field.src_width > 64) return error.InvalidEncoding;
+                const src_end: u32 = @as(u32, field.src_lsb) + @as(u32, field.src_width);
+                if (src_end > 64 or src_end > ty.bits) return error.InvalidEncoding;
+                switch (ty.kind) {
+                    .reg, .cond => {
+                        if (field.width != ty.bits or field.src_lsb != 0 or field.src_width != field.width) {
+                            return error.EncodingWidthMismatch;
+                        }
+                        const src_mask: u128 = ((@as(u128, 1) << @intCast(field.src_width)) - 1) << @intCast(field.src_lsb);
+                        if ((source_coverage[idx] & src_mask) != 0) {
+                            if (ty.kind != .reg or source_coverage[idx] != src_mask) return error.DuplicateOperandUse;
+                            has_reg_alias = true;
+                        }
+                        source_coverage[idx] |= src_mask;
+                    },
+                    .imm => {
+                        if (field.width != field.src_width) return error.EncodingWidthMismatch;
+                        const src_mask: u128 = ((@as(u128, 1) << @intCast(field.src_width)) - 1) << @intCast(field.src_lsb);
+                        if ((source_coverage[idx] & src_mask) != 0) return error.DuplicateOperandUse;
+                        source_coverage[idx] |= src_mask;
+                    },
+                    .mem => return error.InvalidEncoding,
+                }
+                if (scales[idx] == 0) {
+                    scales[idx] = field.scale;
+                } else if (scales[idx] != field.scale) {
+                    return error.InvalidEncoding;
+                }
+                const end: u32 = @as(u32, field.src_lsb) + @as(u32, field.src_width);
+                if (end > source_bits[idx]) source_bits[idx] = @intCast(end);
+                used[idx] = true;
+
+                const mask = try fieldMask(field.lsb, field.width);
+                if ((base & mask) != 0) return error.OverlappingEncoding;
+                if ((union_mask & mask) != 0) return error.OverlappingEncoding;
+                union_mask |= mask;
+                try fields.append(b.alloc, .{
+                    .operand = idx,
+                    .lsb = field.lsb,
+                    .width = field.width,
+                    .src_lsb = field.src_lsb,
+                    .src_width = field.src_width,
+                    .scale = field.scale,
+                });
+            },
+            else => return error.InvalidEncoding,
+        }
+    }
+    for (operands, 0..) |operand, idx| {
+        if (!used[idx]) return error.UnusedOperand;
+        const total = source_bits[idx];
+        if (total == 0 or total > 64) return error.InvalidEncoding;
+        const expected: u128 = if (total == 64)
+            (@as(u128, 1) << 64) - 1
+        else
+            (@as(u128, 1) << @intCast(total)) - 1;
+        if (operand.ty.kind == .imm) {
+            if (source_coverage[idx] != expected) return error.InvalidEncoding;
+        }
+    }
+    const mask: u32 = ~union_mask;
+    return .{
+        .fixed = base & mask,
+        .mask = mask,
+        .fields = try fields.toOwnedSlice(b.alloc),
+        .has_reg_alias = has_reg_alias,
+    };
+}
+
+fn riscvMoreConstrained(a: RiscvForm, b: RiscvForm) bool {
+    const a_fixed = @popCount(a.mask);
+    const b_fixed = @popCount(b.mask);
+    if (a_fixed > b_fixed) {
+        if ((a.mask & b.mask) != b.mask) return false;
+        return (a.fixed & b.mask) == b.fixed;
+    }
+    if (a_fixed == b_fixed) {
+        if (a.fixed != b.fixed) return false;
+        if (a.mask != b.mask) return false;
+        return a.has_reg_alias and !b.has_reg_alias;
+    }
+    return false;
+}
+
+fn analyzeRiscvOverlap(insts: []const InstInfo) AnalyzeError!void {
+    var i: usize = 0;
+    while (i < insts.len) : (i += 1) {
+        var j = i + 1;
+        while (j < insts.len) : (j += 1) {
+            const a = insts[i].riscv.?;
+            const b = insts[j].riscv.?;
+            const common: u32 = a.mask & b.mask;
+            if (((a.fixed ^ b.fixed) & common) != 0) continue;
+            if (riscvMoreConstrained(a, b)) continue;
+            return error.AmbiguousEncoding;
+        }
+    }
+}
+
 fn validateAsmTemplate(alloc: std.mem.Allocator, inst_ast: *const ast.Inst, operands: []const Operand) AnalyzeError!void {
     const text = inst_ast.asm_text orelse return error.MissingAsm;
     const parts = asm_template.parse(alloc, text) catch |err| switch (err) {
@@ -604,6 +756,7 @@ fn analyzeInsts(b: *Builder) AnalyzeError![]const InstInfo {
         switch (b.spec.kind) {
             .x86_64 => info.x86 = try analyzeX86(b, operands_slice, inst_ast.encode),
             .aarch64 => info.a64 = try analyzeA64(b, operands_slice, inst_ast.encode),
+            .riscv64 => info.riscv = try analyzeRiscv(b, operands_slice, inst_ast.encode),
         }
         if (inst_ast.pattern) |*pattern_node| {
             const root = try pattern.compilePattern(b.alloc, b.spec, &b.pattern_nodes, &b.pattern_children, pattern_node, operands_slice);
@@ -631,7 +784,7 @@ pub fn analyze(alloc: std.mem.Allocator, spec: *const ast.Spec) AnalyzeError!Pro
     const insts = try analyzeInsts(&builder);
     if (spec.kind == .x86_64) {
         try analyzeX86Overlap(insts);
-    } else {
+    } else if (spec.kind == .aarch64) {
         var i: usize = 0;
         while (i < insts.len) : (i += 1) {
             var j = i + 1;
@@ -642,6 +795,8 @@ pub fn analyze(alloc: std.mem.Allocator, spec: *const ast.Spec) AnalyzeError!Pro
                 if (((a.fixed ^ b_form.fixed) & common) == 0) return error.AmbiguousEncoding;
             }
         }
+    } else {
+        try analyzeRiscvOverlap(insts);
     }
     return .{
         .spec = spec,
