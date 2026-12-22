@@ -49,6 +49,8 @@ fn eligible(v: *const Value) bool {
         .cmp,
         .global,
         .extract_index,
+        .insert_lane,
+        .shuffle,
         => true,
         else => false,
     };
@@ -118,6 +120,15 @@ fn hashDefinition(v: *const Value) u64 {
             mix(&hash, 6);
             mix(&hash, @intFromPtr(global));
         },
+        .insert_lane => |lane| {
+            mix(&hash, 8);
+            mix(&hash, lane);
+        },
+        .shuffle => |mask| {
+            mix(&hash, 9);
+            mix(&hash, mask.len);
+            for (mask) |lane| mix(&hash, lane);
+        },
         else => mix(&hash, 7),
     }
 
@@ -161,6 +172,14 @@ fn extraEqual(a: ir.Extra, b: ir.Extra) bool {
         },
         .extract_index => |index_a| switch (b) {
             .extract_index => |index_b| index_a == index_b,
+            else => false,
+        },
+        .insert_lane => |lane_a| switch (b) {
+            .insert_lane => |lane_b| lane_a == lane_b,
+            else => false,
+        },
+        .shuffle => |mask_a| switch (b) {
+            .shuffle => |mask_b| std.mem.eql(u32, mask_a, mask_b),
             else => false,
         },
         .global => |global_a| switch (b) {

@@ -522,6 +522,9 @@ pub const FnCompiler = struct {
             .mul_trap_s,
             .mul_trap_u,
             .extract,
+            .splat,
+            .insert,
+            .shuffle,
             => return error.Unsupported,
         }
     }

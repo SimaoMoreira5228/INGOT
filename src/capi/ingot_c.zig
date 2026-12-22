@@ -119,6 +119,7 @@ pub fn statusFromError(err: anyerror) Status {
             error.InvalidCallConv,
             error.UndefinedCallConv,
             error.InvalidSourceLoc,
+            error.InvalidVector,
             => .verify,
             else => .invalid_argument,
         },

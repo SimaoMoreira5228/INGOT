@@ -308,6 +308,17 @@ IG_API ig_value *ig_call_indirect_custom(
 );
 
 IG_API ig_value *ig_extract(ig_builder *b, ig_value *tuple, uint32_t index);
+IG_API ig_value *ig_extract_lane(ig_builder *b, ig_value *vec, uint32_t index);
+IG_API ig_value *ig_splat(ig_builder *b, ig_value *scalar, ig_type *vec_type);
+IG_API ig_value *ig_insert(ig_builder *b, ig_value *vec, ig_value *scalar, uint32_t lane);
+IG_API ig_value *ig_shuffle(
+    ig_builder *b,
+    ig_value *a,
+    ig_value *c,
+    ig_type *result_type,
+    const uint32_t *mask,
+    size_t mask_count
+);
 IG_API ig_value *ig_add_ovf_s(ig_builder *b, ig_value *a, ig_value *c);
 IG_API ig_value *ig_add_ovf_u(ig_builder *b, ig_value *a, ig_value *c);
 IG_API ig_value *ig_sub_ovf_s(ig_builder *b, ig_value *a, ig_value *c);

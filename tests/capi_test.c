@@ -192,6 +192,47 @@ int main(void) {
 
     assert(ig_module_verify(checked_mod) == IG_OK);
 
+    ig_type *i32 = ig_type_int(ctx, 32);
+    assert(i32 != NULL);
+    ig_type *v4i32 = ig_type_vector(ctx, 4, i32, 0);
+    assert(v4i32 != NULL);
+    assert(ig_type_vector(ctx, 0, i32, 0) == NULL);
+    ig_type *scalable = ig_type_vector(ctx, 4, i32, 1);
+    assert(scalable != NULL);
+
+    ig_func *vec_fn = ig_func_new(checked_mod, "vec_ops", IG_CC_C, &v4i32, 1, v4i32);
+    assert(vec_fn != NULL);
+    ig_builder *vb = ig_builder_new(vec_fn);
+    assert(vb != NULL);
+    ig_value *vec_a = ig_builder_use(vb, ig_builder_param_var(vb, 0));
+    ig_value *scalar = ig_const_int(vb, i32, 9);
+    ig_value *splat = ig_splat(vb, scalar, v4i32);
+    assert(splat != NULL);
+    assert(ig_splat(vb, scalar, scalable) == NULL);
+    ig_value *lane = ig_extract_lane(vb, splat, 2);
+    assert(lane != NULL);
+    assert(ig_extract_lane(vb, splat, 4) == NULL);
+    ig_value *inserted = ig_insert(vb, vec_a, lane, 1);
+    assert(inserted != NULL);
+    assert(ig_insert(vb, vec_a, lane, 4) == NULL);
+    const uint32_t mask[4] = { 0, 4, 1, 5 };
+    ig_value *shuffled = ig_shuffle(vb, inserted, splat, v4i32, mask, 4);
+    assert(shuffled != NULL);
+    assert(ig_shuffle(vb, inserted, splat, v4i32, mask, 2) == NULL);
+    ig_value *vec_sum = ig_add(vb, shuffled, vec_a, 0);
+    assert(vec_sum != NULL);
+    ig_value *vec_cmp = ig_icmp(vb, IG_CMP_SLT, vec_sum, vec_a);
+    assert(vec_cmp != NULL);
+    ig_value *vec_sel = ig_select(vb, vec_cmp, vec_sum, vec_a);
+    assert(vec_sel != NULL);
+    ig_value *slot = ig_alloca(vb, v4i32, NULL, 4);
+    assert(slot != NULL);
+    ig_value *loaded = ig_load(vb, v4i32, slot, 4, 0);
+    assert(loaded != NULL);
+    assert(ig_store(vb, slot, loaded, 4, 0) != NULL);
+    assert(ig_builder_ret(vb, vec_sel) == IG_OK);
+    assert(ig_module_verify(checked_mod) == IG_OK);
+
     ig_context_free(ctx);
     return 0;
 }

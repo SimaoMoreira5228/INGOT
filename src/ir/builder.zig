@@ -233,15 +233,24 @@ pub const FunctionBuilder = struct {
     }
 
     pub fn icmp(self: *FunctionBuilder, pred: CmpPred, lhs: *Value, rhs: *Value) !*Value {
-        const i1_ty = try self.func.module.ctx.typeInt(1);
+        const result_ty = try self.cmpResultType(lhs.ty);
         const ops = [_]*Value{ lhs, rhs };
-        return self.emit(.icmp, i1_ty, &ops, .{}, .{ .cmp = pred });
+        return self.emit(.icmp, result_ty, &ops, .{}, .{ .cmp = pred });
     }
 
     pub fn fcmp(self: *FunctionBuilder, pred: CmpPred, lhs: *Value, rhs: *Value) !*Value {
-        const i1_ty = try self.func.module.ctx.typeInt(1);
+        const result_ty = try self.cmpResultType(lhs.ty);
         const ops = [_]*Value{ lhs, rhs };
-        return self.emit(.fcmp, i1_ty, &ops, .{}, .{ .cmp = pred });
+        return self.emit(.fcmp, result_ty, &ops, .{}, .{ .cmp = pred });
+    }
+
+    fn cmpResultType(self: *FunctionBuilder, operand_ty: *const Type) !*const Type {
+        const i1_ty = try self.func.module.ctx.typeInt(1);
+        if (!operand_ty.isVector()) return i1_ty;
+        return self.func.module.ctx.typeVector(operand_ty.lanes, i1_ty, operand_ty.scalable) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => return error.InvalidType,
+        };
     }
 
     pub fn convert(self: *FunctionBuilder, op: Op, x: *Value, to: *const Type) !*Value {
@@ -407,12 +416,61 @@ pub const FunctionBuilder = struct {
         return term;
     }
 
-    pub fn extract(self: *FunctionBuilder, tuple: *Value, index: u32) !*Value {
-        if (tuple.ty.kind != .tuple) return error.InvalidType;
-        if (index >= tuple.ty.elems.len) return error.InvalidIndex;
-        const elem_ty = tuple.ty.elems[index];
-        const ops = [_]*Value{tuple};
-        return self.emit(.extract, elem_ty, &ops, .{}, .{ .extract_index = index });
+    pub fn extract(self: *FunctionBuilder, source: *Value, index: u32) !*Value {
+        if (source.ty.isTuple()) {
+            if (index >= source.ty.elems.len) return error.InvalidIndex;
+            const elem_ty = source.ty.elems[index];
+            const ops = [_]*Value{source};
+            return self.emit(.extract, elem_ty, &ops, .{}, .{ .extract_index = index });
+        }
+        if (source.ty.isVector()) {
+            if (source.ty.scalable) return error.InvalidType;
+            if (index >= source.ty.lanes) return error.InvalidIndex;
+            const elem_ty = source.ty.elem orelse return error.InvalidType;
+            const ops = [_]*Value{source};
+            return self.emit(.extract, elem_ty, &ops, .{}, .{ .extract_index = index });
+        }
+        return error.InvalidType;
+    }
+
+    pub fn splat(self: *FunctionBuilder, x: *Value, vec_ty: *const Type) !*Value {
+        if (!vec_ty.isVector() or vec_ty.scalable) return error.InvalidType;
+        const elem_ty = vec_ty.elem orelse return error.InvalidType;
+        if (!x.ty.eql(elem_ty)) return error.InvalidType;
+        const ops = [_]*Value{x};
+        return self.emit(.splat, vec_ty, &ops, .{}, .none);
+    }
+
+    pub fn insert(self: *FunctionBuilder, vec: *Value, x: *Value, lane: u32) !*Value {
+        if (!vec.ty.isVector() or vec.ty.scalable) return error.InvalidType;
+        const elem_ty = vec.ty.elem orelse return error.InvalidType;
+        if (lane >= vec.ty.lanes) return error.InvalidIndex;
+        if (!x.ty.eql(elem_ty)) return error.InvalidType;
+        const ops = [_]*Value{ vec, x };
+        return self.emit(.insert, vec.ty, &ops, .{}, .{ .insert_lane = lane });
+    }
+
+    pub fn shuffle(
+        self: *FunctionBuilder,
+        lhs: *Value,
+        rhs: *Value,
+        result_ty: *const Type,
+        mask: []const u32,
+    ) !*Value {
+        if (!lhs.ty.isVector() or lhs.ty.scalable) return error.InvalidType;
+        if (!rhs.ty.eql(lhs.ty)) return error.InvalidType;
+        if (!result_ty.isVector() or result_ty.scalable) return error.InvalidType;
+        const source_elem = lhs.ty.elem orelse return error.InvalidType;
+        const result_elem = result_ty.elem orelse return error.InvalidType;
+        if (!source_elem.eql(result_elem)) return error.InvalidType;
+        if (mask.len != result_ty.lanes) return error.InvalidIndex;
+        const source_lanes = @as(u64, lhs.ty.lanes) * 2;
+        for (mask) |lane| {
+            if (lane >= source_lanes) return error.InvalidIndex;
+        }
+        const stored = try self.alloc.dupe(u32, mask);
+        const ops = [_]*Value{ lhs, rhs };
+        return self.emit(.shuffle, result_ty, &ops, .{}, .{ .shuffle = stored });
     }
 
     pub fn markSecret(self: *FunctionBuilder, v: *Value) void {

@@ -2,6 +2,7 @@ const std = @import("std");
 const ir = @import("ir.zig");
 const callconv_mod = @import("callconv.zig");
 const types = @import("types.zig");
+const vector_verify = @import("vector_verify.zig");
 
 const Value = ir.Value;
 const Block = ir.Block;
@@ -39,6 +40,7 @@ pub const Error = error{
     InvalidCallConv,
     UndefinedCallConv,
     InvalidSourceLoc,
+    InvalidVector,
     OutOfMemory,
 };
 
@@ -186,6 +188,10 @@ fn edgeKindOfBlock(pred: *Block, kind: ir.EdgeKind, target: *Block) bool {
     return edge.block == target;
 }
 
+fn validateFixedVector(ty: *const Type) Error!void {
+    return vector_verify.validateFixedVector(ty);
+}
+
 fn validateTupleType(ty: *const Type) Error!void {
     if (!ty.isTuple()) return error.InvalidFunctionType;
     if (ty.elems.len == 0) return error.InvalidFunctionType;
@@ -241,12 +247,7 @@ fn verifyValue(func: *Function, v: *Value) Error!void {
         .sdiv_safe,
         .urem_safe,
         .srem_safe,
-        => {
-            try expectOperands(v, 2);
-            if (!v.ty.isInt()) return error.TypeMismatch;
-            try expectOperandType(v, 0, v.ty);
-            try expectOperandType(v, 1, v.ty);
-        },
+        => try vector_verify.intBinary(v),
         .add_ovf_s,
         .add_ovf_u,
         .sub_ovf_s,
@@ -295,40 +296,48 @@ fn verifyValue(func: *Function, v: *Value) Error!void {
         .extract => {
             try expectOperands(v, 1);
             if (v.extra != .extract_index) return error.InvalidExtra;
-            const tuple_ty = v.operands[0].ty;
-            if (!tuple_ty.isTuple()) return error.TypeMismatch;
-            try validateTupleType(tuple_ty);
-            const index = v.extra.extract_index;
-            if (index >= tuple_ty.elems.len) return error.InvalidOperand;
-            if (!v.ty.eql(tuple_ty.elems[index])) return error.TypeMismatch;
+            const source_ty = v.operands[0].ty;
+            if (source_ty.isVector()) {
+                try vector_verify.extractVector(v, source_ty);
+            } else if (source_ty.isTuple()) {
+                try validateTupleType(source_ty);
+                const index = v.extra.extract_index;
+                if (index >= source_ty.elems.len) return error.InvalidOperand;
+                if (!v.ty.eql(source_ty.elems[index])) return error.TypeMismatch;
+            } else {
+                return error.TypeMismatch;
+            }
         },
-        .fadd, .fsub, .fmul, .fdiv => {
-            try expectOperands(v, 2);
-            if (!v.ty.isFloat()) return error.TypeMismatch;
-            try expectOperandType(v, 0, v.ty);
-            try expectOperandType(v, 1, v.ty);
-        },
-        .fneg, .fabs => {
-            try expectOperands(v, 1);
-            if (!v.ty.isFloat()) return error.TypeMismatch;
-            try expectOperandType(v, 0, v.ty);
-        },
+        .splat => try vector_verify.splat(v),
+        .insert => try vector_verify.insert(v),
+        .shuffle => try vector_verify.shuffle(v),
+        .fadd, .fsub, .fmul, .fdiv => try vector_verify.floatBinary(v),
+        .fneg, .fabs => try vector_verify.floatUnary(v),
         .icmp => {
             try expectOperands(v, 2);
-            if (!v.ty.isInt() or v.ty.bits != 1) return error.TypeMismatch;
             if (v.extra != .cmp) return error.InvalidExtra;
             const pred = v.extra.cmp;
             if (pred == .oeq or pred == .one or pred == .olt or pred == .ole or pred == .ogt or pred == .oge or pred == .ord or pred == .uno) return error.InvalidPredicate;
             if (!v.operands[0].ty.eql(v.operands[1].ty)) return error.TypeMismatch;
-            if (!v.operands[0].ty.isInt() and !v.operands[0].ty.isPointer()) return error.TypeMismatch;
+            if (v.ty.isVector()) {
+                try vector_verify.icmpVector(v);
+            } else {
+                if (!v.ty.isInt() or v.ty.bits != 1) return error.TypeMismatch;
+                if (!v.operands[0].ty.isInt() and !v.operands[0].ty.isPointer()) return error.TypeMismatch;
+            }
         },
         .fcmp => {
             try expectOperands(v, 2);
-            if (!v.ty.isInt() or v.ty.bits != 1) return error.TypeMismatch;
             if (v.extra != .cmp) return error.InvalidExtra;
             const pred = v.extra.cmp;
             if (pred == .ult or pred == .ule or pred == .ugt or pred == .uge or pred == .slt or pred == .sle or pred == .sgt or pred == .sge) return error.InvalidPredicate;
-            if (!v.operands[0].ty.isFloat() or !v.operands[0].ty.eql(v.operands[1].ty)) return error.TypeMismatch;
+            if (!v.operands[0].ty.eql(v.operands[1].ty)) return error.TypeMismatch;
+            if (v.ty.isVector()) {
+                try vector_verify.fcmpVector(v);
+            } else {
+                if (!v.ty.isInt() or v.ty.bits != 1) return error.TypeMismatch;
+                if (!v.operands[0].ty.isFloat()) return error.TypeMismatch;
+            }
         },
         .sext, .zext, .trunc => {
             try expectOperands(v, 1);
@@ -343,6 +352,7 @@ fn verifyValue(func: *Function, v: *Value) Error!void {
         .bitcast => {
             try expectOperands(v, 1);
             if (v.ty.isTuple() or v.operands[0].ty.isTuple()) return error.TypeMismatch;
+            if (v.ty.isVector() or v.operands[0].ty.isVector()) return error.InvalidVector;
             if (v.operands[0].ty.totalBits() != v.ty.totalBits()) return error.TypeMismatch;
         },
         .sitofp, .uitofp => {
@@ -363,18 +373,8 @@ fn verifyValue(func: *Function, v: *Value) Error!void {
                 else => unreachable,
             }
         },
-        .select => {
-            try expectOperands(v, 3);
-            const cond = v.operands[0];
-            if (!cond.ty.isInt() or cond.ty.bits != 1) return error.TypeMismatch;
-            if (v.ty.isTuple()) return error.TypeMismatch;
-            if (!v.operands[1].ty.eql(v.ty) or !v.operands[2].ty.eql(v.ty)) return error.TypeMismatch;
-        },
-        .freeze => {
-            try expectOperands(v, 1);
-            if (v.ty.isTuple()) return error.TypeMismatch;
-            try expectOperandType(v, 0, v.ty);
-        },
+        .select => try vector_verify.select(v),
+        .freeze => try vector_verify.freeze(v),
         .ptradd => {
             try expectOperands(v, 2);
             if (!v.ty.isPointer() or !v.operands[0].ty.eql(v.ty)) return error.TypeMismatch;
@@ -386,6 +386,7 @@ fn verifyValue(func: *Function, v: *Value) Error!void {
             if (v.extra != .alloca) return error.InvalidAlloca;
             const info = v.extra.alloca;
             if (info.elem_ty.isVoid() or info.elem_ty.isTuple()) return error.InvalidAlloca;
+            if (info.elem_ty.isVector() and info.elem_ty.scalable) return error.InvalidVector;
             if (info.alignment == 0 or !std.math.isPowerOfTwo(info.alignment)) return error.InvalidAlloca;
             if (v.operands.len == 1 and !v.operands[0].ty.isInt()) return error.InvalidAlloca;
         },
@@ -393,6 +394,7 @@ fn verifyValue(func: *Function, v: *Value) Error!void {
             try expectOperands(v, 1);
             if (!v.operands[0].ty.isPointer()) return error.InvalidLoadStore;
             if (v.ty.isVoid() or v.ty.isTuple()) return error.InvalidLoadStore;
+            if (v.ty.isVector()) try validateFixedVector(v.ty);
             if (v.extra != .memory) return error.InvalidExtra;
             if (v.extra.memory.alignment == 0 or !std.math.isPowerOfTwo(v.extra.memory.alignment)) return error.InvalidLoadStore;
         },
@@ -401,6 +403,7 @@ fn verifyValue(func: *Function, v: *Value) Error!void {
             if (!v.operands[0].ty.isPointer()) return error.InvalidLoadStore;
             if (!v.ty.isVoid()) return error.TypeMismatch;
             if (v.operands[1].ty.isTuple()) return error.InvalidLoadStore;
+            if (v.operands[1].ty.isVector()) try validateFixedVector(v.operands[1].ty);
             if (v.extra != .memory) return error.InvalidExtra;
             if (v.extra.memory.alignment == 0 or !std.math.isPowerOfTwo(v.extra.memory.alignment)) return error.InvalidLoadStore;
         },

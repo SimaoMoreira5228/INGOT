@@ -604,6 +604,15 @@ fn writeResultValue(w: anytype, alloc: Allocator, result: interp.Result) !void {
         }
         return;
     }
+    if (ty.isVector()) {
+        try w.writeAll("[");
+        for (result.elements, 0..) |element, i| {
+            if (i > 0) try w.writeAll(", ");
+            try writeResultValue(w, alloc, element);
+        }
+        try w.writeAll("]");
+        return;
+    }
     if (ty.isInt()) {
         if (ty.bits > 128) {
             const limbs = result.wide orelse return error.UnsupportedType;

@@ -3,6 +3,7 @@ const ir = @import("ir.zig");
 const types = @import("types.zig");
 const syntax = @import("text_syntax.zig");
 const parser_mod = @import("text_parser.zig");
+const vector_parser = @import("text_vector_parser.zig");
 
 const Parser = parser_mod.Parser;
 const Error = parser_mod.Error;
@@ -196,7 +197,10 @@ fn parseInstructionBody(
     if (eq(root, "call")) return parseCall(p, func, block, lhs, rest);
     if (eq(root, "check")) return parseCheck(p, func, block, lhs, rest);
     if (eq(root, "trap")) return parseTrap(p, func, block, lhs, rest);
-    if (eq(root, "extract")) return parseExtract(p, func, block, lhs, rest);
+    if (eq(root, "extract")) return vector_parser.parseExtract(p, func, block, lhs, rest);
+    if (eq(root, "splat")) return vector_parser.parseSplat(p, func, block, lhs, rest);
+    if (eq(root, "insert")) return vector_parser.parseInsert(p, func, block, lhs, rest);
+    if (eq(root, "shuffle")) return vector_parser.parseShuffle(p, func, block, lhs, rest);
     if (eq(root, "global")) {
         if (!eq(rest, "addr")) return error.UnknownOp;
         const name_tok = try p.expect(.global);
@@ -413,22 +417,6 @@ fn parseTrap(
     return value;
 }
 
-fn parseExtract(
-    p: *Parser,
-    func: *ir.Function,
-    block: *ir.Block,
-    lhs: ?[]const u8,
-    rest: []const u8,
-) Error!*ir.Value {
-    if (rest.len == 0) return error.InvalidType;
-    const index = parseUnsigned(u32, rest) catch return error.InvalidNumber;
-    const tuple = try p.parseOperand();
-    if (!tuple.ty.isTuple()) return error.TypeMismatch;
-    if (index >= tuple.ty.elems.len) return error.InvalidType;
-    const ops = [_]*ir.Value{tuple};
-    return p.finishValue(func, block, lhs, .extract, tuple.ty.elems[index], &ops, .{}, .{ .extract_index = index });
-}
-
 fn parseConst(p: *Parser, func: *ir.Function, block: *ir.Block, lhs: ?[]const u8, rest: []const u8) Error!*ir.Value {
     if (rest.len == 0) return error.InvalidConst;
 
@@ -519,9 +507,13 @@ fn parseCompare(
     if (!a.ty.eql(operand_ty) or !b.ty.eql(operand_ty)) return error.TypeMismatch;
 
     const i1_ty = try p.ctx.typeInt(1);
+    const result_ty = if (operand_ty.isVector())
+        try p.ctx.typeVector(operand_ty.lanes, i1_ty, operand_ty.scalable)
+    else
+        i1_ty;
     const ops = [_]*ir.Value{ a, b };
     const op: ir.Op = if (eq(root, "icmp")) .icmp else .fcmp;
-    return p.finishValue(func, block, lhs, op, i1_ty, &ops, .{}, .{ .cmp = pred });
+    return p.finishValue(func, block, lhs, op, result_ty, &ops, .{}, .{ .cmp = pred });
 }
 
 fn parseSelect(p: *Parser, func: *ir.Function, block: *ir.Block, lhs: ?[]const u8, rest: []const u8) Error!*ir.Value {

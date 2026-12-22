@@ -68,7 +68,10 @@ pub const Type = struct {
 
     pub fn totalBits(self: *const Type) u32 {
         return switch (self.kind) {
-            .vector => self.lanes * self.elem.?.bits,
+            .vector => blk: {
+                const total = @as(u64, self.lanes) * self.elem.?.bits;
+                break :blk @intCast(@min(total, std.math.maxInt(u32)));
+            },
             .ptr, .ref => 64,
             .bf16 => 16,
             .tuple => 0,
@@ -77,7 +80,13 @@ pub const Type = struct {
     }
 
     pub fn sizeBytes(self: *const Type) u32 {
-        return (self.totalBits() + 7) / 8;
+        if (self.kind == .vector) {
+            const lanes = @as(u64, self.lanes);
+            const elem_size = @as(u64, self.elem.?.sizeBytes());
+            return @intCast(@min(lanes * elem_size, std.math.maxInt(u32)));
+        }
+        const total = @as(u64, self.totalBits()) + 7;
+        return @intCast(@min(total / 8, std.math.maxInt(u32)));
     }
 
     pub fn eql(a: *const Type, b: *const Type) bool {
