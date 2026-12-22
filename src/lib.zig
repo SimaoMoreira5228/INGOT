@@ -57,6 +57,8 @@ test {
     _ = @import("opt/runtime_unroll_test.zig");
     _ = @import("opt/runtime_unroll_pipeline_test.zig");
     _ = @import("opt/vector_test.zig");
+    _ = @import("vec/slp_test.zig");
+    _ = @import("vec/slp_edge_test.zig");
     _ = @import("interp/interp_test.zig");
     _ = @import("interp/wide_test.zig");
     _ = @import("interp/feature_test.zig");
