@@ -57,6 +57,7 @@ pub fn generate(alloc: std.mem.Allocator, program: *const analyze.Program) EmitE
 fn emitPreamble(out: *Out, program: *const analyze.Program) EmitError!void {
     try out.print(
         \\const std = @import("std");
+        \\const vec_unit = @import("vec_unit");
         \\
         \\pub const target_name = "{s}";
         \\
@@ -211,26 +212,10 @@ fn emitVecLanes(out: *Out, lanes: []const ast.VecLane) EmitError!void {
 
 fn emitVecUnits(out: *Out, program: *const analyze.Program) EmitError!void {
     try out.print(
-        \\pub const VecElemKind = enum {{ int, float }};
-        \\
-        \\pub const VecLaneDesc = struct {{
-        \\    elem_kind: VecElemKind,
-        \\    bits: u16,
-        \\}};
-        \\
-        \\pub const VecOpDesc = struct {{
-        \\    name: []const u8,
-        \\    lanes: []const VecLaneDesc,
-        \\    cost: u16,
-        \\}};
-        \\
-        \\pub const VecUnitDesc = struct {{
-        \\    name: []const u8,
-        \\    lanes: []const VecLaneDesc,
-        \\    total_widths: []const u16,
-        \\    partial: bool,
-        \\    ops: []const VecOpDesc,
-        \\}};
+        \\pub const VecElemKind = vec_unit.ElemKind;
+        \\pub const VecLaneDesc = vec_unit.Lane;
+        \\pub const VecOpDesc = vec_unit.Op;
+        \\pub const VecUnitDesc = vec_unit.VecUnit;
         \\
         \\pub const vecunits = [_]VecUnitDesc{{
         \\
@@ -262,39 +247,20 @@ fn emitVecUnits(out: *Out, program: *const analyze.Program) EmitError!void {
         \\    return null;
         \\}}
         \\
-        \\fn vecLaneListHas(lanes: []const VecLaneDesc, elem_kind: VecElemKind, bits: u16) bool {{
-        \\    for (lanes) |lane| {{
-        \\        if (lane.elem_kind == elem_kind and lane.bits == bits) return true;
-        \\    }}
-        \\    return false;
-        \\}}
-        \\
         \\pub fn vecUnitHasLane(unit: *const VecUnitDesc, elem_kind: VecElemKind, bits: u16) bool {{
-        \\    return vecLaneListHas(unit.lanes, elem_kind, bits);
+        \\    return unit.hasLane(elem_kind, bits);
         \\}}
         \\
         \\pub fn vecUnitHasTotalWidth(unit: *const VecUnitDesc, bits: u16) bool {{
-        \\    for (unit.total_widths) |width| {{
-        \\        if (width == bits) return true;
-        \\    }}
-        \\    return false;
+        \\    return unit.hasTotalWidth(bits);
         \\}}
         \\
         \\pub fn vecUnitSupports(unit: *const VecUnitDesc, op_name: []const u8, elem_kind: VecElemKind, bits: u16) bool {{
-        \\    for (unit.ops) |op| {{
-        \\        if (!std.mem.eql(u8, op.name, op_name)) continue;
-        \\        return vecLaneListHas(op.lanes, elem_kind, bits);
-        \\    }}
-        \\    return false;
+        \\    return unit.supports(op_name, elem_kind, bits);
         \\}}
         \\
         \\pub fn vecUnitCost(unit: *const VecUnitDesc, op_name: []const u8, elem_kind: VecElemKind, bits: u16) ?u16 {{
-        \\    for (unit.ops) |op| {{
-        \\        if (!std.mem.eql(u8, op.name, op_name)) continue;
-        \\        if (!vecLaneListHas(op.lanes, elem_kind, bits)) return null;
-        \\        return op.cost;
-        \\    }}
-        \\    return null;
+        \\    return unit.cost(op_name, elem_kind, bits);
         \\}}
         \\
         \\

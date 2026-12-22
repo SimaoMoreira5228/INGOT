@@ -4,8 +4,55 @@ const text = @import("../ir/text.zig");
 const verifier = @import("../ir/verifier.zig");
 const interp = @import("../interp/interp.zig");
 const optimize = @import("../opt/optimize.zig");
+const vec_unit = @import("vec_unit");
 
 const alloc = std.testing.allocator;
+
+const test_lanes = [_]vec_unit.Lane{
+    .{ .elem_kind = .int, .bits = 32 },
+    .{ .elem_kind = .int, .bits = 64 },
+    .{ .elem_kind = .float, .bits = 32 },
+    .{ .elem_kind = .float, .bits = 64 },
+};
+
+const test_widths = [_]u16{ 64, 128 };
+
+const test_int_lanes = [_]vec_unit.Lane{
+    .{ .elem_kind = .int, .bits = 32 },
+    .{ .elem_kind = .int, .bits = 64 },
+};
+
+const test_float_lanes = [_]vec_unit.Lane{
+    .{ .elem_kind = .float, .bits = 32 },
+    .{ .elem_kind = .float, .bits = 64 },
+};
+
+pub const test_unit = vec_unit.VecUnit{
+    .name = "test",
+    .lanes = &test_lanes,
+    .total_widths = &test_widths,
+    .partial = false,
+    .ops = &.{
+        .{ .name = "add", .lanes = &test_int_lanes, .cost = 1 },
+        .{ .name = "sub", .lanes = &test_int_lanes, .cost = 1 },
+        .{ .name = "mul", .lanes = &test_int_lanes, .cost = 5 },
+        .{ .name = "and", .lanes = &test_int_lanes, .cost = 1 },
+        .{ .name = "or", .lanes = &test_int_lanes, .cost = 1 },
+        .{ .name = "xor", .lanes = &test_int_lanes, .cost = 1 },
+        .{ .name = "shl", .lanes = &test_int_lanes, .cost = 1 },
+        .{ .name = "lshr", .lanes = &test_int_lanes, .cost = 1 },
+        .{ .name = "ashr", .lanes = &test_int_lanes, .cost = 1 },
+        .{ .name = "fadd", .lanes = &test_float_lanes, .cost = 3 },
+        .{ .name = "fsub", .lanes = &test_float_lanes, .cost = 3 },
+        .{ .name = "fmul", .lanes = &test_float_lanes, .cost = 3 },
+        .{ .name = "fdiv", .lanes = &test_float_lanes, .cost = 10 },
+        .{ .name = "fneg", .lanes = &test_float_lanes, .cost = 1 },
+        .{ .name = "fabs", .lanes = &test_float_lanes, .cost = 1 },
+        .{ .name = "splat", .lanes = &test_lanes, .cost = 1 },
+        .{ .name = "load", .lanes = &test_lanes, .cost = 1 },
+        .{ .name = "store", .lanes = &test_lanes, .cost = 1 },
+    },
+};
 
 pub fn parseValid(ctx: *ir.Context, source: []const u8) !*ir.Module {
     const module = try text.parseModule(alloc, ctx, source);
@@ -14,7 +61,11 @@ pub fn parseValid(ctx: *ir.Context, source: []const u8) !*ir.Module {
 }
 
 pub fn optimizeChecked(module: *ir.Module, level: u8) !void {
-    try optimize.optimizeModule(alloc, module, level);
+    try optimizeCheckedWithUnit(module, level, &test_unit);
+}
+
+pub fn optimizeCheckedWithUnit(module: *ir.Module, level: u8, unit: ?*const vec_unit.VecUnit) !void {
+    try optimize.optimizeModuleWithVecUnit(alloc, module, level, unit);
     try verifier.verifyModule(alloc, module);
 }
 

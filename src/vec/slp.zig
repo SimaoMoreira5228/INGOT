@@ -3,6 +3,8 @@ const ir = @import("../ir/ir.zig");
 const edit = @import("../opt/edit.zig");
 const slp_memory = @import("slp_memory.zig");
 const slp_tree = @import("slp_tree.zig");
+const vec_unit = @import("vec_unit");
+const vec_query = @import("vec_query.zig");
 
 const Value = ir.Value;
 const Block = ir.Block;
@@ -31,13 +33,16 @@ const Run = struct {
     base: *Value,
 };
 
-const LaneChoice = struct {
-    wide: usize,
-    narrow: usize,
-};
+const max_widths = 16;
 
-pub fn vectorizeSlp(temp: std.mem.Allocator, func: *Function, opt_level: u8) std.mem.Allocator.Error!bool {
+pub fn vectorizeSlp(
+    temp: std.mem.Allocator,
+    func: *Function,
+    opt_level: u8,
+    unit: ?*const vec_unit.VecUnit,
+) std.mem.Allocator.Error!bool {
     if (opt_level < 3) return false;
+    const target_unit = unit orelse return false;
     if (func.entry == null) return false;
 
     const initial_count: usize = @intCast(func.next_value_id);
@@ -64,9 +69,9 @@ pub fn vectorizeSlp(temp: std.mem.Allocator, func: *Function, opt_level: u8) std
             runs.deinit(temp);
         }
 
-        try collectRuns(temp, block, &runs);
+        try collectRuns(temp, block, target_unit, &runs);
         for (runs.items) |*run| {
-            if (try vectorizeRun(temp, func, block, run, uses, marks)) {
+            if (try vectorizeRun(temp, func, block, run, uses, marks, target_unit)) {
                 changed = true;
             }
         }
@@ -102,11 +107,16 @@ fn incrementUse(uses: []u32, value: *const Value) void {
     uses[id] += 1;
 }
 
-fn collectRuns(temp: std.mem.Allocator, block: *Block, runs: *std.ArrayList(Run)) !void {
+fn collectRuns(
+    temp: std.mem.Allocator,
+    block: *Block,
+    unit: *const vec_unit.VecUnit,
+    runs: *std.ArrayList(Run),
+) !void {
     var active: ?usize = null;
     var cur = block.first;
     while (cur) |value| : (cur = value.next) {
-        if (isEligibleStore(value, block)) |entry| {
+        if (isEligibleStore(value, block, unit)) |entry| {
             if (active) |index| {
                 const run = &runs.items[index];
                 const last = run.entries.items[run.entries.items.len - 1];
@@ -138,7 +148,7 @@ fn collectRuns(temp: std.mem.Allocator, block: *Block, runs: *std.ArrayList(Run)
     }
 }
 
-fn isEligibleStore(value: *Value, block: *Block) ?StoreEntry {
+fn isEligibleStore(value: *Value, block: *Block, unit: *const vec_unit.VecUnit) ?StoreEntry {
     if (value.op != .store) return null;
     if (value.block != block) return null;
     if (value.operands.len != 2) return null;
@@ -154,7 +164,7 @@ fn isEligibleStore(value: *Value, block: *Block) ?StoreEntry {
 
     const stored = value.operands[1];
     const ty = stored.ty;
-    if (!isSupportedScalar(ty)) return null;
+    if (!isSupportedScalar(ty, unit)) return null;
     const elem_size = ty.sizeBytes();
     if (memory.alignment < elem_size) return null;
     if (!std.math.isPowerOfTwo(memory.alignment)) return null;
@@ -167,25 +177,40 @@ fn isEligibleStore(value: *Value, block: *Block) ?StoreEntry {
     };
 }
 
-fn isSupportedScalar(ty: *const Type) bool {
-    if (ty.isInt()) {
-        return switch (ty.bits) {
-            8, 16, 32, 64 => true,
-            else => false,
-        };
-    }
-    if (ty.kind == .float) {
-        return ty.bits == 32 or ty.bits == 64;
-    }
-    return false;
+fn isSupportedScalar(ty: *const Type, unit: *const vec_unit.VecUnit) bool {
+    const lane = vec_query.scalarLane(ty) orelse return false;
+    return unit.hasLane(lane.elem_kind, lane.bits);
 }
 
-fn laneChoices(ty: *const Type) LaneChoice {
-    const bits: u32 = ty.bits;
-    return .{
-        .wide = @intCast(128 / bits),
-        .narrow = @intCast(64 / bits),
-    };
+fn laneChoices(unit: *const vec_unit.VecUnit, ty: *const Type, out: *[max_widths]u16) []u16 {
+    const lane = vec_query.scalarLane(ty) orelse return out[0..0];
+    var count: usize = 0;
+    for (unit.total_widths) |width| {
+        if (width == 0) continue;
+        if (@rem(width, lane.bits) != 0) continue;
+        const lane_count = @as(u32, width) / @as(u32, lane.bits);
+        if (lane_count < 2 or lane_count > max_lanes) continue;
+        const lanes: u16 = @intCast(lane_count);
+        var duplicate = false;
+        for (out[0..count]) |existing| {
+            if (existing == lanes) duplicate = true;
+        }
+        if (duplicate) continue;
+        if (count < out.len) {
+            out[count] = lanes;
+            count += 1;
+        }
+    }
+    var index: usize = 1;
+    while (index < count) : (index += 1) {
+        const value = out[index];
+        var cursor = index;
+        while (cursor > 0 and out[cursor - 1] < value) : (cursor -= 1) {
+            out[cursor] = out[cursor - 1];
+        }
+        out[cursor] = value;
+    }
+    return out[0..count];
 }
 
 fn vectorizeRun(
@@ -195,22 +220,26 @@ fn vectorizeRun(
     run: *Run,
     uses: []const u32,
     marks: []u8,
+    unit: *const vec_unit.VecUnit,
 ) std.mem.Allocator.Error!bool {
-    const choices = laneChoices(run.ty);
+    var choice_buffer: [max_widths]u16 = undefined;
+    const choices = laneChoices(unit, run.ty, &choice_buffer);
     var changed = false;
     var pos: usize = 0;
     while (pos < run.entries.items.len) {
         const remaining = run.entries.items.len - pos;
-        const lanes = if (remaining >= choices.wide and choices.wide >= 2 and choices.wide <= max_lanes)
-            choices.wide
-        else if (remaining >= choices.narrow and choices.narrow >= 2 and choices.narrow <= max_lanes)
-            choices.narrow
-        else
-            break;
-
-        if (!(try vectorizeGroup(temp, func, block, run, pos, lanes, uses, marks))) break;
+        var picked: usize = 0;
+        for (choices) |candidate| {
+            const lanes: usize = candidate;
+            if (lanes > remaining) continue;
+            if (try vectorizeGroup(temp, func, block, run, pos, lanes, uses, marks, unit)) {
+                picked = lanes;
+                break;
+            }
+        }
+        if (picked == 0) break;
         changed = true;
-        pos += lanes;
+        pos += picked;
     }
     return changed;
 }
@@ -224,6 +253,7 @@ fn vectorizeGroup(
     lanes: usize,
     uses: []const u32,
     marks: []u8,
+    unit: *const vec_unit.VecUnit,
 ) std.mem.Allocator.Error!bool {
     if (lanes < 2 or lanes > max_lanes) return false;
     const stores = run.entries.items[pos .. pos + lanes];
@@ -243,8 +273,9 @@ fn vectorizeGroup(
         error.OutOfMemory => return error.OutOfMemory,
         else => return false,
     };
-    const total_bits = @as(u64, lanes) * scalar_ty.bits;
-    if (total_bits != 64 and total_bits != 128) return false;
+    if (!vec_query.typeSupported(unit, vec_ty)) return false;
+    const elem_lane = vec_query.vectorLane(vec_ty) orelse return false;
+    if (!unit.supports("store", elem_lane.elem_kind, elem_lane.bits)) return false;
 
     const first_memory = storeMemory(stores[0].store) orelse return false;
     var store_alignment = first_memory.alignment;
@@ -267,6 +298,8 @@ fn vectorizeGroup(
         .elem_size = elem_size,
         .lanes = lanes,
         .uses = uses,
+        .unit = unit,
+        .lane = elem_lane,
     };
     defer ctx.plan.deinit(temp);
     defer ctx.remove_values.deinit(temp);

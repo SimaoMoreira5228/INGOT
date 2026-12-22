@@ -84,12 +84,21 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
+    const vec_unit_mod = b.createModule(.{
+        .root_source_file = b.path("src/vec/vec_unit.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    x86_gen_mod.addImport("vec_unit", vec_unit_mod);
+    aarch64_gen_mod.addImport("vec_unit", vec_unit_mod);
+    riscv64_gen_mod.addImport("vec_unit", vec_unit_mod);
 
     const rule_imports = [_]std.Build.Module.Import{
         .{ .name = "rules_generated", .module = generated_mod },
         .{ .name = "x86_64_gen", .module = x86_gen_mod },
         .{ .name = "aarch64_gen", .module = aarch64_gen_mod },
         .{ .name = "riscv64_gen", .module = riscv64_gen_mod },
+        .{ .name = "vec_unit", .module = vec_unit_mod },
     };
 
     const static_mod = b.createModule(.{

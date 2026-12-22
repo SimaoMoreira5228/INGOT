@@ -11,6 +11,7 @@ const mir_codegen = @import("mir_codegen.zig");
 const unwind_mod = @import("unwind.zig");
 const mir_debug = @import("../../mir/debug.zig");
 const debug_info = @import("../../emit/debug_info.zig");
+const vec_unit = @import("vec_unit");
 
 const Type = types.Type;
 const Function = ir.Function;
@@ -30,10 +31,15 @@ pub const TrapInfo = ct.TrapInfo;
 pub const CompiledModule = ct.CompiledModule;
 pub const Error = ct.Error;
 
+fn targetVecUnit() ?*const vec_unit.VecUnit {
+    if (comptime encode.vecunits.len == 0) return null;
+    return &encode.vecunits[0];
+}
+
 pub fn compileModule(gpa: std.mem.Allocator, module: *ir.Module, options: CompileOptions) Error!CompiledModule {
     try verifier.verifyModule(gpa, module);
     if (options.opt_level > 0) {
-        try opt.optimizeModule(gpa, module, options.opt_level);
+        try opt.optimizeModuleWithVecUnit(gpa, module, options.opt_level, targetVecUnit());
         try verifier.verifyModule(gpa, module);
     }
 

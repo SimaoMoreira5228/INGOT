@@ -716,3 +716,59 @@ test "x86 vector pointer load store widths" {
     try std.testing.expectEqual(@as(f32, -1.75), got_f);
     try std.testing.expectEqualSlices(f32, &[_]f32{ 2.0, -1.75, 42.0 }, &output_f);
 }
+
+test "x86 SLP vectorization uses generated VecUnit and executes through SSE codegen" {
+    const source =
+        \\func @slp_kernel(%in: ptr, %out: ptr, %x: i32) -> i32 {
+        \\  entry:
+        \\    %i0 = ptradd %in, 0
+        \\    %i1 = ptradd %in, 4
+        \\    %i2 = ptradd %in, 8
+        \\    %i3 = ptradd %in, 12
+        \\    %v0 = load.i32 %i0, align 4
+        \\    %v1 = load.i32 %i1, align 4
+        \\    %v2 = load.i32 %i2, align 4
+        \\    %v3 = load.i32 %i3, align 4
+        \\    %a0 = add.i32 %v0, %x
+        \\    %a1 = add.i32 %v1, %x
+        \\    %a2 = add.i32 %v2, %x
+        \\    %a3 = add.i32 %v3, %x
+        \\    %o0 = ptradd %out, 0
+        \\    %o1 = ptradd %out, 4
+        \\    %o2 = ptradd %out, 8
+        \\    %o3 = ptradd %out, 12
+        \\    store.i32 %o0, %a0, align 4
+        \\    store.i32 %o1, %a1, align 4
+        \\    store.i32 %o2, %a2, align 4
+        \\    store.i32 %o3, %a3, align 4
+        \\    %r = load.i32 %o0, align 4
+        \\    ret %r
+        \\}
+        \\
+    ;
+    var ctx = try ir.Context.init(gpa);
+    defer ctx.deinit();
+    const module = try parseValid(&ctx, source);
+
+    var jit = Jit.init(gpa);
+    defer jit.deinit();
+    try jit.addModule(module, .{ .opt_level = 3 });
+
+    const kernel = module.findFunction("slp_kernel").?;
+    var saw_vector_store = false;
+    for (kernel.blocks.items) |block| {
+        var cur = block.first;
+        while (cur) |value| : (cur = value.next) {
+            if (value.op == .store and value.operands[1].ty.isVector()) saw_vector_store = true;
+        }
+    }
+    try std.testing.expect(saw_vector_store);
+
+    const KernelFn = *const fn ([*]i32, [*]i32, i32) callconv(.c) i32;
+    const kernel_fn = try lookupFunction(KernelFn, &jit, "slp_kernel");
+    var input = [_]i32{ 1, 2, 3, 4 };
+    var output = [_]i32{ 0, 0, 0, 0 };
+    const result = kernel_fn(&input, &output, 10);
+    try std.testing.expectEqual(@as(i32, 11), result);
+    try std.testing.expectEqualSlices(i32, &[_]i32{ 11, 12, 13, 14 }, &output);
+}

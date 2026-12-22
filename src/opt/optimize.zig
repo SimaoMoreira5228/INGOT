@@ -16,17 +16,36 @@ const strength = @import("strength.zig");
 const unroll = @import("unroll.zig");
 const runtime_unroll = @import("runtime_unroll.zig");
 const slp = @import("../vec/slp.zig");
+const vec_unit = @import("vec_unit");
 
 const max_iterations: usize = 16;
 
 pub fn optimizeModule(gpa: std.mem.Allocator, module: *ir.Module, opt_level: u8) !void {
+    return optimizeModuleWithVecUnit(gpa, module, opt_level, null);
+}
+
+pub fn optimizeModuleWithVecUnit(
+    gpa: std.mem.Allocator,
+    module: *ir.Module,
+    opt_level: u8,
+    unit: ?*const vec_unit.VecUnit,
+) !void {
     if (opt_level == 0) return;
     for (module.functions.items) |func| {
-        try optimizeFunction(gpa, func, opt_level);
+        try optimizeFunctionWithVecUnit(gpa, func, opt_level, unit);
     }
 }
 
 pub fn optimizeFunction(gpa: std.mem.Allocator, func: *ir.Function, opt_level: u8) !void {
+    return optimizeFunctionWithVecUnit(gpa, func, opt_level, null);
+}
+
+pub fn optimizeFunctionWithVecUnit(
+    gpa: std.mem.Allocator,
+    func: *ir.Function,
+    opt_level: u8,
+    unit: ?*const vec_unit.VecUnit,
+) !void {
     if (opt_level == 0) return;
 
     var arena_state = std.heap.ArenaAllocator.init(gpa);
@@ -67,7 +86,7 @@ pub fn optimizeFunction(gpa: std.mem.Allocator, func: *ir.Function, opt_level: u
         }
 
         if (opt_level >= 3) {
-            const vectorized = try slp.vectorizeSlp(temp, func, opt_level);
+            const vectorized = try slp.vectorizeSlp(temp, func, opt_level, unit);
             changed = changed or vectorized;
         }
 

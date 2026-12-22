@@ -1,6 +1,8 @@
 const std = @import("std");
 const ir = @import("../ir/ir.zig");
 const slp_memory = @import("slp_memory.zig");
+const vec_unit = @import("vec_unit");
+const vec_query = @import("vec_query.zig");
 
 const Value = ir.Value;
 const Block = ir.Block;
@@ -38,6 +40,8 @@ pub const MatchContext = struct {
     elem_size: u32,
     lanes: usize,
     uses: []const u32,
+    unit: *const vec_unit.VecUnit,
+    lane: vec_unit.Lane,
     plan: std.ArrayList(PlanNode) = .empty,
     remove_values: std.ArrayList(*Value) = .empty,
 
@@ -81,10 +85,12 @@ pub fn matchNode(
         }
     }
     if (all_same) {
+        if (!ctx.unit.supports("splat", ctx.lane.elem_kind, ctx.lane.bits)) return null;
         return try ctx.addSplat(values[0], values[0].source_loc orelse fallback_loc);
     }
 
     if (allConstantsEqual(values)) {
+        if (!ctx.unit.supports("splat", ctx.lane.elem_kind, ctx.lane.bits)) return null;
         return try ctx.addSplat(values[0], values[0].source_loc orelse fallback_loc);
     }
 
@@ -96,6 +102,7 @@ pub fn matchNode(
         }
     }
     if (all_loads) {
+        if (!ctx.unit.supports("load", ctx.lane.elem_kind, ctx.lane.bits)) return null;
         return try matchLoads(ctx, values, fallback_loc);
     }
 
@@ -103,6 +110,8 @@ pub fn matchNode(
     for (values[1..]) |value| {
         if (value.op != op) return null;
     }
+    const op_name = vec_query.opName(op) orelse return null;
+    if (!ctx.unit.supports(op_name, ctx.lane.elem_kind, ctx.lane.bits)) return null;
 
     if (isUnaryFloatOp(op)) {
         if (ctx.scalar_ty.kind != .float) return null;

@@ -452,6 +452,6 @@ test "slp handles partial groups and already-vector code" {
 
     const unrelated = opt.findFunction("unrelated_store").?;
     try std.testing.expectEqual(@as(usize, 1), countVectorStores(unrelated));
-    try std.testing.expectEqual(@as(usize, 0), countScalarStores(unrelated));
+    try std.testing.expectEqual(@as(usize, 1), countScalarStores(unrelated));
     try expectSameScalar(orig.findFunction("unrelated_store").?, unrelated);
 }
