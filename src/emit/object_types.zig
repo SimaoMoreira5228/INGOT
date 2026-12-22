@@ -9,6 +9,7 @@ pub const Arch = enum {
 pub const ObjectFormat = enum {
     elf,
     coff,
+    rdi,
 };
 
 pub const CompileOptions = struct {

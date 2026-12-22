@@ -5,6 +5,7 @@ const aarch64_codegen = @import("../target/aarch64/codegen.zig");
 const riscv64_codegen = @import("../target/riscv64/codegen.zig");
 const elf = @import("elf.zig");
 const coff = @import("coff.zig");
+const rdi = @import("rdi.zig");
 const object_types = @import("object_types.zig");
 const debug_info = @import("debug_info.zig");
 
@@ -71,8 +72,11 @@ pub fn emitObjectBytesForArchFormat(
     format: ObjectFormat,
 ) ![]u8 {
     if (format == .coff and arch != .x86_64 and arch != .aarch64) return error.Unsupported;
+    if (format == .rdi and arch != .x86_64) return error.Unsupported;
 
-    const compiled = try compileModuleForArch(gpa, module, options, arch);
+    var effective = options;
+    if (format == .rdi) effective.debug_info = true;
+    const compiled = try compileModuleForArch(gpa, module, effective, arch);
     defer freeCompiled(gpa, compiled);
 
     return switch (format) {
@@ -99,7 +103,30 @@ pub fn emitObjectBytesForArchFormat(
             compiled.globals,
             compiled.traps,
         ),
+        .rdi => rdi.emitFromCompiled(
+            gpa,
+            &compiled,
+            if (module.name.len != 0) module.name else null,
+        ),
     };
+}
+
+pub fn emitRdiBytes(gpa: std.mem.Allocator, module: *ir.Module, options: CompileOptions) ![]u8 {
+    const compiled = try x86_codegen.compileModule(
+        gpa,
+        module,
+        .{ .opt_level = options.opt_level, .debug_info = true },
+    );
+    defer freeCompiled(gpa, compiled);
+    return rdi.emitFromCompiled(
+        gpa,
+        &compiled,
+        if (module.name.len != 0) module.name else null,
+    );
+}
+
+pub fn emitRdiFromCompiled(gpa: std.mem.Allocator, compiled: *const CompiledModule) ![]u8 {
+    return rdi.emitRdiFromCompiled(gpa, compiled);
 }
 
 pub fn writeObjectFile(gpa: std.mem.Allocator, module: *ir.Module, options: CompileOptions, path: []const u8) !void {
