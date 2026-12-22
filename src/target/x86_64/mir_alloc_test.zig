@@ -6,11 +6,12 @@ const jit_mod = @import("../../jit/jit.zig");
 const mir = @import("../../mir/mir.zig");
 const ct = @import("codegen_types.zig");
 const encode = @import("x86_64_gen");
+const mir_config = @import("mir_config.zig");
 const mir_codegen = @import("mir_codegen.zig");
-const mir_lower = @import("mir_lower.zig");
-const mir_opt = @import("mir_opt.zig");
-const mir_regalloc = @import("mir_regalloc.zig");
-const mir_frame = @import("mir_frame.zig");
+const mir_lower = @import("../../mir/lower.zig");
+const mir_opt = @import("../../mir/opt.zig");
+const mir_regalloc = @import("../../mir/regalloc.zig");
+const mir_frame = @import("../../mir/frame.zig");
 
 const Jit = jit_mod.Jit;
 const FunctionBuilder = builder_mod.FunctionBuilder;
@@ -25,9 +26,9 @@ fn lowerAlloc(func: *const ir.Function) !struct { arena: std.heap.ArenaAllocator
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     errdefer arena.deinit();
     const allocator = arena.allocator();
-    const mir_func = try mir_lower.lower(allocator, func);
-    try mir_opt.optimize(allocator, mir_func);
-    const alloc = try mir_regalloc.allocate(allocator, mir_func);
+    const mir_func = try mir_lower.lower(allocator, func, &mir_config.lower_config);
+    try mir_opt.optimize(allocator, mir_func, &mir_config.opt_config);
+    const alloc = try mir_regalloc.allocate(allocator, mir_func, &mir_config.target_config);
     return .{
         .arena = arena,
         .mir_func = mir_func,
@@ -38,7 +39,7 @@ fn lowerAlloc(func: *const ir.Function) !struct { arena: std.heap.ArenaAllocator
 fn isCalleeGpr(location: mir_regalloc.Location) bool {
     return switch (location) {
         .gpr => |reg| blk: {
-            for (mir_regalloc.callee_gprs) |callee| {
+            for (mir_config.target_config.callee_gprs) |callee| {
                 if (reg == callee) break :blk true;
             }
             break :blk false;
@@ -69,14 +70,14 @@ fn frameSizeOf(func: *const ir.Function) !FrameLayoutResult {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
-    const mir_func = try mir_lower.lower(allocator, func);
-    try mir_opt.optimize(allocator, mir_func);
-    const alloc = try mir_regalloc.allocate(allocator, mir_func);
+    const mir_func = try mir_lower.lower(allocator, func, &mir_config.lower_config);
+    try mir_opt.optimize(allocator, mir_func, &mir_config.opt_config);
+    const alloc = try mir_regalloc.allocate(allocator, mir_func, &mir_config.target_config);
     var max_params: usize = 0;
     for (mir_func.blocks) |block| {
         max_params = @max(max_params, block.params.len);
     }
-    const frame = try mir_frame.layoutFrame(allocator, mir_func, &alloc, max_params);
+    const frame = try mir_frame.layoutFrame(allocator, mir_func, &alloc, max_params, &mir_config.target_config);
     var callee_count: usize = 0;
     for (alloc.callee_used) |used| {
         if (used) callee_count += 1;

@@ -3,14 +3,15 @@ const ir = @import("../../ir/ir.zig");
 const mir = @import("../../mir/mir.zig");
 const ct = @import("codegen_types.zig");
 const encode = @import("x86_64_gen");
-const mir_lower = @import("mir_lower.zig");
+const mir_config = @import("mir_config.zig");
 const mir_ops = @import("mir_ops.zig");
-const mir_opt = @import("mir_opt.zig");
-const regalloc = @import("mir_regalloc.zig");
-const mir_frame = @import("mir_frame.zig");
-const mir_analysis = @import("mir_analysis.zig");
+const mir_lower = @import("../../mir/lower.zig");
+const mir_opt = @import("../../mir/opt.zig");
+const regalloc = @import("../../mir/regalloc.zig");
+const mir_frame = @import("../../mir/frame.zig");
+const mir_analysis = @import("../../mir/analysis.zig");
 const mir_edges = @import("mir_edges.zig");
-const mir_layout = @import("mir_layout.zig");
+const mir_layout = @import("../../mir/layout.zig");
 
 const Error = ct.Error;
 const FunctionInfo = ct.FunctionInfo;
@@ -69,7 +70,7 @@ pub const Emitter = struct {
     pub fn gprLocation(self: *Emitter, vreg: mir.VReg) Error!?encode.Reg {
         const location = try self.locationOf(vreg);
         return switch (location) {
-            .gpr => |reg| reg,
+            .gpr => |id| try mir_config.regFromId(id),
             else => null,
         };
     }
@@ -77,7 +78,7 @@ pub const Emitter = struct {
     pub fn xmmLocation(self: *Emitter, vreg: mir.VReg) Error!?u8 {
         const location = try self.locationOf(vreg);
         return switch (location) {
-            .xmm => |xmm| xmm,
+            .fpr => |xmm| xmm,
             else => null,
         };
     }
@@ -93,8 +94,11 @@ pub const Emitter = struct {
         const location = try self.locationOf(vreg);
         const ty = self.func.vregs[vreg].ty;
         switch (location) {
-            .gpr => |reg| if (reg != dst) try encode.encode_MOV64rr(self.enc, dst, reg),
-            .xmm => |xmm| {
+            .gpr => |id| {
+                const reg = try mir_config.regFromId(id);
+                if (reg != dst) try encode.encode_MOV64rr(self.enc, dst, reg);
+            },
+            .fpr => |xmm| {
                 if (ty.bits == 32) {
                     try encode.encode_MOVDXmmGpr32(self.enc, dst, xmm);
                 } else {
@@ -117,8 +121,11 @@ pub const Emitter = struct {
         const location = try self.locationOf(vreg);
         const ty = self.func.vregs[vreg].ty;
         switch (location) {
-            .gpr => |reg| if (reg != src) try encode.encode_MOV64rr(self.enc, reg, src),
-            .xmm => |xmm| {
+            .gpr => |id| {
+                const reg = try mir_config.regFromId(id);
+                if (reg != src) try encode.encode_MOV64rr(self.enc, reg, src);
+            },
+            .fpr => |xmm| {
                 if (ty.bits == 32) {
                     try encode.encode_MOVDGprXmm32(self.enc, xmm, src);
                 } else {
@@ -138,7 +145,7 @@ pub const Emitter = struct {
         const ty = self.func.vregs[vreg].ty;
         const is_f32 = ty.bits == 32;
         switch (location) {
-            .xmm => |xmm| if (xmm != dst_xmm) {
+            .fpr => |xmm| if (xmm != dst_xmm) {
                 if (is_f32) {
                     try encode.encode_MOVSSrr(self.enc, dst_xmm, xmm);
                 } else {
@@ -163,7 +170,7 @@ pub const Emitter = struct {
         const ty = self.func.vregs[vreg].ty;
         const is_f32 = ty.bits == 32;
         switch (location) {
-            .xmm => |xmm| if (xmm != src_xmm) {
+            .fpr => |xmm| if (xmm != src_xmm) {
                 if (is_f32) {
                     try encode.encode_MOVSSrr(self.enc, xmm, src_xmm);
                 } else {
@@ -284,7 +291,7 @@ pub const Emitter = struct {
                     float_index += 1;
                     const is_f32 = ty.bits == 32;
                     switch (location) {
-                        .xmm => |dst| if (dst != xmm) {
+                        .fpr => |dst| if (dst != xmm) {
                             if (is_f32) {
                                 try encode.encode_MOVSSrr(self.enc, dst, xmm);
                             } else {
@@ -308,12 +315,15 @@ pub const Emitter = struct {
                     const src = int_arg_regs[int_index];
                     int_index += 1;
                     switch (location) {
-                        .gpr => |dst| if (dst != src) try encode.encode_MOV64rr(self.enc, dst, src),
+                        .gpr => |id| {
+                            const dst = try mir_config.regFromId(id);
+                            if (dst != src) try encode.encode_MOV64rr(self.enc, dst, src);
+                        },
                         .slot => {
                             const disp = try self.valueDisp(vreg);
                             try encode.encode_MOV64mr(self.enc, src, .{ .base = .rsp, .disp = disp });
                         },
-                        .xmm => return error.Unsupported,
+                        .fpr => return error.Unsupported,
                         .unused => return error.MissingSlot,
                     }
                 },
@@ -322,7 +332,8 @@ pub const Emitter = struct {
                     const src = int_arg_regs[int_index];
                     int_index += 1;
                     switch (location) {
-                        .gpr => |dst| {
+                        .gpr => |id| {
+                            const dst = try mir_config.regFromId(id);
                             if (dst != src) try encode.encode_MOV64rr(self.enc, dst, src);
                             try self.canonicalizeReg(dst, ty.bits);
                         },
@@ -336,7 +347,7 @@ pub const Emitter = struct {
                                 try encode.encode_MOV64mr(self.enc, .rax, .{ .base = .rsp, .disp = disp });
                             }
                         },
-                        .xmm => return error.Unsupported,
+                        .fpr => return error.Unsupported,
                         .unused => return error.MissingSlot,
                     }
                 },
@@ -346,8 +357,9 @@ pub const Emitter = struct {
     }
 
     fn emitPrologue(self: *Emitter) Error!void {
-        for (regalloc.callee_gprs, 0..) |reg, i| {
+        for (mir_config.callee_gprs, 0..) |id, i| {
             if (!self.alloc.callee_used[i]) continue;
+            const reg = try mir_config.regFromId(id);
             try encode.encode_PUSH64r(self.enc, reg);
         }
         if (self.frame.frame_size > 0) {
@@ -368,11 +380,12 @@ pub const Emitter = struct {
                 try encode.encode_ADD64ri32(self.enc, .rsp, @bitCast(self.frame.frame_size));
             }
         }
-        var i = regalloc.callee_gprs.len;
+        var i = mir_config.callee_gprs.len;
         while (i > 0) {
             i -= 1;
             if (!self.alloc.callee_used[i]) continue;
-            try encode.encode_POP64r(self.enc, regalloc.callee_gprs[i]);
+            const reg = try mir_config.regFromId(mir_config.callee_gprs[i]);
+            try encode.encode_POP64r(self.enc, reg);
         }
     }
 
@@ -560,7 +573,7 @@ pub const Emitter = struct {
         const arg_reg = int_arg_regs[int_index];
 
         self.override_vreg = dst;
-        self.override_location = .{ .gpr = arg_reg };
+        self.override_location = .{ .gpr = @backingInt(arg_reg) };
         defer {
             self.override_vreg = null;
             self.override_location = .unused;
@@ -624,7 +637,7 @@ pub const Emitter = struct {
 };
 
 pub fn supports(func: *const ir.Function) bool {
-    return mir_lower.supports(func);
+    return mir_lower.supports(func, &mir_config.lower_config);
 }
 
 fn computeUseCounts(arena: std.mem.Allocator, func: *const mir.Function) ![]u32 {
@@ -646,15 +659,15 @@ pub fn compileFunction(
     relocs: *std.ArrayList(ct.Reloc),
     traps: *std.ArrayList(ct.TrapInfo),
 ) Error!FunctionInfo {
-    const mir_func = try mir_lower.lower(arena, func);
-    try mir_opt.optimize(arena, mir_func);
-    const alloc = try regalloc.allocate(arena, mir_func);
+    const mir_func = try mir_lower.lower(arena, func, &mir_config.lower_config);
+    try mir_opt.optimize(arena, mir_func, &mir_config.opt_config);
+    const alloc = try regalloc.allocate(arena, mir_func, &mir_config.target_config);
 
     var max_params: usize = 0;
     for (mir_func.blocks) |block| {
         max_params = @max(max_params, block.params.len);
     }
-    const frame = try mir_frame.layoutFrame(arena, mir_func, &alloc, max_params);
+    const frame = try mir_frame.layoutFrame(arena, mir_func, &alloc, max_params, &mir_config.target_config);
     const use_counts = try computeUseCounts(arena, mir_func);
 
     try encode.padTo(enc, 16);

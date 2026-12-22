@@ -1,5 +1,5 @@
 const std = @import("std");
-const mir = @import("../../mir/mir.zig");
+const mir = @import("mir.zig");
 
 const Successors = struct {
     targets: [2]u32 = undefined,

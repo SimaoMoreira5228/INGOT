@@ -5,8 +5,9 @@ const builder_mod = @import("../../ir/builder.zig");
 const jit_mod = @import("../../jit/jit.zig");
 const mir = @import("../../mir/mir.zig");
 const interp = @import("../../interp/interp.zig");
-const mir_lower = @import("mir_lower.zig");
-const mir_regalloc = @import("mir_regalloc.zig");
+const mir_lower = @import("../../mir/lower.zig");
+const mir_regalloc = @import("../../mir/regalloc.zig");
+const mir_config = @import("mir_config.zig");
 
 const Jit = jit_mod.Jit;
 const FunctionBuilder = builder_mod.FunctionBuilder;
@@ -28,8 +29,8 @@ fn lowerForAlloc(func: *const ir.Function) !struct { arena: std.heap.ArenaAlloca
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     errdefer arena.deinit();
     const allocator = arena.allocator();
-    const mir_func = try mir_lower.lower(allocator, func);
-    const alloc = try mir_regalloc.allocate(allocator, mir_func);
+    const mir_func = try mir_lower.lower(allocator, func, &mir_config.lower_config);
+    const alloc = try mir_regalloc.allocate(allocator, mir_func, &mir_config.target_config);
     return .{
         .arena = arena,
         .mir_func = mir_func,
@@ -385,7 +386,7 @@ test "mir global allocation handles narrow widths, conversions, selects, and flo
         for (block.params) |param| {
             const location = lowered.alloc.locations[param];
             switch (lowered.mir_func.vregs[param].ty.kind) {
-                .float => try std.testing.expect(location == .xmm),
+                .float => try std.testing.expect(location == .fpr),
                 .int => try std.testing.expect(locationIsGpr(location)),
                 else => return error.TestUnexpectedResult,
             }
@@ -483,7 +484,7 @@ test "mir global allocation resolves spilled block param cycles" {
             switch (lowered.alloc.locations[param]) {
                 .gpr => loop_gpr = true,
                 .slot => loop_slot = true,
-                .xmm, .unused => return error.TestUnexpectedResult,
+                .fpr, .unused => return error.TestUnexpectedResult,
             }
         }
     }
