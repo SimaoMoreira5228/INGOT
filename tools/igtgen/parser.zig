@@ -581,74 +581,6 @@ const Parser = struct {
         return .{ .node = node, .unverified = unverified };
     }
 
-    fn parseVecUnit(self: *Parser) ParseError!ast.VecUnitDecl {
-        const name = try self.expectIdent();
-        try self.expectPunct(.lbrace);
-        try self.expectLineEnd();
-        var fixed = true;
-        var partial = false;
-        var types: std.ArrayList(ast.VecTypeDecl) = .empty;
-        var costs: std.ArrayList(ast.VecCostDecl) = .empty;
-        while (true) {
-            self.skipNewlines();
-            if (self.cur().kind == .rbrace) {
-                _ = self.advance();
-                try self.expectLineEnd();
-                break;
-            }
-            if (self.cur().kind == .eof) return error.InvalidSyntax;
-            const directive = try self.expectIdent();
-            if (std.mem.eql(u8, directive, "fixed") or std.mem.eql(u8, directive, "partial")) {
-                const value = try self.expectIdent();
-                var flag = false;
-                if (std.mem.eql(u8, value, "true")) {
-                    flag = true;
-                } else if (std.mem.eql(u8, value, "false")) {
-                    flag = false;
-                } else {
-                    return error.InvalidSyntax;
-                }
-                if (std.mem.eql(u8, directive, "fixed")) {
-                    fixed = flag;
-                } else {
-                    partial = flag;
-                }
-                try self.expectLineEnd();
-            } else if (std.mem.eql(u8, directive, "legal")) {
-                const vector_type = try self.expectIdent();
-                var ops: std.ArrayList([]const u8) = .empty;
-                while (self.cur().kind != .newline and self.cur().kind != .eof) {
-                    if (self.cur().kind == .comma) {
-                        _ = self.advance();
-                        continue;
-                    }
-                    try ops.append(self.alloc, try self.expectIdent());
-                }
-                if (ops.items.len == 0) return error.InvalidSyntax;
-                try self.expectLineEnd();
-                try types.append(self.alloc, .{
-                    .name = vector_type,
-                    .ops = try ops.toOwnedSlice(self.alloc),
-                });
-            } else if (std.mem.eql(u8, directive, "cost")) {
-                const op = try self.expectIdent();
-                const cost = try self.parseDecimal(u16);
-                try self.expectLineEnd();
-                if (cost == 0) return error.InvalidNumber;
-                try costs.append(self.alloc, .{ .op = op, .cost = cost });
-            } else {
-                return error.InvalidSyntax;
-            }
-        }
-        return .{
-            .name = name,
-            .fixed = fixed,
-            .partial = partial,
-            .types = try types.toOwnedSlice(self.alloc),
-            .costs = try costs.toOwnedSlice(self.alloc),
-        };
-    }
-
     fn parseInst(self: *Parser) ParseError!ast.Inst {
         const line = self.cur().line;
         const name = try self.expectIdent();
@@ -730,7 +662,6 @@ const Parser = struct {
         var aliases: std.ArrayList(ast.AliasDecl) = .empty;
         var addrmodes: std.ArrayList(ast.AddrModeDecl) = .empty;
         var insts: std.ArrayList(ast.Inst) = .empty;
-        var vecunit: ?ast.VecUnitDecl = null;
         while (true) {
             self.skipNewlines();
             if (self.cur().kind == .rbrace) {
@@ -749,9 +680,6 @@ const Parser = struct {
                 try aliases.appendSlice(self.alloc, list);
             } else if (std.mem.eql(u8, keyword, "addrmode")) {
                 try addrmodes.append(self.alloc, try self.parseAddrMode());
-            } else if (std.mem.eql(u8, keyword, "vecunit")) {
-                if (vecunit != null) return error.InvalidSyntax;
-                vecunit = try self.parseVecUnit();
             } else if (std.mem.eql(u8, keyword, "inst")) {
                 try insts.append(self.alloc, try self.parseInst());
             } else {
@@ -768,7 +696,6 @@ const Parser = struct {
             .aliases = try aliases.toOwnedSlice(self.alloc),
             .addrmodes = try addrmodes.toOwnedSlice(self.alloc),
             .insts = try insts.toOwnedSlice(self.alloc),
-            .vecunit = vecunit,
         };
     }
 };
