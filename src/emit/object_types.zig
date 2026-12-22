@@ -54,6 +54,55 @@ pub const DebugLine = struct {
     column: u32,
 };
 
+pub const DebugTypeKind = enum {
+    signed_int,
+    float,
+    pointer,
+};
+
+pub const DebugType = struct {
+    name: []const u8,
+    byte_size: u32,
+    kind: DebugTypeKind,
+};
+
+pub const DebugParam = struct {
+    name: ?[]const u8 = null,
+    type_index: ?u32 = null,
+    has_loc: bool = false,
+    decl_file: u32 = 0,
+    decl_line: u32 = 0,
+    decl_column: u32 = 0,
+};
+
+pub const DebugLocal = struct {
+    name: []const u8,
+    type_index: ?u32 = null,
+    has_loc: bool = false,
+    decl_file: u32 = 0,
+    decl_line: u32 = 0,
+    decl_column: u32 = 0,
+};
+
+pub const DebugFunction = struct {
+    name: []const u8,
+    offset: u32,
+    size: u32,
+    ret_type_index: ?u32 = null,
+    has_decl: bool = false,
+    decl_file: u32 = 0,
+    decl_line: u32 = 0,
+    decl_column: u32 = 0,
+    params: []DebugParam = &.{},
+    locals: []DebugLocal = &.{},
+};
+
+pub const DebugInfo = struct {
+    arena: ?*std.heap.ArenaAllocator = null,
+    types: []DebugType = &.{},
+    functions: []DebugFunction = &.{},
+};
+
 pub const RelocKind = enum {
     call32,
     jump32,
@@ -101,4 +150,5 @@ pub const CompiledModule = struct {
     traps: []TrapInfo,
     debug_lines: []DebugLine = &.{},
     source_files: []const []const u8 = &.{},
+    debug: DebugInfo = .{},
 };

@@ -2,6 +2,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const ir = @import("../ir/ir.zig");
 const codegen = @import("../target/x86_64/codegen.zig");
+const debug_info = @import("../emit/debug_info.zig");
 
 pub const CompileOptions = codegen.CompileOptions;
 
@@ -76,6 +77,7 @@ pub const Jit = struct {
                 for (compiled.source_files) |path| self.gpa.free(path);
                 self.gpa.free(compiled.source_files);
             }
+            debug_info.freeDebug(self.gpa, &compiled.debug);
         }
 
         if (compiled.text.len == 0 and compiled.data.len == 0 and

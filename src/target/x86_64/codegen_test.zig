@@ -11,6 +11,7 @@ const encode = @import("x86_64_gen");
 const elf = @import("../../emit/elf.zig");
 const object = @import("../../emit/object.zig");
 const text_mod = @import("../../ir/text.zig");
+const debug_info = @import("../../emit/debug_info.zig");
 
 fn buildAdd(ctx: *ir.Context) !*ir.Function {
     const mod = try ctx.createModule("add_mod");
@@ -191,6 +192,7 @@ test "compile options accept optimization levels" {
         std.testing.allocator.free(second.data);
         std.testing.allocator.free(second.globals);
         std.testing.allocator.free(second.traps);
+        debug_info.freeDebug(std.testing.allocator, &second.debug);
     }
 
     try verifier.verifyModule(std.testing.allocator, mod);

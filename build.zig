@@ -271,6 +271,11 @@ pub fn build(b: *std.Build) void {
         \\if command -v readelf >/dev/null 2>&1; then
         \\  readelf -S "$obj" | grep -q "\.debug_line"
         \\  readelf -S "$obj" | grep -q "\.eh_frame"
+        \\  readelf -S "$obj" | grep -q "\.debug_info"
+        \\  readelf -S "$obj" | grep -q "\.debug_abbrev"
+        \\  readelf -S "$obj" | grep -q "\.debug_str"
+        \\  readelf -S "$obj" | grep -q "\.rela.debug_info"
+        \\  readelf --debug-dump=info "$obj" | grep -q "DW_TAG_subprogram"
         \\fi
         ,
         "sh",
