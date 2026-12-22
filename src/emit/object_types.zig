@@ -1,6 +1,7 @@
 pub const Arch = enum {
     x86_64,
     aarch64,
+    riscv64,
 };
 
 pub const CompileOptions = struct {
@@ -22,6 +23,12 @@ pub const RelocKind = enum {
     jump26,
     adr_prel_pg_hi21,
     add_abs_lo12_nc,
+    riscv_64,
+    riscv_branch,
+    riscv_jal,
+    riscv_call_plt,
+    riscv_pcrel_hi20,
+    riscv_pcrel_lo12_i,
 };
 
 pub const Reloc = struct {
@@ -29,6 +36,7 @@ pub const Reloc = struct {
     symbol: []const u8,
     kind: RelocKind,
     addend: i64 = -4,
+    anchor: ?u32 = null,
 };
 
 pub const GlobalInfo = struct {

@@ -2,6 +2,7 @@ const std = @import("std");
 const ir = @import("../ir/ir.zig");
 const x86_codegen = @import("../target/x86_64/codegen.zig");
 const aarch64_codegen = @import("../target/aarch64/codegen.zig");
+const riscv64_codegen = @import("../target/riscv64/codegen.zig");
 const elf = @import("elf.zig");
 const object_types = @import("object_types.zig");
 
@@ -27,6 +28,7 @@ pub fn compileModuleForArch(
     return switch (arch) {
         .x86_64 => x86_codegen.compileModule(gpa, module, options),
         .aarch64 => aarch64_codegen.compileModule(gpa, module, options),
+        .riscv64 => riscv64_codegen.compileModule(gpa, module, options),
     };
 }
 

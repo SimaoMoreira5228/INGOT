@@ -264,6 +264,13 @@ pub fn build(b: *std.Build) void {
     _ = cli_compile_aarch64.addOutputFileArg("sum_aarch64.o");
     test_step.dependOn(&cli_compile_aarch64.step);
 
+    const cli_compile_riscv64 = b.addRunArtifact(cli);
+    cli_compile_riscv64.addArgs(&.{ "compile", "--target", "riscv64-linux" });
+    cli_compile_riscv64.addFileArg(b.path("tests/ir/sum.ig"));
+    cli_compile_riscv64.addArg("-o");
+    _ = cli_compile_riscv64.addOutputFileArg("sum_riscv64.o");
+    test_step.dependOn(&cli_compile_riscv64.step);
+
     const bench_mod = b.createModule(.{
         .root_source_file = b.path("bench/main.zig"),
         .target = target,

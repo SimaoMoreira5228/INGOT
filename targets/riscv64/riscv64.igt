@@ -624,6 +624,62 @@ target riscv64 {
     semantics: (fptoui.f64 rs1)
     asm: "fcvt.lu.d {rd}, {rs1}"
   }
+  inst FCVT_W_S_RTZ(rd: gpr32, rs1: fpr32) {
+    encode: 0xC0001053 | rd@7:5 | rs1@15:5
+    sched: fpu, lat 4
+    pattern: (fptosi.f32 rs1)
+    semantics: (fptosi.f32 rs1)
+    asm: "fcvt.w.s {rd}, {rs1}, rtz"
+  }
+  inst FCVT_WU_S_RTZ(rd: gpr32, rs1: fpr32) {
+    encode: 0xC0101053 | rd@7:5 | rs1@15:5
+    sched: fpu, lat 4
+    pattern: (fptoui.f32 rs1)
+    semantics: (fptoui.f32 rs1)
+    asm: "fcvt.wu.s {rd}, {rs1}, rtz"
+  }
+  inst FCVT_L_S_RTZ(rd: gpr64, rs1: fpr32) {
+    encode: 0xC0201053 | rd@7:5 | rs1@15:5
+    sched: fpu, lat 4
+    pattern: (fptosi.f32 rs1)
+    semantics: (fptosi.f32 rs1)
+    asm: "fcvt.l.s {rd}, {rs1}, rtz"
+  }
+  inst FCVT_LU_S_RTZ(rd: gpr64, rs1: fpr32) {
+    encode: 0xC0301053 | rd@7:5 | rs1@15:5
+    sched: fpu, lat 4
+    pattern: (fptoui.f32 rs1)
+    semantics: (fptoui.f32 rs1)
+    asm: "fcvt.lu.s {rd}, {rs1}, rtz"
+  }
+  inst FCVT_W_D_RTZ(rd: gpr32, rs1: fpr64) {
+    encode: 0xC2001053 | rd@7:5 | rs1@15:5
+    sched: fpu, lat 4
+    pattern: (fptosi.f64 rs1)
+    semantics: (fptosi.f64 rs1)
+    asm: "fcvt.w.d {rd}, {rs1}, rtz"
+  }
+  inst FCVT_WU_D_RTZ(rd: gpr32, rs1: fpr64) {
+    encode: 0xC2101053 | rd@7:5 | rs1@15:5
+    sched: fpu, lat 4
+    pattern: (fptoui.f64 rs1)
+    semantics: (fptoui.f64 rs1)
+    asm: "fcvt.wu.d {rd}, {rs1}, rtz"
+  }
+  inst FCVT_L_D_RTZ(rd: gpr64, rs1: fpr64) {
+    encode: 0xC2201053 | rd@7:5 | rs1@15:5
+    sched: fpu, lat 4
+    pattern: (fptosi.f64 rs1)
+    semantics: (fptosi.f64 rs1)
+    asm: "fcvt.l.d {rd}, {rs1}, rtz"
+  }
+  inst FCVT_LU_D_RTZ(rd: gpr64, rs1: fpr64) {
+    encode: 0xC2301053 | rd@7:5 | rs1@15:5
+    sched: fpu, lat 4
+    pattern: (fptoui.f64 rs1)
+    semantics: (fptoui.f64 rs1)
+    asm: "fcvt.lu.d {rd}, {rs1}, rtz"
+  }
   inst FCVT_S_W(rd: fpr32, rs1: gpr32) {
     encode: 0xD0007053 | rd@7:5 | rs1@15:5
     sched: fpu, lat 4

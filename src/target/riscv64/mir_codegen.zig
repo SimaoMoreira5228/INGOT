@@ -1,0 +1,334 @@
+const std = @import("std");
+const ir = @import("../../ir/ir.zig");
+const mir = @import("../../mir/mir.zig");
+const ct = @import("codegen_types.zig");
+const encode = @import("riscv64_gen");
+const mir_config = @import("mir_config.zig");
+const mir_ops = @import("mir_ops.zig");
+const mir_isel = @import("mir_isel.zig");
+const mir_lower = @import("../../mir/lower.zig");
+const mir_opt = @import("../../mir/opt.zig");
+const regalloc = @import("../../mir/regalloc.zig");
+const mir_frame = @import("../../mir/frame.zig");
+const mir_analysis = @import("../../mir/analysis.zig");
+const mir_edges = @import("mir_edges.zig");
+const mir_layout = @import("../../mir/layout.zig");
+const mir_emit = @import("mir_emit.zig");
+
+const Error = ct.Error;
+const FunctionInfo = ct.FunctionInfo;
+const no_disp = mir_frame.no_disp;
+const Emitter = mir_emit.Emitter;
+const R = encode.Regs;
+
+fn spillParams(self: *Emitter) Error!void {
+    var int_index: usize = 0;
+    var float_index: usize = 0;
+    for (self.func.params) |vreg| {
+        if (vreg >= self.func.vregs.len) return error.MissingSlot;
+        const ty = self.func.vregs[vreg].ty;
+        const location = try self.locationOf(vreg);
+        switch (ty.kind) {
+            .float => {
+                if (ty.bits != 32 and ty.bits != 64) return error.Unsupported;
+                if (float_index >= 8) return error.Unsupported;
+                const src: encode.FReg = encode.FRegs.fa0 + @as(encode.FReg, @intCast(float_index));
+                float_index += 1;
+                switch (location) {
+                    .fpr => |id| {
+                        const dst = try mir_config.fprFromId(id);
+                        try self.moveFprBits(dst, src, ty.bits);
+                    },
+                    .slot => try self.storeSlotFpr(src, try self.valueDisp(vreg), ty.bits),
+                    .gpr, .unused => return error.Unsupported,
+                }
+            },
+            .ptr, .ref => {
+                if (int_index >= 8) return error.Unsupported;
+                const src: encode.Reg = R.a0 + @as(encode.Reg, @intCast(int_index));
+                int_index += 1;
+                switch (location) {
+                    .gpr => |id| {
+                        const dst = try mir_config.regFromId(id);
+                        try self.emitMoveGpr(dst, src);
+                    },
+                    .slot => try self.storeSlotGpr(src, try self.valueDisp(vreg)),
+                    .fpr, .unused => return error.Unsupported,
+                }
+            },
+            .int => {
+                if (ty.bits != 1 and ty.bits != 8 and ty.bits != 16 and ty.bits != 32 and ty.bits != 64) {
+                    return error.Unsupported;
+                }
+                if (int_index >= 8) return error.Unsupported;
+                const src: encode.Reg = R.a0 + @as(encode.Reg, @intCast(int_index));
+                int_index += 1;
+                switch (location) {
+                    .gpr => |id| {
+                        const dst = try mir_config.regFromId(id);
+                        try self.emitMoveGpr(dst, src);
+                        try self.canonicalizeReg(dst, ty.bits);
+                    },
+                    .slot => {
+                        try self.emitMoveGpr(R.t0, src);
+                        try self.canonicalizeReg(R.t0, ty.bits);
+                        try self.storeSlotGpr(R.t0, try self.valueDisp(vreg));
+                    },
+                    .fpr, .unused => return error.Unsupported,
+                }
+            },
+            else => return error.Unsupported,
+        }
+    }
+}
+
+fn emitPrologue(self: *Emitter) Error!void {
+    try self.adjustSp(-@as(i64, self.total_frame));
+    try self.storeSlotGpr(R.ra, self.ra_disp);
+    try self.storeSlotGpr(R.s0, self.s0_disp);
+    try self.emitMoveGpr(R.s0, R.sp);
+
+    for (mir_config.callee_gprs, 0..) |id, i| {
+        if (!self.alloc.callee_used[i]) continue;
+        const reg = try mir_config.regFromId(id);
+        try self.storeSlotGpr(reg, self.callee_gpr_disp[i]);
+    }
+    for (mir_config.callee_fprs, 0..) |id, i| {
+        if (!self.alloc.callee_fpr_used[i]) continue;
+        const fpr = try mir_config.fprFromId(id);
+        try self.storeSlotFpr(fpr, self.callee_fpr_disp[i], 64);
+    }
+    try spillParams(self);
+}
+
+fn emitEpilogue(self: *Emitter) Error!void {
+    for (mir_config.callee_gprs, 0..) |id, i| {
+        if (!self.alloc.callee_used[i]) continue;
+        const reg = try mir_config.regFromId(id);
+        try self.loadSlotGpr(reg, self.callee_gpr_disp[i]);
+    }
+    for (mir_config.callee_fprs, 0..) |id, i| {
+        if (!self.alloc.callee_fpr_used[i]) continue;
+        const fpr = try mir_config.fprFromId(id);
+        try self.loadSlotFpr(fpr, self.callee_fpr_disp[i], 64);
+    }
+    try self.loadSlotGpr(R.ra, self.ra_disp);
+    try self.loadSlotGpr(R.s0, self.s0_disp);
+    try self.adjustSp(@intCast(self.total_frame));
+    _ = try mir_isel.requireOpName("ret", 0, &.{.RET});
+    try encode.encode_RET(self.enc);
+}
+
+fn emitEdgeCopies(self: *Emitter, edge: mir.Edge) Error!void {
+    return mir_edges.emitEdgeCopies(self, edge);
+}
+
+fn emitRet(self: *Emitter, inst: mir.Inst) Error!void {
+    _ = try mir_isel.requireOpName("ret", 0, &.{.RET});
+    const ret_ty = self.func.ret_ty;
+    if (ret_ty.kind != .void) {
+        if (inst.operands.len != 1) return error.Unsupported;
+        const value = inst.operands[0];
+        switch (ret_ty.kind) {
+            .float => try self.loadFloat(value, encode.FRegs.fa0),
+            .int => {
+                try self.loadRaw(value, R.a0);
+                if (ret_ty.bits == 32) {
+                    try self.signExtend64(R.a0, 32);
+                } else {
+                    try self.canonicalizeReg(R.a0, ret_ty.bits);
+                }
+            },
+            .ptr, .ref => try self.loadRaw(value, R.a0),
+            else => return error.Unsupported,
+        }
+    }
+    try emitEpilogue(self);
+}
+
+fn emitSimpleBranch(self: *Emitter, inst: mir.Inst) Error!void {
+    const info = switch (inst.extra) {
+        .brif => |b| b,
+        else => return error.Unsupported,
+    };
+    const cond_vreg = inst.operands[0];
+    const cond_reg: encode.Reg = if (try self.gprLocation(cond_vreg)) |reg| reg else blk: {
+        try self.loadRaw(cond_vreg, R.t0);
+        break :blk R.t0;
+    };
+    try self.emitFusedBranch(.ne, cond_reg, R.zero, info);
+}
+
+fn emitTerminator(self: *Emitter, inst: mir.Inst) Error!void {
+    switch (inst.op) {
+        .br => {
+            const edge = switch (inst.extra) {
+                .edge => |e| e,
+                else => return error.Unsupported,
+            };
+            if (edge.target >= self.func.blocks.len) return error.InvalidBlock;
+            try emitEdgeCopies(self, edge);
+            if (self.fallthrough_block == null or self.fallthrough_block.? != edge.target) {
+                try self.emitJmp(edge.target);
+            }
+        },
+        .brif => try emitSimpleBranch(self, inst),
+        .ret => try emitRet(self, inst),
+        .unreachable_ => try self.emitTrap(0),
+        else => return error.Unsupported,
+    }
+}
+
+fn emitBlock(self: *Emitter, block_index: u32) Error!void {
+    if (block_index >= self.func.blocks.len) return error.InvalidBlock;
+    const block = &self.func.blocks[block_index];
+    if (block_index >= self.labels.items.len) return error.InvalidBlock;
+    self.labels.items[block_index] = self.enc.len();
+
+    var terminated = false;
+    var index: usize = 0;
+    while (index < block.insts.len) {
+        const inst = block.insts[index];
+        if (inst.op.isTerminator()) {
+            try emitTerminator(self, inst);
+            terminated = true;
+            break;
+        }
+        if (inst.op == .icmp) {
+            if (inst.dst) |dst| {
+                if (dst < self.use_counts.len and self.use_counts[dst] == 1 and index + 1 < block.insts.len) {
+                    const next = block.insts[index + 1];
+                    if (next.op == .brif and next.operands.len > 0 and next.operands[0] == dst) {
+                        const info = switch (next.extra) {
+                            .brif => |b| b,
+                            else => return error.Unsupported,
+                        };
+                        try mir_ops.emitIcmpBranch(self, inst, info);
+                        terminated = true;
+                        break;
+                    }
+                }
+            }
+        }
+        try mir_ops.emitInst(self, inst);
+        index += 1;
+    }
+    if (!terminated) return error.MissingTerminator;
+}
+
+fn emitBlocks(self: *Emitter) Error!void {
+    const order = try mir_layout.blockOrder(self.arena, self.func);
+    for (order, 0..) |block_index, order_index| {
+        self.fallthrough_block = if (order_index + 1 < order.len) order[order_index + 1] else null;
+        try emitBlock(self, block_index);
+    }
+}
+
+pub fn supports(func: *const ir.Function) bool {
+    return mir_lower.supports(func, &mir_config.lower_config);
+}
+
+fn computeUseCounts(arena: std.mem.Allocator, func: *const mir.Function) ![]u32 {
+    const counts = try arena.alloc(u32, func.vregs.len);
+    @memset(counts, 0);
+    for (func.blocks) |block| {
+        for (block.insts) |inst| {
+            mir_analysis.addInstUses(counts, inst);
+        }
+    }
+    return counts;
+}
+
+fn alignUp(value: u64, alignment: u64) u64 {
+    return (value + alignment - 1) & ~(alignment - 1);
+}
+
+pub fn compileFunction(
+    gpa: std.mem.Allocator,
+    arena: std.mem.Allocator,
+    func: *const ir.Function,
+    enc: *encode.Encoder,
+    relocs: *std.ArrayList(ct.Reloc),
+    traps: *std.ArrayList(ct.TrapInfo),
+) Error!FunctionInfo {
+    const mir_func = try mir_lower.lower(arena, func, &mir_config.lower_config);
+    try mir_opt.optimize(arena, mir_func, &mir_config.opt_config);
+    const alloc = try regalloc.allocate(arena, mir_func, &mir_config.target_config);
+
+    var max_params: usize = 0;
+    for (mir_func.blocks) |block| {
+        max_params = @max(max_params, block.params.len);
+    }
+    const frame = try mir_frame.layoutFrame(
+        arena,
+        mir_func,
+        &alloc,
+        max_params,
+        &mir_config.target_config,
+    );
+    const use_counts = try computeUseCounts(arena, mir_func);
+
+    const callee_gpr_disp = try arena.alloc(i32, mir_config.callee_gprs.len);
+    @memset(callee_gpr_disp, no_disp);
+    const callee_fpr_disp = try arena.alloc(i32, mir_config.callee_fprs.len);
+    @memset(callee_fpr_disp, no_disp);
+    var cursor: u64 = frame.frame_size;
+    cursor = alignUp(cursor, 8);
+    const ra_disp: i32 = @intCast(cursor);
+    cursor += 8;
+    const s0_disp: i32 = @intCast(cursor);
+    cursor += 8;
+    for (alloc.callee_used, 0..) |used, i| {
+        if (!used) continue;
+        cursor = alignUp(cursor, 8);
+        callee_gpr_disp[i] = @intCast(cursor);
+        cursor += 8;
+    }
+    for (alloc.callee_fpr_used, 0..) |used, i| {
+        if (!used) continue;
+        cursor = alignUp(cursor, 8);
+        callee_fpr_disp[i] = @intCast(cursor);
+        cursor += 8;
+    }
+    const total_frame = alignUp(cursor, 16);
+    if (total_frame > ct.max_frame_size) return error.OutputTooLarge;
+
+    try encode.padTo(enc, 16);
+    const start = enc.len();
+    if (start > std.math.maxInt(u32)) return error.OutputTooLarge;
+
+    var self = Emitter{
+        .gpa = gpa,
+        .arena = arena,
+        .enc = enc,
+        .relocs = relocs,
+        .traps = traps,
+        .func = mir_func,
+        .alloc = &alloc,
+        .frame = frame,
+        .callee_gpr_disp = callee_gpr_disp,
+        .callee_fpr_disp = callee_fpr_disp,
+        .ra_disp = ra_disp,
+        .s0_disp = s0_disp,
+        .total_frame = @intCast(total_frame),
+        .labels = .empty,
+        .fixups = .empty,
+        .use_counts = use_counts,
+    };
+    for (mir_func.blocks) |_| {
+        try self.labels.append(arena, ct.no_label);
+    }
+
+    try emitPrologue(&self);
+    try emitBlocks(&self);
+    try self.resolveFixups();
+
+    const end = enc.len();
+    const size = end - start;
+    if (size > std.math.maxInt(u32)) return error.OutputTooLarge;
+    return .{
+        .name = func.name,
+        .offset = @intCast(start),
+        .size = @intCast(size),
+    };
+}

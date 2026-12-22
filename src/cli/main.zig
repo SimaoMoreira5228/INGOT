@@ -259,6 +259,8 @@ fn cmdCompile(init: std.process.Init, args: []const []const u8) !void {
                 arch = .x86_64;
             } else if (std.mem.startsWith(u8, args[i], "aarch64")) {
                 arch = .aarch64;
+            } else if (std.mem.startsWith(u8, args[i], "riscv64")) {
+                arch = .riscv64;
             } else {
                 return error.UnsupportedTarget;
             }

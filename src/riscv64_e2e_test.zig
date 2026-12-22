@@ -1,0 +1,102 @@
+const std = @import("std");
+const ir = @import("ir/ir.zig");
+const text = @import("ir/text.zig");
+const object = @import("emit/object.zig");
+
+const int_ir = @embedFile("riscv64_e2e/int.ig");
+const int_harness = @embedFile("riscv64_e2e/int_harness.c");
+const float_ir = @embedFile("riscv64_e2e/float.ig");
+const float_harness = @embedFile("riscv64_e2e/float_harness.c");
+const mir_ir = @embedFile("riscv64_e2e/mir.ig");
+const mir_harness = @embedFile("riscv64_e2e/mir_harness.c");
+
+fn toolAvailable(io: std.Io, argv: []const []const u8) !bool {
+    const result = std.process.run(std.testing.allocator, io, .{ .argv = argv }) catch |err| switch (err) {
+        error.FileNotFound => return false,
+        else => return err,
+    };
+    defer std.testing.allocator.free(result.stdout);
+    defer std.testing.allocator.free(result.stderr);
+    return result.term.success();
+}
+
+fn runRiscv64Case(ir_source: []const u8, harness_source: []const u8, opt_level: u8) !void {
+    const alloc = std.testing.allocator;
+    const io = std.testing.io;
+
+    if (!try toolAvailable(io, &.{ "zig", "version" })) return error.SkipZigTest;
+    if (!try toolAvailable(io, &.{ "qemu-riscv64", "--version" })) return error.SkipZigTest;
+
+    var ctx = try ir.Context.init(alloc);
+    defer ctx.deinit();
+    const module = try text.parseModule(alloc, &ctx, ir_source);
+
+    const object_bytes = try object.emitObjectBytesForArch(
+        alloc,
+        module,
+        .{ .opt_level = opt_level },
+        .riscv64,
+    );
+    defer alloc.free(object_bytes);
+
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    try tmp.dir.writeFile(io, .{ .sub_path = "case.o", .data = object_bytes });
+    try tmp.dir.writeFile(io, .{ .sub_path = "harness.c", .data = harness_source });
+
+    const object_path = try tmp.dir.realPathFileAlloc(io, "case.o", alloc);
+    defer alloc.free(object_path);
+    const harness_path = try tmp.dir.realPathFileAlloc(io, "harness.c", alloc);
+    defer alloc.free(harness_path);
+    const exe_path = try std.fmt.allocPrint(alloc, "{s}.exe", .{object_path});
+    defer alloc.free(exe_path);
+
+    const link = try std.process.run(alloc, io, .{
+        .argv = &.{
+            "zig",
+            "cc",
+            "-target",
+            "riscv64-linux-musl",
+            "-static",
+            harness_path,
+            object_path,
+            "-o",
+            exe_path,
+        },
+    });
+    defer alloc.free(link.stdout);
+    defer alloc.free(link.stderr);
+    if (!link.term.success()) {
+        std.debug.print("riscv64 link failed: {s}\n", .{link.stderr});
+        return error.TestUnexpectedResult;
+    }
+
+    const run = try std.process.run(alloc, io, .{
+        .argv = &.{ "qemu-riscv64", exe_path },
+    });
+    defer alloc.free(run.stdout);
+    defer alloc.free(run.stderr);
+    if (!run.term.success()) {
+        std.debug.print("riscv64 run failed: stdout={s} stderr={s}\n", .{ run.stdout, run.stderr });
+        return error.TestUnexpectedResult;
+    }
+    try std.testing.expectEqualStrings("ok\n", run.stdout);
+}
+
+test "riscv64 integer, memory, calls, globals, and control flow run under qemu" {
+    try runRiscv64Case(int_ir, int_harness, 0);
+}
+
+test "riscv64 float arithmetic, NaN comparisons, conversions, and mixed args run under qemu" {
+    try runRiscv64Case(float_ir, float_harness, 0);
+}
+
+test "riscv64 register pressure, callee-saved registers, indirect calls, and narrow widths run under qemu" {
+    try runRiscv64Case(mir_ir, mir_harness, 0);
+}
+
+test "riscv64 optimized integer and float cases run under qemu" {
+    try runRiscv64Case(int_ir, int_harness, 1);
+    try runRiscv64Case(float_ir, float_harness, 1);
+}
