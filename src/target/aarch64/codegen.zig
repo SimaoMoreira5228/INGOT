@@ -8,6 +8,7 @@ const abi = @import("abi.zig");
 const ct = @import("codegen_types.zig");
 const fn_compile = @import("fn_compile.zig");
 const mir_codegen = @import("mir_codegen.zig");
+const mir_config = @import("mir_config.zig");
 const mir_debug = @import("../../mir/debug.zig");
 const debug_info = @import("../../emit/debug_info.zig");
 const vec_unit = @import("vec_unit");
@@ -186,6 +187,7 @@ fn compileFunction(
             traps,
             recorder,
             opt_level,
+            &mir_config.target_config,
         );
     }
 

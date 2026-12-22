@@ -2,6 +2,8 @@ const mir_target = @import("../../mir/target.zig");
 const mir_lower = @import("../../mir/lower.zig");
 const mir_opt = @import("../../mir/opt.zig");
 const regalloc = @import("../../mir/regalloc.zig");
+const mir = @import("../../mir/mir.zig");
+const sched_mod = @import("../../mir/sched_model.zig");
 const encode = @import("aarch64_gen");
 
 const R = encode.Regs;
@@ -88,6 +90,117 @@ pub fn dwarfReg(location: regalloc.Location) ?u16 {
     };
 }
 
+fn scheduleFrom(id: encode.InstId, op: mir.Op) sched_mod.InstSchedule {
+    const desc = encode.instDesc(id);
+    var result = sched_mod.InstSchedule{
+        .unit = sched_mod.unitFromName(desc.sched.unit),
+        .latency = desc.sched.latency,
+    };
+    switch (op) {
+        .mul => result.unit = .mul,
+        .udiv, .sdiv, .urem, .srem, .udiv_safe, .sdiv_safe, .urem_safe, .srem_safe => result.unit = .div,
+        .fadd,
+        .fsub,
+        .fmul,
+        .fdiv,
+        .fneg,
+        .fabs,
+        .fcmp,
+        .sitofp,
+        .uitofp,
+        .fptosi,
+        .fptoui,
+        .fpext,
+        .fptrunc,
+        => result.unit = .fp,
+        .call => result.unit = .call,
+        else => {},
+    }
+    return result;
+}
+
+fn intBinaryId(op: mir.Op, is32: bool) encode.InstId {
+    return switch (op) {
+        .add => if (is32) .ADD32rr else .ADD64rr,
+        .sub => if (is32) .SUB32rr else .SUB64rr,
+        .mul => if (is32) .MUL32rr else .MUL64rr,
+        .and_ => if (is32) .AND32rr else .AND64rr,
+        .or_ => if (is32) .ORR32rr else .ORR64rr,
+        .xor => if (is32) .EOR32rr else .EOR64rr,
+        .shl => if (is32) .LSL32rr else .LSL64rr,
+        .lshr => if (is32) .LSR32rr else .LSR64rr,
+        .ashr => if (is32) .ASR32rr else .ASR64rr,
+        else => .ADD64rr,
+    };
+}
+
+fn schedLookup(inst: *const mir.Inst) sched_mod.InstSchedule {
+    const ty = inst.ty;
+    if (ty.isVector()) {
+        return .{ .unit = .other, .latency = 0 };
+    }
+    const bits = if (ty.isPointer()) @as(u16, 64) else ty.bits;
+    const is32 = bits == 32;
+    const id: ?encode.InstId = switch (inst.op) {
+        .mov, .freeze => if (ty.isFloat()) .FMOVDGpr else .ADD64rr,
+        .const_int, .const_null, .const_float => .MOVZ64,
+        .add, .sub, .mul, .and_, .or_, .xor, .shl, .lshr, .ashr => intBinaryId(inst.op, is32),
+        .udiv, .urem, .udiv_safe, .urem_safe => if (is32) .UDIV32rr else .UDIV64rr,
+        .sdiv, .srem, .sdiv_safe, .srem_safe => if (is32) .SDIV32rr else .SDIV64rr,
+        .fadd => if (is32) .FADD32rr else .FADD64rr,
+        .fsub => if (is32) .FSUB32rr else .FSUB64rr,
+        .fmul => if (is32) .FMUL32rr else .FMUL64rr,
+        .fdiv => if (is32) .FDIV32rr else .FDIV64rr,
+        .fneg => if (is32) .FNEG32 else .FNEG64,
+        .fabs => if (is32) .FABS32 else .FABS64,
+        .icmp => if (is32) .CMP32rr else .CMP64rr,
+        .fcmp => if (is32) .FCMP32 else .FCMP64,
+        .sext => .SBFM64,
+        .zext, .trunc => .UBFM32,
+        .bitcast => .FMOVDGpr,
+        .sitofp => if (is32) .SCVTF32 else .SCVTF64,
+        .uitofp => if (is32) .UCVTF32 else .UCVTF64,
+        .fptosi => .FCVTZSD,
+        .fptoui => .FCVTZUD,
+        .fpext => .FCVTS2D,
+        .fptrunc => .FCVTD2S,
+        .select => if (is32) .CSEL32rr else .CSEL64rr,
+        .ptradd => .ADD64rr,
+        .load => if (ty.isFloat()) (if (is32) .LDRSrt else .LDRDrt) else switch (bits) {
+            1, 8 => .LDR8rt,
+            16 => .LDR16rt,
+            32 => .LDR32rt,
+            else => .LDR64rt,
+        },
+        .store => if (ty.isFloat()) (if (is32) .STRSrt else .STRDrt) else switch (bits) {
+            1, 8 => .STR8rt,
+            16 => .STR16rt,
+            32 => .STR32rt,
+            else => .STR64rt,
+        },
+        .alloca => .ADD64ri,
+        .global_addr => .ADRP,
+        .call => .BL,
+        .br => .B,
+        .brif => .BCC,
+        .ret => .RET,
+        .unreachable_ => .BRK,
+        else => null,
+    };
+    if (id) |inst_id| {
+        return scheduleFrom(inst_id, inst.op);
+    }
+    return .{ .unit = .other, .latency = 0 };
+}
+
+pub const schedule_model = sched_mod.Model{
+    .lookup = schedLookup,
+    .cpu = .{
+        .name = "generic",
+        .overrides = &.{},
+    },
+};
+
 pub const target_config = mir_target.Config{
     .gpr_pool = &gpr_pool,
     .leaf_gpr_pool = &leaf_gpr_pool,
@@ -101,6 +214,7 @@ pub const target_config = mir_target.Config{
     .frame_alignment = 8,
     .word_size = 8,
     .entry_stack_offset = 0,
+    .sched_model = &schedule_model,
 };
 
 pub const lower_config = mir_lower.LowerConfig{

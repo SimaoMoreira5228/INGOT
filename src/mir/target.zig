@@ -1,4 +1,5 @@
 const std = @import("std");
+const sched_mod = @import("sched_model.zig");
 
 pub const no_disp: i32 = std.math.minInt(i32);
 pub const max_frame_size: u64 = @intCast(std.math.maxInt(i32) - 16);
@@ -16,4 +17,6 @@ pub const Config = struct {
     frame_alignment: u64 = 8,
     word_size: u64 = 8,
     entry_stack_offset: u64 = 8,
+    sched_model: ?*const sched_mod.Model = null,
+    sched_pressure_slack: u16 = 0,
 };

@@ -9,6 +9,8 @@ const mir_call = @import("mir_call.zig");
 const mir_isel = @import("mir_isel.zig");
 const mir_lower = @import("../../mir/lower.zig");
 const mir_opt = @import("../../mir/opt.zig");
+const mir_sched = @import("../../mir/sched.zig");
+const mir_target = @import("../../mir/target.zig");
 const regalloc = @import("../../mir/regalloc.zig");
 const mir_frame = @import("../../mir/frame.zig");
 const mir_analysis = @import("../../mir/analysis.zig");
@@ -669,13 +671,20 @@ pub fn compileFunction(
     traps: *std.ArrayList(ct.TrapInfo),
     recorder: debug_info.Recorder,
     opt_level: u8,
+    target_config: *const mir_target.Config,
 ) Error!FunctionInfo {
     const mir_func = try mir_lower.lower(arena, func, &mir_config.lower_config);
     try mir_opt.optimize(arena, mir_func, &mir_config.opt_config);
+    if (opt_level >= 1) {
+        if (target_config.sched_model) |model| {
+            const sched_config = mir_sched.Config.fromTarget(target_config);
+            _ = try mir_sched.schedulePre(arena, mir_func, model, sched_config);
+        }
+    }
     const alloc = try regalloc.allocateWithOptions(
         arena,
         mir_func,
-        &mir_config.target_config,
+        target_config,
         .{ .opt_level = opt_level },
     );
 
@@ -683,7 +692,13 @@ pub fn compileFunction(
     for (mir_func.blocks) |block| {
         max_params = @max(max_params, block.params.len);
     }
-    const frame = try mir_frame.layoutFrame(arena, mir_func, &alloc, max_params, &mir_config.target_config);
+    const frame = try mir_frame.layoutFrame(arena, mir_func, &alloc, max_params, target_config);
+    if (opt_level >= 1) {
+        if (target_config.sched_model) |model| {
+            const sched_config = mir_sched.Config.fromTarget(target_config);
+            _ = try mir_sched.schedulePost(arena, mir_func, &alloc, &frame, model, sched_config);
+        }
+    }
     const use_counts = try computeUseCounts(arena, mir_func);
 
     try encode.padTo(enc, 16);

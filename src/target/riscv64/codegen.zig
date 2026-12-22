@@ -5,6 +5,7 @@ const opt = @import("../../opt/optimize.zig");
 const encode = @import("riscv64_gen");
 const ct = @import("codegen_types.zig");
 const mir_codegen = @import("mir_codegen.zig");
+const mir_config = @import("mir_config.zig");
 const debug_info = @import("../../emit/debug_info.zig");
 const vec_unit = @import("vec_unit");
 
@@ -74,6 +75,7 @@ pub fn compileModule(gpa: std.mem.Allocator, module: *ir.Module, options: Compil
             &traps,
             recorder,
             options.opt_level,
+            &mir_config.target_config,
         );
         try functions.append(gpa, info);
     }
@@ -179,5 +181,6 @@ pub fn compileFunction(
         traps,
         recorder,
         opt_level,
+        &mir_config.target_config,
     );
 }
