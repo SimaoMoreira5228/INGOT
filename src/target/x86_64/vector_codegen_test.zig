@@ -716,3 +716,21 @@ test "x86 vector pointer load store widths" {
     try std.testing.expectEqual(@as(f32, -1.75), got_f);
     try std.testing.expectEqualSlices(f32, &[_]f32{ 2.0, -1.75, 42.0 }, &output_f);
 }
+
+test "x86 generated vecunit describes SSE legal operations" {
+    const unit = encode.vecunit orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqualStrings("sse", unit.name);
+    try std.testing.expect(unit.fixed);
+    try std.testing.expect(!unit.partial);
+    try std.testing.expect(unit.supports("v4xf32", "fmul"));
+    try std.testing.expect(unit.supports("v2xi64", "add"));
+    try std.testing.expect(!unit.supports("v4xf32", "fptosi"));
+    try std.testing.expect(!unit.supports("v8xf32", "fadd"));
+    const info = unit.typeInfo("v4xi32") orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@as(u16, 4), info.lanes);
+    try std.testing.expectEqual(@as(u16, 32), info.elem_bits);
+    try std.testing.expect(!info.elem_float);
+    try std.testing.expectEqual(@as(u16, 2), unit.opCost("mul"));
+    try std.testing.expectEqual(@as(u16, 8), unit.opCost("fdiv"));
+    try std.testing.expectEqual(@as(u16, 1), unit.opCost("add"));
+}

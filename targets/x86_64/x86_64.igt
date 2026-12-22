@@ -14,6 +14,39 @@ target x86_64 {
     disp: i32
   }
 
+  vecunit sse {
+    fixed true
+    partial false
+    legal v4xi32 add sub mul and or xor shl lshr ashr load store splat extract insert shuffle freeze
+    legal v2xi64 add sub mul and or xor shl lshr ashr load store splat extract insert shuffle freeze
+    legal v2xi32 add sub mul and or xor shl lshr ashr load store splat extract insert shuffle freeze
+    legal v4xf32 fadd fsub fmul fdiv fneg fabs load store splat extract insert shuffle freeze
+    legal v2xf64 fadd fsub fmul fdiv fneg fabs load store splat extract insert shuffle freeze
+    legal v2xf32 fadd fsub fmul fdiv fneg fabs load store splat extract insert shuffle freeze
+    cost add 1
+    cost sub 1
+    cost mul 2
+    cost and 1
+    cost or 1
+    cost xor 1
+    cost shl 1
+    cost lshr 1
+    cost ashr 1
+    cost fadd 1
+    cost fsub 1
+    cost fmul 1
+    cost fdiv 8
+    cost fneg 1
+    cost fabs 1
+    cost load 1
+    cost store 1
+    cost splat 1
+    cost extract 1
+    cost insert 1
+    cost shuffle 2
+    cost freeze 1
+  }
+
   inst MOV64rr(dst: gpr64, src: gpr64) {
     encode: REX.W 89 /r(src, dst)
     sched: alu, lat 1

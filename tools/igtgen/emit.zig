@@ -24,6 +24,7 @@ pub fn generate(alloc: std.mem.Allocator, program: *const analyze.Program) EmitE
     try emitEnums(&out, program);
     try emitAliases(&out, program);
     try emitAddrModes(&out, program);
+    try emitVecUnit(&out, program);
     try emitInstTables(&out, program);
     try emitPatternTables(&out, program);
     try emitPatternApi(&out);
@@ -195,6 +196,84 @@ fn emitAddrModes(out: *Out, program: *const analyze.Program) EmitError!void {
         }
         try out.print(" }} }},\n", .{});
     }
+    try out.print("}};\n\n", .{});
+}
+
+fn emitVecUnit(out: *Out, program: *const analyze.Program) EmitError!void {
+    try out.print(
+        \\pub const VecTypeInfo = struct {{
+        \\    name: []const u8,
+        \\    lanes: u16,
+        \\    elem: []const u8,
+        \\    elem_bits: u16,
+        \\    elem_float: bool,
+        \\    ops: []const []const u8,
+        \\}};
+        \\
+        \\pub const VecCostInfo = struct {{
+        \\    op: []const u8,
+        \\    cost: u16,
+        \\}};
+        \\
+        \\pub const VecUnit = struct {{
+        \\    name: []const u8,
+        \\    fixed: bool,
+        \\    partial: bool,
+        \\    types: []const VecTypeInfo,
+        \\    costs: []const VecCostInfo,
+        \\
+        \\    pub fn typeInfo(self: *const VecUnit, type_name: []const u8) ?*const VecTypeInfo {{
+        \\        for (self.types) |*info| {{
+        \\            if (std.mem.eql(u8, info.name, type_name)) return info;
+        \\        }}
+        \\        return null;
+        \\    }}
+        \\
+        \\    pub fn opCost(self: *const VecUnit, op: []const u8) u16 {{
+        \\        for (self.costs) |entry| {{
+        \\            if (std.mem.eql(u8, entry.op, op)) return entry.cost;
+        \\        }}
+        \\        return 1;
+        \\    }}
+        \\
+        \\    pub fn supports(self: *const VecUnit, type_name: []const u8, op: []const u8) bool {{
+        \\        const info = self.typeInfo(type_name) orelse return false;
+        \\        for (info.ops) |candidate| {{
+        \\            if (std.mem.eql(u8, candidate, op)) return true;
+        \\        }}
+        \\        return false;
+        \\    }}
+        \\}};
+        \\
+        \\
+    , .{});
+    const unit = program.spec.vecunit orelse {
+        try out.print("pub const vecunit: ?VecUnit = null;\n\n", .{});
+        return;
+    };
+    try out.print("pub const vecunit: ?VecUnit = .{{\n", .{});
+    try out.print("    .name = \"{s}\",\n", .{unit.name});
+    try out.print("    .fixed = {},\n", .{unit.fixed});
+    try out.print("    .partial = {},\n", .{unit.partial});
+    try out.print("    .types = &.{{\n", .{});
+    for (unit.types) |vec_type| {
+        const shape = analyze.parseVecTypeShape(vec_type.name) orelse return error.InvalidField;
+        try out.print("        .{{ .name = \"{s}\", .lanes = {d}, .elem = \"{s}\", .elem_bits = {d}, .elem_float = {}, .ops = ", .{
+            vec_type.name,
+            shape.lanes,
+            shape.elem,
+            shape.elem_bits,
+            shape.elem_float,
+        });
+        try emitStringSlice(out, vec_type.ops);
+        try out.print(" }},\n", .{});
+    }
+    try out.print("    }},\n", .{});
+    try out.print("    .costs = &.{{\n", .{});
+    for (unit.costs) |entry| {
+        try out.print("        .{{ .op = \"{s}\", .cost = {d} }},\n", .{ entry.op, entry.cost });
+    }
+    try out.print("    }},\n", .{});
     try out.print("}};\n\n", .{});
 }
 

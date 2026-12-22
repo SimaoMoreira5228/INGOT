@@ -20,6 +20,8 @@ pub const AnalyzeError = error{
     DuplicateAlias,
     DuplicateAddrmode,
     DuplicateField,
+    DuplicateVecType,
+    InvalidVecUnit,
     DuplicateInstruction,
     DuplicateOperand,
     DuplicateTiedAlias,
@@ -773,6 +775,101 @@ fn analyzeInsts(b: *Builder) AnalyzeError![]const InstInfo {
     return insts.toOwnedSlice(b.alloc);
 }
 
+const vec_ops = [_][]const u8{
+    "add",
+    "sub",
+    "mul",
+    "udiv",
+    "sdiv",
+    "urem",
+    "srem",
+    "and",
+    "or",
+    "xor",
+    "shl",
+    "lshr",
+    "ashr",
+    "fadd",
+    "fsub",
+    "fmul",
+    "fdiv",
+    "fneg",
+    "fabs",
+    "icmp",
+    "fcmp",
+    "select",
+    "load",
+    "store",
+    "splat",
+    "extract",
+    "insert",
+    "shuffle",
+    "freeze",
+    "sitofp",
+    "uitofp",
+    "fptosi",
+    "fptoui",
+    "fpext",
+    "fptrunc",
+};
+
+fn isVecOp(name: []const u8) bool {
+    for (vec_ops) |op| {
+        if (std.mem.eql(u8, op, name)) return true;
+    }
+    return false;
+}
+
+pub const VecTypeShape = struct {
+    lanes: u16,
+    elem: []const u8,
+    elem_bits: u16,
+    elem_float: bool,
+};
+
+pub fn parseVecTypeShape(name: []const u8) ?VecTypeShape {
+    if (name.len < 4 or name[0] != 'v') return null;
+    var i: usize = 1;
+    while (i < name.len and name[i] >= '0' and name[i] <= '9') i += 1;
+    if (i == 1 or i >= name.len or name[i] != 'x') return null;
+    const lanes = std.fmt.parseInt(u16, name[1..i], 10) catch return null;
+    if (lanes == 0) return null;
+    const elem = name[i + 1 ..];
+    if (std.mem.eql(u8, elem, "f16")) return .{ .lanes = lanes, .elem = elem, .elem_bits = 16, .elem_float = true };
+    if (std.mem.eql(u8, elem, "bf16")) return .{ .lanes = lanes, .elem = elem, .elem_bits = 16, .elem_float = true };
+    if (std.mem.eql(u8, elem, "f32")) return .{ .lanes = lanes, .elem = elem, .elem_bits = 32, .elem_float = true };
+    if (std.mem.eql(u8, elem, "f64")) return .{ .lanes = lanes, .elem = elem, .elem_bits = 64, .elem_float = true };
+    if (elem.len >= 2 and elem[0] == 'i') {
+        const bits = std.fmt.parseInt(u16, elem[1..], 10) catch return null;
+        if (bits == 0 or bits > 64) return null;
+        return .{ .lanes = lanes, .elem = elem, .elem_bits = bits, .elem_float = false };
+    }
+    return null;
+}
+
+fn validateVecUnit(alloc: std.mem.Allocator, spec: *const ast.Spec) AnalyzeError!void {
+    const unit = spec.vecunit orelse return;
+    if (unit.name.len == 0) return error.InvalidVecUnit;
+    var seen_types = std.StringHashMap(void).init(alloc);
+    defer seen_types.deinit();
+    for (unit.types) |vec_type| {
+        if (parseVecTypeShape(vec_type.name) == null) return error.InvalidVecUnit;
+        if (seen_types.contains(vec_type.name)) return error.DuplicateVecType;
+        try seen_types.put(vec_type.name, {});
+        if (vec_type.ops.len == 0) return error.InvalidVecUnit;
+        for (vec_type.ops) |op| {
+            if (!isVecOp(op)) return error.InvalidVecUnit;
+        }
+    }
+    var seen_costs = std.StringHashMap(void).init(alloc);
+    defer seen_costs.deinit();
+    for (unit.costs) |entry| {
+        if (!isVecOp(entry.op) or entry.cost == 0) return error.InvalidVecUnit;
+        if (seen_costs.contains(entry.op)) return error.InvalidVecUnit;
+        try seen_costs.put(entry.op, {});
+    }
+}
+
 pub fn analyze(alloc: std.mem.Allocator, spec: *const ast.Spec) AnalyzeError!Program {
     var builder = Builder{
         .alloc = alloc,
@@ -782,6 +879,7 @@ pub fn analyze(alloc: std.mem.Allocator, spec: *const ast.Spec) AnalyzeError!Pro
         .addrmode_ids = std.StringHashMap(u16).init(alloc),
         .inst_names = std.StringHashMap(void).init(alloc),
     };
+    try validateVecUnit(alloc, spec);
     try validateTypeNames(&builder);
     const insts = try analyzeInsts(&builder);
     if (spec.kind == .x86_64) {

@@ -46,9 +46,75 @@ test "igtgen parses analyzes and deterministically generates a spec" {
     try std.testing.expect(std.mem.indexOf(u8, first, "pub fn decode(bytes: []const u8) ?Decoded") != null);
     try std.testing.expect(std.mem.indexOf(u8, first, "pub fn matchOp") != null);
     try std.testing.expect(std.mem.indexOf(u8, first, "fn appendAsm") != null);
+    try std.testing.expect(std.mem.indexOf(u8, first, "pub const vecunit: ?VecUnit = null;") != null);
     try std.testing.expectEqualStrings("load.i64", spec.insts[1].pattern.?.op.name);
     try std.testing.expect(spec.insts[1].pattern_unverified);
     try std.testing.expect(spec.insts[2].semantics != null);
+}
+
+test "igtgen parses validates and emits a vecunit description" {
+    const source =
+        \\target x86_64 {
+        \\  regclass gpr64 = [rax rcx]
+        \\  enum cond = [o no b ae e ne be a s ns p np l ge le g]
+        \\  addrmode base_index_scale_disp {
+        \\    base: gpr64
+        \\    index: gpr64?
+        \\    scale: [1 2 4 8]
+        \\    disp: i32
+        \\  }
+        \\  vecunit sse {
+        \\    fixed true
+        \\    partial false
+        \\    legal v4xf32 fadd fmul load store splat
+        \\    cost fmul 2
+        \\  }
+        \\  inst MOV64rr(dst: gpr64, src: gpr64) {
+        \\    encode: REX.W 89 /r(src, dst)
+        \\    asm: "movq {src}, {dst}"
+        \\  }
+        \\}
+        \\
+    ;
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const alloc = arena_state.allocator();
+    const spec = try parser.parseSpec(alloc, source);
+    const unit = spec.vecunit orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqualStrings("sse", unit.name);
+    try std.testing.expect(unit.fixed);
+    try std.testing.expect(!unit.partial);
+    try std.testing.expectEqual(@as(usize, 1), unit.types.len);
+    try std.testing.expectEqual(@as(usize, 1), unit.costs.len);
+    const program = try analyze.analyze(alloc, &spec);
+    const generated = try emit.generate(alloc, &program);
+    try std.testing.expect(std.mem.indexOf(u8, generated, "pub const vecunit: ?VecUnit = .{") != null);
+    try std.testing.expect(std.mem.indexOf(u8, generated, ".name = \"v4xf32\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, generated, ".lanes = 4") != null);
+    try std.testing.expect(std.mem.indexOf(u8, generated, ".elem_float = true") != null);
+    try std.testing.expect(std.mem.indexOf(u8, generated, ".op = \"fmul\", .cost = 2") != null);
+
+    const bad = try parser.parseSpec(alloc,
+        \\target x86_64 {
+        \\  regclass gpr64 = [rax rcx]
+        \\  vecunit sse {
+        \\    legal v4xf32 not_an_op
+        \\  }
+        \\}
+        \\
+    );
+    try std.testing.expectError(error.InvalidVecUnit, analyze.analyze(alloc, &bad));
+
+    const bad_shape = try parser.parseSpec(alloc,
+        \\target x86_64 {
+        \\  regclass gpr64 = [rax rcx]
+        \\  vecunit sse {
+        \\    legal v0xf32 fadd
+        \\  }
+        \\}
+        \\
+    );
+    try std.testing.expectError(error.InvalidVecUnit, analyze.analyze(alloc, &bad_shape));
 }
 
 test "igtgen rejects malformed specs" {

@@ -92,6 +92,24 @@ pub const Inst = struct {
     line: usize = 0,
 };
 
+pub const VecTypeDecl = struct {
+    name: []const u8,
+    ops: []const []const u8,
+};
+
+pub const VecCostDecl = struct {
+    op: []const u8,
+    cost: u16,
+};
+
+pub const VecUnitDecl = struct {
+    name: []const u8,
+    fixed: bool = true,
+    partial: bool = false,
+    types: []const VecTypeDecl = &.{},
+    costs: []const VecCostDecl = &.{},
+};
+
 pub const Spec = struct {
     target_name: []const u8,
     kind: TargetKind,
@@ -100,4 +118,5 @@ pub const Spec = struct {
     aliases: []const AliasDecl,
     addrmodes: []const AddrModeDecl,
     insts: []const Inst,
+    vecunit: ?VecUnitDecl = null,
 };
