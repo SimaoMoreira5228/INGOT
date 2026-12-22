@@ -29,7 +29,6 @@ const rela_size: usize = 24;
 const trap_entry_size: usize = 24;
 const section_count: usize = 9;
 const text_section_symbol: u32 = 1;
-const first_global_symbol: u32 = 2;
 
 const section_index = struct {
     const text: u16 = 1;
@@ -50,8 +49,16 @@ const r_aarch64_adr_prel_pg_hi21: u32 = 275;
 const r_aarch64_add_abs_lo12_nc: u32 = 277;
 const r_aarch64_jump26: u32 = 282;
 const r_aarch64_call26: u32 = 283;
+const r_riscv_64: u32 = 2;
+const r_riscv_branch: u32 = 16;
+const r_riscv_jal: u32 = 17;
+const r_riscv_call_plt: u32 = 19;
+const r_riscv_pcrel_hi20: u32 = 23;
+const r_riscv_pcrel_lo12_i: u32 = 24;
 const em_x86_64: u16 = 62;
 const em_aarch64: u16 = 183;
+const em_riscv: u16 = 243;
+const ef_riscv_float_abi_double: u32 = 0x4;
 const shf_write: u64 = 0x1;
 const shf_alloc: u64 = 0x2;
 const shf_execinstr: u64 = 0x4;
@@ -145,6 +152,15 @@ fn relocType(arch: Arch, kind: object_types.RelocKind) Error!u32 {
             .add_abs_lo12_nc => r_aarch64_add_abs_lo12_nc,
             else => error.RelocationArchMismatch,
         },
+        .riscv64 => switch (kind) {
+            .riscv_64 => r_riscv_64,
+            .riscv_branch => r_riscv_branch,
+            .riscv_jal => r_riscv_jal,
+            .riscv_call_plt => r_riscv_call_plt,
+            .riscv_pcrel_hi20 => r_riscv_pcrel_hi20,
+            .riscv_pcrel_lo12_i => r_riscv_pcrel_lo12_i,
+            else => error.RelocationArchMismatch,
+        },
     };
 }
 
@@ -152,6 +168,7 @@ fn trapRelocType(arch: Arch) u32 {
     return switch (arch) {
         .x86_64 => r_x86_64_64,
         .aarch64 => r_aarch64_abs64,
+        .riscv64 => r_riscv_64,
     };
 }
 
@@ -159,6 +176,15 @@ fn machineFor(arch: Arch) u16 {
     return switch (arch) {
         .x86_64 => em_x86_64,
         .aarch64 => em_aarch64,
+        .riscv64 => em_riscv,
+    };
+}
+
+fn flagsFor(arch: Arch) u32 {
+    return switch (arch) {
+        .x86_64 => 0,
+        .aarch64 => 0,
+        .riscv64 => ef_riscv_float_abi_double,
     };
 }
 
@@ -208,6 +234,23 @@ pub fn emitElf64ForArch(
         .size = 0,
     });
 
+    const reloc_symbol_indices = try arena.alloc(u32, relocs.len);
+    for (relocs, 0..) |reloc, i| {
+        if (reloc.anchor) |anchor| {
+            if (symbols.items.len >= std.math.maxInt(u32)) return error.OutputTooLarge;
+            const index: u32 = @intCast(symbols.items.len);
+            try symbols.append(arena, .{
+                .name = "",
+                .info = 0x00,
+                .shndx = section_index.text,
+                .value = anchor,
+                .size = 0,
+            });
+            reloc_symbol_indices[i] = index;
+        }
+    }
+    const first_global_symbol: u32 = @intCast(symbols.items.len);
+
     var defined = std.StringHashMap(u32).init(arena);
     for (functions) |func| {
         if (defined.contains(func.name)) return error.DuplicateSymbol;
@@ -237,8 +280,8 @@ pub fn emitElf64ForArch(
     }
 
     var undefined_symbols = std.StringHashMap(u32).init(arena);
-    const reloc_symbol_indices = try arena.alloc(u32, relocs.len);
     for (relocs, 0..) |reloc, i| {
+        if (reloc.anchor != null) continue;
         if (defined.get(reloc.symbol)) |index| {
             reloc_symbol_indices[i] = index;
             continue;
@@ -314,7 +357,7 @@ pub fn emitElf64ForArch(
     putU64(out, 24, 0);
     putU64(out, 32, 0);
     putU64(out, 40, @intCast(section_headers_offset));
-    putU32(out, 48, 0);
+    putU32(out, 48, flagsFor(arch));
     putU16(out, 52, @intCast(elf_header_size));
     putU16(out, 54, 0);
     putU16(out, 56, 0);

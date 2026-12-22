@@ -11,6 +11,8 @@ fn patternName(op: ir.Op, bits: u16, pred: ?ir.CmpPred, buf: []u8) ?[]const u8 {
         .mul => std.fmt.bufPrint(buf, "mul.i{d}", .{bits}) catch null,
         .udiv => std.fmt.bufPrint(buf, "udiv.i{d}", .{bits}) catch null,
         .sdiv => std.fmt.bufPrint(buf, "sdiv.i{d}", .{bits}) catch null,
+        .urem => std.fmt.bufPrint(buf, "urem.i{d}", .{bits}) catch null,
+        .srem => std.fmt.bufPrint(buf, "srem.i{d}", .{bits}) catch null,
         .and_ => std.fmt.bufPrint(buf, "and.i{d}", .{bits}) catch null,
         .or_ => std.fmt.bufPrint(buf, "or.i{d}", .{bits}) catch null,
         .xor => std.fmt.bufPrint(buf, "xor.i{d}", .{bits}) catch null,
@@ -31,11 +33,12 @@ fn patternName(op: ir.Op, bits: u16, pred: ?ir.CmpPred, buf: []u8) ?[]const u8 {
         .fptrunc => std.fmt.bufPrint(buf, "fptrunc.f{d}", .{bits}) catch null,
         .icmp => blk: {
             const cmp = pred orelse break :blk null;
-            if (cmp == .eq) break :blk std.fmt.bufPrint(buf, "icmp.eq.i{d}", .{bits}) catch null;
-            if (cmp == .ne) break :blk std.fmt.bufPrint(buf, "icmp.ne.i{d}", .{bits}) catch null;
-            break :blk null;
+            break :blk std.fmt.bufPrint(buf, "icmp.{s}.i{d}", .{ @tagName(cmp), bits }) catch null;
         },
-        .fcmp => std.fmt.bufPrint(buf, "fcmp.f{d}", .{bits}) catch null,
+        .fcmp => blk: {
+            const cmp = pred orelse break :blk std.fmt.bufPrint(buf, "fcmp.f{d}", .{bits}) catch null;
+            break :blk std.fmt.bufPrint(buf, "fcmp.{s}.f{d}", .{ @tagName(cmp), bits }) catch null;
+        },
         .load => std.fmt.bufPrint(buf, "load.i{d}", .{bits}) catch null,
         .store => std.fmt.bufPrint(buf, "store.i{d}", .{bits}) catch null,
         .select => std.fmt.bufPrint(buf, "select.i{d}", .{bits}) catch null,
