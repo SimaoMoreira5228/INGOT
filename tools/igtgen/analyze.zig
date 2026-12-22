@@ -423,8 +423,10 @@ fn analyzeX86(b: *Builder, operands: []const Operand, ops: []const ast.EncOp) An
         }
     }
     if (build.opcode_len == 0) return error.InvalidEncoding;
-    for (roles.items) |role| {
-        if (role.kind == .none) return error.UnusedOperand;
+    for (roles.items, 0..) |role, i| {
+        if (role.kind != .none) continue;
+        if (operands[i].optional and operands[i].ty.kind == .reg) continue;
+        return error.UnusedOperand;
     }
     return .{
         .prefix = build.prefix,

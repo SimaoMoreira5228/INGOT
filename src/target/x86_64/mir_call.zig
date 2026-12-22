@@ -1,7 +1,9 @@
 const std = @import("std");
 const mir = @import("../../mir/mir.zig");
 const encode = @import("x86_64_gen");
+const mir_config = @import("mir_config.zig");
 const custom_calls = @import("custom_calls.zig");
+const mir_isel = @import("mir_isel.zig");
 
 const int_arg_regs = [_]encode.Reg{ .rdi, .rsi, .rdx, .rcx, .r8, .r9 };
 
@@ -34,13 +36,19 @@ pub fn emitCall(ctx: anytype, inst: mir.Inst) !void {
     }
 
     if (float_count == 0) {
+        _ = try mir_isel.requireInst(.XOR32rr);
         try encode.encode_XOR32rr(ctx.enc, .rax, .rax);
     } else {
+        _ = try mir_isel.requireInst(.MOV32ri);
         try encode.encode_MOV32ri(ctx.enc, .rax, @intCast(float_count));
     }
     switch (target) {
-        .symbol => |symbol| try custom_calls.emitCallSymbol(ctx, symbol),
+        .symbol => |symbol| {
+            _ = try mir_isel.requireOpName("call", 1, &.{.CALLrel32});
+            try custom_calls.emitCallSymbol(ctx, symbol);
+        },
         .indirect => |callee| {
+            _ = try mir_isel.requireOpName("call", 1, &.{.CALL64r});
             try ctx.loadRaw(callee, .r11);
             try encode.encode_CALL64r(ctx.enc, .r11);
         },
@@ -56,5 +64,85 @@ pub fn emitCall(ctx: anytype, inst: mir.Inst) !void {
         },
         .ptr, .ref => try ctx.storeRaw(dst, .rax),
         else => return error.Unsupported,
+    }
+}
+
+pub fn storeParams(ctx: anytype) !void {
+    var int_index: usize = 0;
+    var float_index: usize = 0;
+    for (ctx.func.params) |vreg| {
+        if (vreg >= ctx.func.vregs.len) return error.MissingSlot;
+        const ty = ctx.func.vregs[vreg].ty;
+        const location = try ctx.locationOf(vreg);
+        switch (ty.kind) {
+            .float => {
+                if (ty.bits != 32 and ty.bits != 64) return error.Unsupported;
+                if (float_index >= 8) return error.Unsupported;
+                const xmm: u8 = @intCast(float_index);
+                float_index += 1;
+                const is_f32 = ty.bits == 32;
+                switch (location) {
+                    .fpr => |dst| if (dst != xmm) {
+                        if (is_f32) {
+                            try encode.encode_MOVSSrr(ctx.enc, dst, xmm);
+                        } else {
+                            try encode.encode_MOVSDrr(ctx.enc, dst, xmm);
+                        }
+                    },
+                    .slot => {
+                        const disp = try ctx.valueDisp(vreg);
+                        if (is_f32) {
+                            try encode.encode_MOVSSmr(ctx.enc, xmm, .{ .base = .rsp, .disp = disp });
+                        } else {
+                            try encode.encode_MOVSDmr(ctx.enc, xmm, .{ .base = .rsp, .disp = disp });
+                        }
+                    },
+                    .gpr => return error.Unsupported,
+                    .unused => return error.MissingSlot,
+                }
+            },
+            .ptr, .ref => {
+                if (int_index >= int_arg_regs.len) return error.Unsupported;
+                const src = int_arg_regs[int_index];
+                int_index += 1;
+                switch (location) {
+                    .gpr => |id| {
+                        const dst = try mir_config.regFromId(id);
+                        if (dst != src) try encode.encode_MOV64rr(ctx.enc, dst, src);
+                    },
+                    .slot => {
+                        const disp = try ctx.valueDisp(vreg);
+                        try encode.encode_MOV64mr(ctx.enc, src, .{ .base = .rsp, .disp = disp });
+                    },
+                    .fpr => return error.Unsupported,
+                    .unused => return error.MissingSlot,
+                }
+            },
+            .int => {
+                if (int_index >= int_arg_regs.len) return error.Unsupported;
+                const src = int_arg_regs[int_index];
+                int_index += 1;
+                switch (location) {
+                    .gpr => |id| {
+                        const dst = try mir_config.regFromId(id);
+                        if (dst != src) try encode.encode_MOV64rr(ctx.enc, dst, src);
+                        try ctx.canonicalizeReg(dst, ty.bits);
+                    },
+                    .slot => {
+                        const disp = try ctx.valueDisp(vreg);
+                        if (ty.bits == 64) {
+                            try encode.encode_MOV64mr(ctx.enc, src, .{ .base = .rsp, .disp = disp });
+                        } else {
+                            try encode.encode_MOV64rr(ctx.enc, .rax, src);
+                            try ctx.canonicalizeRax(ty.bits);
+                            try encode.encode_MOV64mr(ctx.enc, .rax, .{ .base = .rsp, .disp = disp });
+                        }
+                    },
+                    .fpr => return error.Unsupported,
+                    .unused => return error.MissingSlot,
+                }
+            },
+            else => return error.Unsupported,
+        }
     }
 }

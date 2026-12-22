@@ -9,10 +9,10 @@ fn patternName(op: ir.Op, bits: u16, pred: ?ir.CmpPred, buf: []u8) ?[]const u8 {
         .add => std.fmt.bufPrint(buf, "add.i{d}", .{bits}) catch null,
         .sub => std.fmt.bufPrint(buf, "sub.i{d}", .{bits}) catch null,
         .mul => std.fmt.bufPrint(buf, "mul.i{d}", .{bits}) catch null,
-        .udiv => std.fmt.bufPrint(buf, "udiv.i{d}", .{bits}) catch null,
-        .sdiv => std.fmt.bufPrint(buf, "sdiv.i{d}", .{bits}) catch null,
-        .urem => std.fmt.bufPrint(buf, "urem.i{d}", .{bits}) catch null,
-        .srem => std.fmt.bufPrint(buf, "srem.i{d}", .{bits}) catch null,
+        .udiv, .udiv_safe => std.fmt.bufPrint(buf, "udiv.i{d}", .{bits}) catch null,
+        .sdiv, .sdiv_safe => std.fmt.bufPrint(buf, "sdiv.i{d}", .{bits}) catch null,
+        .urem, .urem_safe => std.fmt.bufPrint(buf, "urem.i{d}", .{bits}) catch null,
+        .srem, .srem_safe => std.fmt.bufPrint(buf, "srem.i{d}", .{bits}) catch null,
         .and_ => std.fmt.bufPrint(buf, "and.i{d}", .{bits}) catch null,
         .or_ => std.fmt.bufPrint(buf, "or.i{d}", .{bits}) catch null,
         .xor => std.fmt.bufPrint(buf, "xor.i{d}", .{bits}) catch null,
@@ -46,8 +46,9 @@ fn patternName(op: ir.Op, bits: u16, pred: ?ir.CmpPred, buf: []u8) ?[]const u8 {
         .br => "br",
         .brif => "brif",
         .ret => "ret",
-        .ptradd => "ptradd",
+        .ptradd => std.fmt.bufPrint(buf, "ptradd.i{d}", .{bits}) catch null,
         .global_addr => "global_addr",
+        .const_int => std.fmt.bufPrint(buf, "const.i{d}", .{bits}) catch null,
         else => null,
     };
 }
@@ -55,16 +56,73 @@ fn patternName(op: ir.Op, bits: u16, pred: ?ir.CmpPred, buf: []u8) ?[]const u8 {
 fn opArity(op: ir.Op) usize {
     return switch (op) {
         .ret => 0,
-        .load, .sitofp, .uitofp, .fptosi, .fptoui, .fpext, .fptrunc, .fneg, .fabs, .call, .br, .ptradd, .global_addr => 1,
+        .load,
+        .sitofp,
+        .uitofp,
+        .fptosi,
+        .fptoui,
+        .fpext,
+        .fptrunc,
+        .fneg,
+        .fabs,
+        .call,
+        .br,
+        .ptradd,
+        .global_addr,
+        .sext,
+        .zext,
+        .trunc,
+        .bitcast,
+        .const_int,
+        => 1,
         .select => 3,
         else => 2,
+    };
+}
+
+fn x86FallbackName(op: ir.Op, bits: u16, pred: ?ir.CmpPred, buf: []u8) ?[]const u8 {
+    return switch (op) {
+        .urem, .urem_safe => std.fmt.bufPrint(buf, "udiv.i{d}", .{bits}) catch null,
+        .srem, .srem_safe => std.fmt.bufPrint(buf, "sdiv.i{d}", .{bits}) catch null,
+        .uitofp => std.fmt.bufPrint(buf, "sitofp.f{d}", .{bits}) catch null,
+        .fptoui => std.fmt.bufPrint(buf, "fptosi.f{d}", .{bits}) catch null,
+        .icmp => std.fmt.bufPrint(buf, "icmp.eq.i{d}", .{bits}) catch null,
+        .fcmp => blk: {
+            if (pred == null) break :blk null;
+            break :blk std.fmt.bufPrint(buf, "fcmp.f{d}", .{bits}) catch null;
+        },
+        else => null,
     };
 }
 
 pub fn selectX86(op: ir.Op, bits: u16, pred: ?ir.CmpPred, out: []x86.Match) []x86.Match {
     var buf: [64]u8 = undefined;
     const name = patternName(op, bits, pred, &buf) orelse return out[0..0];
-    const count = x86.matchOp(out, name, opArity(op));
+    var count = x86.matchOp(out, name, opArity(op));
+    if (count > 0) return out[0..count];
+    var alt_buf: [64]u8 = undefined;
+    const alt = x86FallbackName(op, bits, pred, &alt_buf) orelse return out[0..0];
+    count = x86.matchOp(out, alt, opArity(op));
+    return out[0..count];
+}
+
+pub fn selectX86Cast(op: ir.Op, src_bits: u16, dst_bits: u16, out: []x86.Match) []x86.Match {
+    var buf: [64]u8 = undefined;
+    const name = switch (op) {
+        .sext => std.fmt.bufPrint(&buf, "sext.i{d}.i{d}", .{ src_bits, dst_bits }) catch return out[0..0],
+        .zext => std.fmt.bufPrint(&buf, "zext.i{d}.i{d}", .{ src_bits, dst_bits }) catch return out[0..0],
+        .trunc => std.fmt.bufPrint(&buf, "trunc.i{d}.i{d}", .{ src_bits, dst_bits }) catch return out[0..0],
+        else => return out[0..0],
+    };
+    const count = x86.matchOp(out, name, 1);
+    return out[0..count];
+}
+
+pub fn selectX86Bitcast(dst_is_float: bool, bits: u16, out: []x86.Match) []x86.Match {
+    var buf: [32]u8 = undefined;
+    const kind: []const u8 = if (dst_is_float) "f" else "i";
+    const name = std.fmt.bufPrint(&buf, "bitcast.{s}{d}", .{ kind, bits }) catch return out[0..0];
+    const count = x86.matchOp(out, name, 1);
     return out[0..count];
 }
 
@@ -120,6 +178,46 @@ test "isel pattern tables select instructions for Mid IR operations" {
     const x86_ret = selectX86(.ret, 0, null, &x86_matches);
     try std.testing.expect(x86_ret.len > 0);
     try std.testing.expectEqualStrings("RET64", firstX86(x86_ret));
+
+    const x86_div = selectX86(.udiv, 64, null, &x86_matches);
+    try std.testing.expect(x86_div.len > 0);
+    try std.testing.expectEqualStrings("DIV64r", firstX86(x86_div));
+
+    const x86_rem = selectX86(.srem, 32, null, &x86_matches);
+    try std.testing.expect(x86_rem.len > 0);
+    try std.testing.expectEqualStrings("IDIV32r", firstX86(x86_rem));
+
+    const x86_shift = selectX86(.shl, 64, null, &x86_matches);
+    try std.testing.expect(x86_shift.len > 0);
+    try std.testing.expectEqualStrings("SHL64ri8", firstX86(x86_shift));
+
+    const x86_select32 = selectX86(.select, 32, null, &x86_matches);
+    try std.testing.expect(x86_select32.len > 0);
+    try std.testing.expectEqualStrings("CMOV32rr", firstX86(x86_select32));
+
+    const x86_fcmp_pred = selectX86(.fcmp, 64, .olt, &x86_matches);
+    try std.testing.expect(x86_fcmp_pred.len > 0);
+    try std.testing.expectEqualStrings("UCOMISDrr", firstX86(x86_fcmp_pred));
+
+    const x86_icmp_pred = selectX86(.icmp, 64, .slt, &x86_matches);
+    try std.testing.expect(x86_icmp_pred.len > 0);
+    try std.testing.expectEqualStrings("CMP64rr", firstX86(x86_icmp_pred));
+
+    const x86_ptradd = selectX86(.ptradd, 64, null, &x86_matches);
+    try std.testing.expect(x86_ptradd.len > 0);
+    try std.testing.expectEqualStrings("LEA64rm", firstX86(x86_ptradd));
+
+    const x86_const = selectX86(.const_int, 64, null, &x86_matches);
+    try std.testing.expect(x86_const.len > 0);
+    try std.testing.expectEqualStrings("MOV64ri", firstX86(x86_const));
+
+    const x86_sext = selectX86Cast(.sext, 8, 64, &x86_matches);
+    try std.testing.expect(x86_sext.len > 0);
+    try std.testing.expectEqualStrings("MOVSX64r8", firstX86(x86_sext));
+
+    const x86_bitcast = selectX86Bitcast(true, 32, &x86_matches);
+    try std.testing.expect(x86_bitcast.len > 0);
+    try std.testing.expectEqualStrings("MOVDGprXmm32", firstX86(x86_bitcast));
 
     var a64_matches: [32]aarch64.Match = undefined;
     const a64_add = selectAArch64(.add, 64, null, &a64_matches);

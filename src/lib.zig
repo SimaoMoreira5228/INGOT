@@ -64,6 +64,7 @@ test {
     _ = @import("target/asm_oracle_test.zig");
     _ = @import("target/x86_64/codegen_test.zig");
     _ = @import("target/x86_64/mir_test.zig");
+    _ = @import("target/x86_64/mir_isel_test.zig");
     _ = @import("target/x86_64/mir_global_test.zig");
     _ = @import("target/x86_64/mir_alloc_test.zig");
     _ = @import("target/x86_64/mir_opt_test.zig");

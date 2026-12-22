@@ -27,11 +27,13 @@ target x86_64 {
   inst MOV64ri(dst: gpr64, value: u64) {
     encode: REX.W B8+r(dst) imm64(value)
     sched: alu, lat 1
+    pattern: (const.i64 value) unverified
     asm: "movabsq {value}, {dst}"
   }
   inst MOV32ri(dst: gpr32, value: u32) {
     encode: REX B8+r(dst) imm32(value)
     sched: alu, lat 1
+    pattern: (const.i32 value) unverified
     asm: "movl {value}, {dst}"
   }
   inst MOV64rm(dst: gpr64, m: base_index_scale_disp) {
@@ -100,11 +102,13 @@ target x86_64 {
   inst MOVZX32m8(dst: gpr32, m: base_index_scale_disp) {
     encode: REX 0F B6 /r(dst, m)
     sched: mem, lat 4
+    pattern: (load.i8 m) unverified
     asm: "movzbl {m}, {dst}"
   }
   inst MOVZX32m16(dst: gpr32, m: base_index_scale_disp) {
     encode: REX 0F B7 /r(dst, m)
     sched: mem, lat 4
+    pattern: (load.i16 m) unverified
     asm: "movzwl {m}, {dst}"
   }
   inst MOVSX64r8(dst: gpr64, src: gpr8) {
@@ -137,11 +141,13 @@ target x86_64 {
   inst LEA32rm(dst: gpr32, m: base_index_scale_disp) {
     encode: REX 8D /r(dst, m)
     sched: agu, lat 1
+    pattern: (ptradd.i32 m) unverified
     asm: "leal {m}, {dst}"
   }
   inst LEA64rip(dst: gpr64, disp: i32) {
     encode: REX.W 8D RIP(dst) imm32(disp)
     sched: agu, lat 1
+    pattern: (global_addr disp) unverified
     asm: "leaq {disp:ripmem}, {dst}"
   }
   inst ADD64rr(dst: gpr64 = src1, src2: gpr64) {
@@ -244,12 +250,16 @@ target x86_64 {
     encode: REX.W 69 /r(dst, src) imm32(imm)
     flags: writes [CF OF]
     sched: alu, lat 3
+    pattern: (mul.i64 src imm)
+    semantics: (mul.i64 src (sext.i32.i64 imm))
     asm: "imulq {imm}, {src}, {dst}"
   }
   inst IMUL32rri(dst: gpr32, src: gpr32, imm: i32) {
     encode: REX 69 /r(dst, src) imm32(imm)
     flags: writes [CF OF]
     sched: alu, lat 3
+    pattern: (mul.i32 src imm)
+    semantics: (mul.i32 src imm)
     asm: "imull {imm}, {src}, {dst}"
   }
   inst CMP64rr(lhs: gpr64, rhs: gpr64) {
@@ -279,6 +289,14 @@ target x86_64 {
     pattern: (select.i64 cc src src1)
     semantics: (select.i64 cc src src1)
     asm: "cmov{cc}q {src}, {dst}"
+  }
+  inst CMOV32rr(cc: cond, dst: gpr32 = src1, src: gpr32) {
+    encode: REX 0F 40+cond cc /r(dst, src)
+    flags: reads [CF OF SF ZF PF AF]
+    sched: alu, lat 1
+    pattern: (select.i32 cc src src1)
+    semantics: (select.i32 cc src src1)
+    asm: "cmov{cc}l {src}, {dst}"
   }
   inst SETccReg(cc: cond, dst: gpr8) {
     encode: REX 0F 90+cond cc /0(dst)
@@ -334,41 +352,53 @@ target x86_64 {
     semantics: (ashr.i32 src1 (and.i32 amount (const 31)))
     asm: "sarl {amount}, {reg}"
   }
-  inst SHL64rCL(reg: gpr64 = src1) {
+  inst SHL64rCL(reg: gpr64 = src1, amount: gpr8?) {
     encode: REX.W D3 /4(reg)
     flags: reads [CL], writes [CF OF SF ZF PF AF]
     sched: alu, lat 1
     asm: "shlq %cl, {reg}"
+    pattern: (shl.i64 src1 amount)
+    semantics: (shl.i64 src1 (and.i64 amount (const 63)))
   }
-  inst SHR64rCL(reg: gpr64 = src1) {
+  inst SHR64rCL(reg: gpr64 = src1, amount: gpr8?) {
     encode: REX.W D3 /5(reg)
     flags: reads [CL], writes [CF OF SF ZF PF AF]
     sched: alu, lat 1
     asm: "shrq %cl, {reg}"
+    pattern: (lshr.i64 src1 amount)
+    semantics: (lshr.i64 src1 (and.i64 amount (const 63)))
   }
-  inst SAR64rCL(reg: gpr64 = src1) {
+  inst SAR64rCL(reg: gpr64 = src1, amount: gpr8?) {
     encode: REX.W D3 /7(reg)
     flags: reads [CL], writes [CF OF SF ZF PF AF]
     sched: alu, lat 1
     asm: "sarq %cl, {reg}"
+    pattern: (ashr.i64 src1 amount)
+    semantics: (ashr.i64 src1 (and.i64 amount (const 63)))
   }
-  inst SHL32rCL(reg: gpr32 = src1) {
+  inst SHL32rCL(reg: gpr32 = src1, amount: gpr8?) {
     encode: REX D3 /4(reg)
     flags: reads [CL], writes [CF OF SF ZF PF AF]
     sched: alu, lat 1
     asm: "shll %cl, {reg}"
+    pattern: (shl.i32 src1 amount)
+    semantics: (shl.i32 src1 (and.i32 amount (const 31)))
   }
-  inst SHR32rCL(reg: gpr32 = src1) {
+  inst SHR32rCL(reg: gpr32 = src1, amount: gpr8?) {
     encode: REX D3 /5(reg)
     flags: reads [CL], writes [CF OF SF ZF PF AF]
     sched: alu, lat 1
     asm: "shrl %cl, {reg}"
+    pattern: (lshr.i32 src1 amount)
+    semantics: (lshr.i32 src1 (and.i32 amount (const 31)))
   }
-  inst SAR32rCL(reg: gpr32 = src1) {
+  inst SAR32rCL(reg: gpr32 = src1, amount: gpr8?) {
     encode: REX D3 /7(reg)
     flags: reads [CL], writes [CF OF SF ZF PF AF]
     sched: alu, lat 1
     asm: "sarl %cl, {reg}"
+    pattern: (ashr.i32 src1 amount)
+    semantics: (ashr.i32 src1 (and.i32 amount (const 31)))
   }
   inst ADD64ri8(dst: gpr64 = src1, imm: i32) {
     encode: REX.W 83 /0(dst) imm8(imm)
@@ -509,17 +539,33 @@ target x86_64 {
     semantics: (xor.i32 src1 imm)
     asm: "xorl {imm}, {dst}"
   }
-  inst DIV64r(divisor: gpr64) {
+  inst DIV64r(dividend: gpr64?, divisor: gpr64) {
     encode: REX.W F7 /6(divisor)
     flags: reads [RAX RDX], writes [RAX RDX CF OF SF ZF PF AF]
     sched: alu, lat 20
+    pattern: (udiv.i64 dividend divisor) unverified
     asm: "divq {divisor}"
   }
-  inst IDIV64r(divisor: gpr64) {
+  inst IDIV64r(dividend: gpr64?, divisor: gpr64) {
     encode: REX.W F7 /7(divisor)
     flags: reads [RAX RDX], writes [RAX RDX CF OF SF ZF PF AF]
     sched: alu, lat 20
+    pattern: (sdiv.i64 dividend divisor) unverified
     asm: "idivq {divisor}"
+  }
+  inst DIV32r(dividend: gpr32?, divisor: gpr32) {
+    encode: REX F7 /6(divisor)
+    flags: reads [RAX RDX], writes [RAX RDX CF OF SF ZF PF AF]
+    sched: alu, lat 20
+    pattern: (udiv.i32 dividend divisor) unverified
+    asm: "divl {divisor}"
+  }
+  inst IDIV32r(dividend: gpr32?, divisor: gpr32) {
+    encode: REX F7 /7(divisor)
+    flags: reads [RAX RDX], writes [RAX RDX CF OF SF ZF PF AF]
+    sched: alu, lat 20
+    pattern: (sdiv.i32 dividend divisor) unverified
+    asm: "idivl {divisor}"
   }
   inst CQO() {
     encode: REX.W 99
@@ -556,11 +602,13 @@ target x86_64 {
   inst CALL64r(reg: gpr64) {
     encode: REX FF /2(reg)
     sched: control, lat 2
+    pattern: (call reg) unverified
     asm: "callq *{reg}"
   }
   inst JMP64r(reg: gpr64) {
     encode: REX FF /4(reg)
     sched: control, lat 1
+    pattern: (br reg) unverified
     asm: "jmpq *{reg}"
   }
   inst CALLrel32(disp: i32) {
@@ -603,7 +651,7 @@ target x86_64 {
   inst MOVSDmr(src: xmm, m: base_index_scale_disp) {
     encode: prefix F2 REX 0F 11 /r(src, m)
     sched: mem, lat 1
-    pattern: (store.f32 m src) unverified
+    pattern: (store.f64 m src) unverified
     asm: "movsd {src}, {m}"
   }
   inst MOVDQUrm(dst: xmm, m: base_index_scale_disp) {
@@ -751,21 +799,29 @@ target x86_64 {
   inst MOVDXmmGpr32(dst: gpr32, src: xmm) {
     encode: prefix 66 REX 0F 7E /r(src, dst)
     sched: alu, lat 1
+    pattern: (bitcast.i32 src)
+    semantics: (bitcast.i32 src)
     asm: "movd {src}, {dst}"
   }
   inst MOVQXmmGpr64(dst: gpr64, src: xmm) {
     encode: prefix 66 REX.W 0F 7E /r(src, dst)
     sched: alu, lat 1
+    pattern: (bitcast.i64 src)
+    semantics: (bitcast.i64 src)
     asm: "movq {src}, {dst}"
   }
   inst MOVQGprXmm64(dst: xmm, src: gpr64) {
     encode: prefix 66 REX.W 0F 6E /r(dst, src)
     sched: alu, lat 1
+    pattern: (bitcast.f64 src)
+    semantics: (bitcast.f64 src)
     asm: "movq {src}, {dst}"
   }
   inst MOVDGprXmm32(dst: xmm, src: gpr32) {
     encode: prefix 66 REX 0F 6E /r(dst, src)
     sched: alu, lat 1
+    pattern: (bitcast.f32 src)
+    semantics: (bitcast.f32 src)
     asm: "movd {src}, {dst}"
   }
 }
