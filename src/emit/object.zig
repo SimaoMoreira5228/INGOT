@@ -6,6 +6,7 @@ const riscv64_codegen = @import("../target/riscv64/codegen.zig");
 const elf = @import("elf.zig");
 const coff = @import("coff.zig");
 const object_types = @import("object_types.zig");
+const debug_info = @import("debug_info.zig");
 
 pub const Arch = object_types.Arch;
 pub const ObjectFormat = object_types.ObjectFormat;
@@ -46,6 +47,7 @@ fn freeCompiled(gpa: std.mem.Allocator, compiled: CompiledModule) void {
         for (compiled.source_files) |path| gpa.free(path);
         gpa.free(compiled.source_files);
     }
+    debug_info.freeDebug(gpa, &compiled.debug);
 }
 
 pub fn emitObjectBytes(gpa: std.mem.Allocator, module: *ir.Module, options: CompileOptions) ![]u8 {
@@ -85,6 +87,7 @@ pub fn emitObjectBytesForArchFormat(
             compiled.traps,
             compiled.debug_lines,
             compiled.source_files,
+            compiled.debug,
         ),
         .coff => coff.emitCoff64ForArch(
             gpa,

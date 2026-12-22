@@ -92,6 +92,11 @@ pub fn compileModule(gpa: std.mem.Allocator, module: *ir.Module, options: Compil
     else
         &.{};
     errdefer debug_info.freeSourceFiles(gpa, source_files);
+    const debug_data: debug_info.DebugInfo = if (options.debug_info)
+        try debug_info.collect(gpa, module, func_slice)
+    else
+        .{};
+    errdefer debug_info.freeDebug(gpa, &debug_data);
 
     return .{
         .text = text,
@@ -102,6 +107,7 @@ pub fn compileModule(gpa: std.mem.Allocator, module: *ir.Module, options: Compil
         .traps = trap_slice,
         .debug_lines = line_slice,
         .source_files = source_files,
+        .debug = debug_data,
     };
 }
 

@@ -2,6 +2,8 @@ const std = @import("std");
 const object_types = @import("object_types.zig");
 const eh_frame = @import("eh_frame.zig");
 const debug_line_builder = @import("debug_line.zig");
+const debug_info_builder = @import("debug_info.zig");
+const elf_sections = @import("elf_sections.zig");
 
 const Arch = object_types.Arch;
 const FunctionInfo = object_types.FunctionInfo;
@@ -26,36 +28,26 @@ const ElfSym = struct {
 };
 
 const elf_header_size: usize = 64;
-const section_header_size: usize = 64;
+const section_header_size: usize = elf_sections.section_header_size;
 const symbol_size: usize = 24;
 const rela_size: usize = 24;
 const trap_entry_size: usize = 24;
 const text_section_symbol: u32 = 1;
 
-const section_index = struct {
-    const text: u16 = 1;
-    const rela_text: u16 = 2;
-    const data: u16 = 3;
-    const traps: u16 = 4;
-    const rela_traps: u16 = 5;
-    const symtab: u16 = 6;
-    const strtab: u16 = 7;
-    const shstrtab: u16 = 8;
-    const eh_frame: u16 = 9;
-    const rela_eh_frame: u16 = 10;
-    const debug_line: u16 = 11;
-    const rela_debug_line: u16 = 12;
-};
+const section_index = elf_sections.section_index;
 
 const r_x86_64_64: u32 = 1;
 const r_x86_64_pc32: u32 = 2;
 const r_x86_64_plt32: u32 = 4;
+const r_x86_64_32: u32 = 10;
 const r_aarch64_abs64: u32 = 257;
+const r_aarch64_abs32: u32 = 258;
 const r_aarch64_prel32: u32 = 261;
 const r_aarch64_adr_prel_pg_hi21: u32 = 275;
 const r_aarch64_add_abs_lo12_nc: u32 = 277;
 const r_aarch64_jump26: u32 = 282;
 const r_aarch64_call26: u32 = 283;
+const r_riscv_32: u32 = 1;
 const r_riscv_64: u32 = 2;
 const r_riscv_branch: u32 = 16;
 const r_riscv_jal: u32 = 17;
@@ -67,11 +59,6 @@ const em_x86_64: u16 = 62;
 const em_aarch64: u16 = 183;
 const em_riscv: u16 = 243;
 const ef_riscv_float_abi_double: u32 = 0x4;
-const shf_write: u64 = 0x1;
-const shf_alloc: u64 = 0x2;
-const shf_execinstr: u64 = 0x4;
-const shf_info_link: u64 = 0x40;
-
 fn addSize(a: usize, b: usize) Error!usize {
     return std.math.add(usize, a, b) catch return error.OutputTooLarge;
 }
@@ -121,29 +108,21 @@ fn appendName(list: *std.ArrayList(u8), alloc: std.mem.Allocator, name: []const 
     return offset;
 }
 
-fn putSectionHeader(
-    out: []u8,
-    offset: usize,
-    name_off: u32,
-    section_type: u32,
-    flags: u64,
-    section_offset: usize,
-    section_size: usize,
-    link: u32,
-    info: u32,
-    addralign: u64,
-    entsize: u64,
-) Error!void {
-    putU32(out, offset + 0, name_off);
-    putU32(out, offset + 4, section_type);
-    putU64(out, offset + 8, flags);
-    putU64(out, offset + 16, 0);
-    putU64(out, offset + 24, @intCast(section_offset));
-    putU64(out, offset + 32, @intCast(section_size));
-    putU32(out, offset + 40, link);
-    putU32(out, offset + 44, info);
-    putU64(out, offset + 48, addralign);
-    putU64(out, offset + 56, entsize);
+fn appendSectionSymbol(
+    symbols: *std.ArrayList(ElfSym),
+    alloc: std.mem.Allocator,
+    shndx: u16,
+) Error!u32 {
+    if (symbols.items.len >= std.math.maxInt(u32)) return error.OutputTooLarge;
+    const index: u32 = @intCast(symbols.items.len);
+    try symbols.append(alloc, .{
+        .name = "",
+        .info = 0x03,
+        .shndx = shndx,
+        .value = 0,
+        .size = 0,
+    });
+    return index;
 }
 
 fn relocType(arch: Arch, kind: object_types.RelocKind) Error!u32 {
@@ -180,6 +159,14 @@ fn trapRelocType(arch: Arch) u32 {
     };
 }
 
+fn abs32RelocType(arch: Arch) u32 {
+    return switch (arch) {
+        .x86_64 => r_x86_64_32,
+        .aarch64 => r_aarch64_abs32,
+        .riscv64 => r_riscv_32,
+    };
+}
+
 fn ehFrameRelocType(arch: Arch) u32 {
     return switch (arch) {
         .x86_64 => r_x86_64_pc32,
@@ -213,7 +200,7 @@ pub fn emitElf64(
     globals: []const GlobalInfo,
     traps: []const TrapInfo,
 ) Error![]u8 {
-    return emitElf64ForArchDebug(gpa, .x86_64, text, functions, relocs, data, globals, traps, &.{}, &.{});
+    return emitElf64ForArchDebug(gpa, .x86_64, text, functions, relocs, data, globals, traps, &.{}, &.{}, .{});
 }
 
 pub fn emitElf64ForArch(
@@ -226,7 +213,7 @@ pub fn emitElf64ForArch(
     globals: []const GlobalInfo,
     traps: []const TrapInfo,
 ) Error![]u8 {
-    return emitElf64ForArchDebug(gpa, arch, text, functions, relocs, data, globals, traps, &.{}, &.{});
+    return emitElf64ForArchDebug(gpa, arch, text, functions, relocs, data, globals, traps, &.{}, &.{}, .{});
 }
 
 pub fn emitElf64ForArchDebug(
@@ -240,6 +227,7 @@ pub fn emitElf64ForArchDebug(
     traps: []const TrapInfo,
     debug_lines: []const DebugLine,
     source_files: []const []const u8,
+    debug: object_types.DebugInfo,
 ) Error![]u8 {
     for (relocs) |reloc| {
         _ = try relocType(arch, reloc.kind);
@@ -260,7 +248,42 @@ pub fn emitElf64ForArchDebug(
         &debug_line_data,
     );
     const has_debug_line = debug_address_offset != null;
-    const section_count: usize = if (has_debug_line) 13 else 11;
+
+    var debug_info_data: std.ArrayList(u8) = .empty;
+    var debug_abbrev_data: std.ArrayList(u8) = .empty;
+    var debug_str_data: std.ArrayList(u8) = .empty;
+    const debug_relocs = try debug_info_builder.build(
+        arena,
+        &debug,
+        source_files,
+        @intCast(text.len),
+        has_debug_line,
+        &debug_info_data,
+        &debug_abbrev_data,
+        &debug_str_data,
+    );
+    const has_debug_info = debug_relocs != null;
+
+    var next_section: u16 = 11;
+    var debug_line_section: u16 = 0;
+    var rela_debug_line_section: u16 = 0;
+    if (has_debug_line) {
+        debug_line_section = next_section;
+        next_section += 2;
+        rela_debug_line_section = debug_line_section + 1;
+    }
+    var debug_info_section: u16 = 0;
+    var debug_abbrev_section: u16 = 0;
+    var debug_str_section: u16 = 0;
+    var rela_debug_info_section: u16 = 0;
+    if (has_debug_info) {
+        debug_info_section = next_section;
+        next_section += 4;
+        debug_abbrev_section = debug_info_section + 1;
+        debug_str_section = debug_info_section + 2;
+        rela_debug_info_section = debug_info_section + 3;
+    }
+    const section_count: usize = next_section;
 
     var symbols: std.ArrayList(ElfSym) = .empty;
     try symbols.append(arena, .{
@@ -291,6 +314,16 @@ pub fn emitElf64ForArchDebug(
                 .size = 0,
             });
             reloc_symbol_indices[i] = index;
+        }
+    }
+    var debug_abbrev_symbol: u32 = 0;
+    var debug_str_symbol: u32 = 0;
+    var debug_line_symbol: u32 = 0;
+    if (has_debug_info) {
+        debug_abbrev_symbol = try appendSectionSymbol(&symbols, arena, debug_abbrev_section);
+        debug_str_symbol = try appendSectionSymbol(&symbols, arena, debug_str_section);
+        if (has_debug_line) {
+            debug_line_symbol = try appendSectionSymbol(&symbols, arena, debug_line_section);
         }
     }
     const first_global_symbol: u32 = @intCast(symbols.items.len);
@@ -377,6 +410,22 @@ pub fn emitElf64ForArchDebug(
         try appendName(&shstrtab, arena, ".rela.debug_line")
     else
         0;
+    const debug_info_name_off = if (has_debug_info)
+        try appendName(&shstrtab, arena, ".debug_info")
+    else
+        0;
+    const debug_abbrev_name_off = if (has_debug_info)
+        try appendName(&shstrtab, arena, ".debug_abbrev")
+    else
+        0;
+    const debug_str_name_off = if (has_debug_info)
+        try appendName(&shstrtab, arena, ".debug_str")
+    else
+        0;
+    const rela_debug_info_name_off = if (has_debug_info)
+        try appendName(&shstrtab, arena, ".rela.debug_info")
+    else
+        0;
 
     const text_offset = try alignUp(elf_header_size, 16);
     const rela_text_offset = try alignUp(try addSize(text_offset, text.len), 8);
@@ -390,19 +439,38 @@ pub fn emitElf64ForArchDebug(
     const eh_frame_bytes = eh_frame_data.items.len;
     const rela_eh_frame_offset = try alignUp(try addSize(eh_frame_offset, eh_frame_bytes), 8);
     const rela_eh_frame_bytes = try mulSize(eh_relocs.len, rela_size);
-    var after_eh = try addSize(rela_eh_frame_offset, rela_eh_frame_bytes);
+    var after_debug = try addSize(rela_eh_frame_offset, rela_eh_frame_bytes);
     var debug_line_offset: usize = 0;
     var debug_line_bytes: usize = 0;
     var rela_debug_line_offset: usize = 0;
     var rela_debug_line_bytes: usize = 0;
     if (has_debug_line) {
-        debug_line_offset = after_eh;
+        debug_line_offset = after_debug;
         debug_line_bytes = debug_line_data.items.len;
         rela_debug_line_offset = try alignUp(try addSize(debug_line_offset, debug_line_bytes), 8);
         rela_debug_line_bytes = rela_size;
-        after_eh = try addSize(rela_debug_line_offset, rela_debug_line_bytes);
+        after_debug = try addSize(rela_debug_line_offset, rela_debug_line_bytes);
     }
-    const symtab_offset = try alignUp(after_eh, 8);
+    var debug_info_offset: usize = 0;
+    var debug_info_bytes: usize = 0;
+    var debug_abbrev_offset: usize = 0;
+    var debug_abbrev_bytes: usize = 0;
+    var debug_str_offset: usize = 0;
+    var debug_str_bytes: usize = 0;
+    var rela_debug_info_offset: usize = 0;
+    var rela_debug_info_bytes: usize = 0;
+    if (has_debug_info) {
+        debug_info_offset = after_debug;
+        debug_info_bytes = debug_info_data.items.len;
+        debug_abbrev_offset = try addSize(debug_info_offset, debug_info_bytes);
+        debug_abbrev_bytes = debug_abbrev_data.items.len;
+        debug_str_offset = try addSize(debug_abbrev_offset, debug_abbrev_bytes);
+        debug_str_bytes = debug_str_data.items.len;
+        rela_debug_info_offset = try alignUp(try addSize(debug_str_offset, debug_str_bytes), 8);
+        rela_debug_info_bytes = try mulSize(debug_relocs.?.len, rela_size);
+        after_debug = try addSize(rela_debug_info_offset, rela_debug_info_bytes);
+    }
+    const symtab_offset = try alignUp(after_debug, 8);
     const symtab_bytes = try mulSize(symbols.items.len, symbol_size);
     const strtab_offset = try addSize(symtab_offset, symtab_bytes);
     const shstrtab_offset = try addSize(strtab_offset, strtab.items.len);
@@ -446,6 +514,15 @@ pub fn emitElf64ForArchDebug(
     }
     if (debug_line_bytes > 0) {
         @memcpy(out[debug_line_offset..][0..debug_line_bytes], debug_line_data.items);
+    }
+    if (debug_info_bytes > 0) {
+        @memcpy(out[debug_info_offset..][0..debug_info_bytes], debug_info_data.items);
+    }
+    if (debug_abbrev_bytes > 0) {
+        @memcpy(out[debug_abbrev_offset..][0..debug_abbrev_bytes], debug_abbrev_data.items);
+    }
+    if (debug_str_bytes > 0) {
+        @memcpy(out[debug_str_offset..][0..debug_str_bytes], debug_str_data.items);
     }
 
     for (traps, 0..) |trap, i| {
@@ -493,6 +570,23 @@ pub fn emitElf64ForArchDebug(
         putI64(out, base + 16, 0);
     }
 
+    if (has_debug_info) {
+        for (debug_relocs.?, 0..) |reloc, index| {
+            const base = rela_debug_info_offset + index * rela_size;
+            const symbol_index: u32 = switch (reloc.target) {
+                .text => text_section_symbol,
+                .debug_abbrev => debug_abbrev_symbol,
+                .debug_str => debug_str_symbol,
+                .debug_line => debug_line_symbol,
+            };
+            const rel_type = if (reloc.address) trap_rel_type else abs32RelocType(arch);
+            putU64(out, base + 0, reloc.offset);
+            const info = (@as(u64, symbol_index) << 32) | @as(u64, rel_type);
+            putU64(out, base + 8, info);
+            putI64(out, base + 16, reloc.addend);
+        }
+    }
+
     for (symbols.items, 0..) |symbol, i| {
         const base = symtab_offset + i * symbol_size;
         putU32(out, base + 0, symbol.name_off);
@@ -510,187 +604,66 @@ pub fn emitElf64ForArchDebug(
         @memcpy(out[shstrtab_offset..][0..shstrtab.items.len], shstrtab.items);
     }
 
-    const text_header = section_headers_offset + section_index.text * section_header_size;
-    try putSectionHeader(
-        out,
-        text_header,
-        text_name_off,
-        1,
-        shf_alloc | shf_execinstr,
-        text_offset,
-        text.len,
-        0,
-        0,
-        16,
-        0,
-    );
-
-    const rela_header = section_headers_offset + section_index.rela_text * section_header_size;
-    try putSectionHeader(
-        out,
-        rela_header,
-        rela_text_name_off,
-        4,
-        shf_info_link,
-        rela_text_offset,
-        rela_text_bytes,
-        section_index.symtab,
-        section_index.text,
-        8,
-        rela_size,
-    );
-
-    const data_header = section_headers_offset + section_index.data * section_header_size;
-    try putSectionHeader(
-        out,
-        data_header,
-        data_name_off,
-        1,
-        shf_alloc | shf_write,
-        data_offset,
-        data.len,
-        0,
-        0,
-        16,
-        0,
-    );
-
-    const traps_header = section_headers_offset + section_index.traps * section_header_size;
-    try putSectionHeader(
-        out,
-        traps_header,
-        traps_name_off,
-        1,
-        shf_alloc,
-        traps_offset,
-        traps_bytes,
-        0,
-        0,
-        8,
-        trap_entry_size,
-    );
-
-    const rela_traps_header = section_headers_offset + section_index.rela_traps * section_header_size;
-    try putSectionHeader(
-        out,
-        rela_traps_header,
-        rela_traps_name_off,
-        4,
-        shf_info_link,
-        rela_traps_offset,
-        rela_traps_bytes,
-        section_index.symtab,
-        section_index.traps,
-        8,
-        rela_size,
-    );
-
-    const symtab_header = section_headers_offset + section_index.symtab * section_header_size;
-    try putSectionHeader(
-        out,
-        symtab_header,
-        symtab_name_off,
-        2,
-        0,
-        symtab_offset,
-        symtab_bytes,
-        section_index.strtab,
-        first_global_symbol,
-        8,
-        symbol_size,
-    );
-
-    const strtab_header = section_headers_offset + section_index.strtab * section_header_size;
-    try putSectionHeader(
-        out,
-        strtab_header,
-        strtab_name_off,
-        3,
-        0,
-        strtab_offset,
-        strtab.items.len,
-        0,
-        0,
-        1,
-        0,
-    );
-
-    const shstrtab_header = section_headers_offset + section_index.shstrtab * section_header_size;
-    try putSectionHeader(
-        out,
-        shstrtab_header,
-        shstrtab_name_off,
-        3,
-        0,
-        shstrtab_offset,
-        shstrtab.items.len,
-        0,
-        0,
-        1,
-        0,
-    );
-
-    const eh_frame_header = section_headers_offset + section_index.eh_frame * section_header_size;
-    try putSectionHeader(
-        out,
-        eh_frame_header,
-        eh_frame_name_off,
-        1,
-        shf_alloc,
-        eh_frame_offset,
-        eh_frame_bytes,
-        0,
-        0,
-        8,
-        0,
-    );
-
-    const rela_eh_frame_header = section_headers_offset + section_index.rela_eh_frame * section_header_size;
-    try putSectionHeader(
-        out,
-        rela_eh_frame_header,
-        rela_eh_frame_name_off,
-        4,
-        shf_info_link,
-        rela_eh_frame_offset,
-        rela_eh_frame_bytes,
-        section_index.symtab,
-        section_index.eh_frame,
-        8,
-        rela_size,
-    );
-
-    if (has_debug_line) {
-        const debug_line_header = section_headers_offset + section_index.debug_line * section_header_size;
-        try putSectionHeader(
-            out,
-            debug_line_header,
-            debug_line_name_off,
-            1,
-            0,
-            debug_line_offset,
-            debug_line_bytes,
-            0,
-            0,
-            1,
-            0,
-        );
-
-        const rela_debug_line_header = section_headers_offset + section_index.rela_debug_line * section_header_size;
-        try putSectionHeader(
-            out,
-            rela_debug_line_header,
-            rela_debug_line_name_off,
-            4,
-            shf_info_link,
-            rela_debug_line_offset,
-            rela_debug_line_bytes,
-            section_index.symtab,
-            section_index.debug_line,
-            8,
-            rela_size,
-        );
-    }
+    elf_sections.write(out, .{
+        .headers_offset = section_headers_offset,
+        .first_global_symbol = first_global_symbol,
+        .has_debug_line = has_debug_line,
+        .has_debug_info = has_debug_info,
+        .text_name_off = text_name_off,
+        .rela_text_name_off = rela_text_name_off,
+        .data_name_off = data_name_off,
+        .traps_name_off = traps_name_off,
+        .rela_traps_name_off = rela_traps_name_off,
+        .symtab_name_off = symtab_name_off,
+        .strtab_name_off = strtab_name_off,
+        .shstrtab_name_off = shstrtab_name_off,
+        .eh_frame_name_off = eh_frame_name_off,
+        .rela_eh_frame_name_off = rela_eh_frame_name_off,
+        .debug_line_name_off = debug_line_name_off,
+        .rela_debug_line_name_off = rela_debug_line_name_off,
+        .debug_info_name_off = debug_info_name_off,
+        .debug_abbrev_name_off = debug_abbrev_name_off,
+        .debug_str_name_off = debug_str_name_off,
+        .rela_debug_info_name_off = rela_debug_info_name_off,
+        .text_offset = text_offset,
+        .text_bytes = text.len,
+        .rela_text_offset = rela_text_offset,
+        .rela_text_bytes = rela_text_bytes,
+        .data_offset = data_offset,
+        .data_bytes = data.len,
+        .traps_offset = traps_offset,
+        .traps_bytes = traps_bytes,
+        .rela_traps_offset = rela_traps_offset,
+        .rela_traps_bytes = rela_traps_bytes,
+        .eh_frame_offset = eh_frame_offset,
+        .eh_frame_bytes = eh_frame_bytes,
+        .rela_eh_frame_offset = rela_eh_frame_offset,
+        .rela_eh_frame_bytes = rela_eh_frame_bytes,
+        .symtab_offset = symtab_offset,
+        .symtab_bytes = symtab_bytes,
+        .strtab_offset = strtab_offset,
+        .strtab_bytes = strtab.items.len,
+        .shstrtab_offset = shstrtab_offset,
+        .shstrtab_bytes = shstrtab.items.len,
+        .debug_line_section = debug_line_section,
+        .rela_debug_line_section = rela_debug_line_section,
+        .debug_line_offset = debug_line_offset,
+        .debug_line_bytes = debug_line_bytes,
+        .rela_debug_line_offset = rela_debug_line_offset,
+        .rela_debug_line_bytes = rela_debug_line_bytes,
+        .debug_info_section = debug_info_section,
+        .debug_abbrev_section = debug_abbrev_section,
+        .debug_str_section = debug_str_section,
+        .rela_debug_info_section = rela_debug_info_section,
+        .debug_info_offset = debug_info_offset,
+        .debug_info_bytes = debug_info_bytes,
+        .debug_abbrev_offset = debug_abbrev_offset,
+        .debug_abbrev_bytes = debug_abbrev_bytes,
+        .debug_str_offset = debug_str_offset,
+        .debug_str_bytes = debug_str_bytes,
+        .rela_debug_info_offset = rela_debug_info_offset,
+        .rela_debug_info_bytes = rela_debug_info_bytes,
+    });
 
     return out;
 }
