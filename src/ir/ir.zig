@@ -103,6 +103,9 @@ pub const Op = enum {
     srem_safe,
 
     extract,
+    splat,
+    insert,
+    shuffle,
 
     pub fn isTerminator(self: Op) bool {
         return switch (self) {
@@ -258,6 +261,8 @@ pub const Extra = union(enum) {
     br: Edge,
     brif: BrIfInfo,
     extract_index: u32,
+    insert_lane: u32,
+    shuffle: []const u32,
 };
 
 pub const SourceLoc = struct {

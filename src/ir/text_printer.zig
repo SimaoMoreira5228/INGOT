@@ -327,6 +327,45 @@ const Printer = struct {
                 try self.print("extract.{d} ", .{index});
                 try self.writeOperand(value.operands[0]);
             },
+            .splat => {
+                try self.write("splat.");
+                try self.writeType(value.ty);
+                try self.write(" ");
+                try self.writeOperand(value.operands[0]);
+                try self.writeFlags(value.flags);
+            },
+            .insert => {
+                const lane = switch (value.extra) {
+                    .insert_lane => |index| index,
+                    else => return error.InvalidExtra,
+                };
+                try self.print("insert.{d}.", .{lane});
+                try self.writeType(value.ty);
+                try self.write(" ");
+                try self.writeOperand(value.operands[0]);
+                try self.write(", ");
+                try self.writeOperand(value.operands[1]);
+                try self.writeFlags(value.flags);
+            },
+            .shuffle => {
+                const mask = switch (value.extra) {
+                    .shuffle => |indices| indices,
+                    else => return error.InvalidExtra,
+                };
+                try self.write("shuffle.");
+                try self.writeType(value.ty);
+                try self.write(" ");
+                try self.writeOperand(value.operands[0]);
+                try self.write(", ");
+                try self.writeOperand(value.operands[1]);
+                try self.write(", [");
+                for (mask, 0..) |lane, i| {
+                    if (i > 0) try self.write(", ");
+                    try self.print("{d}", .{lane});
+                }
+                try self.write("]");
+                try self.writeFlags(value.flags);
+            },
             .fneg, .fabs => {
                 try self.write(opName(value.op));
                 try self.write(".");

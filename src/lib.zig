@@ -40,6 +40,7 @@ test {
     _ = @import("ir/binary_test.zig");
     _ = @import("ir/features_test.zig");
     _ = @import("ir/callconv_test.zig");
+    _ = @import("ir/vector_test.zig");
     _ = @import("opt/opt_test.zig");
     _ = @import("opt/rewrite_test.zig");
     _ = @import("opt/sccp_test.zig");
@@ -55,9 +56,11 @@ test {
     _ = @import("opt/unroll_test.zig");
     _ = @import("opt/runtime_unroll_test.zig");
     _ = @import("opt/runtime_unroll_pipeline_test.zig");
+    _ = @import("opt/vector_test.zig");
     _ = @import("interp/interp_test.zig");
     _ = @import("interp/wide_test.zig");
     _ = @import("interp/feature_test.zig");
+    _ = @import("interp/vector_test.zig");
     _ = @import("integration_test.zig");
     _ = @import("differential_test.zig");
     _ = @import("target/x86_64/encode_test.zig");

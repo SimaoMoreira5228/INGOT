@@ -92,10 +92,11 @@ pub const Memory = struct {
 
 pub fn typeByteSize(ty: *const Type) Error!usize {
     if (ty.isVoid()) return 0;
+    if (ty.isTuple()) return error.UnsupportedType;
     const bits = ty.totalBits();
     if (bits == 0) return error.UnsupportedType;
     if (!ty.isInt() and !ty.isVector() and bits > 128) return error.UnsupportedType;
-    return (@as(usize, bits) + 7) / 8;
+    return ty.sizeBytes();
 }
 
 pub fn pointerAddress(bits: u128) Error!usize {

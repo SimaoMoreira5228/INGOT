@@ -77,6 +77,46 @@ pub export fn ig_extract(builder: ?*Builder, tuple: ?*Value, index: u32) ?*Value
     return b.fb.extract(t, index) catch null;
 }
 
+pub export fn ig_extract_lane(builder: ?*Builder, vec: ?*Value, index: u32) ?*Value {
+    const b = builder orelse return null;
+    const v = vec orelse return null;
+    return b.fb.extract(v, index) catch null;
+}
+
+pub export fn ig_splat(builder: ?*Builder, scalar: ?*Value, vec_ty: ?*const Type) ?*Value {
+    const b = builder orelse return null;
+    const x = scalar orelse return null;
+    const ty = vec_ty orelse return null;
+    return b.fb.splat(x, ty) catch null;
+}
+
+pub export fn ig_insert(builder: ?*Builder, vec: ?*Value, scalar: ?*Value, lane: u32) ?*Value {
+    const b = builder orelse return null;
+    const v = vec orelse return null;
+    const x = scalar orelse return null;
+    return b.fb.insert(v, x, lane) catch null;
+}
+
+pub export fn ig_shuffle(
+    builder: ?*Builder,
+    a: ?*Value,
+    c: ?*Value,
+    result_ty: ?*const Type,
+    mask: ?[*]const u32,
+    mask_count: usize,
+) ?*Value {
+    const b = builder orelse return null;
+    const lhs = a orelse return null;
+    const rhs = c orelse return null;
+    const ty = result_ty orelse return null;
+    var lanes: []const u32 = &.{};
+    if (mask_count > 0) {
+        const ptr = mask orelse return null;
+        lanes = ptr[0..mask_count];
+    }
+    return b.fb.shuffle(lhs, rhs, ty, lanes) catch null;
+}
+
 fn ovfExport(builder: ?*Builder, op: ir.Op, a: ?*Value, c: ?*Value) ?*Value {
     const b = builder orelse return null;
     const lhs = a orelse return null;

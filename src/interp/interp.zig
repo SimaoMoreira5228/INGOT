@@ -5,6 +5,7 @@ const val = @import("value.zig");
 const wide_mod = @import("wide.zig");
 const memory_mod = @import("memory.zig");
 const checked = @import("checked.zig");
+const vector_mod = @import("vector.zig");
 
 pub const wide = wide_mod;
 
@@ -53,6 +54,7 @@ fn runFunction(state: *State, func: *ir.Function, args: []const Result, depth: u
             .bits = arg.bits,
             .wide = arg.wide,
             .poison = arg.poison,
+            .elements = arg.elements,
         };
     }
 
@@ -137,6 +139,7 @@ fn bindEdge(state: *State, results: []?Result, edge: ir.Edge) Error!void {
             .bits = result.bits,
             .wide = result.wide,
             .poison = result.poison,
+            .elements = result.elements,
         });
     }
 
@@ -149,6 +152,82 @@ fn bindEdge(state: *State, results: []?Result, edge: ir.Edge) Error!void {
 
 fn evalValue(state: *State, results: []?Result, v: *ir.Value, depth: u32) Error!Result {
     return switch (v.op) {
+        .extract => evalExtract(results, v),
+        .splat => vector_mod.splat(state.alloc, results, v),
+        .insert => vector_mod.insert(state.alloc, results, v),
+        .shuffle => vector_mod.shuffle(state.alloc, results, v),
+        .ptradd => evalPtrAdd(state, results, v),
+        .alloca => evalAlloca(state, results, v),
+        .load => blk: {
+            if (v.ty.isVector()) {
+                break :blk try vector_mod.load(state.alloc, &state.memory, results, v);
+            }
+            break :blk try evalLoad(state, results, v);
+        },
+        .store => blk: {
+            if (v.operands.len == 2 and v.operands[1].ty.isVector()) {
+                break :blk try vector_mod.store(state.alloc, &state.memory, results, v);
+            }
+            break :blk try evalStore(state, results, v);
+        },
+        .call => evalCall(state, results, v, depth),
+        .global_addr => evalGlobalAddr(state, v),
+        .br, .brif, .ret, .trap, .unreachable_ => error.InvalidOperand,
+        else => evalScalarOrVectorOp(state.alloc, results, v),
+    };
+}
+
+fn evalScalarOrVectorOp(alloc: std.mem.Allocator, results: []?Result, v: *ir.Value) Error!Result {
+    return switch (v.op) {
+        .add,
+        .sub,
+        .mul,
+        .udiv,
+        .sdiv,
+        .urem,
+        .srem,
+        .and_,
+        .or_,
+        .xor,
+        .shl,
+        .lshr,
+        .ashr,
+        .udiv_safe,
+        .sdiv_safe,
+        .urem_safe,
+        .srem_safe,
+        .fadd,
+        .fsub,
+        .fmul,
+        .fdiv,
+        .fneg,
+        .fabs,
+        .icmp,
+        .fcmp,
+        => blk: {
+            if (v.ty.isVector()) {
+                break :blk try vector_mod.elementwise(alloc, evalScalarOp, results, v);
+            }
+            break :blk try evalScalarOp(alloc, results, v);
+        },
+        .select => blk: {
+            if (v.ty.isVector()) {
+                break :blk try vector_mod.select(alloc, results, v);
+            }
+            break :blk try evalScalarOp(alloc, results, v);
+        },
+        .freeze => blk: {
+            if (v.ty.isVector()) {
+                break :blk try vector_mod.freeze(alloc, results, v);
+            }
+            break :blk try evalScalarOp(alloc, results, v);
+        },
+        else => evalScalarOp(alloc, results, v),
+    };
+}
+
+fn evalScalarOp(alloc: std.mem.Allocator, results: []?Result, v: *ir.Value) Error!Result {
+    return switch (v.op) {
         .param => {
             const id: usize = @intCast(v.id);
             if (id < results.len) {
@@ -158,44 +237,43 @@ fn evalValue(state: *State, results: []?Result, v: *ir.Value, depth: u32) Error!
         },
         .const_int => blk: {
             if (wide_mod.isWideInt(v.ty)) {
-                break :blk try wide_mod.evalConstInt(state.alloc, v);
+                break :blk try wide_mod.evalConstInt(alloc, v);
             }
             break :blk try val.evalConst(v);
         },
         .const_float, .const_null => val.evalConst(v),
         .add, .sub, .mul, .and_, .or_, .xor => blk: {
             if (wide_mod.isWideInt(v.ty)) {
-                break :blk try wide_mod.evalIntBinary(state.alloc, results, v);
+                break :blk try wide_mod.evalIntBinary(alloc, results, v);
             }
             break :blk try val.evalIntBinary(results, v);
         },
         .udiv, .sdiv, .urem, .srem => blk: {
             if (wide_mod.isWideInt(v.ty)) {
-                break :blk try wide_mod.evalIntDiv(state.alloc, results, v);
+                break :blk try wide_mod.evalIntDiv(alloc, results, v);
             }
             break :blk try val.evalIntDiv(results, v);
         },
-        .udiv_safe, .sdiv_safe, .urem_safe, .srem_safe => checked.evalSafeDiv(state.alloc, results, v),
+        .udiv_safe, .sdiv_safe, .urem_safe, .srem_safe => checked.evalSafeDiv(alloc, results, v),
         .add_ovf_s,
         .add_ovf_u,
         .sub_ovf_s,
         .sub_ovf_u,
         .mul_ovf_s,
         .mul_ovf_u,
-        => checked.evalOvf(state.alloc, results, v),
+        => checked.evalOvf(alloc, results, v),
         .add_trap_s,
         .add_trap_u,
         .sub_trap_s,
         .sub_trap_u,
         .mul_trap_s,
         .mul_trap_u,
-        => checked.evalTrapArithmetic(state.alloc, results, v),
+        => checked.evalTrapArithmetic(alloc, results, v),
         .check_bounds => checked.evalCheckBounds(results, v),
         .check_null => checked.evalCheckNull(results, v),
-        .extract => evalExtract(results, v),
         .shl, .lshr, .ashr => blk: {
             if (wide_mod.isWideInt(v.ty)) {
-                break :blk try wide_mod.evalIntShift(state.alloc, results, v);
+                break :blk try wide_mod.evalIntShift(alloc, results, v);
             }
             break :blk try val.evalIntShift(results, v);
         },
@@ -210,13 +288,14 @@ fn evalValue(state: *State, results: []?Result, v: *ir.Value, depth: u32) Error!
         .fcmp => val.evalFcmp(results, v),
         .sext, .zext, .trunc => blk: {
             if (wide_mod.isWideInt(v.operands[0].ty) or wide_mod.isWideInt(v.ty)) {
-                break :blk try wide_mod.evalIntConv(state.alloc, results, v);
+                break :blk try wide_mod.evalIntConv(alloc, results, v);
             }
             break :blk try val.evalIntConv(results, v);
         },
         .bitcast => blk: {
+            if (v.ty.isVector() or v.operands[0].ty.isVector()) return error.UnsupportedType;
             if (v.ty.totalBits() > 128 or v.operands[0].ty.totalBits() > 128) {
-                break :blk try wide_mod.evalBitcast(state.alloc, results, v);
+                break :blk try wide_mod.evalBitcast(alloc, results, v);
             }
             break :blk try val.evalBitcast(results, v);
         },
@@ -231,30 +310,25 @@ fn evalValue(state: *State, results: []?Result, v: *ir.Value, depth: u32) Error!
         },
         .freeze => blk: {
             if (wide_mod.isWideInt(v.ty)) {
-                break :blk try wide_mod.evalFreeze(state.alloc, results, v);
+                break :blk try wide_mod.evalFreeze(alloc, results, v);
             }
             break :blk try val.evalFreeze(results, v);
         },
-        .ptradd => evalPtrAdd(state, results, v),
-        .alloca => evalAlloca(state, results, v),
-        .load => evalLoad(state, results, v),
-        .store => evalStore(state, results, v),
-        .call => evalCall(state, results, v, depth),
-        .global_addr => evalGlobalAddr(state, v),
-        .br, .brif, .ret, .trap, .unreachable_ => error.InvalidOperand,
+        else => error.InvalidOperand,
     };
 }
 
 fn evalExtract(results: []?Result, v: *ir.Value) Error!Result {
-    const tuple = try val.getResult(results, v.operands[0]);
-    if (!tuple.ty.isTuple()) return error.TypeMismatch;
+    const source = try val.getResult(results, v.operands[0]);
+    if (source.ty.isVector()) return vector_mod.extract(results, v);
+    if (!source.ty.isTuple()) return error.TypeMismatch;
     const index = switch (v.extra) {
         .extract_index => |i| i,
         else => return error.InvalidOperand,
     };
-    if (index >= tuple.elements.len) return error.InvalidOperand;
-    if (tuple.poison) return val.poisonResult(v.ty);
-    const element = tuple.elements[index];
+    if (index >= source.elements.len) return error.InvalidOperand;
+    if (source.poison) return val.poisonResult(v.ty);
+    const element = source.elements[index];
     if (!element.ty.eql(v.ty)) return error.TypeMismatch;
     return element;
 }

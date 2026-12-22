@@ -193,6 +193,17 @@ fn encodeExtra(
             try writer.writeU8(10);
             try writer.writeU32(index);
         },
+        .insert_lane => |lane| {
+            try writer.writeU8(11);
+            try writer.writeU32(lane);
+        },
+        .shuffle => |mask| {
+            try writer.writeU8(12);
+            try writer.writeCount(mask.len);
+            for (mask) |lane| {
+                try writer.writeU32(lane);
+            }
+        },
     }
 }
 
@@ -627,6 +638,20 @@ fn readExtra(
             const index = try reader.readU32();
             return .{ .resolved = .{ .extract_index = index } };
         },
+        11 => {
+            const lane = try reader.readU32();
+            return .{ .resolved = .{ .insert_lane = lane } };
+        },
+        12 => {
+            if (!ty.isVector() or ty.scalable) return error.InvalidShuffleMask;
+            const count = try reader.readCount(4);
+            if (count != ty.lanes) return error.InvalidShuffleMask;
+            const mask = try ctx.alloc.alloc(u32, @as(usize, count));
+            for (mask) |*slot| {
+                slot.* = try reader.readU32();
+            }
+            return .{ .resolved = .{ .shuffle = mask } };
+        },
         else => return error.InvalidExtraTag,
     }
 }
@@ -652,7 +677,7 @@ fn readEdge(
 }
 
 fn decodeOp(tag: u8) !ir.Op {
-    if (tag > @backingInt(ir.Op.extract)) return error.InvalidOpTag;
+    if (tag > @backingInt(ir.Op.shuffle)) return error.InvalidOpTag;
     return @fromBackingInt(@intCast(tag));
 }
 

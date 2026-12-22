@@ -51,6 +51,10 @@ pub const Result = struct {
         return .{ .ty = ty, .elements = elements };
     }
 
+    pub fn fromVector(ty: *const Type, elements: []const Result) Result {
+        return .{ .ty = ty, .elements = elements };
+    }
+
     pub fn deinit(self: Result, gpa: std.mem.Allocator) void {
         if (self.elements.len > 0) {
             for (self.elements) |element| element.deinit(gpa);
