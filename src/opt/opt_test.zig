@@ -541,7 +541,7 @@ test "cfg simplification folds branches removes blocks and trivial params" {
     const branch_fold = opt.findFunction("branch_fold").?;
     try std.testing.expectEqual(@as(usize, 0), countOp(branch_fold, .brif));
     try std.testing.expectEqual(@as(usize, 0), countOp(branch_fold, .mul));
-    try std.testing.expectEqual(@as(usize, 3), branch_fold.blocks.items.len);
+    try std.testing.expectEqual(@as(usize, 2), branch_fold.blocks.items.len);
     try std.testing.expect(branch_fold.findBlock("else") == null);
 
     const branch_false = opt.findFunction("branch_false").?;

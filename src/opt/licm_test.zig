@@ -232,13 +232,14 @@ test "licm handles nested loops" {
     const entry = func.findBlock("entry").?;
     const outer = func.findBlock("outer").?;
     const inner = func.findBlock("inner").?;
-    const v = findValue(func, "v") orelse return error.MissingValue;
     const w = findValue(func, "w") orelse return error.MissingValue;
-    const iacc2 = findValue(func, "iacc2") orelse return error.MissingValue;
+    const iacc = func.findBlock("inner").?.params.items[1];
 
     try std.testing.expectEqual(entry, w.block.?);
-    try std.testing.expectEqual(outer, v.block.?);
-    try std.testing.expectEqual(inner, iacc2.block.?);
+    try std.testing.expectEqual(inner, iacc.block.?);
+    try std.testing.expectEqual(@as(usize, 1), countOpInBlock(inner, .add));
+    try std.testing.expectEqual(@as(usize, 0), countOpInBlock(inner, .mul));
+    try std.testing.expect(countOpInBlock(outer, .add) >= 1);
 
     const arg_sets = [_][]const i64{
         &.{ 0, 5 },

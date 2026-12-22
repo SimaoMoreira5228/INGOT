@@ -12,7 +12,6 @@ pub fn localCse(temp: std.mem.Allocator, func: *ir.Function) !bool {
         var cur = block.first;
         while (cur) |v| : (cur = v.next) {
             if (!eligible(v)) continue;
-            canonicalizeOperands(v);
 
             const hash = hashDefinition(v);
             const gop = try buckets.getOrPut(hash);
@@ -62,13 +61,15 @@ fn isCommutative(op: ir.Op) bool {
     };
 }
 
-fn canonicalizeOperands(v: *Value) void {
-    if (!isCommutative(v.op)) return;
-    if (v.operands.len != 2) return;
-    if (v.operands[0].id <= v.operands[1].id) return;
-    const tmp = v.operands[0];
-    v.operands[0] = v.operands[1];
-    v.operands[1] = tmp;
+fn orderedOperand(v: *const Value, index: usize) *Value {
+    if (v.operands.len != 2) return v.operands[index];
+    if (!isCommutative(v.op)) return v.operands[index];
+    const first = v.operands[0];
+    const second = v.operands[1];
+    if (first.id <= second.id) {
+        return if (index == 0) first else second;
+    }
+    return if (index == 0) second else first;
 }
 
 fn mix(hash: *u64, value: u64) void {
@@ -91,8 +92,8 @@ fn hashDefinition(v: *const Value) u64 {
     mix(&hash, v.trap_code);
     mix(&hash, v.operands.len);
 
-    for (v.operands) |operand| {
-        mix(&hash, operand.id);
+    for (v.operands, 0..) |_, index| {
+        mix(&hash, orderedOperand(v, index).id);
     }
 
     switch (v.extra) {
@@ -132,8 +133,12 @@ fn sameDefinition(a: *const Value, b: *const Value) bool {
     if (a.secret != b.secret) return false;
     if (a.frame_state.len != b.frame_state.len) return false;
 
-    for (a.operands, b.operands) |x, y| {
-        if (x != y) return false;
+    for (a.operands, 0..) |x, index| {
+        const y = b.operands[index];
+        if (x == y) continue;
+        if (!isCommutative(a.op) or a.operands.len != 2) return false;
+        const other = b.operands[1 - index];
+        if (x != other) return false;
     }
 
     return extraEqual(a.extra, b.extra);
