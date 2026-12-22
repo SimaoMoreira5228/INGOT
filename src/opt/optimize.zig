@@ -21,11 +21,17 @@ const slp = @import("../vec/slp.zig");
 const loop_vec = @import("../vec/loop.zig");
 const vec_unit = @import("vec_unit");
 const loops_mod = @import("../analysis/loops.zig");
+const remarks = @import("../diagnostics/remarks.zig");
 
 const max_iterations: usize = 16;
 
+pub const Options = struct {
+    unit: ?*const vec_unit.VecUnit = null,
+    remarks: ?*remarks.Recorder = null,
+};
+
 pub fn optimizeModule(gpa: std.mem.Allocator, module: *ir.Module, opt_level: u8) !void {
-    return optimizeModuleWithVecUnit(gpa, module, opt_level, null);
+    return optimizeModuleWithOptions(gpa, module, opt_level, .{});
 }
 
 pub fn optimizeModuleWithVecUnit(
@@ -34,16 +40,25 @@ pub fn optimizeModuleWithVecUnit(
     opt_level: u8,
     unit: ?*const vec_unit.VecUnit,
 ) !void {
+    return optimizeModuleWithOptions(gpa, module, opt_level, .{ .unit = unit });
+}
+
+pub fn optimizeModuleWithOptions(
+    gpa: std.mem.Allocator,
+    module: *ir.Module,
+    opt_level: u8,
+    options: Options,
+) !void {
     if (opt_level == 0) return;
-    _ = try inliner.inlineModule(gpa, module, opt_level);
+    _ = try inliner.inlineModuleWithRemarks(gpa, module, opt_level, options.remarks);
     for (module.functions.items) |func| {
-        try optimizeFunctionWithVecUnit(gpa, func, opt_level, unit);
+        try optimizeFunctionWithOptions(gpa, func, opt_level, options);
     }
 }
 
 // NOTE: module-level inlining needs the call graph and runs only through optimizeModule.
 pub fn optimizeFunction(gpa: std.mem.Allocator, func: *ir.Function, opt_level: u8) !void {
-    return optimizeFunctionWithVecUnit(gpa, func, opt_level, null);
+    return optimizeFunctionWithOptions(gpa, func, opt_level, .{});
 }
 
 pub fn optimizeFunctionWithVecUnit(
@@ -51,6 +66,15 @@ pub fn optimizeFunctionWithVecUnit(
     func: *ir.Function,
     opt_level: u8,
     unit: ?*const vec_unit.VecUnit,
+) !void {
+    return optimizeFunctionWithOptions(gpa, func, opt_level, .{ .unit = unit });
+}
+
+pub fn optimizeFunctionWithOptions(
+    gpa: std.mem.Allocator,
+    func: *ir.Function,
+    opt_level: u8,
+    options: Options,
 ) !void {
     if (opt_level == 0) return;
 
@@ -108,7 +132,13 @@ pub fn optimizeFunctionWithVecUnit(
                 changed = changed or pre_mem2reg_again;
                 const pre_cfg_again = try cfg.simplifyCfg(temp, func);
                 changed = changed or pre_cfg_again;
-                const loop_vectorized = try loop_vec.vectorizeLoops(temp, func, opt_level, unit);
+                const loop_vectorized = try loop_vec.vectorizeLoopsWithRemarks(
+                    temp,
+                    func,
+                    opt_level,
+                    options.unit,
+                    options.remarks,
+                );
                 changed = changed or loop_vectorized;
             }
         }
@@ -122,7 +152,13 @@ pub fn optimizeFunctionWithVecUnit(
         }
 
         if (opt_level >= 3) {
-            const vectorized = try slp.vectorizeSlp(temp, func, opt_level, unit);
+            const vectorized = try slp.vectorizeSlpWithRemarks(
+                temp,
+                func,
+                opt_level,
+                options.unit,
+                options.remarks,
+            );
             changed = changed or vectorized;
         }
 
