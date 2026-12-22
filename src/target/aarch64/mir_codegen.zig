@@ -14,7 +14,7 @@ const regalloc = @import("../../mir/regalloc.zig");
 const mir_frame = @import("../../mir/frame.zig");
 const mir_analysis = @import("../../mir/analysis.zig");
 const mir_edges = @import("mir_edges.zig");
-const mir_layout = @import("../../mir/layout.zig");
+const shrink = @import("../../mir/shrink.zig");
 const mir_emit = @import("mir_emit.zig");
 const mir_debug = @import("../../mir/debug.zig");
 const debug_info = @import("../../emit/debug_info.zig");
@@ -111,7 +111,7 @@ fn addSp(self: *Emitter, bytes: u32) Error!void {
     try encode.encode_ADD64ri(self.enc, R.sp, R.x16, 0);
 }
 
-fn emitPrologue(self: *Emitter) Error!void {
+fn emitFramePrologue(self: *Emitter) Error!void {
     try encode.encode_STP64pre(self.enc, R.x29, R.x30, R.sp, -16);
     try encode.encode_ADD64ri(self.enc, R.x29, R.sp, 0);
     try subSp(self, self.total_frame);
@@ -126,10 +126,14 @@ fn emitPrologue(self: *Emitter) Error!void {
         const fpr = try mir_config.fprFromId(id);
         try self.storeSlotFpr(fpr, self.callee_fpr_disp[i], 64);
     }
+}
+
+fn emitPrologue(self: *Emitter) Error!void {
+    try emitFramePrologue(self);
     try spillParams(self);
 }
 
-fn emitEpilogue(self: *Emitter) Error!void {
+fn emitFrameEpilogue(self: *Emitter) Error!void {
     for (mir_config.callee_gprs, 0..) |id, i| {
         if (!self.alloc.callee_used[i]) continue;
         const reg = try mir_config.regFromId(id);
@@ -142,7 +146,6 @@ fn emitEpilogue(self: *Emitter) Error!void {
     }
     try addSp(self, self.total_frame);
     try encode.encode_LDP64post(self.enc, R.x29, R.x30, R.sp, 16);
-    try encode.encode_RET(self.enc);
 }
 
 fn edgeHasCopies(self: *const Emitter, edge: mir.Edge) Error!bool {
@@ -169,7 +172,10 @@ fn emitRet(self: *Emitter, inst: mir.Inst) Error!void {
             else => return error.Unsupported,
         }
     }
-    try emitEpilogue(self);
+    if (!self.plan.isFast(self.current_block)) {
+        try emitFrameEpilogue(self);
+    }
+    try encode.encode_RET(self.enc);
 }
 
 fn emitFusedBranch(
@@ -261,7 +267,14 @@ fn emitBlock(self: *Emitter, block_index: u32) Error!void {
     if (block_index >= self.func.blocks.len) return error.InvalidBlock;
     const block = &self.func.blocks[block_index];
     if (block_index >= self.labels.items.len) return error.InvalidBlock;
+    self.current_block = block_index;
     self.labels.items[block_index] = self.enc.len();
+    if (self.plan.prologue_block) |prologue_block| {
+        if (prologue_block == block_index) {
+            try emitFramePrologue(self);
+            self.prologue_end = self.enc.len() - self.start;
+        }
+    }
 
     var terminated = false;
     var index: usize = 0;
@@ -297,7 +310,7 @@ fn emitBlock(self: *Emitter, block_index: u32) Error!void {
 }
 
 fn emitBlocks(self: *Emitter) Error!void {
-    const order = try mir_layout.blockOrder(self.arena, self.func);
+    const order = try shrink.blockOrder(self.arena, self.func, &self.plan);
     for (order, 0..) |block_index, order_index| {
         self.fallthrough_block = if (order_index + 1 < order.len) order[order_index + 1] else null;
         try emitBlock(self, block_index);
@@ -306,17 +319,6 @@ fn emitBlocks(self: *Emitter) Error!void {
 
 pub fn supports(func: *const ir.Function) bool {
     return mir_lower.supports(func, &mir_config.lower_config);
-}
-
-fn computeUseCounts(arena: std.mem.Allocator, func: *const mir.Function) ![]u32 {
-    const counts = try arena.alloc(u32, func.vregs.len);
-    @memset(counts, 0);
-    for (func.blocks) |block| {
-        for (block.insts) |inst| {
-            mir_analysis.addInstUses(counts, inst);
-        }
-    }
-    return counts;
 }
 
 fn alignUp(value: u64, alignment: u64) u64 {
@@ -366,7 +368,7 @@ pub fn compileFunction(
             _ = try mir_sched.schedulePost(arena, mir_func, &alloc, &frame, model, sched_config);
         }
     }
-    const use_counts = try computeUseCounts(arena, mir_func);
+    const use_counts = try mir_analysis.computeUseCounts(arena, mir_func);
 
     const callee_gpr_disp = try arena.alloc(i32, mir_config.callee_gprs.len);
     @memset(callee_gpr_disp, no_disp);
@@ -388,6 +390,8 @@ pub fn compileFunction(
     const total_frame = alignUp(cursor, 16);
     if (total_frame > ct.max_frame_size) return error.OutputTooLarge;
 
+    const plan = try shrink.analyze(arena, mir_func, &alloc, &frame, target_config);
+
     try encode.padTo(enc, 16);
     const start = enc.len();
     if (start > std.math.maxInt(u32)) return error.OutputTooLarge;
@@ -401,6 +405,8 @@ pub fn compileFunction(
         .func = mir_func,
         .alloc = &alloc,
         .frame = frame,
+        .plan = plan,
+        .start = start,
         .callee_gpr_disp = callee_gpr_disp,
         .callee_fpr_disp = callee_fpr_disp,
         .total_frame = @intCast(total_frame),
@@ -413,15 +419,26 @@ pub fn compileFunction(
         try self.labels.append(arena, ct.no_label);
     }
 
-    try emitPrologue(&self);
-    const prologue_end = enc.len() - start;
+    if (plan.frameless or plan.prologue_block != null) {
+        try spillParams(&self);
+    } else {
+        try emitPrologue(&self);
+    }
+    self.prologue_end = enc.len() - start;
     try emitBlocks(&self);
     try self.resolveFixups();
 
     const end = enc.len();
     const size = end - start;
     if (size > std.math.maxInt(u32)) return error.OutputTooLarge;
-    const unwind = try buildUnwind(&alloc, callee_gpr_disp, callee_fpr_disp, total_frame, prologue_end);
+    const unwind = try buildUnwind(
+        &alloc,
+        callee_gpr_disp,
+        callee_fpr_disp,
+        total_frame,
+        plan.frameless,
+        self.prologue_end,
+    );
     if (recorder.locations) |locations| {
         locations.* = .{
             .values = try mir_debug.collectMirLocations(
@@ -448,9 +465,15 @@ fn buildUnwind(
     callee_gpr_disp: []const i32,
     callee_fpr_disp: []const i32,
     total_frame: u64,
+    frameless: bool,
     prologue_end: usize,
 ) Error!ct.UnwindInfo {
     var unwind: ct.UnwindInfo = .{};
+    if (frameless) {
+        unwind.cfa_offset = 0;
+        unwind.prologue_end = 0;
+        return unwind;
+    }
     if (total_frame + 16 > std.math.maxInt(u32)) return error.OutputTooLarge;
     unwind.cfa_offset = @intCast(16 + total_frame);
     if (prologue_end > std.math.maxInt(u32)) return error.OutputTooLarge;

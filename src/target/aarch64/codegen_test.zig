@@ -45,7 +45,9 @@ test "aarch64 compile add function" {
     try std.testing.expect(compiled.functions[0].size > 0);
     try std.testing.expectEqual(@as(usize, 0), compiled.relocs.len);
     try std.testing.expectEqual(@as(usize, 0), compiled.text.len % 4);
-    try std.testing.expectEqualSlices(u8, &.{ 0xFD, 0x7B, 0xBF, 0xA9 }, compiled.text[0..4]);
+    try std.testing.expect(!std.mem.eql(u8, &.{ 0xFD, 0x7B, 0xBF, 0xA9 }, compiled.text[0..4]));
+    const end = compiled.functions[0].offset + compiled.functions[0].size;
+    try std.testing.expectEqualSlices(u8, &.{ 0xC0, 0x03, 0x5F, 0xD6 }, compiled.text[end - 4 .. end]);
 }
 
 test "aarch64 compile emits call and global relocations" {

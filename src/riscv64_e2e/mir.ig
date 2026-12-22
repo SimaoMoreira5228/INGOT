@@ -197,3 +197,20 @@ entry:
   %sum = add.i64 %sel, %cond64
   ret %sum
 }
+
+func @shrink_fast(%x: i64) -> i64 {
+entry:
+  %zero = const.i64 0
+  %cond = icmp.eq.i64 %x, %zero
+  brif %cond, fast, slow
+fast:
+  %answer = const.i64 42
+  ret %answer
+slow:
+  %buf = alloca.i64 4, align 8
+  %p = ptradd %buf, 8
+  store.i64 %p, %x, align 8
+  %v = load.i64 %p, align 8
+  %r = call.i64 @bump(%v)
+  ret %r
+}

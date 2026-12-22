@@ -572,7 +572,11 @@ test "aarch64 mir emits prologue, calls, and records unreachable traps" {
         const start: usize = info.offset;
         const end: usize = start + info.size;
         try std.testing.expectEqual(@as(u32, 0), info.offset % 16);
-        try std.testing.expectEqualSlices(u8, &.{ 0xFD, 0x7B, 0xBF, 0xA9 }, compiled.text[start..][0..4]);
+        if (std.mem.eql(u8, info.name, "with_call")) {
+            try std.testing.expectEqualSlices(u8, &.{ 0xFD, 0x7B, 0xBF, 0xA9 }, compiled.text[start..][0..4]);
+        } else {
+            try std.testing.expect(!std.mem.eql(u8, &.{ 0xFD, 0x7B, 0xBF, 0xA9 }, compiled.text[start..][0..4]));
+        }
         if (std.mem.eql(u8, info.name, "dead")) {
             try std.testing.expectEqualSlices(u8, &.{ 0x00, 0x00, 0x20, 0xD4 }, compiled.text[end - 4 .. end]);
         } else {

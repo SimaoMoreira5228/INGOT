@@ -107,6 +107,7 @@ test {
     _ = @import("jit/jit_callconv_test.zig");
     _ = @import("qbe_test.zig");
     _ = @import("mir/shared_test.zig");
+    _ = @import("mir/shrink_test.zig");
     _ = @import("mir/sched_model_test.zig");
     _ = @import("mir/sched_test.zig");
     _ = @import("mir/ssa_alloc_test.zig");
