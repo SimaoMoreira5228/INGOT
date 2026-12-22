@@ -73,6 +73,13 @@ fn lowerConstFloat(ctx: anytype, v: *Value) !void {
     try ctx.storeRax(v);
 }
 
+fn minSignedValue(bits: u16) u64 {
+    if (bits >= 64) return 0x8000000000000000;
+    const raw: u64 = @as(u64, 1) << @intCast(bits - 1);
+    const shift: u6 = @intCast(64 - bits);
+    return @bitCast(@as(i64, @bitCast(raw << shift)) >> shift);
+}
+
 fn lowerIntBinary(ctx: anytype, v: *Value) !void {
     const bits = v.ty.bits;
     const lhs = v.operands[0];
@@ -97,9 +104,9 @@ fn lowerIntBinary(ctx: anytype, v: *Value) !void {
             if (v.op == .ashr) try ctx.signExtend64(.rax, bits);
             try ctx.loadValueToReg(rhs, .rcx);
             switch (v.op) {
-                .shl => try encode.encode_SHL64rCL(ctx.enc, .rax),
-                .lshr => try encode.encode_SHR64rCL(ctx.enc, .rax),
-                .ashr => try encode.encode_SAR64rCL(ctx.enc, .rax),
+                .shl => try encode.encode_SHL64rCL(ctx.enc, .rax, .rcx),
+                .lshr => try encode.encode_SHR64rCL(ctx.enc, .rax, .rcx),
+                .ashr => try encode.encode_SAR64rCL(ctx.enc, .rax, .rcx),
                 else => return error.Unsupported,
             }
             try ctx.canonicalizeRax(bits);
@@ -107,7 +114,7 @@ fn lowerIntBinary(ctx: anytype, v: *Value) !void {
         .udiv, .urem => {
             try ctx.loadValueToReg(rhs, .rcx);
             try encode.encode_XOR32rr(ctx.enc, .rdx, .rdx);
-            try encode.encode_DIV64r(ctx.enc, .rcx);
+            try encode.encode_DIV64r(ctx.enc, .rax, .rcx);
             if (v.op == .urem) try encode.encode_MOV64rr(ctx.enc, .rax, .rdx);
             try ctx.canonicalizeRax(bits);
         },
@@ -116,7 +123,7 @@ fn lowerIntBinary(ctx: anytype, v: *Value) !void {
             try ctx.loadValueToReg(rhs, .rcx);
             try ctx.signExtend64(.rcx, bits);
             try encode.encode_CQO(ctx.enc);
-            try encode.encode_IDIV64r(ctx.enc, .rcx);
+            try encode.encode_IDIV64r(ctx.enc, .rax, .rcx);
             if (v.op == .srem) try encode.encode_MOV64rr(ctx.enc, .rax, .rdx);
             try ctx.canonicalizeRax(bits);
         },
@@ -130,7 +137,7 @@ fn lowerIntBinary(ctx: anytype, v: *Value) !void {
             try ctx.emitJmp(done);
             try ctx.bindLabel(do_div);
             try encode.encode_XOR32rr(ctx.enc, .rdx, .rdx);
-            try encode.encode_DIV64r(ctx.enc, .rcx);
+            try encode.encode_DIV64r(ctx.enc, .rax, .rcx);
             if (v.op == .urem_safe) try encode.encode_MOV64rr(ctx.enc, .rax, .rdx);
             try ctx.canonicalizeRax(bits);
             try ctx.bindLabel(done);
@@ -147,10 +154,7 @@ fn lowerIntBinary(ctx: anytype, v: *Value) !void {
             try ctx.bindLabel(do_div);
             try ctx.signExtend64(.rax, bits);
             try ctx.signExtend64(.rcx, bits);
-            const min_value: u64 = if (bits >= 64)
-                0x8000000000000000
-            else
-                @as(u64, 1) << @intCast(bits - 1);
+            const min_value = minSignedValue(bits);
             try encode.encode_MOV64ri(ctx.enc, .rdx, min_value);
             try encode.encode_CMP64rr(ctx.enc, .rax, .rdx);
             try ctx.emitJcc(.ne, real_div);
@@ -161,7 +165,7 @@ fn lowerIntBinary(ctx: anytype, v: *Value) !void {
             try ctx.emitJmp(done);
             try ctx.bindLabel(real_div);
             try encode.encode_CQO(ctx.enc);
-            try encode.encode_IDIV64r(ctx.enc, .rcx);
+            try encode.encode_IDIV64r(ctx.enc, .rax, .rcx);
             if (v.op == .srem_safe) try encode.encode_MOV64rr(ctx.enc, .rax, .rdx);
             try ctx.canonicalizeRax(bits);
             try ctx.bindLabel(done);

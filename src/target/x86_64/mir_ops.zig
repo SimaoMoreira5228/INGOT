@@ -4,13 +4,17 @@ const encode = @import("x86_64_gen");
 const mir_memory = @import("mir_memory.zig");
 const mir_call = @import("mir_call.zig");
 const mir_float = @import("mir_float.zig");
+const mir_isel = @import("mir_isel.zig");
 
 fn loadImmToReg(ctx: anytype, reg: encode.Reg, value: u64) !void {
     if (value == 0) {
+        _ = try mir_isel.requireInst(.XOR32rr);
         try encode.encode_XOR32rr(ctx.enc, reg, reg);
     } else if (value <= std.math.maxInt(u32)) {
+        _ = try mir_isel.requireInst(.MOV32ri);
         try encode.encode_MOV32ri(ctx.enc, reg, @intCast(value));
     } else {
+        _ = try mir_isel.requireInst(.MOV64ri);
         try encode.encode_MOV64ri(ctx.enc, reg, value);
     }
 }
@@ -20,66 +24,78 @@ fn loadImmToRax(ctx: anytype, value: u64) !void {
 }
 
 fn emitAluImm(ctx: anytype, op: mir.Op, reg: encode.Reg, value: i32, bits: u16) !void {
-    if (bits == 32) {
-        const short = value >= -128 and value <= 127;
-        switch (op) {
-            .add => if (short) try encode.encode_ADD32ri8(ctx.enc, reg, value) else try encode.encode_ADD32ri32(ctx.enc, reg, value),
-            .sub => if (short) try encode.encode_SUB32ri8(ctx.enc, reg, value) else try encode.encode_SUB32ri32(ctx.enc, reg, value),
-            .and_ => if (short) try encode.encode_AND32ri8(ctx.enc, reg, value) else try encode.encode_AND32ri32(ctx.enc, reg, value),
-            .or_ => if (short) try encode.encode_OR32ri8(ctx.enc, reg, value) else try encode.encode_OR32ri32(ctx.enc, reg, value),
-            .xor => if (short) try encode.encode_XOR32ri8(ctx.enc, reg, value) else try encode.encode_XOR32ri32(ctx.enc, reg, value),
-            else => return error.Unsupported,
-        }
-        return;
-    }
-    switch (op) {
-        .add => try encode.encode_ADD64ri32(ctx.enc, reg, value),
-        .sub => try encode.encode_SUB64ri32(ctx.enc, reg, value),
-        .and_ => try encode.encode_AND64ri32(ctx.enc, reg, value),
-        .or_ => try encode.encode_OR64ri32(ctx.enc, reg, value),
-        .xor => try encode.encode_XOR64ri32(ctx.enc, reg, value),
+    const id = try mir_isel.aluImmId(op, value, bits);
+    switch (id) {
+        .ADD32ri8 => try encode.encode_ADD32ri8(ctx.enc, reg, value),
+        .ADD32ri32 => try encode.encode_ADD32ri32(ctx.enc, reg, value),
+        .SUB32ri8 => try encode.encode_SUB32ri8(ctx.enc, reg, value),
+        .SUB32ri32 => try encode.encode_SUB32ri32(ctx.enc, reg, value),
+        .AND32ri8 => try encode.encode_AND32ri8(ctx.enc, reg, value),
+        .AND32ri32 => try encode.encode_AND32ri32(ctx.enc, reg, value),
+        .OR32ri8 => try encode.encode_OR32ri8(ctx.enc, reg, value),
+        .OR32ri32 => try encode.encode_OR32ri32(ctx.enc, reg, value),
+        .XOR32ri8 => try encode.encode_XOR32ri8(ctx.enc, reg, value),
+        .XOR32ri32 => try encode.encode_XOR32ri32(ctx.enc, reg, value),
+        .ADD64ri32 => try encode.encode_ADD64ri32(ctx.enc, reg, value),
+        .SUB64ri32 => try encode.encode_SUB64ri32(ctx.enc, reg, value),
+        .AND64ri32 => try encode.encode_AND64ri32(ctx.enc, reg, value),
+        .OR64ri32 => try encode.encode_OR64ri32(ctx.enc, reg, value),
+        .XOR64ri32 => try encode.encode_XOR64ri32(ctx.enc, reg, value),
         else => return error.Unsupported,
     }
 }
 
 fn emitShiftImm(ctx: anytype, op: mir.Op, reg: encode.Reg, amount: u8, bits: u16) !void {
-    if (bits == 32) {
-        switch (op) {
-            .shl => try encode.encode_SHL32ri8(ctx.enc, reg, amount),
-            .lshr => try encode.encode_SHR32ri8(ctx.enc, reg, amount),
-            .ashr => try encode.encode_SAR32ri8(ctx.enc, reg, amount),
-            else => return error.Unsupported,
-        }
-        return;
-    }
-    switch (op) {
-        .shl => try encode.encode_SHL64ri8(ctx.enc, reg, amount),
-        .lshr => try encode.encode_SHR64ri8(ctx.enc, reg, amount),
-        .ashr => try encode.encode_SAR64ri8(ctx.enc, reg, amount),
+    const id = try mir_isel.shiftImmId(op, bits);
+    switch (id) {
+        .SHL32ri8 => try encode.encode_SHL32ri8(ctx.enc, reg, amount),
+        .SHR32ri8 => try encode.encode_SHR32ri8(ctx.enc, reg, amount),
+        .SAR32ri8 => try encode.encode_SAR32ri8(ctx.enc, reg, amount),
+        .SHL64ri8 => try encode.encode_SHL64ri8(ctx.enc, reg, amount),
+        .SHR64ri8 => try encode.encode_SHR64ri8(ctx.enc, reg, amount),
+        .SAR64ri8 => try encode.encode_SAR64ri8(ctx.enc, reg, amount),
         else => return error.Unsupported,
     }
 }
 
 fn emitRegBinOp(ctx: anytype, op: mir.Op, dst: encode.Reg, src: encode.Reg, bits: u16) !void {
-    if (bits == 32) {
-        switch (op) {
-            .add => try encode.encode_ADD32rr(ctx.enc, dst, src),
-            .sub => try encode.encode_SUB32rr(ctx.enc, dst, src),
-            .mul => try encode.encode_IMUL32rr(ctx.enc, dst, src),
-            .and_ => try encode.encode_AND32rr(ctx.enc, dst, src),
-            .or_ => try encode.encode_OR32rr(ctx.enc, dst, src),
-            .xor => try encode.encode_XOR32rr(ctx.enc, dst, src),
-            else => return error.Unsupported,
-        }
-        return;
+    const id = try mir_isel.regBinId(op, bits);
+    switch (id) {
+        .ADD32rr => try encode.encode_ADD32rr(ctx.enc, dst, src),
+        .SUB32rr => try encode.encode_SUB32rr(ctx.enc, dst, src),
+        .IMUL32rr => try encode.encode_IMUL32rr(ctx.enc, dst, src),
+        .AND32rr => try encode.encode_AND32rr(ctx.enc, dst, src),
+        .OR32rr => try encode.encode_OR32rr(ctx.enc, dst, src),
+        .XOR32rr => try encode.encode_XOR32rr(ctx.enc, dst, src),
+        .ADD64rr => try encode.encode_ADD64rr(ctx.enc, dst, src),
+        .SUB64rr => try encode.encode_SUB64rr(ctx.enc, dst, src),
+        .IMUL64rr => try encode.encode_IMUL64rr(ctx.enc, dst, src),
+        .AND64rr => try encode.encode_AND64rr(ctx.enc, dst, src),
+        .OR64rr => try encode.encode_OR64rr(ctx.enc, dst, src),
+        .XOR64rr => try encode.encode_XOR64rr(ctx.enc, dst, src),
+        else => return error.Unsupported,
     }
-    switch (op) {
-        .add => try encode.encode_ADD64rr(ctx.enc, dst, src),
-        .sub => try encode.encode_SUB64rr(ctx.enc, dst, src),
-        .mul => try encode.encode_IMUL64rr(ctx.enc, dst, src),
-        .and_ => try encode.encode_AND64rr(ctx.enc, dst, src),
-        .or_ => try encode.encode_OR64rr(ctx.enc, dst, src),
-        .xor => try encode.encode_XOR64rr(ctx.enc, dst, src),
+}
+
+fn emitShiftReg(ctx: anytype, op: mir.Op, reg: encode.Reg, bits: u16) !void {
+    const id = try mir_isel.shiftRegId(op, bits);
+    switch (id) {
+        .SHL32rCL => try encode.encode_SHL32rCL(ctx.enc, reg, .rcx),
+        .SHR32rCL => try encode.encode_SHR32rCL(ctx.enc, reg, .rcx),
+        .SAR32rCL => try encode.encode_SAR32rCL(ctx.enc, reg, .rcx),
+        .SHL64rCL => try encode.encode_SHL64rCL(ctx.enc, reg, .rcx),
+        .SHR64rCL => try encode.encode_SHR64rCL(ctx.enc, reg, .rcx),
+        .SAR64rCL => try encode.encode_SAR64rCL(ctx.enc, reg, .rcx),
+        else => return error.Unsupported,
+    }
+}
+
+fn encodeDivide(ctx: anytype, id: encode.InstId, divisor: encode.Reg) !void {
+    switch (id) {
+        .DIV32r => try encode.encode_DIV32r(ctx.enc, .rax, divisor),
+        .DIV64r => try encode.encode_DIV64r(ctx.enc, .rax, divisor),
+        .IDIV32r => try encode.encode_IDIV32r(ctx.enc, .rax, divisor),
+        .IDIV64r => try encode.encode_IDIV64r(ctx.enc, .rax, divisor),
         else => return error.Unsupported,
     }
 }
@@ -158,6 +174,13 @@ fn emitMove(ctx: anytype, inst: mir.Inst) !void {
 
 fn emitConstInt(ctx: anytype, inst: mir.Inst) !void {
     const dst = inst.dst orelse return error.MissingSlot;
+    if (inst.imm == 0) {
+        _ = try mir_isel.requireInst(.XOR32rr);
+    } else if (inst.imm <= std.math.maxInt(u32)) {
+        _ = try mir_isel.requireOpName("const.i32", 1, &.{.MOV32ri});
+    } else {
+        _ = try mir_isel.requireOpName("const.i64", 1, &.{.MOV64ri});
+    }
     if (try ctx.gprLocation(dst)) |dreg| {
         try loadImmToReg(ctx, dreg, inst.imm);
         return;
@@ -172,6 +195,33 @@ fn emitConstFloat(ctx: anytype, inst: mir.Inst) !void {
     try ctx.storeRaw(dst, .rax);
 }
 
+fn minSignedValue(bits: u16) u64 {
+    if (bits >= 64) return 0x8000000000000000;
+    const raw: u64 = @as(u64, 1) << @intCast(bits - 1);
+    const shift: u6 = @intCast(64 - bits);
+    return @bitCast(@as(i64, @bitCast(raw << shift)) >> shift);
+}
+
+fn emitLea(ctx: anytype, bits: u16, dst: encode.Reg, addr: encode.AddrMode) !void {
+    const id = try mir_isel.leaId(bits);
+    switch (id) {
+        .LEA32rm => try encode.encode_LEA32rm(ctx.enc, dst, addr),
+        .LEA64rm => try encode.encode_LEA64rm(ctx.enc, dst, addr),
+        else => return error.Unsupported,
+    }
+}
+
+fn emitMulImm(ctx: anytype, bits: u16, dst: encode.Reg, src: encode.Reg, imm: i32) !void {
+    const sel_bits: u16 = if (bits == 32) 32 else 64;
+    const expected: []const encode.InstId = if (sel_bits == 32) &.{.IMUL32rri} else &.{.IMUL64rri};
+    const id = try mir_isel.requirePattern(.mul, sel_bits, null, expected);
+    switch (id) {
+        .IMUL32rri => try encode.encode_IMUL32rri(ctx.enc, dst, src, imm),
+        .IMUL64rri => try encode.encode_IMUL64rri(ctx.enc, dst, src, imm),
+        else => return error.Unsupported,
+    }
+}
+
 fn emitIntBinary(ctx: anytype, inst: mir.Inst) !void {
     const dst = inst.dst orelse return error.MissingSlot;
     const bits = inst.ty.bits;
@@ -183,34 +233,21 @@ fn emitIntBinary(ctx: anytype, inst: mir.Inst) !void {
         if (try ctx.gprLocation(dst)) |dreg| {
             if (inst.op == .add) {
                 if (try ctx.gprLocation(lhs_imm)) |lreg| {
-                    if (is32) {
-                        try encode.encode_LEA32rm(ctx.enc, dreg, .{ .base = lreg, .disp = imm });
-                    } else {
-                        try encode.encode_LEA64rm(ctx.enc, dreg, .{ .base = lreg, .disp = imm });
-                    }
+                    try emitLea(ctx, bits, dreg, .{ .base = lreg, .disp = imm });
                     if (!is32) try ctx.canonicalizeReg(dreg, bits);
                     return;
                 }
             }
             if (inst.op == .sub and imm != std.math.minInt(i32)) {
                 if (try ctx.gprLocation(lhs_imm)) |lreg| {
-                    const delta = -imm;
-                    if (is32) {
-                        try encode.encode_LEA32rm(ctx.enc, dreg, .{ .base = lreg, .disp = delta });
-                    } else {
-                        try encode.encode_LEA64rm(ctx.enc, dreg, .{ .base = lreg, .disp = delta });
-                    }
+                    try emitLea(ctx, bits, dreg, .{ .base = lreg, .disp = -imm });
                     if (!is32) try ctx.canonicalizeReg(dreg, bits);
                     return;
                 }
             }
             if (inst.op == .mul) {
                 if (try ctx.gprLocation(lhs_imm)) |lreg| {
-                    if (is32) {
-                        try encode.encode_IMUL32rri(ctx.enc, dreg, lreg, imm);
-                    } else {
-                        try encode.encode_IMUL64rri(ctx.enc, dreg, lreg, imm);
-                    }
+                    try emitMulImm(ctx, bits, dreg, lreg, imm);
                     if (!is32) try ctx.canonicalizeReg(dreg, bits);
                     return;
                 }
@@ -218,13 +255,7 @@ fn emitIntBinary(ctx: anytype, inst: mir.Inst) !void {
             try ctx.loadRaw(lhs_imm, dreg);
             switch (inst.op) {
                 .add, .sub, .and_, .or_, .xor => try emitAluImm(ctx, inst.op, dreg, imm, bits),
-                .mul => {
-                    if (is32) {
-                        try encode.encode_IMUL32rri(ctx.enc, dreg, dreg, imm);
-                    } else {
-                        try encode.encode_IMUL64rri(ctx.enc, dreg, dreg, imm);
-                    }
-                },
+                .mul => try emitMulImm(ctx, bits, dreg, dreg, imm),
                 .shl, .lshr, .ashr => {
                     if (inst.op == .ashr and !is32) try ctx.signExtend64(dreg, bits);
                     try emitShiftImm(ctx, inst.op, dreg, shiftAmount(inst.imm), bits);
@@ -238,13 +269,7 @@ fn emitIntBinary(ctx: anytype, inst: mir.Inst) !void {
         try ctx.loadRaw(lhs_imm, .rax);
         switch (inst.op) {
             .add, .sub, .and_, .or_, .xor => try emitAluImm(ctx, inst.op, .rax, imm, bits),
-            .mul => {
-                if (is32) {
-                    try encode.encode_IMUL32rri(ctx.enc, .rax, .rax, imm);
-                } else {
-                    try encode.encode_IMUL64rri(ctx.enc, .rax, .rax, imm);
-                }
-            },
+            .mul => try emitMulImm(ctx, bits, .rax, .rax, imm),
             .shl, .lshr, .ashr => {
                 if (inst.op == .ashr and !is32) try ctx.signExtend64(.rax, bits);
                 try emitShiftImm(ctx, inst.op, .rax, shiftAmount(inst.imm), bits);
@@ -265,34 +290,35 @@ fn emitIntBinary(ctx: anytype, inst: mir.Inst) !void {
                 const lhs_reg = try ctx.gprLocation(lhs);
                 const rhs_reg = try ctx.gprLocation(rhs);
                 if (inst.op == .add and lhs_reg != null and rhs_reg != null) {
-                    if (is32) {
-                        try encode.encode_LEA32rm(ctx.enc, dreg, .{ .base = lhs_reg.?, .index = rhs_reg.?, .scale = 1, .disp = 0 });
-                    } else {
-                        try encode.encode_LEA64rm(ctx.enc, dreg, .{ .base = lhs_reg.?, .index = rhs_reg.?, .scale = 1, .disp = 0 });
-                    }
+                    try emitLea(ctx, bits, dreg, .{ .base = lhs_reg.?, .index = rhs_reg.?, .scale = 1, .disp = 0 });
                     if (!is32) try ctx.canonicalizeReg(dreg, bits);
                     return;
                 }
                 if (rhs_reg != null and rhs_reg.? == dreg) {
                     if (inst.op == .sub) {
                         try ctx.loadRaw(lhs, .rax);
-                        if (is32) {
-                            try encode.encode_SUB32rr(ctx.enc, .rax, dreg);
-                            try encode.encode_MOV32rr(ctx.enc, dreg, .rax);
-                        } else {
-                            try encode.encode_SUB64rr(ctx.enc, .rax, dreg);
-                            try encode.encode_MOV64rr(ctx.enc, dreg, .rax);
-                            try ctx.canonicalizeReg(dreg, bits);
+                        const sel_bits: u16 = if (is32) 32 else 64;
+                        const expected: []const encode.InstId = if (is32) &.{.SUB32rr} else &.{.SUB64rr};
+                        const id = try mir_isel.requirePattern(.sub, sel_bits, null, expected);
+                        switch (id) {
+                            .SUB32rr => {
+                                try encode.encode_SUB32rr(ctx.enc, .rax, dreg);
+                                _ = try mir_isel.requireInst(.MOV32rr);
+                                try encode.encode_MOV32rr(ctx.enc, dreg, .rax);
+                            },
+                            .SUB64rr => {
+                                try encode.encode_SUB64rr(ctx.enc, .rax, dreg);
+                                _ = try mir_isel.requireInst(.MOV64rr);
+                                try encode.encode_MOV64rr(ctx.enc, dreg, .rax);
+                                try ctx.canonicalizeReg(dreg, bits);
+                            },
+                            else => return error.Unsupported,
                         }
                         return;
                     }
                     if (lhs_reg) |lreg| {
                         if (inst.op == .add) {
-                            if (is32) {
-                                try encode.encode_LEA32rm(ctx.enc, dreg, .{ .base = lreg, .index = dreg, .scale = 1, .disp = 0 });
-                            } else {
-                                try encode.encode_LEA64rm(ctx.enc, dreg, .{ .base = lreg, .index = dreg, .scale = 1, .disp = 0 });
-                            }
+                            try emitLea(ctx, bits, dreg, .{ .base = lreg, .index = dreg, .scale = 1, .disp = 0 });
                         } else {
                             try emitRegBinOp(ctx, inst.op, dreg, lreg, bits);
                         }
@@ -317,22 +343,8 @@ fn emitIntBinary(ctx: anytype, inst: mir.Inst) !void {
                 try ctx.loadRaw(rhs, .rcx);
                 try ctx.loadRaw(lhs, dreg);
                 if (inst.op == .ashr and !is32) try ctx.signExtend64(dreg, bits);
-                if (is32) {
-                    switch (inst.op) {
-                        .shl => try encode.encode_SHL32rCL(ctx.enc, dreg),
-                        .lshr => try encode.encode_SHR32rCL(ctx.enc, dreg),
-                        .ashr => try encode.encode_SAR32rCL(ctx.enc, dreg),
-                        else => return error.Unsupported,
-                    }
-                } else {
-                    switch (inst.op) {
-                        .shl => try encode.encode_SHL64rCL(ctx.enc, dreg),
-                        .lshr => try encode.encode_SHR64rCL(ctx.enc, dreg),
-                        .ashr => try encode.encode_SAR64rCL(ctx.enc, dreg),
-                        else => return error.Unsupported,
-                    }
-                    try ctx.canonicalizeReg(dreg, bits);
-                }
+                try emitShiftReg(ctx, inst.op, dreg, bits);
+                if (!is32) try ctx.canonicalizeReg(dreg, bits);
                 return;
             },
             else => {},
@@ -354,84 +366,97 @@ fn emitIntBinary(ctx: anytype, inst: mir.Inst) !void {
         .shl, .lshr, .ashr => {
             if (inst.op == .ashr and !is32) try ctx.signExtend64(.rax, bits);
             try ctx.loadRaw(rhs, .rcx);
-            if (is32) {
-                switch (inst.op) {
-                    .shl => try encode.encode_SHL32rCL(ctx.enc, .rax),
-                    .lshr => try encode.encode_SHR32rCL(ctx.enc, .rax),
-                    .ashr => try encode.encode_SAR32rCL(ctx.enc, .rax),
-                    else => return error.Unsupported,
-                }
-            } else {
-                switch (inst.op) {
-                    .shl => try encode.encode_SHL64rCL(ctx.enc, .rax),
-                    .lshr => try encode.encode_SHR64rCL(ctx.enc, .rax),
-                    .ashr => try encode.encode_SAR64rCL(ctx.enc, .rax),
-                    else => return error.Unsupported,
+            try emitShiftReg(ctx, inst.op, .rax, bits);
+            if (!is32) try ctx.canonicalizeRax(bits);
+        },
+        .udiv, .urem, .udiv_safe, .urem_safe => {
+            const expected: []const encode.InstId = if (is32) &.{.DIV32r} else &.{.DIV64r};
+            const div_id = try mir_isel.requireDiv(inst.op, bits, expected);
+            const is_safe = inst.op == .udiv_safe or inst.op == .urem_safe;
+            const is_rem = inst.op == .urem or inst.op == .urem_safe;
+            try ctx.loadRaw(rhs, .rcx);
+            if (!is_safe) {
+                _ = try mir_isel.requireInst(.XOR32rr);
+                try encode.encode_XOR32rr(ctx.enc, .rdx, .rdx);
+                try encodeDivide(ctx, div_id, .rcx);
+                if (is_rem) {
+                    _ = try mir_isel.requireInst(.MOV64rr);
+                    try encode.encode_MOV64rr(ctx.enc, .rax, .rdx);
                 }
                 try ctx.canonicalizeRax(bits);
+            } else {
+                const do_div = try ctx.newLabel();
+                const done = try ctx.newLabel();
+                _ = try mir_isel.requireInst(.TEST64rr);
+                try encode.encode_TEST64rr(ctx.enc, .rcx, .rcx);
+                try ctx.emitJcc(.ne, do_div);
+                _ = try mir_isel.requireInst(.XOR32rr);
+                try encode.encode_XOR32rr(ctx.enc, .rax, .rax);
+                try ctx.emitJmp(done);
+                try ctx.bindLabel(do_div);
+                _ = try mir_isel.requireInst(.XOR32rr);
+                try encode.encode_XOR32rr(ctx.enc, .rdx, .rdx);
+                try encodeDivide(ctx, div_id, .rcx);
+                if (is_rem) {
+                    _ = try mir_isel.requireInst(.MOV64rr);
+                    try encode.encode_MOV64rr(ctx.enc, .rax, .rdx);
+                }
+                try ctx.canonicalizeRax(bits);
+                try ctx.bindLabel(done);
             }
         },
-        .udiv, .urem => {
+        .sdiv, .srem, .sdiv_safe, .srem_safe => {
+            const expected: []const encode.InstId = if (is32) &.{.IDIV32r} else &.{.IDIV64r};
+            const div_id = try mir_isel.requireDiv(inst.op, bits, expected);
+            const is_safe = inst.op == .sdiv_safe or inst.op == .srem_safe;
+            const is_rem = inst.op == .srem or inst.op == .srem_safe;
             try ctx.loadRaw(rhs, .rcx);
-            try encode.encode_XOR32rr(ctx.enc, .rdx, .rdx);
-            try encode.encode_DIV64r(ctx.enc, .rcx);
-            if (inst.op == .urem) try encode.encode_MOV64rr(ctx.enc, .rax, .rdx);
-            try ctx.canonicalizeRax(bits);
-        },
-        .sdiv, .srem => {
-            try ctx.signExtend64(.rax, bits);
-            try ctx.loadRaw(rhs, .rcx);
-            try ctx.signExtend64(.rcx, bits);
-            try encode.encode_CQO(ctx.enc);
-            try encode.encode_IDIV64r(ctx.enc, .rcx);
-            if (inst.op == .srem) try encode.encode_MOV64rr(ctx.enc, .rax, .rdx);
-            try ctx.canonicalizeRax(bits);
-        },
-        .udiv_safe, .urem_safe => {
-            try ctx.loadRaw(rhs, .rcx);
-            const do_div = try ctx.newLabel();
-            const done = try ctx.newLabel();
-            try encode.encode_TEST64rr(ctx.enc, .rcx, .rcx);
-            try ctx.emitJcc(.ne, do_div);
-            try encode.encode_XOR32rr(ctx.enc, .rax, .rax);
-            try ctx.emitJmp(done);
-            try ctx.bindLabel(do_div);
-            try encode.encode_XOR32rr(ctx.enc, .rdx, .rdx);
-            try encode.encode_DIV64r(ctx.enc, .rcx);
-            if (inst.op == .urem_safe) try encode.encode_MOV64rr(ctx.enc, .rax, .rdx);
-            try ctx.canonicalizeRax(bits);
-            try ctx.bindLabel(done);
-        },
-        .sdiv_safe, .srem_safe => {
-            try ctx.loadRaw(rhs, .rcx);
-            const do_div = try ctx.newLabel();
-            const real_div = try ctx.newLabel();
-            const done = try ctx.newLabel();
-            try encode.encode_TEST64rr(ctx.enc, .rcx, .rcx);
-            try ctx.emitJcc(.ne, do_div);
-            try encode.encode_XOR32rr(ctx.enc, .rax, .rax);
-            try ctx.emitJmp(done);
-            try ctx.bindLabel(do_div);
-            try ctx.signExtend64(.rax, bits);
-            try ctx.signExtend64(.rcx, bits);
-            const min_value: u64 = if (bits >= 64)
-                0x8000000000000000
-            else
-                @as(u64, 1) << @intCast(bits - 1);
-            try encode.encode_MOV64ri(ctx.enc, .rdx, min_value);
-            try encode.encode_CMP64rr(ctx.enc, .rax, .rdx);
-            try ctx.emitJcc(.ne, real_div);
-            try encode.encode_MOV64ri(ctx.enc, .rdx, std.math.maxInt(u64));
-            try encode.encode_CMP64rr(ctx.enc, .rcx, .rdx);
-            try ctx.emitJcc(.ne, real_div);
-            try encode.encode_XOR32rr(ctx.enc, .rax, .rax);
-            try ctx.emitJmp(done);
-            try ctx.bindLabel(real_div);
-            try encode.encode_CQO(ctx.enc);
-            try encode.encode_IDIV64r(ctx.enc, .rcx);
-            if (inst.op == .srem_safe) try encode.encode_MOV64rr(ctx.enc, .rax, .rdx);
-            try ctx.canonicalizeRax(bits);
-            try ctx.bindLabel(done);
+            if (!is_safe) {
+                try ctx.signExtend64(.rax, bits);
+                try ctx.signExtend64(.rcx, bits);
+                _ = try mir_isel.requireInst(.CQO);
+                try encode.encode_CQO(ctx.enc);
+                try encodeDivide(ctx, div_id, .rcx);
+                if (is_rem) {
+                    _ = try mir_isel.requireInst(.MOV64rr);
+                    try encode.encode_MOV64rr(ctx.enc, .rax, .rdx);
+                }
+                try ctx.canonicalizeRax(bits);
+            } else {
+                const do_div = try ctx.newLabel();
+                const real_div = try ctx.newLabel();
+                const done = try ctx.newLabel();
+                _ = try mir_isel.requireInst(.TEST64rr);
+                try encode.encode_TEST64rr(ctx.enc, .rcx, .rcx);
+                try ctx.emitJcc(.ne, do_div);
+                _ = try mir_isel.requireInst(.XOR32rr);
+                try encode.encode_XOR32rr(ctx.enc, .rax, .rax);
+                try ctx.emitJmp(done);
+                try ctx.bindLabel(do_div);
+                try ctx.signExtend64(.rax, bits);
+                try ctx.signExtend64(.rcx, bits);
+                const min_value = minSignedValue(bits);
+                _ = try mir_isel.requireInst(.MOV64ri);
+                try encode.encode_MOV64ri(ctx.enc, .rdx, min_value);
+                _ = try mir_isel.requireInst(.CMP64rr);
+                try encode.encode_CMP64rr(ctx.enc, .rax, .rdx);
+                try ctx.emitJcc(.ne, real_div);
+                try encode.encode_MOV64ri(ctx.enc, .rdx, std.math.maxInt(u64));
+                try encode.encode_CMP64rr(ctx.enc, .rcx, .rdx);
+                try ctx.emitJcc(.ne, real_div);
+                try encode.encode_XOR32rr(ctx.enc, .rax, .rax);
+                try ctx.emitJmp(done);
+                try ctx.bindLabel(real_div);
+                _ = try mir_isel.requireInst(.CQO);
+                try encode.encode_CQO(ctx.enc);
+                try encodeDivide(ctx, div_id, .rcx);
+                if (is_rem) {
+                    _ = try mir_isel.requireInst(.MOV64rr);
+                    try encode.encode_MOV64rr(ctx.enc, .rax, .rdx);
+                }
+                try ctx.canonicalizeRax(bits);
+                try ctx.bindLabel(done);
+            }
         },
         else => return error.Unsupported,
     }
@@ -450,6 +475,7 @@ pub fn emitIcmpFlags(ctx: anytype, inst: mir.Inst) !encode.Condition {
     const narrow_signed = signed and lhs_ty.kind == .int and lhs_ty.bits < 64;
 
     if (inst.imm_operand == .rhs) {
+        _ = try mir_isel.requirePattern(.icmp, 64, pred, &.{.CMP64ri32});
         if (narrow_signed) {
             try ctx.loadRaw(lhs, .rax);
             try ctx.signExtend64(.rax, lhs_ty.bits);
@@ -461,6 +487,7 @@ pub fn emitIcmpFlags(ctx: anytype, inst: mir.Inst) !encode.Condition {
             try encode.encode_CMP64ri32(ctx.enc, .rax, imm32Of(inst.imm));
         }
     } else {
+        _ = try mir_isel.requirePattern(.icmp, 64, pred, &.{.CMP64rr});
         const rhs = inst.operands[1];
         if (narrow_signed) {
             try ctx.loadRaw(lhs, .rax);
@@ -503,6 +530,8 @@ pub fn emitIcmpFlags(ctx: anytype, inst: mir.Inst) !encode.Condition {
 fn emitIcmp(ctx: anytype, inst: mir.Inst) !void {
     const dst = inst.dst orelse return error.MissingSlot;
     const cond = try emitIcmpFlags(ctx, inst);
+    _ = try mir_isel.requireInst(.SETccReg);
+    _ = try mir_isel.requireCast(.zext, 8, 32, &.{.MOVZX32r8});
 
     if (try ctx.gprLocation(dst)) |dreg| {
         try encode.encode_SETccReg(ctx.enc, cond, dreg);
@@ -519,6 +548,34 @@ fn emitIntCast(ctx: anytype, inst: mir.Inst) !void {
     const dst = inst.dst orelse return error.MissingSlot;
     const src = inst.operands[0];
     const src_ty = ctx.func.vregs[src].ty;
+    const src_bits = src_ty.bits;
+    const dst_bits = inst.ty.bits;
+    const expected: []const encode.InstId = switch (inst.op) {
+        .sext => switch (src_bits) {
+            1 => &.{.SHL64ri8},
+            8 => &.{.MOVSX64r8},
+            16 => &.{.MOVSX64r16},
+            32 => &.{.MOVSXD64},
+            else => return error.Unsupported,
+        },
+        .zext => switch (src_bits) {
+            1 => &.{.AND32ri8},
+            8 => &.{.MOVZX32r8},
+            16 => &.{.MOVZX32r16},
+            32 => &.{.MOV32rr},
+            64 => &.{.MOV64rr},
+            else => return error.Unsupported,
+        },
+        .trunc => switch (dst_bits) {
+            1 => &.{.AND32ri8},
+            8 => &.{.MOVZX32r8},
+            16 => &.{.MOVZX32r16},
+            32 => &.{.MOV32rr},
+            else => return error.Unsupported,
+        },
+        else => return error.Unsupported,
+    };
+    _ = try mir_isel.requireCast(inst.op, src_bits, dst_bits, expected);
 
     if (try ctx.gprLocation(dst)) |dreg| {
         try ctx.loadRaw(src, dreg);
@@ -548,6 +605,18 @@ fn emitIntCast(ctx: anytype, inst: mir.Inst) !void {
 fn emitBitcast(ctx: anytype, inst: mir.Inst) !void {
     const dst = inst.dst orelse return error.MissingSlot;
     const src = inst.operands[0];
+    const src_ty = ctx.func.vregs[src].ty;
+    const bits: u16 = if (inst.ty.isPointer()) 64 else inst.ty.bits;
+    if (src_ty.isFloat()) {
+        const expected: []const encode.InstId = if (bits == 32) &.{.MOVDXmmGpr32} else &.{.MOVQXmmGpr64};
+        _ = try mir_isel.requireBitcast(false, bits, expected);
+    } else {
+        _ = try mir_isel.requireInst(.MOV64rr);
+    }
+    if (inst.ty.isFloat()) {
+        const expected: []const encode.InstId = if (bits == 32) &.{.MOVDGprXmm32} else &.{.MOVQGprXmm64};
+        _ = try mir_isel.requireBitcast(true, bits, expected);
+    }
     if (try ctx.gprLocation(dst)) |dreg| {
         try ctx.loadRaw(src, dreg);
         return;
@@ -561,13 +630,20 @@ fn emitSelect(ctx: anytype, inst: mir.Inst) !void {
     const cond = inst.operands[0];
     const if_true = inst.operands[1];
     const if_false = inst.operands[2];
+    const expected: []const encode.InstId = if (inst.ty.bits == 32) &.{.CMOV32rr} else &.{.CMOV64rr};
+    const id = try mir_isel.requireSelect(inst.ty.bits, expected);
+    _ = try mir_isel.requireInst(.TEST64rr);
 
     if (try ctx.gprLocation(dst)) |dreg| {
         try ctx.loadRaw(if_false, dreg);
         try ctx.loadRaw(if_true, .rcx);
         try ctx.loadRaw(cond, .rdx);
         try encode.encode_TEST64rr(ctx.enc, .rdx, .rdx);
-        try encode.encode_CMOV64rr(ctx.enc, .ne, dreg, .rcx);
+        switch (id) {
+            .CMOV32rr => try encode.encode_CMOV32rr(ctx.enc, .ne, dreg, .rcx),
+            .CMOV64rr => try encode.encode_CMOV64rr(ctx.enc, .ne, dreg, .rcx),
+            else => return error.Unsupported,
+        }
         return;
     }
 
@@ -575,7 +651,11 @@ fn emitSelect(ctx: anytype, inst: mir.Inst) !void {
     try ctx.loadRaw(if_true, .rcx);
     try ctx.loadRaw(cond, .rdx);
     try encode.encode_TEST64rr(ctx.enc, .rdx, .rdx);
-    try encode.encode_CMOV64rr(ctx.enc, .ne, .rax, .rcx);
+    switch (id) {
+        .CMOV32rr => try encode.encode_CMOV32rr(ctx.enc, .ne, .rax, .rcx),
+        .CMOV64rr => try encode.encode_CMOV64rr(ctx.enc, .ne, .rax, .rcx),
+        else => return error.Unsupported,
+    }
     try ctx.storeRaw(dst, .rax);
 }
 
@@ -589,23 +669,27 @@ fn emitPtrAdd(ctx: anytype, inst: mir.Inst) !void {
         if (try ctx.gprLocation(dst)) |dreg| {
             if (fits) {
                 if (try ctx.gprLocation(base)) |breg| {
-                    try encode.encode_LEA64rm(ctx.enc, dreg, .{ .base = breg, .disp = @intCast(signed) });
+                    try emitLea(ctx, 64, dreg, .{ .base = breg, .disp = @intCast(signed) });
                     return;
                 }
                 try ctx.loadRaw(base, dreg);
+                _ = try mir_isel.requirePattern(.add, 64, null, &.{.ADD64ri32});
                 try encode.encode_ADD64ri32(ctx.enc, dreg, @intCast(signed));
                 return;
             }
             try ctx.loadRaw(base, dreg);
             try loadImmToReg(ctx, .rcx, inst.imm);
+            _ = try mir_isel.requirePattern(.add, 64, null, &.{.ADD64rr});
             try encode.encode_ADD64rr(ctx.enc, dreg, .rcx);
             return;
         }
         try ctx.loadRaw(base, .rax);
         if (fits) {
+            _ = try mir_isel.requirePattern(.add, 64, null, &.{.ADD64ri32});
             try encode.encode_ADD64ri32(ctx.enc, .rax, @intCast(signed));
         } else {
             try loadImmToReg(ctx, .rcx, inst.imm);
+            _ = try mir_isel.requirePattern(.add, 64, null, &.{.ADD64rr});
             try encode.encode_ADD64rr(ctx.enc, .rax, .rcx);
         }
         try ctx.storeRaw(dst, .rax);
@@ -614,6 +698,7 @@ fn emitPtrAdd(ctx: anytype, inst: mir.Inst) !void {
 
     const offset = inst.operands[1];
     const offset_ty = ctx.func.vregs[offset].ty;
+    _ = try mir_isel.requirePattern(.add, 64, null, &.{.ADD64rr});
 
     if (try ctx.gprLocation(dst)) |dreg| {
         try ctx.loadRaw(base, dreg);

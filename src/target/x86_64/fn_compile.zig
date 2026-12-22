@@ -3,6 +3,7 @@ const ir = @import("../../ir/ir.zig");
 const types = @import("../../ir/types.zig");
 const encode = @import("x86_64_gen");
 const lower = @import("lower.zig");
+const mir_isel = @import("mir_isel.zig");
 const abi = @import("abi.zig");
 const ct = @import("codegen_types.zig");
 const debug_info = @import("../../emit/debug_info.zig");
@@ -192,10 +193,22 @@ pub const FnCompiler = struct {
 
     pub fn canonicalizeReg(self: *FnCompiler, reg: Reg, bits: u16) Error!void {
         switch (bits) {
-            1 => try encode.encode_AND32ri8(self.enc, reg, 1),
-            8 => try encode.encode_MOVZX32r8(self.enc, reg, reg),
-            16 => try encode.encode_MOVZX32r16(self.enc, reg, reg),
-            32 => try encode.encode_MOV32rr(self.enc, reg, reg),
+            1 => {
+                _ = try mir_isel.requirePattern(.and_, 32, null, &.{.AND32ri8});
+                try encode.encode_AND32ri8(self.enc, reg, 1);
+            },
+            8 => {
+                _ = try mir_isel.requireCast(.zext, 8, 32, &.{.MOVZX32r8});
+                try encode.encode_MOVZX32r8(self.enc, reg, reg);
+            },
+            16 => {
+                _ = try mir_isel.requireCast(.zext, 16, 32, &.{.MOVZX32r16});
+                try encode.encode_MOVZX32r16(self.enc, reg, reg);
+            },
+            32 => {
+                _ = try mir_isel.requireInst(.MOV32rr);
+                try encode.encode_MOV32rr(self.enc, reg, reg);
+            },
             64 => {},
             else => return error.Unsupported,
         }
@@ -208,12 +221,23 @@ pub const FnCompiler = struct {
     pub fn signExtend64(self: *FnCompiler, reg: Reg, bits: u16) Error!void {
         switch (bits) {
             1 => {
+                _ = try mir_isel.requirePattern(.shl, 64, null, &.{.SHL64ri8});
                 try encode.encode_SHL64ri8(self.enc, reg, 63);
+                _ = try mir_isel.requirePattern(.ashr, 64, null, &.{.SAR64ri8});
                 try encode.encode_SAR64ri8(self.enc, reg, 63);
             },
-            8 => try encode.encode_MOVSX64r8(self.enc, reg, reg),
-            16 => try encode.encode_MOVSX64r16(self.enc, reg, reg),
-            32 => try encode.encode_MOVSXD64(self.enc, reg, reg),
+            8 => {
+                _ = try mir_isel.requireCast(.sext, 8, 64, &.{.MOVSX64r8});
+                try encode.encode_MOVSX64r8(self.enc, reg, reg);
+            },
+            16 => {
+                _ = try mir_isel.requireCast(.sext, 16, 64, &.{.MOVSX64r16});
+                try encode.encode_MOVSX64r16(self.enc, reg, reg);
+            },
+            32 => {
+                _ = try mir_isel.requireCast(.sext, 32, 64, &.{.MOVSXD64});
+                try encode.encode_MOVSXD64(self.enc, reg, reg);
+            },
             64 => {},
             else => return error.Unsupported,
         }
@@ -431,6 +455,7 @@ pub const FnCompiler = struct {
     }
 
     fn lowerInstruction(self: *FnCompiler, v: *Value) Error!void {
+        try mir_isel.validateFallbackValue(v);
         switch (v.op) {
             .param => {},
             .const_int,

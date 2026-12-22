@@ -231,7 +231,11 @@ pub fn emitEncoders(out: *Out, program: *const analyze.Program) EmitError!void {
         }
         try out.print(") Error!void {{\n", .{});
 
-        for (info.operands) |operand| {
+        for (info.operands, 0..) |operand, oi| {
+            if (form.roles[oi].kind == .none) {
+                try out.print("_ = {s};\n", .{operand.name});
+                continue;
+            }
             if (operand.ty.kind != .reg) continue;
             if (regClassIsXmm(spec, operand.ty.class_id)) {
                 try out.print("const ix_{s}: u32 = {s};\n", .{ operand.name, operand.name });
@@ -243,6 +247,7 @@ pub fn emitEncoders(out: *Out, program: *const analyze.Program) EmitError!void {
 
         for (info.operands, 0..) |operand, oi| {
             const role = form.roles[oi];
+            if (role.kind == .none) continue;
             if (operand.ty.kind == .mem and role.kind == .mem) {
                 try out.print(
                     \\if ({s}.index) |__idx| {{
@@ -340,7 +345,7 @@ pub fn emitEncoders(out: *Out, program: *const analyze.Program) EmitError!void {
 
 fn emitDecRoleName(out: *Out, role: analyze.X86RoleKind) EmitError!void {
     switch (role) {
-        .none => return error.InvalidField,
+        .none => try out.print("none", .{}),
         .reg_modrm_reg => try out.print("reg_modrm_reg", .{}),
         .reg_modrm_rm => try out.print("reg_modrm_rm", .{}),
         .reg_opcode => try out.print("reg_opcode", .{}),
@@ -371,6 +376,7 @@ fn rexModeValue(mode: analyze.X86RexMode) u8 {
 pub fn emitDecoder(out: *Out, program: *const analyze.Program) EmitError!void {
     try out.print(
         \\const X86DecRole = enum(u8) {{
+        \\    none,
         \\    reg_modrm_reg,
         \\    reg_modrm_rm,
         \\    reg_opcode,
@@ -580,6 +586,7 @@ pub fn emitDecoder(out: *Out, program: *const analyze.Program) EmitError!void {
         \\            .reg_modrm_rm => decoded.operands[i] = .{{ .reg = (@as(u8, modrm & 7)) | (if (rex_b) @as(u8, 8) else 0) }},
         \\            .reg_opcode => decoded.operands[i] = .{{ .reg = (@as(u8, last_opcode & 7)) | (if (rex_b) @as(u8, 8) else 0) }},
         \\            .cond_opcode => decoded.operands[i] = .{{ .cond = last_opcode & 0x0F }},
+        \\            .none => decoded.operands[i] = .{{ .reg = 0 }},
         \\            .mem => {{
         \\                if (!has_mem) return null;
         \\                decoded.operands[i] = .{{ .mem = mem_operand }};

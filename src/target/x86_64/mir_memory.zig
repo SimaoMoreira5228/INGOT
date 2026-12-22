@@ -2,6 +2,7 @@ const std = @import("std");
 const mir = @import("../../mir/mir.zig");
 const encode = @import("x86_64_gen");
 const mir_config = @import("mir_config.zig");
+const mir_isel = @import("mir_isel.zig");
 
 const AddrOperand = encode.AddrMode;
 
@@ -132,8 +133,59 @@ fn emitStoreFloat(ctx: anytype, addr: AddrOperand, xmm: u8, ty: mir.MirType) !vo
     }
 }
 
+fn loadName(buf: []u8, ty: mir.MirType, bits: u16) ![]const u8 {
+    const kind: []const u8 = if (ty.isFloat()) "f" else "i";
+    const name_bits: u16 = if (!ty.isFloat() and bits == 1) 8 else bits;
+    return mir_isel.patternName(buf, "load", kind, name_bits);
+}
+
+fn storeName(buf: []u8, ty: mir.MirType, bits: u16) ![]const u8 {
+    const kind: []const u8 = if (ty.isFloat()) "f" else "i";
+    const name_bits: u16 = if (!ty.isFloat() and bits == 1) 8 else bits;
+    return mir_isel.patternName(buf, "store", kind, name_bits);
+}
+
+fn validateLoad(ty: mir.MirType, bits: u16) !void {
+    var name_buf: [32]u8 = undefined;
+    const name = try loadName(&name_buf, ty, bits);
+    if (ty.isFloat()) {
+        if (bits != 32 and bits != 64) return error.Unsupported;
+        const expected: []const encode.InstId = if (bits == 32) &.{.MOVSSrm} else &.{.MOVSDrm};
+        _ = try mir_isel.requireOpName(name, 1, expected);
+        return;
+    }
+    const expected: []const encode.InstId = switch (bits) {
+        1, 8 => &.{.MOVZX32m8},
+        16 => &.{.MOVZX32m16},
+        32 => &.{.MOV32rm},
+        64 => &.{.MOV64rm},
+        else => return error.Unsupported,
+    };
+    _ = try mir_isel.requireOpName(name, 1, expected);
+}
+
+fn validateStore(ty: mir.MirType, bits: u16) !void {
+    var name_buf: [32]u8 = undefined;
+    const name = try storeName(&name_buf, ty, bits);
+    if (ty.isFloat()) {
+        if (bits != 32 and bits != 64) return error.Unsupported;
+        const expected: []const encode.InstId = if (bits == 32) &.{.MOVSSmr} else &.{.MOVSDmr};
+        _ = try mir_isel.requireOpName(name, 2, expected);
+        return;
+    }
+    const expected: []const encode.InstId = switch (bits) {
+        1, 8 => &.{.MOV8mr},
+        16 => &.{.MOV16mr},
+        32 => &.{.MOV32mr},
+        64 => &.{.MOV64mr},
+        else => return error.Unsupported,
+    };
+    _ = try mir_isel.requireOpName(name, 2, expected);
+}
+
 pub fn emitAlloca(ctx: anytype, inst: mir.Inst) !void {
     const dst = inst.dst orelse return error.MissingSlot;
+    _ = try mir_isel.requirePattern(.ptradd, 64, null, &.{.LEA64rm});
     const disp = try ctx.allocaDisp(dst);
     if (try ctx.gprLocation(dst)) |dreg| {
         try encode.encode_LEA64rm(ctx.enc, dreg, .{ .base = .rsp, .disp = disp });
@@ -146,6 +198,8 @@ pub fn emitAlloca(ctx: anytype, inst: mir.Inst) !void {
 pub fn emitLoad(ctx: anytype, inst: mir.Inst) !void {
     const dst = inst.dst orelse return error.MissingSlot;
     const ty = ctx.func.vregs[dst].ty;
+    const bits: u16 = if (ty.isPointer()) 64 else ty.bits;
+    try validateLoad(ty, bits);
     const base_vreg: ?mir.VReg = if (inst.addr_alloca != null) null else inst.operands[0];
     const addr = try resolveAddress(ctx, inst, base_vreg);
 
@@ -170,12 +224,15 @@ pub fn emitLoad(ctx: anytype, inst: mir.Inst) !void {
 pub fn emitStore(ctx: anytype, inst: mir.Inst) !void {
     const value = if (inst.addr_alloca != null) inst.operands[0] else inst.operands[1];
     const ty = ctx.func.vregs[value].ty;
+    const bits: u16 = if (ty.isPointer()) 64 else ty.bits;
+    try validateStore(ty, bits);
     const base_vreg: ?mir.VReg = if (inst.addr_alloca != null) null else inst.operands[0];
     const addr = try resolveAddress(ctx, inst, base_vreg);
 
     const value_location = try ctx.locationOf(value);
     switch (value_location) {
         .gpr => |id| {
+            if (ty.kind == .float) return error.Unsupported;
             const reg = try mir_config.regFromId(id);
             try emitStoreBits(ctx, addr, reg, ty);
             return;
@@ -185,7 +242,13 @@ pub fn emitStore(ctx: anytype, inst: mir.Inst) !void {
             try emitStoreFloat(ctx, addr, xmm, ty);
             return;
         },
-        .slot => {},
+        .slot => {
+            if (ty.kind == .float) {
+                try ctx.loadFloat(value, 0);
+                try emitStoreFloat(ctx, addr, 0, ty);
+                return;
+            }
+        },
         .unused => return error.MissingSlot,
     }
 
@@ -199,6 +262,7 @@ pub fn emitGlobalAddr(ctx: anytype, inst: mir.Inst) !void {
         .symbol => |s| s,
         else => return error.Unsupported,
     };
+    _ = try mir_isel.requireOpName("global_addr", 1, &.{.LEA64rip});
     const dst_gpr = try ctx.gprLocation(dst);
     const target_reg: encode.Reg = dst_gpr orelse .rax;
     try encode.encode_LEA64rip(ctx.enc, target_reg, 0);

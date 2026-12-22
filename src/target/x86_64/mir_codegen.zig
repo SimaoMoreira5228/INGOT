@@ -5,6 +5,8 @@ const ct = @import("codegen_types.zig");
 const encode = @import("x86_64_gen");
 const mir_config = @import("mir_config.zig");
 const mir_ops = @import("mir_ops.zig");
+const mir_call = @import("mir_call.zig");
+const mir_isel = @import("mir_isel.zig");
 const mir_lower = @import("../../mir/lower.zig");
 const mir_opt = @import("../../mir/opt.zig");
 const regalloc = @import("../../mir/regalloc.zig");
@@ -103,10 +105,12 @@ pub const Emitter = struct {
         const ty = self.func.vregs[vreg].ty;
         switch (location) {
             .gpr => |id| {
+                try mir_isel.requireRawGprMove();
                 const reg = try mir_config.regFromId(id);
                 if (reg != dst) try encode.encode_MOV64rr(self.enc, dst, reg);
             },
             .fpr => |xmm| {
+                try mir_isel.requireRawFprMove(true, ty.bits);
                 if (ty.bits == 32) {
                     try encode.encode_MOVDXmmGpr32(self.enc, dst, xmm);
                 } else {
@@ -115,7 +119,9 @@ pub const Emitter = struct {
             },
             .slot => {
                 const disp = try self.valueDisp(vreg);
-                if (ty.isFloat() and ty.bits == 32) {
+                const float32 = ty.isFloat() and ty.bits == 32;
+                try mir_isel.requireSlotRawLoad(float32);
+                if (float32) {
                     try encode.encode_MOV32rm(self.enc, dst, .{ .base = .rsp, .disp = disp });
                 } else {
                     try encode.encode_MOV64rm(self.enc, dst, .{ .base = .rsp, .disp = disp });
@@ -130,10 +136,12 @@ pub const Emitter = struct {
         const ty = self.func.vregs[vreg].ty;
         switch (location) {
             .gpr => |id| {
+                try mir_isel.requireRawGprMove();
                 const reg = try mir_config.regFromId(id);
                 if (reg != src) try encode.encode_MOV64rr(self.enc, reg, src);
             },
             .fpr => |xmm| {
+                try mir_isel.requireRawFprMove(false, ty.bits);
                 if (ty.bits == 32) {
                     try encode.encode_MOVDGprXmm32(self.enc, xmm, src);
                 } else {
@@ -142,6 +150,7 @@ pub const Emitter = struct {
             },
             .slot => {
                 const disp = try self.valueDisp(vreg);
+                try mir_isel.requireSlotRawStore();
                 try encode.encode_MOV64mr(self.enc, src, .{ .base = .rsp, .disp = disp });
             },
             .unused => return error.MissingSlot,
@@ -154,6 +163,7 @@ pub const Emitter = struct {
         const is_f32 = ty.bits == 32;
         switch (location) {
             .fpr => |xmm| if (xmm != dst_xmm) {
+                try mir_isel.requireFloatMove(true, false, ty.bits);
                 if (is_f32) {
                     try encode.encode_MOVSSrr(self.enc, dst_xmm, xmm);
                 } else {
@@ -162,6 +172,7 @@ pub const Emitter = struct {
             },
             .slot => {
                 const disp = try self.valueDisp(vreg);
+                try mir_isel.requireFloatMove(true, true, ty.bits);
                 if (is_f32) {
                     try encode.encode_MOVSSrm(self.enc, dst_xmm, .{ .base = .rsp, .disp = disp });
                 } else {
@@ -179,6 +190,7 @@ pub const Emitter = struct {
         const is_f32 = ty.bits == 32;
         switch (location) {
             .fpr => |xmm| if (xmm != src_xmm) {
+                try mir_isel.requireFloatMove(false, false, ty.bits);
                 if (is_f32) {
                     try encode.encode_MOVSSrr(self.enc, xmm, src_xmm);
                 } else {
@@ -187,6 +199,7 @@ pub const Emitter = struct {
             },
             .slot => {
                 const disp = try self.valueDisp(vreg);
+                try mir_isel.requireFloatMove(false, true, ty.bits);
                 if (is_f32) {
                     try encode.encode_MOVSSmr(self.enc, src_xmm, .{ .base = .rsp, .disp = disp });
                 } else {
@@ -200,10 +213,22 @@ pub const Emitter = struct {
 
     pub fn canonicalizeReg(self: *Emitter, reg: encode.Reg, bits: u16) Error!void {
         switch (bits) {
-            1 => try encode.encode_AND32ri8(self.enc, reg, 1),
-            8 => try encode.encode_MOVZX32r8(self.enc, reg, reg),
-            16 => try encode.encode_MOVZX32r16(self.enc, reg, reg),
-            32 => try encode.encode_MOV32rr(self.enc, reg, reg),
+            1 => {
+                _ = try mir_isel.requirePattern(.and_, 32, null, &.{.AND32ri8});
+                try encode.encode_AND32ri8(self.enc, reg, 1);
+            },
+            8 => {
+                _ = try mir_isel.requireCast(.zext, 8, 32, &.{.MOVZX32r8});
+                try encode.encode_MOVZX32r8(self.enc, reg, reg);
+            },
+            16 => {
+                _ = try mir_isel.requireCast(.zext, 16, 32, &.{.MOVZX32r16});
+                try encode.encode_MOVZX32r16(self.enc, reg, reg);
+            },
+            32 => {
+                _ = try mir_isel.requireInst(.MOV32rr);
+                try encode.encode_MOV32rr(self.enc, reg, reg);
+            },
             64 => {},
             else => return error.Unsupported,
         }
@@ -216,12 +241,23 @@ pub const Emitter = struct {
     pub fn signExtend64(self: *Emitter, reg: encode.Reg, bits: u16) Error!void {
         switch (bits) {
             1 => {
+                _ = try mir_isel.requirePattern(.shl, 64, null, &.{.SHL64ri8});
                 try encode.encode_SHL64ri8(self.enc, reg, 63);
+                _ = try mir_isel.requirePattern(.ashr, 64, null, &.{.SAR64ri8});
                 try encode.encode_SAR64ri8(self.enc, reg, 63);
             },
-            8 => try encode.encode_MOVSX64r8(self.enc, reg, reg),
-            16 => try encode.encode_MOVSX64r16(self.enc, reg, reg),
-            32 => try encode.encode_MOVSXD64(self.enc, reg, reg),
+            8 => {
+                _ = try mir_isel.requireCast(.sext, 8, 64, &.{.MOVSX64r8});
+                try encode.encode_MOVSX64r8(self.enc, reg, reg);
+            },
+            16 => {
+                _ = try mir_isel.requireCast(.sext, 16, 64, &.{.MOVSX64r16});
+                try encode.encode_MOVSX64r16(self.enc, reg, reg);
+            },
+            32 => {
+                _ = try mir_isel.requireCast(.sext, 32, 64, &.{.MOVSXD64});
+                try encode.encode_MOVSXD64(self.enc, reg, reg);
+            },
             64 => {},
             else => return error.Unsupported,
         }
@@ -246,6 +282,7 @@ pub const Emitter = struct {
             .offset = @intCast(offset),
             .code = code,
         });
+        _ = try mir_isel.requireInst(.UD2);
         try encode.encode_UD2(self.enc);
     }
 
@@ -256,12 +293,14 @@ pub const Emitter = struct {
     }
 
     pub fn emitJmp(self: *Emitter, label: u32) Error!void {
+        _ = try mir_isel.requireOpName("br", 1, &.{.JMPrel32});
         try encode.encode_JMPrel32(self.enc, 0);
         const patch = self.enc.len() - 4;
         try self.fixups.append(self.arena, .{ .patch = patch, .label = label });
     }
 
     pub fn emitJcc(self: *Emitter, cond: encode.Condition, label: u32) Error!void {
+        _ = try mir_isel.requireOpName("brif", 2, &.{.JCCrel32});
         try encode.encode_JCCrel32(self.enc, cond, 0);
         const patch = self.enc.len() - 4;
         try self.fixups.append(self.arena, .{ .patch = patch, .label = label });
@@ -284,86 +323,6 @@ pub const Emitter = struct {
         }
     }
 
-    fn storeParams(self: *Emitter) Error!void {
-        var int_index: usize = 0;
-        var float_index: usize = 0;
-        for (self.func.params) |vreg| {
-            if (vreg >= self.func.vregs.len) return error.MissingSlot;
-            const ty = self.func.vregs[vreg].ty;
-            const location = try self.locationOf(vreg);
-            switch (ty.kind) {
-                .float => {
-                    if (ty.bits != 32 and ty.bits != 64) return error.Unsupported;
-                    if (float_index >= 8) return error.Unsupported;
-                    const xmm: u8 = @intCast(float_index);
-                    float_index += 1;
-                    const is_f32 = ty.bits == 32;
-                    switch (location) {
-                        .fpr => |dst| if (dst != xmm) {
-                            if (is_f32) {
-                                try encode.encode_MOVSSrr(self.enc, dst, xmm);
-                            } else {
-                                try encode.encode_MOVSDrr(self.enc, dst, xmm);
-                            }
-                        },
-                        .slot => {
-                            const disp = try self.valueDisp(vreg);
-                            if (is_f32) {
-                                try encode.encode_MOVSSmr(self.enc, xmm, .{ .base = .rsp, .disp = disp });
-                            } else {
-                                try encode.encode_MOVSDmr(self.enc, xmm, .{ .base = .rsp, .disp = disp });
-                            }
-                        },
-                        .gpr => return error.Unsupported,
-                        .unused => return error.MissingSlot,
-                    }
-                },
-                .ptr, .ref => {
-                    if (int_index >= int_arg_regs.len) return error.Unsupported;
-                    const src = int_arg_regs[int_index];
-                    int_index += 1;
-                    switch (location) {
-                        .gpr => |id| {
-                            const dst = try mir_config.regFromId(id);
-                            if (dst != src) try encode.encode_MOV64rr(self.enc, dst, src);
-                        },
-                        .slot => {
-                            const disp = try self.valueDisp(vreg);
-                            try encode.encode_MOV64mr(self.enc, src, .{ .base = .rsp, .disp = disp });
-                        },
-                        .fpr => return error.Unsupported,
-                        .unused => return error.MissingSlot,
-                    }
-                },
-                .int => {
-                    if (int_index >= int_arg_regs.len) return error.Unsupported;
-                    const src = int_arg_regs[int_index];
-                    int_index += 1;
-                    switch (location) {
-                        .gpr => |id| {
-                            const dst = try mir_config.regFromId(id);
-                            if (dst != src) try encode.encode_MOV64rr(self.enc, dst, src);
-                            try self.canonicalizeReg(dst, ty.bits);
-                        },
-                        .slot => {
-                            const disp = try self.valueDisp(vreg);
-                            if (ty.bits == 64) {
-                                try encode.encode_MOV64mr(self.enc, src, .{ .base = .rsp, .disp = disp });
-                            } else {
-                                try encode.encode_MOV64rr(self.enc, .rax, src);
-                                try self.canonicalizeRax(ty.bits);
-                                try encode.encode_MOV64mr(self.enc, .rax, .{ .base = .rsp, .disp = disp });
-                            }
-                        },
-                        .fpr => return error.Unsupported,
-                        .unused => return error.MissingSlot,
-                    }
-                },
-                else => return error.Unsupported,
-            }
-        }
-    }
-
     fn emitPrologue(self: *Emitter) Error!void {
         for (mir_config.callee_gprs, 0..) |id, i| {
             if (!self.alloc.callee_used[i]) continue;
@@ -377,7 +336,7 @@ pub const Emitter = struct {
                 try encode.encode_SUB64ri32(self.enc, .rsp, @bitCast(self.frame.frame_size));
             }
         }
-        try self.storeParams();
+        try mir_call.storeParams(self);
     }
 
     fn emitEpilogue(self: *Emitter) Error!void {
@@ -411,6 +370,7 @@ pub const Emitter = struct {
     }
 
     fn emitRet(self: *Emitter, inst: mir.Inst) Error!void {
+        _ = try mir_isel.requireOpName("ret", 0, &.{.RET64});
         if (self.func.ret_ty.kind != .void) {
             if (inst.operands.len != 1) return error.Unsupported;
             const value = inst.operands[0];
