@@ -402,7 +402,8 @@ const escape_source =
     \\global @gptr: ptr
     \\func @sink(%p: ptr, %v: i64) -> void {
     \\entry:
-    \\  store.i64 %p, %v, align 8
+    \\  %s = secret add.i64 %v, %v
+    \\  store.i64 %p, %s, align 8
     \\  ret
     \\}
     \\func @escape_call(%x: i64) -> i64 {
@@ -487,6 +488,7 @@ test "mem2reg leaves escaping volatile and incompatible allocas untouched" {
     try optimizeChecked(opt);
 
     const untouched = [_][]const u8{
+        "escape_call",
         "escape_ptradd",
         "escape_store_ptr",
         "volatile_local",
@@ -501,9 +503,8 @@ test "mem2reg leaves escaping volatile and incompatible allocas untouched" {
         try std.testing.expectEqual(@as(usize, 1), countOp(func, .alloca));
     }
 
-    try std.testing.expectEqual(@as(usize, 0), countOp(opt.findFunction("escape_call").?, .alloca));
-    try std.testing.expectEqual(@as(usize, 0), countOp(opt.findFunction("escape_call").?, .load));
-    try std.testing.expectEqual(@as(usize, 0), countOp(opt.findFunction("escape_call").?, .store));
+    try std.testing.expectEqual(@as(usize, 1), countOp(opt.findFunction("escape_call").?, .load));
+    try std.testing.expectEqual(@as(usize, 1), countOp(opt.findFunction("escape_call").?, .store));
     try std.testing.expectEqual(@as(usize, 0), countOp(opt.findFunction("escape_ptradd").?, .load));
     try std.testing.expectEqual(@as(usize, 1), countOp(opt.findFunction("escape_ptradd").?, .store));
     try std.testing.expectEqual(@as(usize, 2), countOp(opt.findFunction("escape_store_ptr").?, .store));
