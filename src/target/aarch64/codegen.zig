@@ -8,6 +8,7 @@ const abi = @import("abi.zig");
 const ct = @import("codegen_types.zig");
 const fn_compile = @import("fn_compile.zig");
 const mir_codegen = @import("mir_codegen.zig");
+const debug_info = @import("../../emit/debug_info.zig");
 
 const Type = types.Type;
 const Function = ir.Function;
@@ -50,8 +51,15 @@ pub fn compileModule(gpa: std.mem.Allocator, module: *ir.Module, options: Compil
     var traps: std.ArrayList(TrapInfo) = .empty;
     errdefer traps.deinit(gpa);
 
+    var debug_lines: std.ArrayList(ct.DebugLine) = .empty;
+    defer debug_lines.deinit(gpa);
+    const recorder = debug_info.Recorder{
+        .gpa = gpa,
+        .lines = if (options.debug_info) &debug_lines else null,
+    };
+
     for (module.functions.items) |func| {
-        const info = try compileFunction(gpa, arena, func, &enc, &relocs, &traps);
+        const info = try compileFunction(gpa, arena, func, &enc, &relocs, &traps, recorder);
         try functions.append(gpa, info);
     }
 
@@ -73,6 +81,16 @@ pub fn compileModule(gpa: std.mem.Allocator, module: *ir.Module, options: Compil
     errdefer gpa.free(data_slice);
     const global_slice = try globals.toOwnedSlice(gpa);
     errdefer gpa.free(global_slice);
+    const line_slice: []ct.DebugLine = if (options.debug_info and debug_lines.items.len > 0)
+        try debug_lines.toOwnedSlice(gpa)
+    else
+        &.{};
+    errdefer if (line_slice.len > 0) gpa.free(line_slice);
+    const source_files: []const []const u8 = if (options.debug_info)
+        try debug_info.copySourceFiles(gpa, module)
+    else
+        &.{};
+    errdefer debug_info.freeSourceFiles(gpa, source_files);
 
     return .{
         .text = text,
@@ -81,6 +99,8 @@ pub fn compileModule(gpa: std.mem.Allocator, module: *ir.Module, options: Compil
         .data = data_slice,
         .globals = global_slice,
         .traps = trap_slice,
+        .debug_lines = line_slice,
+        .source_files = source_files,
     };
 }
 
@@ -125,9 +145,10 @@ fn compileFunction(
     enc: *encode.Encoder,
     relocs: *std.ArrayList(Reloc),
     traps: *std.ArrayList(TrapInfo),
+    recorder: debug_info.Recorder,
 ) Error!FunctionInfo {
     if (mir_codegen.supports(func)) {
-        return mir_codegen.compileFunction(gpa, arena, func, enc, relocs, traps);
+        return mir_codegen.compileFunction(gpa, arena, func, enc, relocs, traps, recorder);
     }
 
     var custom = try abi.resolveConvention(arena, func);
@@ -184,22 +205,44 @@ fn compileFunction(
         .custom = custom,
         .preserved = preserved,
         .preserve_slots = &.{},
+        .recorder = recorder,
     };
 
     const frame = try self.layout();
     try self.emitPrologue(frame);
+    const prologue_end = enc.len() - start;
     try self.emitBlocks();
     try self.resolveFixups();
 
     const end = enc.len();
     const size = end - start;
     if (size > std.math.maxInt(u32)) return error.OutputTooLarge;
+    const unwind = try buildFallbackUnwind(&self, frame, prologue_end);
 
     return .{
         .name = func.name,
         .offset = @intCast(start),
         .size = @intCast(size),
+        .unwind = unwind,
     };
+}
+
+fn buildFallbackUnwind(self: *const FnCompiler, frame: u32, prologue_end: usize) Error!ct.UnwindInfo {
+    var unwind: ct.UnwindInfo = .{};
+    unwind.cfa_offset = 16 + frame;
+    if (prologue_end > std.math.maxInt(u32)) return error.OutputTooLarge;
+    unwind.prologue_end = @intCast(prologue_end);
+    try unwind.addSavedReg(29, 16);
+    try unwind.addSavedReg(30, 8);
+    for (self.preserved, 0..) |item, i| {
+        if (i >= self.preserve_slots.len) return error.MissingSlot;
+        const offset: i32 = @intCast(16 + self.preserve_slots[i]);
+        switch (item) {
+            .gpr => |reg| try unwind.addSavedReg(@intCast(reg), offset),
+            .fpr => |fpr| try unwind.addSavedReg(64 + @as(u16, fpr), offset),
+        }
+    }
+    return unwind;
 }
 
 fn funcHasCustomCall(func: *Function) bool {

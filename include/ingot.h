@@ -136,6 +136,7 @@ IG_API ig_status ig_module_add_callconv(ig_module *module, const ig_callconv_des
 IG_API int ig_module_has_callconv(ig_module *module, const char *name, ig_target_arch target);
 IG_API ig_func *ig_module_find_func(ig_module *module, const char *name);
 IG_API ig_global *ig_global_new(ig_module *module, const char *name, ig_type *ty, int is_extern);
+IG_API int ig_module_add_source_file(ig_module *module, const char *path);
 IG_API ig_status ig_module_verify(ig_module *module);
 
 IG_API ig_type *ig_type_void(ig_context *ctx);
@@ -148,6 +149,7 @@ IG_API ig_type *ig_type_vector(ig_context *ctx, uint32_t lanes, ig_type *elem, i
 IG_API ig_type *ig_type_tuple(ig_context *ctx, ig_type **elems, size_t count);
 
 IG_API ig_builder *ig_builder_new(ig_func *func);
+IG_API ig_status ig_builder_set_loc(ig_builder *builder, uint32_t file, uint32_t line, uint32_t column);
 IG_API void ig_builder_at(ig_builder *builder, ig_block *block);
 IG_API ig_block *ig_block_new(ig_builder *builder);
 IG_API ig_block *ig_block_new_named(ig_builder *builder, const char *name);

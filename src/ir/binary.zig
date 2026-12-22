@@ -8,6 +8,7 @@ pub fn encodeModule(gpa: std.mem.Allocator, module: *ir.Module) ![]u8 {
     if (module.functions.items.len > std.math.maxInt(u32)) return error.ModuleTooLarge;
     if (module.globals.items.len > std.math.maxInt(u32)) return error.ModuleTooLarge;
     if (module.alias_names.items.len > std.math.maxInt(u32)) return error.ModuleTooLarge;
+    if (module.source_files.items.len > std.math.maxInt(u32)) return error.ModuleTooLarge;
 
     var writer = format.Writer.init(gpa);
     errdefer writer.deinit();
@@ -31,6 +32,7 @@ pub fn encodeModule(gpa: std.mem.Allocator, module: *ir.Module) ![]u8 {
     try writer.writeU32(format.version);
     const body_pos = try writer.beginSection();
     try writer.writeString(module.name);
+    try encodeSourceFiles(&writer, module);
     try encodeCallConvs(&writer, module);
     try encodeAliases(&writer, module);
     try encodeGlobals(&writer, module);
@@ -43,6 +45,25 @@ fn writeStringList(writer: *format.Writer, list: []const []const u8) !void {
     try writer.writeCount(list.len);
     for (list) |item| {
         try writer.writeString(item);
+    }
+}
+
+fn encodeSourceFiles(writer: *format.Writer, module: *ir.Module) !void {
+    const section_pos = try writer.beginSection();
+    try writer.writeCount(module.source_files.items.len);
+    for (module.source_files.items) |path| {
+        try writer.writeString(path);
+    }
+    try writer.endSection(section_pos);
+}
+
+fn decodeSourceFiles(reader: *format.Reader, module: *ir.Module) !void {
+    const count = try reader.readCount(4);
+    var i: u32 = 0;
+    while (i < count) : (i += 1) {
+        const path = try reader.readString();
+        const id = try module.addSourceFile(path);
+        if (id != i) return error.DuplicateSourceFile;
     }
 }
 
@@ -175,6 +196,10 @@ pub fn decodeModule(
 
     const module_name = try body_reader.readString();
     const module = try ctx.createModule(module_name);
+
+    var files_reader = try body_reader.readSection();
+    try decodeSourceFiles(&files_reader, module);
+    try files_reader.expectEnd();
 
     var cc_reader = try body_reader.readSection();
     try decodeCallConvs(&cc_reader, module, tmp);

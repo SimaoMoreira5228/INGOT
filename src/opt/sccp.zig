@@ -690,6 +690,7 @@ const Solver = struct {
         }
 
         edit.insertBefore(entry, before, created);
+        created.source_loc = before.source_loc;
         return created;
     }
 };

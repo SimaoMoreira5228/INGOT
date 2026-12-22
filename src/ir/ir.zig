@@ -260,6 +260,12 @@ pub const Extra = union(enum) {
     extract_index: u32,
 };
 
+pub const SourceLoc = struct {
+    file: u32 = 0,
+    line: u32 = 0,
+    column: u32 = 0,
+};
+
 pub const Value = struct {
     id: u32,
     ty: *const Type,
@@ -275,6 +281,7 @@ pub const Value = struct {
     trap_code: u16 = 0,
     secret: bool = false,
     frame_state: []const *Value = &.{},
+    source_loc: ?SourceLoc = null,
 
     pub fn isParam(self: *const Value) bool {
         return self.op == .param;
@@ -474,6 +481,8 @@ pub const Module = struct {
     callconv_map: std.StringHashMap(*CallConvDesc),
     alias_names: std.ArrayList([]const u8) = .empty,
     alias_map: std.StringHashMap(u32),
+    source_files: std.ArrayList([]const u8) = .empty,
+    source_file_map: std.StringHashMap(u32),
 
     pub fn createFunction(
         self: *Module,
@@ -541,6 +550,17 @@ pub const Module = struct {
         const owned = try alloc.dupe(u8, name);
         try self.alias_names.append(alloc, owned);
         try self.alias_map.put(owned, id);
+        return id;
+    }
+
+    pub fn addSourceFile(self: *Module, name: []const u8) !u32 {
+        if (self.source_file_map.get(name)) |id| return id;
+        const alloc = self.ctx.alloc;
+        if (self.source_files.items.len > std.math.maxInt(u32)) return error.OutputTooLarge;
+        const id: u32 = @intCast(self.source_files.items.len);
+        const owned = try alloc.dupe(u8, name);
+        try self.source_files.append(alloc, owned);
+        try self.source_file_map.put(owned, id);
         return id;
     }
 };
@@ -653,6 +673,7 @@ pub const Context = struct {
             .global_map = std.StringHashMap(*Global).init(alloc),
             .callconv_map = std.StringHashMap(*CallConvDesc).init(alloc),
             .alias_map = std.StringHashMap(u32).init(alloc),
+            .source_file_map = std.StringHashMap(u32).init(alloc),
         };
         try m.alias_names.append(alloc, "");
         try m.alias_map.put("", 0);

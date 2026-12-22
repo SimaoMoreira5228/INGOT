@@ -293,7 +293,7 @@ fn tryUnrollLoop(
                     target,
                 );
                 const edge = try buildMappedEdge(ctx_alloc, value_map, continuation_edge, mapped_target);
-                try appendBr(func, clone, original_term.ty, edge);
+                try appendBr(func, clone, original_term.ty, edge, original_term.source_loc);
                 continue;
             }
 
@@ -307,7 +307,7 @@ fn tryUnrollLoop(
                         edge.block,
                     );
                     const mapped_edge = try buildMappedEdge(ctx_alloc, value_map, edge, mapped_target);
-                    try appendBr(func, clone, original_term.ty, mapped_edge);
+                    try appendBr(func, clone, original_term.ty, mapped_edge, original_term.source_loc);
                 },
                 .brif => |info| {
                     if (original_term.operands.len != 1) return error.InvalidEdge;
@@ -328,7 +328,7 @@ fn tryUnrollLoop(
                     );
                     const then_edge = try buildMappedEdge(ctx_alloc, value_map, info.then_edge, then_target);
                     const else_edge = try buildMappedEdge(ctx_alloc, value_map, info.else_edge, else_target);
-                    try appendBrIf(func, clone, original_term.ty, cond_clone, then_edge, else_edge);
+                    try appendBrIf(func, clone, original_term.ty, cond_clone, then_edge, else_edge, original_term.source_loc);
                 },
                 else => return error.InvalidEdge,
             }
@@ -344,7 +344,7 @@ fn tryUnrollLoop(
     try createCloneInstructions(func, header, final_header, value_map);
     try linkCloneOperands(ctx_alloc, header, value_map);
     const mapped_exit = try buildMappedEdge(ctx_alloc, value_map, exit_edge, exit_edge.block);
-    try appendBr(func, final_header, header_term.ty, mapped_exit);
+    try appendBr(func, final_header, header_term.ty, mapped_exit, header_term.source_loc);
 
     outside.block = header_clones[0];
 
@@ -400,6 +400,7 @@ fn createCloneInstructions(
         cloned.name = value.name;
         cloned.trap_code = value.trap_code;
         cloned.secret = value.secret;
+        cloned.source_loc = value.source_loc;
         try func.appendInst(clone, cloned);
         if (value.id >= value_map.len) return error.InvalidOperand;
         value_map[value.id] = cloned;
@@ -446,8 +447,9 @@ fn buildMappedEdge(
     return .{ .block = target, .args = args };
 }
 
-fn appendBr(func: *Function, block: *Block, void_ty: *const ir.Type, edge: Edge) !void {
+fn appendBr(func: *Function, block: *Block, void_ty: *const ir.Type, edge: Edge, loc: ?ir.SourceLoc) !void {
     const term = try func.newValue(.br, void_ty, &.{}, .{}, .{ .br = edge });
+    term.source_loc = loc;
     try func.appendInst(block, term);
 }
 
@@ -458,6 +460,7 @@ fn appendBrIf(
     condition: *Value,
     then_edge: Edge,
     else_edge: Edge,
+    loc: ?ir.SourceLoc,
 ) !void {
     const term = try func.newValue(
         .brif,
@@ -466,6 +469,7 @@ fn appendBrIf(
         .{},
         .{ .brif = .{ .then_edge = then_edge, .else_edge = else_edge } },
     );
+    term.source_loc = loc;
     try func.appendInst(block, term);
 }
 

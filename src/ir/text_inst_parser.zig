@@ -53,9 +53,21 @@ pub fn parseInstruction(p: *Parser, func: *ir.Function, block: *ir.Block) Error!
     };
     if (multi) p.allow_unassigned = false;
 
-    const frame_state = try parseFrameStateClause(p);
-    if (frame_state.len > 0) value.frame_state = frame_state;
+    while (true) {
+        if (try p.parseLocClause()) |loc| {
+            value.source_loc = loc;
+            continue;
+        }
+        const frame_state = try parseFrameStateClause(p);
+        if (frame_state.len > 0) {
+            value.frame_state = frame_state;
+            continue;
+        }
+        break;
+    }
     if (secret) value.secret = true;
+
+    if (value.source_loc) |loc| p.current_loc = loc;
 
     if (multi) {
         if (!value.ty.isTuple()) return error.TypeMismatch;
@@ -228,6 +240,7 @@ fn parseInstructionBody(
                 try operands.append(p.gpa, x);
                 if (!p.check(.comma)) break;
                 if (p.commaStartsKeyword("frame_state")) break;
+                if (p.commaStartsKeyword("loc")) break;
                 p.pos += 1;
             }
         }
@@ -556,6 +569,7 @@ fn parseAlloca(p: *Parser, func: *ir.Function, block: *ir.Block, lhs: ?[]const u
     var alignment: u32 = 1;
     while (p.check(.comma)) {
         if (p.commaStartsKeyword("frame_state")) break;
+        if (p.commaStartsKeyword("loc")) break;
         p.pos += 1;
         const attr = try p.expect(.ident);
         if (!eq(attr.text, "align")) return error.InvalidAttribute;
@@ -577,6 +591,7 @@ fn parseMemoryInfo(p: *Parser) Error!ir.MemoryInfo {
     while (true) {
         if (p.check(.comma)) {
             if (p.commaStartsKeyword("frame_state")) break;
+            if (p.commaStartsKeyword("loc")) break;
             p.pos += 1;
             const attr = try p.expect(.ident);
             if (eq(attr.text, "align")) {

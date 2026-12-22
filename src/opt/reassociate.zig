@@ -411,6 +411,7 @@ fn emitNode(
     rhs: *Value,
 ) !*Value {
     const value = try func.newValue(op, ty, &.{ lhs, rhs }, .{}, .none);
+    value.source_loc = before.source_loc;
     edit.insertBefore(block, before, value);
     return value;
 }

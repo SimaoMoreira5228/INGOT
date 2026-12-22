@@ -5,6 +5,7 @@ const move_imm = @import("move_imm.zig");
 const lower = @import("lower.zig");
 const abi = @import("abi.zig");
 const ct = @import("codegen_types.zig");
+const debug_info = @import("../../emit/debug_info.zig");
 
 const Value = ir.Value;
 const Block = ir.Block;
@@ -45,6 +46,7 @@ pub const FnCompiler = struct {
     custom: ?abi.Convention,
     preserved: []abi.Preserved,
     preserve_slots: []u32,
+    recorder: debug_info.Recorder,
 
     pub fn layout(self: *FnCompiler) Error!u32 {
         var has_alloca = false;
@@ -555,6 +557,7 @@ pub const FnCompiler = struct {
         try self.bindLabel(try self.blockLabel(block));
         var current = block.first;
         while (current) |v| : (current = v.next) {
+            try self.recorder.record(self.enc.len(), v.source_loc);
             try self.lowerInstruction(v);
         }
         const last = block.last orelse return error.MissingTerminator;

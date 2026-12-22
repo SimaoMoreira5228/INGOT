@@ -91,6 +91,14 @@ fn encodeValue(
     try writer.writeU16(@truncate(ir.flagsToBits(value.flags)));
     try writer.writeU16(value.trap_code);
     try writer.writeBool(value.secret);
+    if (value.source_loc) |loc| {
+        try writer.writeU8(1);
+        try writer.writeU32(loc.file);
+        try writer.writeU32(loc.line);
+        try writer.writeU32(loc.column);
+    } else {
+        try writer.writeU8(0);
+    }
 
     if (value.block) |block| {
         if (block.func != func) return error.InvalidBlockReference;
@@ -326,6 +334,19 @@ pub fn decodeFunctionBody(
         const trap_code = try reader.readU16();
         const secret = try reader.readBool();
 
+        const loc_tag = try reader.readU8();
+        const source_loc: ?ir.SourceLoc = switch (loc_tag) {
+            0 => null,
+            1 => blk: {
+                const file = try reader.readU32();
+                const line = try reader.readU32();
+                const column = try reader.readU32();
+                if (file >= module.source_files.items.len) return error.InvalidSourceLoc;
+                break :blk .{ .file = file, .line = line, .column = column };
+            },
+            else => return error.InvalidSourceLocTag,
+        };
+
         const block_tag = try reader.readU8();
         const block: ?*ir.Block = switch (block_tag) {
             0 => null,
@@ -357,6 +378,7 @@ pub fn decodeFunctionBody(
             .flags = flags,
             .trap_code = trap_code,
             .secret = secret,
+            .source_loc = source_loc,
             .block = block,
             .param_index = param_index,
         };

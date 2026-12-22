@@ -2,7 +2,6 @@ const std = @import("std");
 const ir = @import("ir.zig");
 const callconv_mod = @import("callconv.zig");
 const types = @import("types.zig");
-const verifier = @import("verifier.zig");
 const inst = @import("text_inst_parser.zig");
 const lexer = @import("text_lexer.zig");
 const syntax = @import("text_syntax.zig");
@@ -43,6 +42,7 @@ pub const Error = error{
     TypeMismatch,
     TrailingTokens,
     InvalidGlobal,
+    InvalidSourceFile,
     InstructionOutsideBlock,
     OutOfMemory,
 };
@@ -63,6 +63,9 @@ pub const Parser = struct {
     signatures: std.StringHashMap(*const Type) = undefined,
     pending_globals: std.ArrayList(PendingGlobal) = .empty,
     allow_unassigned: bool = false,
+    assign_locations: bool = false,
+    default_source_path: ?[]const u8 = null,
+    current_loc: ?ir.SourceLoc = null,
 
     fn atEnd(self: *Parser) bool {
         return self.pos >= self.tokens.len;
@@ -109,7 +112,7 @@ pub const Parser = struct {
         self.pos += 1;
     }
 
-    fn parse(self: *Parser) Error!*ir.Module {
+    pub fn parse(self: *Parser) Error!*ir.Module {
         var wrapped = false;
         var closed = false;
         if (self.matchIdent("module")) {
@@ -204,6 +207,7 @@ pub const Parser = struct {
 
         if (eq(tok.text, "func")) return self.parseFunction();
         if (eq(tok.text, "callconv")) return self.parseCallConv();
+        if (eq(tok.text, "file")) return self.parseSourceFile();
         if (eq(tok.text, "global")) {
             self.pos += 1;
             return self.parseGlobal(false, false);
@@ -337,6 +341,15 @@ pub const Parser = struct {
         };
     }
 
+    fn parseSourceFile(self: *Parser) Error!void {
+        try self.expectWord("file");
+        const index_tok = try self.expect(.global);
+        const index = parseUnsigned(u32, index_tok.text) catch return error.InvalidSourceFile;
+        const path_tok = try self.expect(.string);
+        const id = self.module.addSourceFile(path_tok.text) catch return error.OutOfMemory;
+        if (id != index) return error.InvalidSourceFile;
+    }
+
     fn parseFunction(self: *Parser) Error!void {
         try self.expectWord("func");
 
@@ -393,6 +406,11 @@ pub const Parser = struct {
         try self.prescanBlocks(func);
         self.pos = body_start;
 
+        if (self.assign_locations and self.module.source_files.items.len == 0) {
+            const path = self.default_source_path orelse "";
+            _ = self.module.addSourceFile(path) catch return error.OutOfMemory;
+        }
+
         var current_block: ?*ir.Block = null;
         while (!self.check(.rbrace)) {
             if (self.atEnd()) return error.UnexpectedEof;
@@ -403,8 +421,14 @@ pub const Parser = struct {
                 continue;
             }
             const block = current_block orelse return error.InstructionOutsideBlock;
+            const tok = self.peek();
+            self.current_loc = if (self.assign_locations)
+                ir.SourceLoc{ .file = 0, .line = tok.line, .column = tok.column }
+            else
+                null;
             _ = try inst.parseInstruction(self, func, block);
         }
+        self.current_loc = null;
         _ = try self.expect(.rbrace);
     }
 
@@ -437,6 +461,14 @@ pub const Parser = struct {
 
     fn prescanBlocks(self: *Parser, func: *ir.Function) Error!void {
         while (self.pos < self.tokens.len and !self.check(.rbrace)) {
+            if (self.tokens[self.pos].kind == .ident and eq(self.tokens[self.pos].text, "loc")) {
+                self.pos += 1;
+                var skipped: usize = 0;
+                while (skipped < 5 and self.pos < self.tokens.len) : (skipped += 1) {
+                    self.pos += 1;
+                }
+                continue;
+            }
             if (!self.isBlockHeader(self.pos)) {
                 self.pos += 1;
                 continue;
@@ -507,6 +539,7 @@ pub const Parser = struct {
             const value = try parseIntBytes(self.ctx.alloc, ty, tok.text);
             const extra: ir.Extra = .{ .int_const = value };
             const constant = try func.newValue(.const_int, ty, &.{}, .{}, extra);
+            constant.source_loc = self.current_loc;
             try func.appendInst(block, constant);
             return constant;
         }
@@ -516,6 +549,7 @@ pub const Parser = struct {
             const bits = try parseFloatBits(ty, tok.text);
             const extra: ir.Extra = .{ .float_const = bits };
             const constant = try func.newValue(.const_float, ty, &.{}, .{}, extra);
+            constant.source_loc = self.current_loc;
             try func.appendInst(block, constant);
             return constant;
         }
@@ -540,6 +574,7 @@ pub const Parser = struct {
         }
 
         const value = try func.newValue(op, ty, operands, flags, extra);
+        value.source_loc = self.current_loc;
         if (lhs) |name| {
             value.name = try self.ctx.alloc.dupe(u8, name);
             try self.value_map.put(name, value);
@@ -561,6 +596,7 @@ pub const Parser = struct {
         while (self.check(.comma)) {
             if (self.commaStartsKeyword("frame_state")) break;
             if (self.commaStartsKeyword("trap")) break;
+            if (self.commaStartsKeyword("loc")) break;
             self.pos += 1;
             const tok = try self.expect(.ident);
             try setFlag(&flags, tok.text);
@@ -686,21 +722,19 @@ pub const Parser = struct {
             }
         }
     }
+    pub fn parseLocClause(self: *Parser) Error!?ir.SourceLoc {
+        if (!self.commaStartsKeyword("loc")) return null;
+        self.pos += 1;
+        self.pos += 1;
+        const file_tok = try self.expect(.int);
+        const file = parseUnsigned(u32, file_tok.text) catch return error.InvalidSourceFile;
+        _ = try self.expect(.colon);
+        const line_tok = try self.expect(.int);
+        const line = parseUnsigned(u32, line_tok.text) catch return error.InvalidNumber;
+        _ = try self.expect(.colon);
+        const column_tok = try self.expect(.int);
+        const column = parseUnsigned(u32, column_tok.text) catch return error.InvalidNumber;
+        if (file >= self.module.source_files.items.len) return error.InvalidSourceFile;
+        return .{ .file = file, .line = line, .column = column };
+    }
 };
-
-pub fn parseModule(gpa: std.mem.Allocator, ctx: *ir.Context, source: []const u8) !*ir.Module {
-    const tokens = try lexer.tokenize(gpa, source);
-    defer gpa.free(tokens);
-
-    var parser = Parser{
-        .gpa = gpa,
-        .ctx = ctx,
-        .tokens = tokens,
-        .signatures = std.StringHashMap(*const Type).init(gpa),
-    };
-    defer parser.pending_globals.deinit(gpa);
-    defer parser.signatures.deinit();
-    const module = try parser.parse();
-    try verifier.verifyModule(gpa, module);
-    return module;
-}

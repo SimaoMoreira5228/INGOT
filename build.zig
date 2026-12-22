@@ -257,6 +257,27 @@ pub fn build(b: *std.Build) void {
     _ = cli_compile_o1.addOutputFileArg("sum.o");
     test_step.dependOn(&cli_compile_o1.step);
 
+    const cli_compile_debug = b.addRunArtifact(cli);
+    cli_compile_debug.addArgs(&.{ "compile", "-g" });
+    cli_compile_debug.addFileArg(b.path("tests/ir/sum.ig"));
+    cli_compile_debug.addArg("-o");
+    const sum_debug_obj = cli_compile_debug.addOutputFileArg("sum_debug.o");
+    test_step.dependOn(&cli_compile_debug.step);
+
+    const cli_debug_check = b.addSystemCommand(&.{
+        "sh",
+        "-c",
+        \\obj="$1"
+        \\if command -v readelf >/dev/null 2>&1; then
+        \\  readelf -S "$obj" | grep -q "\.debug_line"
+        \\  readelf -S "$obj" | grep -q "\.eh_frame"
+        \\fi
+        ,
+        "sh",
+    });
+    cli_debug_check.addFileArg(sum_debug_obj);
+    test_step.dependOn(&cli_debug_check.step);
+
     const cli_compile_aarch64 = b.addRunArtifact(cli);
     cli_compile_aarch64.addArgs(&.{ "compile", "--target", "aarch64-linux" });
     cli_compile_aarch64.addFileArg(b.path("tests/ir/sum.ig"));

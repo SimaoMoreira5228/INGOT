@@ -119,6 +119,7 @@ fn emitConst(
     bytes: []const u8,
 ) !*Value {
     const value = try func.newValue(.const_int, ty, &.{}, .{}, .{ .int_const = bytes });
+    value.source_loc = before.source_loc;
     edit.insertBefore(block, before, value);
     return value;
 }
@@ -241,6 +242,7 @@ fn reduceLoop(
             if (!int_arith.allZero(increment)) {
                 const inc_const = try emitConst(func, analysis.backedge_pred, backedge_term, iv.ty, increment);
                 const update = try func.newValue(update_op, iv.ty, &.{ derived, inc_const }, .{}, .none);
+                update.source_loc = backedge_term.source_loc;
                 edit.insertBefore(analysis.backedge_pred, backedge_term, update);
                 backedge_value = update;
             }

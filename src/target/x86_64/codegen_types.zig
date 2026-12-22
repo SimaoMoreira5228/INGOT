@@ -12,6 +12,9 @@ pub const RelocKind = object_types.RelocKind;
 pub const Reloc = object_types.Reloc;
 pub const GlobalInfo = object_types.GlobalInfo;
 pub const TrapInfo = object_types.TrapInfo;
+pub const UnwindInfo = object_types.UnwindInfo;
+pub const SavedReg = object_types.SavedReg;
+pub const DebugLine = object_types.DebugLine;
 pub const CompiledModule = object_types.CompiledModule;
 
 pub const Error = error{

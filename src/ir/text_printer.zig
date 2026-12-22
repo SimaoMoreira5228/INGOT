@@ -94,6 +94,10 @@ const Printer = struct {
         }
 
         const indent: usize = if (wrapped) 2 else 0;
+        for (self.module.source_files.items, 0..) |path, i| {
+            try self.writeSpaces(indent);
+            try self.print("file @{d} \"{s}\"\n", .{ i, path });
+        }
         for (self.module.callconvs.items) |desc| {
             try self.writeCallConv(desc, indent);
         }
@@ -427,6 +431,9 @@ const Printer = struct {
                 try self.writeOperand(operand);
             }
             try self.write(")");
+        }
+        if (value.source_loc) |loc| {
+            try self.print(", loc {d}:{d}:{d}", .{ loc.file, loc.line, loc.column });
         }
 
         try self.write("\n");

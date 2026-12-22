@@ -1,12 +1,33 @@
 const ir = @import("../ir/ir.zig");
 const types = @import("../ir/types.zig");
 const capi = @import("ingot_c.zig");
+const std = @import("std");
 
 const Type = types.Type;
 const Value = ir.Value;
 const Builder = capi.Builder;
 const CallingConvention = capi.CallingConvention;
 const Status = capi.Status;
+
+pub export fn ig_module_add_source_file(module: ?*ir.Module, path: ?[*:0]const u8) c_int {
+    const m = module orelse return -1;
+    const p = capi.cString(path) orelse return -1;
+    const id = m.addSourceFile(p) catch return -1;
+    if (id > std.math.maxInt(c_int)) return -1;
+    return @intCast(id);
+}
+
+pub export fn ig_builder_set_loc(
+    builder: ?*Builder,
+    file: u32,
+    line: u32,
+    column: u32,
+) Status {
+    const b = builder orelse return .invalid_argument;
+    if (file >= b.fb.func.module.source_files.items.len) return .invalid_argument;
+    b.fb.setSourceLoc(.{ .file = file, .line = line, .column = column });
+    return .ok;
+}
 
 pub export fn ig_builder_ret_multi(builder: ?*Builder, values: ?[*]*Value, count: usize) Status {
     const b = builder orelse return .invalid_argument;

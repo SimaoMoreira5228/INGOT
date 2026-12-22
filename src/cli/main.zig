@@ -86,7 +86,7 @@ fn printUsage(io: Io) !void {
         \\  interp [--func name] <file.ig> [-- args...]
         \\  run [--jit|--interp] [-O0|-O1|-O2|-O3|-Os] [--func name] <file.ig> [-- args...]
         \\  diff [-O0|-O1|-O2|-O3|-Os] [--func name] <file.ig> [-- args...]
-        \\  compile [-O0|-O1|-O2|-O3|-Os] [--target t] [--format elf|coff] <file.ig|.igb> -o <out.o>
+        \\  compile [-g] [-O0|-O1|-O2|-O3|-Os] [--target t] [--format elf|coff] <file.ig|.igb> -o <out.o>
         \\    targets: x86_64-linux, x86_64-windows, aarch64-linux, aarch64-windows, riscv64-linux
         \\  encode <file.ig> -o <out.igb>
         \\  from-qbe <file.ssa> -o <out.ig|out.igb>
@@ -126,6 +126,22 @@ fn loadModule(init: std.process.Init, path: []const u8) !*ir.Module {
         try binary.decodeModule(init.gpa, ctx, source)
     else
         try text.parseModule(init.gpa, ctx, source);
+    try verifier.verifyModule(init.gpa, module);
+    return module;
+}
+
+fn loadModuleWithSource(init: std.process.Init, path: []const u8) !*ir.Module {
+    const ctx = try init.gpa.create(ir.Context);
+    ctx.* = try ir.Context.init(init.gpa);
+    errdefer {
+        ctx.deinit();
+        init.gpa.destroy(ctx);
+    }
+    const source = try Io.Dir.cwd().readFileAlloc(init.io, path, ctx.alloc, .limited(64 * 1024 * 1024));
+    const module = if (source.len >= 4 and std.mem.eql(u8, source[0..4], "IGB\x00"))
+        try binary.decodeModule(init.gpa, ctx, source)
+    else
+        try text.parseModuleWithSource(init.gpa, ctx, source, path);
     try verifier.verifyModule(init.gpa, module);
     return module;
 }
@@ -248,6 +264,7 @@ fn cmdCompile(init: std.process.Init, args: []const []const u8) !void {
     var arch: object.Arch = .x86_64;
     var format: ?object.ObjectFormat = null;
     var target_format: ?object.ObjectFormat = null;
+    var debug_info = false;
     var i: usize = 0;
     while (i < args.len) : (i += 1) {
         const arg = args[i];
@@ -288,6 +305,8 @@ fn cmdCompile(init: std.process.Init, args: []const []const u8) !void {
             } else {
                 return error.UnsupportedFormat;
             }
+        } else if (std.mem.eql(u8, arg, "-g") or std.mem.eql(u8, arg, "--debug")) {
+            debug_info = true;
         } else if (parseOptFlag(arg)) |level| {
             opt_level = level;
         } else if (std.mem.startsWith(u8, arg, "-")) {
@@ -312,13 +331,16 @@ fn cmdCompile(init: std.process.Init, args: []const []const u8) !void {
 
     const in_path = input orelse return error.MissingInput;
     const out_path = output orelse return error.MissingOutput;
-    const module = try loadModule(init, in_path);
+    const module = if (debug_info)
+        try loadModuleWithSource(init, in_path)
+    else
+        try loadModule(init, in_path);
     defer destroyModuleContext(moduleContext(module));
 
     const bytes = try object.emitObjectBytesForArchFormat(
         init.gpa,
         module,
-        .{ .opt_level = opt_level },
+        .{ .opt_level = opt_level, .debug_info = debug_info },
         arch,
         resolved_format,
     );

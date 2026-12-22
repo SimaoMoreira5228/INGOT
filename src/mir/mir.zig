@@ -160,6 +160,7 @@ pub const Inst = struct {
     addr_scale: u8 = 1,
     addr_disp: i32 = 0,
     extra: Extra = .none,
+    source_loc: ?ir.SourceLoc = null,
 };
 
 pub const Block = struct {

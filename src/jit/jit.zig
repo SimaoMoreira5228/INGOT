@@ -71,6 +71,11 @@ pub const Jit = struct {
             self.gpa.free(compiled.data);
             self.gpa.free(compiled.globals);
             self.gpa.free(compiled.traps);
+            if (compiled.debug_lines.len > 0) self.gpa.free(compiled.debug_lines);
+            if (compiled.source_files.len > 0) {
+                for (compiled.source_files) |path| self.gpa.free(path);
+                self.gpa.free(compiled.source_files);
+            }
         }
 
         if (compiled.text.len == 0 and compiled.data.len == 0 and

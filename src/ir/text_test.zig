@@ -494,3 +494,66 @@ test "parse arbitrary-width integer literals and reject overflow" {
     try expectParseError(error.InvalidNumber, "func @f() -> i8 { entry: %x = const.i8 0x\n ret %x }");
     try expectParseError(error.InvalidNumber, "func @f() -> i8 { entry: %x = const.i8 -ff\n ret %x }");
 }
+
+test "source locations round-trip and validate" {
+    const source =
+        \\file @0 "src/a.c"
+        \\func @f(%x: i64) -> i64 {
+        \\  entry:
+        \\    %y = add.i64 %x, %x, loc 0:10:2
+        \\    ret %y, loc 0:11:3
+        \\}
+        \\
+    ;
+    const printed = try roundTrip(source);
+    defer alloc.free(printed);
+    try std.testing.expect(std.mem.indexOf(u8, printed, "file @0 \"src/a.c\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, printed, ", loc 0:10:2") != null);
+    try std.testing.expect(std.mem.indexOf(u8, printed, ", loc 0:11:3") != null);
+
+    try expectParseError(error.InvalidSourceFile, "file @1 \"a.c\"\n");
+    try expectParseError(error.InvalidSourceFile, "func @f() -> void { entry: ret, loc 0:1:1 }");
+    try expectParseError(error.InvalidSourceFile, "file @0 \"a.c\"\nfunc @f() -> void { entry: ret, loc 1:1:1 }");
+}
+
+test "text parser assigns locations from source path" {
+    var ctx = try ir.Context.init(alloc);
+    defer ctx.deinit();
+    const source =
+        \\func @f(%x: i64) -> i64 {
+        \\  entry:
+        \\    %one = const.i64 1
+        \\    %r = add.i64 %x, %one
+        \\    ret %r
+        \\}
+        \\
+    ;
+    const module = try text.parseModuleWithSource(alloc, &ctx, source, "dir/in.ig");
+    try std.testing.expectEqual(@as(usize, 1), module.source_files.items.len);
+    try std.testing.expectEqualStrings("dir/in.ig", module.source_files.items[0]);
+
+    const func = module.findFunction("f").?;
+    var count: usize = 0;
+    for (func.values.items) |value| {
+        if (value.op == .param) continue;
+        const loc = value.source_loc orelse return error.TestUnexpectedResult;
+        try std.testing.expectEqual(@as(u32, 0), loc.file);
+        try std.testing.expectEqual(@as(u32, 5), loc.column);
+        try std.testing.expectEqual(@as(u32, @intCast(3 + count)), loc.line);
+        count += 1;
+    }
+    try std.testing.expectEqual(@as(usize, 3), count);
+}
+
+test "verifier rejects out-of-range source file index" {
+    var ctx = try ir.Context.init(alloc);
+    defer ctx.deinit();
+    const mod = try ctx.createModule("bad_loc");
+    const i64_ty = try ctx.typeInt(64);
+    const func = try mod.createFunction("f", .c, &.{i64_ty}, i64_ty);
+    var fb = try builder_mod.FunctionBuilder.init(func);
+    fb.setSourceLoc(.{ .file = 3, .line = 1, .column = 1 });
+    const x = try fb.paramVar(0, "x");
+    _ = try fb.ret(try fb.use(x));
+    try std.testing.expectError(error.InvalidSourceLoc, verifier.verifyModule(alloc, mod));
+}
