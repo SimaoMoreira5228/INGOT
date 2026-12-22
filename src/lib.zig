@@ -62,6 +62,7 @@ test {
     _ = @import("target/riscv64_spec_test.zig");
     _ = @import("isel/pattern_table.zig");
     _ = @import("target/aarch64/codegen_test.zig");
+    _ = @import("target/aarch64/mir_test.zig");
     _ = @import("emit/elf_test.zig");
     _ = @import("emit/aarch64_test.zig");
     _ = @import("aarch64_e2e_test.zig");
