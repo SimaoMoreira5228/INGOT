@@ -4,6 +4,11 @@ pub const Arch = enum {
     riscv64,
 };
 
+pub const ObjectFormat = enum {
+    elf,
+    coff,
+};
+
 pub const CompileOptions = struct {
     opt_level: u8 = 0,
     debug_info: bool = false,

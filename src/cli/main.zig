@@ -86,7 +86,8 @@ fn printUsage(io: Io) !void {
         \\  interp [--func name] <file.ig> [-- args...]
         \\  run [--jit|--interp] [-O0|-O1|-O2|-O3|-Os] [--func name] <file.ig> [-- args...]
         \\  diff [-O0|-O1|-O2|-O3|-Os] [--func name] <file.ig> [-- args...]
-        \\  compile [-O0|-O1|-O2|-O3|-Os] [--target t] <file.ig|.igb> -o <out.o>
+        \\  compile [-O0|-O1|-O2|-O3|-Os] [--target t] [--format elf|coff] <file.ig|.igb> -o <out.o>
+        \\    targets: x86_64-linux, x86_64-windows, aarch64-linux, riscv64-linux
         \\  encode <file.ig> -o <out.igb>
         \\  from-qbe <file.ssa> -o <out.ig|out.igb>
         \\  dump <file.ig|.igb>
@@ -245,6 +246,8 @@ fn cmdCompile(init: std.process.Init, args: []const []const u8) !void {
     var output: ?[]const u8 = null;
     var opt_level: u8 = 0;
     var arch: object.Arch = .x86_64;
+    var format: ?object.ObjectFormat = null;
+    var target_format: ?object.ObjectFormat = null;
     var i: usize = 0;
     while (i < args.len) : (i += 1) {
         const arg = args[i];
@@ -255,14 +258,32 @@ fn cmdCompile(init: std.process.Init, args: []const []const u8) !void {
         } else if (std.mem.eql(u8, arg, "--target")) {
             i += 1;
             if (i >= args.len) return error.MissingTarget;
-            if (std.mem.startsWith(u8, args[i], "x86_64")) {
+            const target = args[i];
+            if (std.mem.eql(u8, target, "x86_64-linux")) {
                 arch = .x86_64;
-            } else if (std.mem.startsWith(u8, args[i], "aarch64")) {
+                target_format = .elf;
+            } else if (std.mem.eql(u8, target, "x86_64-windows")) {
+                arch = .x86_64;
+                target_format = .coff;
+            } else if (std.mem.eql(u8, target, "aarch64-linux")) {
                 arch = .aarch64;
-            } else if (std.mem.startsWith(u8, args[i], "riscv64")) {
+                target_format = .elf;
+            } else if (std.mem.eql(u8, target, "riscv64-linux")) {
                 arch = .riscv64;
+                target_format = .elf;
             } else {
                 return error.UnsupportedTarget;
+            }
+        } else if (std.mem.eql(u8, arg, "--format")) {
+            i += 1;
+            if (i >= args.len) return error.MissingFormat;
+            const value = args[i];
+            if (std.mem.eql(u8, value, "elf")) {
+                format = .elf;
+            } else if (std.mem.eql(u8, value, "coff")) {
+                format = .coff;
+            } else {
+                return error.UnsupportedFormat;
             }
         } else if (parseOptFlag(arg)) |level| {
             opt_level = level;
@@ -275,12 +296,29 @@ fn cmdCompile(init: std.process.Init, args: []const []const u8) !void {
         }
     }
 
+    var resolved_format: object.ObjectFormat = .elf;
+    if (format) |explicit_format| {
+        if (target_format) |mapped_format| {
+            if (explicit_format != mapped_format) return error.IncompatibleTargetFormat;
+        }
+        resolved_format = explicit_format;
+    } else if (target_format) |mapped_format| {
+        resolved_format = mapped_format;
+    }
+    if (resolved_format == .coff and arch != .x86_64) return error.UnsupportedFormatForTarget;
+
     const in_path = input orelse return error.MissingInput;
     const out_path = output orelse return error.MissingOutput;
     const module = try loadModule(init, in_path);
     defer destroyModuleContext(moduleContext(module));
 
-    const bytes = try object.emitObjectBytesForArch(init.gpa, module, .{ .opt_level = opt_level }, arch);
+    const bytes = try object.emitObjectBytesForArchFormat(
+        init.gpa,
+        module,
+        .{ .opt_level = opt_level },
+        arch,
+        resolved_format,
+    );
     defer init.gpa.free(bytes);
     try Io.Dir.cwd().writeFile(init.io, .{ .sub_path = out_path, .data = bytes });
 }
