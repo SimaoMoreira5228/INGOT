@@ -12,6 +12,8 @@ const licm = @import("licm.zig");
 const threading = @import("threading.zig");
 const reassociate = @import("reassociate.zig");
 const checks = @import("checks.zig");
+const strength = @import("strength.zig");
+const unroll = @import("unroll.zig");
 
 const max_iterations: usize = 16;
 
@@ -50,6 +52,12 @@ pub fn optimizeFunction(gpa: std.mem.Allocator, func: *ir.Function, opt_level: u
 
         const rewritten = try rewrite.rewriteFunction(func);
         changed = changed or rewritten;
+
+        const reduced = try strength.reduceStrength(temp, func);
+        changed = changed or reduced;
+
+        const unrolled = try unroll.unrollLoops(temp, func);
+        changed = changed or unrolled;
 
         const removed = try dce.deadCodeElimination(temp, func);
         changed = changed or removed;
