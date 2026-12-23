@@ -18,6 +18,7 @@ fn isRemovablePure(op: mir.Op) bool {
         .shl,
         .lshr,
         .ashr,
+        .rotl,
         .sext,
         .zext,
         .trunc,

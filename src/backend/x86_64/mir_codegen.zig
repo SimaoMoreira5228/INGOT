@@ -473,6 +473,7 @@ pub const Emitter = struct {
             .shl,
             .lshr,
             .ashr,
+            .rotl,
             .sext,
             .zext,
             .trunc,

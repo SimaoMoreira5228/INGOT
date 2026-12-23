@@ -244,6 +244,16 @@ target aarch64 {
     semantics: (lshr.i32 rn (and.i32 rm (const 31)))
     asm: "lsr {rd:zreg}, {rn:zreg}, {rm:zreg}"
   }
+  inst EXTR64rr(rd: gpr, rn: gpr, rm: gpr, lsb: u6) {
+    encode: 0x93C00000 | rd@0:5 | rn@5:5 | lsb@10:6 | rm@16:5
+    sched: alu, lat 1
+    asm: "extr {rd:zreg}, {rn:zreg}, {rm:zreg}, {lsb}"
+  }
+  inst EXTR32rr(rd: gpr32, rn: gpr32, rm: gpr32, lsb: u6) {
+    encode: 0x13800000 | rd@0:5 | rn@5:5 | lsb@10:6 | rm@16:5
+    sched: alu, lat 1
+    asm: "extr {rd:zreg}, {rn:zreg}, {rm:zreg}, {lsb}"
+  }
   inst ASR64rr(rd: gpr, rn: gpr, rm: gpr) {
     encode: 0x9AC02800 | rd@0:5 | rn@5:5 | rm@16:5
     sched: alu, lat 1

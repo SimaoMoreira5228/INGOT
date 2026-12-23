@@ -205,6 +205,41 @@ fn emitDiv(ctx: anytype, inst: mir.Inst) !void {
     }
 }
 
+fn emitRotate(ctx: anytype, inst: mir.Inst) !void {
+    const dst = inst.dst orelse return error.MissingSlot;
+    const bits = inst.ty.bits;
+    if (bits != 32 and bits != 64) return error.Unsupported;
+    if (inst.operands.len != 1 or inst.imm_operand != .rhs) return error.Unsupported;
+    const amount = inst.imm & (bits - 1);
+    if (amount == 0) {
+        var move = inst;
+        move.op = .mov;
+        move.imm = 0;
+        move.imm_operand = .none;
+        return emitMove(ctx, move);
+    }
+
+    _ = try mir_isel.requireInst(.SLLI);
+    _ = try mir_isel.requireInst(.SRLI);
+    _ = try mir_isel.requireInst(.OR);
+    const src = inst.operands[0];
+    try ctx.loadRaw(src, R.t0);
+    const left: u6 = @intCast(amount);
+    const right: u6 = @intCast(bits - amount);
+    try encode.encode_SLLI(ctx.enc, R.t1, R.t0, left);
+    try encode.encode_SRLI(ctx.enc, R.t0, R.t0, right);
+    try encode.encode_OR(ctx.enc, R.t0, R.t1, R.t0);
+    if (bits == 32) try ctx.canonicalizeReg(R.t0, 32);
+
+    const out_reg: encode.Reg = (try ctx.gprLocation(dst)) orelse R.t0;
+    if (out_reg != R.t0) {
+        try ctx.emitMoveGpr(out_reg, R.t0);
+    }
+    if (try ctx.gprLocation(dst) == null) {
+        try ctx.storeRaw(dst, out_reg);
+    }
+}
+
 fn emitIntBinary(ctx: anytype, inst: mir.Inst) !void {
     if (inst.op == .udiv or inst.op == .sdiv or inst.op == .urem or inst.op == .srem or
         inst.op == .udiv_safe or inst.op == .sdiv_safe or inst.op == .urem_safe or inst.op == .srem_safe)
@@ -511,6 +546,7 @@ pub fn emitInst(ctx: anytype, inst: mir.Inst) !void {
         .mov, .freeze => try emitMove(ctx, inst),
         .const_int, .const_null => try emitConstInt(ctx, inst),
         .const_float => try emitConstFloat(ctx, inst),
+        .rotl => try emitRotate(ctx, inst),
         .add, .sub, .mul, .and_, .or_, .xor, .shl, .lshr, .ashr => try emitIntBinary(ctx, inst),
         .udiv, .sdiv, .urem, .srem, .udiv_safe, .sdiv_safe, .urem_safe, .srem_safe => try emitIntBinary(ctx, inst),
         .fadd, .fsub, .fmul, .fdiv => try mir_float.emitFloatBinary(ctx, inst),

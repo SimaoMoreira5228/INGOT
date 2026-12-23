@@ -210,6 +210,36 @@ fn emitDiv(ctx: anytype, inst: mir.Inst) !void {
     }
 }
 
+fn emitRotate(ctx: anytype, inst: mir.Inst) !void {
+    const dst = inst.dst orelse return error.MissingSlot;
+    const bits = inst.ty.bits;
+    if (bits != 32 and bits != 64) return error.Unsupported;
+    if (inst.operands.len != 1 or inst.imm_operand != .rhs) return error.Unsupported;
+    const amount = inst.imm & (bits - 1);
+    if (amount == 0) {
+        var move = inst;
+        move.op = .mov;
+        move.imm = 0;
+        move.imm_operand = .none;
+        return emitMove(ctx, move);
+    }
+
+    const src = inst.operands[0];
+    const out_reg: encode.Reg = (try ctx.gprLocation(dst)) orelse R.x16;
+    try ctx.loadRaw(src, out_reg);
+    const lsb: u6 = @intCast(bits - amount);
+    if (bits == 32) {
+        _ = try mir_isel.requireInst(.EXTR32rr);
+        try encode.encode_EXTR32rr(ctx.enc, out_reg, out_reg, out_reg, lsb);
+    } else {
+        _ = try mir_isel.requireInst(.EXTR64rr);
+        try encode.encode_EXTR64rr(ctx.enc, out_reg, out_reg, out_reg, lsb);
+    }
+    if (try ctx.gprLocation(dst) == null) {
+        try ctx.storeRaw(dst, out_reg);
+    }
+}
+
 fn emitIntBinary(ctx: anytype, inst: mir.Inst) !void {
     if (inst.op == .udiv or inst.op == .sdiv or inst.op == .urem or inst.op == .srem or
         inst.op == .udiv_safe or inst.op == .sdiv_safe or inst.op == .urem_safe or inst.op == .srem_safe)
@@ -455,6 +485,7 @@ pub fn emitInst(ctx: anytype, inst: mir.Inst) !void {
         .mov, .freeze => try emitMove(ctx, inst),
         .const_int, .const_null => try emitConstInt(ctx, inst),
         .const_float => try emitConstFloat(ctx, inst),
+        .rotl => try emitRotate(ctx, inst),
         .add, .sub, .mul, .and_, .or_, .xor, .shl, .lshr, .ashr => try emitIntBinary(ctx, inst),
         .udiv, .sdiv, .urem, .srem, .udiv_safe, .sdiv_safe, .urem_safe, .srem_safe => try emitIntBinary(ctx, inst),
         .fadd, .fsub, .fmul, .fdiv => try mir_float.emitFloatBinary(ctx, inst),
