@@ -6,6 +6,7 @@ test {
     _ = @import("tests/integration/riscv64_e2e_test.zig");
     _ = @import("tests/unit/analysis/dominators_test.zig");
     _ = @import("tests/unit/analysis/loops_test.zig");
+    _ = @import("tests/unit/analysis/ranges_test.zig");
     _ = @import("tests/unit/backend/aarch64/codegen_test.zig");
     _ = @import("tests/unit/backend/aarch64/encode_test.zig");
     _ = @import("tests/unit/backend/aarch64/mir_test.zig");
