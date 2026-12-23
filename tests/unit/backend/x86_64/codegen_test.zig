@@ -252,16 +252,6 @@ test "jit unsupported constructs return errors" {
     }
 
     {
-        const mod = try ctx.createModule("i128_op");
-        const i128_ty = try ctx.typeInt(128);
-        const func = try mod.createFunction("f", .c, &.{}, i128_ty);
-        var fb = try FunctionBuilder.init(func);
-        const value = try fb.constInt(i128_ty, 1);
-        _ = try fb.ret(value);
-        try std.testing.expectError(error.Unsupported, codegen.compileModule(std.testing.allocator, mod, .{}));
-    }
-
-    {
         const mod = try ctx.createModule("f16_op");
         const f16_ty = try ctx.typeFloat(16);
         const func = try mod.createFunction("f", .c, &.{}, f16_ty);

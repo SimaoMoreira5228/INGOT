@@ -5,6 +5,7 @@ pub const verifier = @import("ir/verifier.zig");
 pub const text = @import("ir/text.zig");
 pub const binary = @import("ir/binary.zig");
 pub const opt = @import("opt/optimize.zig");
+pub const legalize = @import("opt/legalize.zig");
 pub const remarks = @import("diagnostics/remarks.zig");
 pub const rewrite = @import("opt/rewrite.zig");
 pub const interp = @import("interp/interp.zig");

@@ -393,12 +393,18 @@ pub const Emitter = struct {
     fn emitRet(self: *Emitter, inst: mir.Inst) Error!void {
         _ = try mir_isel.requireOpName("ret", 0, &.{.RET64});
         if (self.func.ret_ty.kind != .void) {
-            if (inst.operands.len != 1) return error.Unsupported;
-            const value = inst.operands[0];
-            switch (self.func.ret_ty.kind) {
-                .float => try self.loadFloat(value, 0),
-                .int, .ptr, .ref => try self.loadRaw(value, .rax),
-                else => return error.Unsupported,
+            if (self.func.ret_arity == 2) {
+                if (inst.operands.len != 2) return error.Unsupported;
+                try self.loadRaw(inst.operands[1], .rdx);
+                try self.loadRaw(inst.operands[0], .rax);
+            } else {
+                if (inst.operands.len != 1) return error.Unsupported;
+                const value = inst.operands[0];
+                switch (self.func.ret_ty.kind) {
+                    .float => try self.loadFloat(value, 0),
+                    .int, .ptr, .ref => try self.loadRaw(value, .rax),
+                    else => return error.Unsupported,
+                }
             }
         }
         if (!self.plan.isFast(self.current_block)) {

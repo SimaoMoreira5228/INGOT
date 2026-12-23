@@ -97,6 +97,8 @@ pub fn lower(arena: std.mem.Allocator, func: *const Function, config: *const Low
     if (entry_index == no_block) return error.InvalidBlock;
 
     var vreg_infos: std.ArrayList(mir.VRegInfo) = .empty;
+    const second_vregs = try arena.alloc(u32, func.next_value_id);
+    @memset(second_vregs, no_vreg);
     const mir_params = try arena.alloc(mir.VReg, func.params.items.len);
     for (func.params.items, 0..) |param, i| {
         const ty = mirTypeOf(param.ty, config) orelse return error.Unsupported;
@@ -116,8 +118,37 @@ pub fn lower(arena: std.mem.Allocator, func: *const Function, config: *const Low
         while (current) |v| : (current = v.next) {
             if (v.op == .param) continue;
             if (v.ty.isVoid()) continue;
+            if (v.op == .extract and v.operands.len == 1 and v.operands[0].ty.isTuple()) continue;
+            if (v.ty.isTuple()) {
+                if (v.op != .call or v.ty.elems.len != 2) return error.Unsupported;
+                const ty0 = mirTypeOf(v.ty.elems[0], config) orelse return error.Unsupported;
+                const ty1 = mirTypeOf(v.ty.elems[1], config) orelse return error.Unsupported;
+                _ = try addVReg(arena, &vreg_infos, map, v, ty0, @intCast(block_index), .none);
+                second_vregs[v.id] = try addExtraVReg(arena, &vreg_infos, ty1, @intCast(block_index));
+                continue;
+            }
             const ty = mirTypeOf(v.ty, config) orelse return error.Unsupported;
             _ = try addVReg(arena, &vreg_infos, map, v, ty, @intCast(block_index), .none);
+        }
+    }
+
+    for (func.blocks.items) |block| {
+        var current = block.first;
+        while (current) |v| : (current = v.next) {
+            if (v.op != .extract or v.operands.len != 1) continue;
+            const source = v.operands[0];
+            if (!source.ty.isTuple()) continue;
+            const index = switch (v.extra) {
+                .extract_index => |i| i,
+                else => return error.Unsupported,
+            };
+            if (index == 0) {
+                if (map[source.id] == no_vreg) return error.Unsupported;
+                map[v.id] = map[source.id];
+            } else if (index == 1) {
+                if (second_vregs[source.id] == no_vreg) return error.Unsupported;
+                map[v.id] = second_vregs[source.id];
+            } else return error.Unsupported;
         }
     }
 
@@ -132,8 +163,23 @@ pub fn lower(arena: std.mem.Allocator, func: *const Function, config: *const Low
         var current = block.first;
         while (current) |v| : (current = v.next) {
             if (v.op == .param) continue;
+            if (v.op == .extract and v.operands.len == 1 and v.operands[0].ty.isTuple()) continue;
             const inst = try lowerInst(arena, v, map, block_map, config);
             try insts.append(arena, inst);
+            if (v.op == .call and v.ty.isTuple()) {
+                if (v.ty.elems.len != 2 or second_vregs[v.id] == no_vreg) return error.Unsupported;
+                const first_dst = inst.dst orelse return error.Unsupported;
+                const second_ty = mirTypeOf(v.ty.elems[1], config) orelse return error.Unsupported;
+                const operands = try arena.alloc(mir.VReg, 1);
+                operands[0] = first_dst;
+                try insts.append(arena, .{
+                    .op = .call_second,
+                    .dst = second_vregs[v.id],
+                    .ty = second_ty,
+                    .operands = operands,
+                    .source_loc = v.source_loc,
+                });
+            }
         }
 
         mir_blocks[block_index] = .{
@@ -143,10 +189,20 @@ pub fn lower(arena: std.mem.Allocator, func: *const Function, config: *const Low
     }
 
     const out = try arena.create(mir.Function);
+    var ret_ty: mir.MirType = undefined;
+    var ret_arity: u8 = 1;
+    if (func.ret_type.isTuple()) {
+        if (func.ret_type.elems.len < 1 or func.ret_type.elems.len > 2) return error.Unsupported;
+        ret_ty = mirTypeOf(func.ret_type.elems[0], config) orelse return error.Unsupported;
+        ret_arity = @intCast(func.ret_type.elems.len);
+    } else {
+        ret_ty = mirTypeOf(func.ret_type, config) orelse return error.Unsupported;
+    }
     out.* = .{
         .name = func.name,
         .gc_strategy = func.gc_strategy,
-        .ret_ty = mirTypeOf(func.ret_type, config) orelse return error.Unsupported,
+        .ret_ty = ret_ty,
+        .ret_arity = ret_arity,
         .params = mir_params,
         .entry = entry_index,
         .blocks = mir_blocks,
@@ -178,6 +234,22 @@ fn addVReg(
     return vreg;
 }
 
+fn addExtraVReg(
+    arena: std.mem.Allocator,
+    infos: *std.ArrayList(mir.VRegInfo),
+    ty: mir.MirType,
+    def_block: ?u32,
+) Error!mir.VReg {
+    if (infos.items.len > std.math.maxInt(u32)) return error.OutputTooLarge;
+    const vreg: mir.VReg = @intCast(infos.items.len);
+    try infos.append(arena, .{
+        .ty = ty,
+        .def_block = def_block,
+        .param = .none,
+    });
+    return vreg;
+}
+
 fn mapOperands(arena: std.mem.Allocator, values: []const *Value, map: []const u32) Error![]mir.VReg {
     const out = try arena.alloc(mir.VReg, values.len);
     for (values, 0..) |value, i| {
@@ -205,7 +277,10 @@ fn lowerInst(
     block_map: []const u32,
     config: *const LowerConfig,
 ) Error!mir.Inst {
-    const ty = mirTypeOf(v.ty, config) orelse return error.Unsupported;
+    const ty = if (v.ty.isTuple()) blk: {
+        if (v.op != .call or v.ty.elems.len != 2) return error.Unsupported;
+        break :blk mirTypeOf(v.ty.elems[0], config) orelse return error.Unsupported;
+    } else mirTypeOf(v.ty, config) orelse return error.Unsupported;
     var dst: ?mir.VReg = null;
     if (!v.ty.isVoid()) {
         dst = try vregOf(map, v);

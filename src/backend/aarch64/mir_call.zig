@@ -62,3 +62,10 @@ pub fn emitCall(ctx: anytype, inst: mir.Inst) !void {
         else => return error.Unsupported,
     }
 }
+
+pub fn emitCallSecond(ctx: anytype, inst: mir.Inst) !void {
+    const dst = inst.dst orelse return error.MissingSlot;
+    if (inst.ty.kind != .int and !inst.ty.isPointer()) return error.Unsupported;
+    try ctx.canonicalizeReg(R.x1, inst.ty.bits);
+    try ctx.storeRaw(dst, R.x1);
+}

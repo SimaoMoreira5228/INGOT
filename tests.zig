@@ -69,6 +69,7 @@ test {
     _ = @import("tests/unit/opt/gcm_test.zig");
     _ = @import("tests/unit/opt/inline_test.zig");
     _ = @import("tests/unit/opt/jit_opt_test.zig");
+    _ = @import("tests/unit/opt/legalize_test.zig");
     _ = @import("tests/unit/opt/loop/licm_test.zig");
     _ = @import("tests/unit/opt/loop/runtime_unroll_pipeline_test.zig");
     _ = @import("tests/unit/opt/loop/runtime_unroll_test.zig");

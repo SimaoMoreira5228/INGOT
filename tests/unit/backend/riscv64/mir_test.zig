@@ -148,7 +148,6 @@ test "riscv64 mir support gate rejects unsupported constructs" {
     try expectUnsupported(sourceTail);
     try expectUnsupported(sourceTrap);
     try expectUnsupported(sourceChecked);
-    try expectUnsupported(sourceTuple);
     try expectUnsupported(sourceDynamicAlloca);
     try expectUnsupported(sourceOveralignedAlloca);
     try expectUnsupported(sourceWide);

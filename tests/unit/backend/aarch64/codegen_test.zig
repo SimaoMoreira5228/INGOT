@@ -270,16 +270,6 @@ test "aarch64 compile rejects unsupported signatures and constructs" {
     }
 
     {
-        const mod = try ctx.createModule("wide_int");
-        const i128_ty = try ctx.typeInt(128);
-        const func = try mod.createFunction("f", .c, &.{}, i128_ty);
-        var fb = try FunctionBuilder.init(func);
-        const value = try fb.constInt(i128_ty, 1);
-        _ = try fb.ret(value);
-        try expectUnsupported(mod);
-    }
-
-    {
         const mod = try ctx.createModule("half_float");
         const f16_ty = try ctx.typeFloat(16);
         const func = try mod.createFunction("f", .c, &.{}, f16_ty);

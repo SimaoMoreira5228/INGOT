@@ -602,40 +602,56 @@ fn runJit(
     args: []const interp.Result,
     opt_level: u8,
 ) !interp.Result {
+    for (func.params.items, args) |param, arg| {
+        if (!param.ty.eql(arg.ty)) return error.ArgumentTypeMismatch;
+        if (arg.wide != null) return error.UnsupportedType;
+    }
+    const param_types = try gpa.alloc(*const types.Type, func.params.items.len);
+    defer gpa.free(param_types);
+    for (func.params.items, 0..) |param, i| param_types[i] = param.ty;
+    const return_type = func.ret_type;
+
     var jit = jit_mod.Jit.init(gpa);
     defer jit.deinit();
     try jit.addModule(module, .{ .opt_level = opt_level });
     const addr = jit.lookup(func.name) orelse return error.FunctionNotFound;
 
-    for (func.params.items, args) |param, arg| {
-        if (!param.ty.eql(arg.ty)) return error.ArgumentTypeMismatch;
-        if (arg.wide != null) return error.UnsupportedType;
-    }
-
     const all_int = blk: {
-        for (func.params.items) |p| {
-            if (!p.ty.isInt() and !p.ty.isPointer()) break :blk false;
+        for (param_types) |param_ty| {
+            if (!param_ty.isInt() and !param_ty.isPointer()) break :blk false;
         }
         break :blk true;
     };
     const all_f64 = blk: {
-        for (func.params.items) |p| {
-            if (!p.ty.isFloat() or p.ty.bits != 64) break :blk false;
+        for (param_types) |param_ty| {
+            if (!param_ty.isFloat() or param_ty.bits != 64) break :blk false;
         }
         break :blk true;
     };
 
     if (all_int) {
-        if (func.params.items.len > 6) return error.TooManyArguments;
         var regs: [6]u64 = @splat(0);
-        for (args, 0..) |arg, i| regs[i] = @truncate(arg.bits);
-        return callIntAbi(addr, func.ret_type, &regs);
+        var reg_count: usize = 0;
+        for (args, param_types) |arg, param_ty| {
+            if (param_ty.isInt() and param_ty.bits > 64) {
+                if (param_ty.bits > 128) return error.UnsupportedType;
+                if (reg_count + 2 > regs.len) return error.TooManyArguments;
+                regs[reg_count] = @truncate(arg.bits);
+                regs[reg_count + 1] = @truncate(arg.bits >> 64);
+                reg_count += 2;
+            } else {
+                if (reg_count >= regs.len) return error.TooManyArguments;
+                regs[reg_count] = @truncate(arg.bits);
+                reg_count += 1;
+            }
+        }
+        return callIntAbi(addr, return_type, &regs);
     }
     if (all_f64) {
-        if (func.params.items.len > 8) return error.TooManyArguments;
+        if (param_types.len > 8) return error.TooManyArguments;
         var xregs: [8]f64 = @splat(0.0);
         for (args, 0..) |arg, i| xregs[i] = @bitCast(@as(u64, @truncate(arg.bits)));
-        return callFloatAbi(addr, func.ret_type, &xregs);
+        return callFloatAbi(addr, return_type, &xregs);
     }
     return error.UnsupportedSignature;
 }
@@ -652,6 +668,11 @@ fn callIntAbi(addr: *anyopaque, ret: *const types.Type, regs: *const [6]u64) !in
         const value = f(regs[0], regs[1], regs[2], regs[3], regs[4], regs[5]);
         const bits: u64 = if (ret.bits == 32) @as(u32, @bitCast(@as(f32, @floatCast(value)))) else @bitCast(value);
         return .{ .ty = ret, .bits = bits };
+    }
+    if (ret.isInt() and ret.bits > 64 and ret.bits <= 128) {
+        const f: *const fn (u64, u64, u64, u64, u64, u64) callconv(.c) u128 = @ptrCast(@alignCast(addr));
+        const value = f(regs[0], regs[1], regs[2], regs[3], regs[4], regs[5]);
+        return .{ .ty = ret, .bits = value & maskFor(ret.bits) };
     }
     const f: *const fn (u64, u64, u64, u64, u64, u64) callconv(.c) u64 = @ptrCast(@alignCast(addr));
     const value = f(regs[0], regs[1], regs[2], regs[3], regs[4], regs[5]);

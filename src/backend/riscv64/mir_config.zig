@@ -124,7 +124,7 @@ fn scheduleFrom(id: encode.InstId, op: mir.Op) sched_mod.InstSchedule {
         .fpext,
         .fptrunc,
         => result.unit = .fp,
-        .call => result.unit = .call,
+        .call, .call_second => result.unit = .call,
         else => {},
     }
     return result;
@@ -192,6 +192,7 @@ fn schedLookup(inst: *const mir.Inst) sched_mod.InstSchedule {
         .alloca => .ADDI,
         .global_addr => .AUIPC,
         .call => .JALR,
+        .call_second => .JALR,
         .br => .JAL,
         .brif => .BNE,
         .ret => .JALR,

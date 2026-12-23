@@ -79,6 +79,18 @@ pub const Type = struct {
         };
     }
 
+    pub fn storageSizeBytes(self: *const Type) u32 {
+        if (self.kind == .int) {
+            const bits = self.bits;
+            if (bits <= 8) return 1;
+            if (bits <= 16) return 2;
+            if (bits <= 32) return 4;
+            if (bits <= 64) return 8;
+            return @intCast(((@as(u64, bits) + 63) / 64) * 8);
+        }
+        return self.sizeBytes();
+    }
+
     pub fn sizeBytes(self: *const Type) u32 {
         if (self.kind == .vector) {
             const lanes = @as(u64, self.lanes);

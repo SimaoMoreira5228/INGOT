@@ -71,26 +71,35 @@ pub fn emitEpilogue(ctx: anytype) !void {
 pub fn emitRet(ctx: anytype, inst: mir.Inst) !void {
     _ = try mir_isel.requireOpName("ret", 0, &.{.RET64});
     var preserve_gpr: ?encode.Reg = null;
+    var preserve_gpr2: ?encode.Reg = null;
     var preserve_xmm: ?u8 = null;
     if (ctx.func.ret_ty.kind != .void) {
-        if (inst.operands.len != 1) return error.Unsupported;
-        const value = inst.operands[0];
-        switch (ctx.func.ret_ty.kind) {
-            .float => {
-                try ctx.loadFloat(value, 0);
-                preserve_xmm = 0;
-            },
-            .int, .ptr, .ref => {
-                try ctx.loadRaw(value, .rax);
-                preserve_gpr = .rax;
-            },
-            else => return error.Unsupported,
+        if (ctx.func.ret_arity == 2) {
+            if (inst.operands.len != 2) return error.Unsupported;
+            try ctx.loadRaw(inst.operands[1], .rdx);
+            try ctx.loadRaw(inst.operands[0], .rax);
+            preserve_gpr = .rax;
+            preserve_gpr2 = .rdx;
+        } else {
+            if (inst.operands.len != 1) return error.Unsupported;
+            const value = inst.operands[0];
+            switch (ctx.func.ret_ty.kind) {
+                .float => {
+                    try ctx.loadFloat(value, 0);
+                    preserve_xmm = 0;
+                },
+                .int, .ptr, .ref => {
+                    try ctx.loadRaw(value, .rax);
+                    preserve_gpr = .rax;
+                },
+                else => return error.Unsupported,
+            }
         }
     }
     if (!ctx.plan.isFast(ctx.current_block)) {
         try emitCanaryCheck(ctx);
         try emitEpilogue(ctx);
     }
-    try hardening.emitClearCallClobbered(ctx, preserve_gpr, preserve_xmm, &.{});
+    try hardening.emitClearCallClobbered(ctx, preserve_gpr, preserve_gpr2, preserve_xmm, &.{});
     try encode.encode_RET64(ctx.enc);
 }
