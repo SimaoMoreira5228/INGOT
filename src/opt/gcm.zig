@@ -143,7 +143,6 @@ const Gcm = struct {
             for (self.topo) |id| {
                 if (!self.isMovable(id)) continue;
                 const value = self.values_by_id[id] orelse continue;
-                if (isConstOp(value.op)) continue;
                 var moved = true;
                 var hops: usize = 0;
                 while (moved and hops <= self.loops.loops.len) : (hops += 1) {

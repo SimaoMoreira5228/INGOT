@@ -1,7 +1,7 @@
 const std = @import("std");
 const mir = @import("mir.zig");
-const mir_analysis = @import("analysis.zig");
 const mir_cfg = @import("cfg.zig");
+const opt_cleanup = @import("opt_cleanup.zig");
 
 pub const Config = struct {
     immediate_bits: u16,
@@ -531,6 +531,67 @@ fn foldMemory(
     }
 }
 
+fn simplifySelectCondition(
+    arena: std.mem.Allocator,
+    func: *const mir.Function,
+    defs: []const ?DefRef,
+    constants: *const Constants,
+    original: mir.Inst,
+) !?mir.Inst {
+    if (original.op != .select or original.operands.len != 3) return null;
+    const cond = original.operands[0];
+    if (cond >= defs.len) return null;
+    const ref = defs[cond] orelse return null;
+    const def = &func.blocks[ref.block].insts[ref.index];
+    if (def.op != .icmp) return null;
+
+    var value: ?mir.VReg = null;
+    var invert = false;
+    if (def.operands.len == 1 and def.imm_operand == .rhs and def.imm == 0) {
+        const pred = switch (def.extra) {
+            .cmp => |p| p,
+            else => return null,
+        };
+        if (pred != .eq and pred != .ne) return null;
+        value = def.operands[0];
+        invert = pred == .eq;
+    } else if (def.operands.len == 2) {
+        const pred = switch (def.extra) {
+            .cmp => |p| p,
+            else => return null,
+        };
+        if (pred != .eq and pred != .ne) return null;
+        const lhs = def.operands[0];
+        const rhs = def.operands[1];
+        if (constOf(func, constants, rhs)) |constant| {
+            if (constant == 0) {
+                value = lhs;
+                invert = pred == .eq;
+            }
+        }
+        if (value == null) {
+            if (constOf(func, constants, lhs)) |constant| {
+                if (constant == 0) {
+                    value = rhs;
+                    invert = pred == .eq;
+                }
+            }
+        }
+    }
+    const operand = value orelse return null;
+    if (operand >= func.vregs.len) return null;
+    const operand_ty = func.vregs[operand].ty;
+    if (operand_ty.kind != .int and operand_ty.kind != .ptr and operand_ty.kind != .ref) return null;
+
+    var out = original;
+    const operands = try arena.alloc(mir.VReg, 3);
+    operands[0] = operand;
+    operands[1] = if (invert) original.operands[2] else original.operands[1];
+    operands[2] = if (invert) original.operands[1] else original.operands[2];
+    out.operands = operands;
+    return out;
+}
+
 fn transformInst(
     arena: std.mem.Allocator,
     func: *const mir.Function,
@@ -539,6 +600,9 @@ fn transformInst(
     original: mir.Inst,
     config: *const Config,
 ) !mir.Inst {
+    if (try simplifySelectCondition(arena, func, defs, constants, original)) |simplified| {
+        return simplified;
+    }
     if (try simplifyBoolCompare(arena, func, defs, constants, original)) |simplified| {
         return simplified;
     }
@@ -553,163 +617,6 @@ fn transformInst(
         else => {},
     }
     return inst;
-}
-
-fn isRemovablePure(op: mir.Op) bool {
-    return switch (op) {
-        .const_int,
-        .const_null,
-        .const_float,
-        .mov,
-        .freeze,
-        .add,
-        .sub,
-        .mul,
-        .and_,
-        .or_,
-        .xor,
-        .shl,
-        .lshr,
-        .ashr,
-        .sext,
-        .zext,
-        .trunc,
-        .bitcast,
-        .ptradd,
-        .ref_derive,
-        .splat,
-        .extract,
-        .insert,
-        .shuffle,
-        => true,
-        else => false,
-    };
-}
-
-fn countUses(
-    arena: std.mem.Allocator,
-    vcount: usize,
-    lists: []const std.ArrayList(mir.Inst),
-) ![]u32 {
-    const counts = try arena.alloc(u32, vcount);
-    @memset(counts, 0);
-    for (lists) |list| {
-        for (list.items) |inst| {
-            mir_analysis.addInstUses(counts, inst);
-        }
-    }
-    return counts;
-}
-
-fn sameMirType(a: mir.MirType, b: mir.MirType) bool {
-    return a.kind == b.kind and a.bits == b.bits and a.lanes == b.lanes and a.elem_kind == b.elem_kind;
-}
-
-fn isAliasCopy(op: mir.Op) bool {
-    return switch (op) {
-        .mov, .freeze, .bitcast, .zext, .sext, .trunc => true,
-        else => false,
-    };
-}
-
-fn resolveAlias(alias: []const mir.VReg, vreg: mir.VReg) mir.VReg {
-    var current = vreg;
-    var steps: usize = 0;
-    while (current < alias.len and alias[current] != current and steps < alias.len) : (steps += 1) {
-        current = alias[current];
-    }
-    if (current >= alias.len) return vreg;
-    return current;
-}
-
-fn rewriteEdgeAlias(edge: mir.Edge, alias: []const mir.VReg) void {
-    const args = @constCast(edge.args);
-    for (args) |*arg| {
-        arg.* = resolveAlias(alias, arg.*);
-    }
-}
-
-fn propagateAliases(
-    arena: std.mem.Allocator,
-    func: *const mir.Function,
-    lists: []std.ArrayList(mir.Inst),
-) !void {
-    const vcount = func.vregs.len;
-    const alias = try arena.alloc(mir.VReg, vcount);
-    for (alias, 0..) |*entry, i| {
-        entry.* = @intCast(i);
-    }
-
-    for (lists) |list| {
-        for (list.items) |inst| {
-            if (!isAliasCopy(inst.op) or inst.operands.len != 1) continue;
-            const dst = inst.dst orelse continue;
-            const src = inst.operands[0];
-            if (dst >= vcount or src >= vcount) continue;
-            if (dst == src) continue;
-            if (!sameMirType(func.vregs[dst].ty, func.vregs[src].ty)) continue;
-            alias[dst] = src;
-        }
-    }
-    for (0..vcount) |i| {
-        alias[i] = resolveAlias(alias, @intCast(i));
-    }
-
-    for (lists) |*list| {
-        for (list.items) |*inst| {
-            const operands = @constCast(inst.operands);
-            for (operands) |*operand| {
-                operand.* = resolveAlias(alias, operand.*);
-            }
-            if (inst.addr_index) |index| {
-                inst.addr_index = resolveAlias(alias, index);
-            }
-            switch (inst.extra) {
-                .call => |target| switch (target) {
-                    .indirect => |callee| {
-                        inst.extra = .{ .call = .{ .indirect = resolveAlias(alias, callee) } };
-                    },
-                    .symbol => {},
-                },
-                .edge => |edge| rewriteEdgeAlias(edge, alias),
-                .brif => |info| {
-                    rewriteEdgeAlias(info.then_edge, alias);
-                    rewriteEdgeAlias(info.else_edge, alias);
-                },
-                else => {},
-            }
-        }
-    }
-}
-
-fn eliminateDead(
-    arena: std.mem.Allocator,
-    vcount: usize,
-    lists: []std.ArrayList(mir.Inst),
-) !void {
-    while (true) {
-        const counts = try countUses(arena, vcount, lists);
-        var removed_any = false;
-        for (lists) |*list| {
-            var write: usize = 0;
-            for (list.items) |inst| {
-                var keep = true;
-                if (inst.dst) |dst| {
-                    if (dst < vcount and counts[dst] == 0 and isRemovablePure(inst.op)) {
-                        keep = false;
-                    }
-                }
-                if (!keep) {
-                    removed_any = true;
-                    continue;
-                }
-                list.items[write] = inst;
-                write += 1;
-            }
-            list.items = list.items[0..write];
-        }
-        if (!removed_any) return;
-    }
 }
 
 pub fn optimize(arena: std.mem.Allocator, func: *mir.Function, config: *const Config) !void {
@@ -728,12 +635,32 @@ pub fn optimize(arena: std.mem.Allocator, func: *mir.Function, config: *const Co
         }
     }
 
-    try propagateAliases(arena, func, lists);
-    try eliminateDead(arena, func.vregs.len, lists);
+    try opt_cleanup.propagateAliases(arena, func, lists);
+    try opt_cleanup.eliminateDead(arena, func.vregs.len, lists);
     for (func.blocks, 0..) |*block, block_index| {
         block.insts = lists[block_index].items;
     }
     try mir_cfg.simplify(arena, func);
+
+    const post_constants = try computeConstants(arena, func);
+    const post_defs = try collectDefs(arena, func);
+    const post_lists = try arena.alloc(std.ArrayList(mir.Inst), func.blocks.len);
+    for (post_lists) |*list| list.* = .empty;
+    for (func.blocks, 0..) |block, block_index| {
+        for (block.insts) |inst| {
+            const simplified = try simplifySelectCondition(
+                arena,
+                func,
+                post_defs,
+                &post_constants,
+                inst,
+            ) orelse inst;
+            try post_lists[block_index].append(arena, simplified);
+        }
+    }
+    for (func.blocks, 0..) |*block, block_index| {
+        block.insts = post_lists[block_index].items;
+    }
 
     const final_lists = try arena.alloc(std.ArrayList(mir.Inst), func.blocks.len);
     for (func.blocks, 0..) |block, block_index| {
@@ -742,7 +669,7 @@ pub fn optimize(arena: std.mem.Allocator, func: *mir.Function, config: *const Co
             try final_lists[block_index].append(arena, inst);
         }
     }
-    try eliminateDead(arena, func.vregs.len, final_lists);
+    try opt_cleanup.eliminateDead(arena, func.vregs.len, final_lists);
     for (func.blocks, 0..) |*block, block_index| {
         block.insts = final_lists[block_index].items;
     }

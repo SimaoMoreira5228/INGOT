@@ -710,3 +710,40 @@ test "gcm optimizer converges and gcm is idempotent after optimization" {
         try std.testing.expect(!try runGcm(func));
     }
 }
+
+const const_loop_source =
+    \\func @const_loop(%n: i64) -> i64 {
+    \\entry:
+    \\  %zero = const.i64 0
+    \\  br loop(%n, %zero)
+    \\loop(%i: i64, %acc: i64):
+    \\  %magic = const.i64 123456789012345
+    \\  %term = mul.i64 %i, %magic
+    \\  %next = add.i64 %acc, %term
+    \\  %one = const.i64 1
+    \\  %i2 = sub.i64 %i, %one
+    \\  %more = icmp.sgt.i64 %i2, %zero
+    \\  brif %more, loop(%i2, %next), exit(%next)
+    \\exit(%result: i64):
+    \\  ret %result
+    \\}
+    \\
+;
+
+test "gcm hoists loop constants into the preheader and stays idempotent" {
+    var ctx = try ir.Context.init(alloc);
+    defer ctx.deinit();
+    const module = try parseModule(&ctx, const_loop_source);
+    const func = module.findFunction("const_loop").?;
+    const entry = func.findBlock("entry").?;
+    const loop_block = func.findBlock("loop").?;
+    const magic = findValue(func, "magic").?;
+    const one = findValue(func, "one").?;
+
+    try std.testing.expectEqual(loop_block, magic.block.?);
+    try std.testing.expectEqual(loop_block, one.block.?);
+    try std.testing.expect(try runGcm(func));
+    try std.testing.expectEqual(entry, magic.block.?);
+    try std.testing.expectEqual(entry, one.block.?);
+    try std.testing.expect(!try runGcm(func));
+}

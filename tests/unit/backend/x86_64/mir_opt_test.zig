@@ -644,3 +644,93 @@ test "mir folds alloca and pointer offsets into memory addressing" {
         try std.testing.expectEqual(@as(u64, @truncate(expected.bits)), @as(u64, @bitCast(spill_fn(n))));
     }
 }
+
+test "mir simplifies select conditions fed by icmp against zero" {
+    var ctx = try ir.Context.init(std.testing.allocator);
+    defer ctx.deinit();
+    const mod = try ctx.createModule("mir_select_mod");
+    const i32_ty = try ctx.typeInt(32);
+
+    const ne_fn = try mod.createFunction("select_ne", .c, &.{i32_ty}, i32_ty);
+    {
+        var fb = try FunctionBuilder.init(ne_fn);
+        const x = try fb.use(try fb.paramVar(0, "x"));
+        const one = try fb.constInt(i32_ty, 1);
+        const zero = try fb.constInt(i32_ty, 0);
+        const bit = try fb.binary(.and_, x, one, .{});
+        const cond = try fb.icmp(.ne, bit, zero);
+        const taken = try fb.newBlock("taken");
+        const skipped = try fb.newBlock("skipped");
+        const join = try fb.newBlock("join");
+        const merged = try join.addParam(i32_ty, "merged");
+        _ = try fb.brif(cond, taken, skipped);
+        fb.at(taken);
+        const plus = try fb.constInt(i32_ty, 10);
+        const t_val = try fb.binary(.add, x, plus, .{});
+        _ = try fb.brArgs(join, &.{t_val});
+        fb.at(skipped);
+        const minus = try fb.constInt(i32_ty, 5);
+        const s_val = try fb.binary(.sub, x, minus, .{});
+        _ = try fb.brArgs(join, &.{s_val});
+        fb.at(join);
+        _ = try fb.ret(merged);
+        try fb.seal(taken);
+        try fb.seal(skipped);
+        try fb.seal(join);
+    }
+
+    const eq_fn = try mod.createFunction("select_eq", .c, &.{i32_ty}, i32_ty);
+    {
+        var fb = try FunctionBuilder.init(eq_fn);
+        const x = try fb.use(try fb.paramVar(0, "x"));
+        const one = try fb.constInt(i32_ty, 1);
+        const zero = try fb.constInt(i32_ty, 0);
+        const bit = try fb.binary(.and_, x, one, .{});
+        const cond = try fb.icmp(.eq, bit, zero);
+        const taken = try fb.newBlock("taken");
+        const skipped = try fb.newBlock("skipped");
+        const join = try fb.newBlock("join");
+        const merged = try join.addParam(i32_ty, "merged");
+        _ = try fb.brif(cond, taken, skipped);
+        fb.at(taken);
+        const plus = try fb.constInt(i32_ty, 10);
+        const t_val = try fb.binary(.add, x, plus, .{});
+        _ = try fb.brArgs(join, &.{t_val});
+        fb.at(skipped);
+        const minus = try fb.constInt(i32_ty, 5);
+        const s_val = try fb.binary(.sub, x, minus, .{});
+        _ = try fb.brArgs(join, &.{s_val});
+        fb.at(join);
+        _ = try fb.ret(merged);
+        try fb.seal(taken);
+        try fb.seal(skipped);
+        try fb.seal(join);
+    }
+
+    const lowered_ne = try lowerOptimized(ne_fn);
+    defer lowered_ne.arena.deinit();
+    try std.testing.expectEqual(@as(usize, 1), countOp(lowered_ne.mir_func, .select));
+    try std.testing.expectEqual(@as(usize, 0), countOp(lowered_ne.mir_func, .icmp));
+
+    const lowered_eq = try lowerOptimized(eq_fn);
+    defer lowered_eq.arena.deinit();
+    try std.testing.expectEqual(@as(usize, 1), countOp(lowered_eq.mir_func, .select));
+    try std.testing.expectEqual(@as(usize, 0), countOp(lowered_eq.mir_func, .icmp));
+
+    var jit = Jit.init(std.testing.allocator);
+    defer jit.deinit();
+    try jit.addModule(mod, .{});
+    const I32Fn = *const fn (i32) callconv(.c) i32;
+    const ne_jit = try lookupFunction(I32Fn, &jit, "select_ne");
+    const eq_jit = try lookupFunction(I32Fn, &jit, "select_eq");
+    for ([_]i32{ 0, 1, 2, 3, -2 }) |x| {
+        const ne_expected = try interp.evalFunction(std.testing.allocator, ne_fn, &.{
+            .{ .ty = i32_ty, .bits = @as(u32, @bitCast(x)) },
+        });
+        try std.testing.expectEqual(@as(i32, @bitCast(@as(u32, @truncate(ne_expected.bits)))), ne_jit(x));
+        const eq_expected = try interp.evalFunction(std.testing.allocator, eq_fn, &.{
+            .{ .ty = i32_ty, .bits = @as(u32, @bitCast(x)) },
+        });
+        try std.testing.expectEqual(@as(i32, @bitCast(@as(u32, @truncate(eq_expected.bits)))), eq_jit(x));
+    }
+}

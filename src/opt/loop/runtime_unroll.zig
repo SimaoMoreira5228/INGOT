@@ -22,7 +22,7 @@ pub const marker_prefix = plan.marker_prefix;
 const max_unroll_attempts: usize = 64;
 const small_loop_instructions: usize = 48;
 const merge_instruction_limit: usize = 12;
-const small_factor: usize = 4;
+const small_factor: usize = 32;
 const large_factor: usize = 2;
 
 pub fn runtimeUnrollLoops(temp: std.mem.Allocator, func: *Function) !bool {
