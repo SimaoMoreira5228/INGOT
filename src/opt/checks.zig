@@ -1,6 +1,7 @@
 const std = @import("std");
 const ir = @import("../ir/ir.zig");
 const dominators = @import("../analysis/dominators.zig");
+const ranges_mod = @import("../analysis/ranges.zig");
 const edit = @import("edit.zig");
 
 const Value = ir.Value;
@@ -24,11 +25,24 @@ const Fact = struct {
     gen: u32,
 };
 
+const Refinement = struct {
+    value: *Value,
+    range: ranges_mod.Range,
+    gen: u32,
+};
+
+const BranchCondition = struct {
+    condition: *Value,
+    is_true: bool,
+};
+
 const State = struct {
     temp: std.mem.Allocator,
     children: []std.ArrayList(*Block),
     seen: std.AutoHashMap(CheckKey, void),
+    analysis: ranges_mod.Analysis,
     facts: std.ArrayList(Fact) = .empty,
+    refinements: std.ArrayList(Refinement) = .empty,
     gen: u32 = 0,
     changed: bool = false,
 
@@ -50,18 +64,23 @@ const State = struct {
         if (block.id < self.children.len) {
             for (self.children[block.id].items) |child| {
                 const facts_mark = self.facts.items.len;
+                const refinements_mark = self.refinements.items.len;
                 const saved_gen = self.gen;
                 if (!singlePredFrom(child, block)) {
                     self.gen +%= 1;
-                } else if (self.branchFact(block, child)) |fact| {
-                    try self.facts.append(self.temp, .{
-                        .index = fact.index,
-                        .len = fact.len,
-                        .gen = self.gen,
-                    });
+                } else if (self.branchCondition(block, child)) |info| {
+                    if (factFromCondition(info.condition, info.is_true)) |fact| {
+                        try self.facts.append(self.temp, .{
+                            .index = fact.index,
+                            .len = fact.len,
+                            .gen = self.gen,
+                        });
+                    }
+                    try self.applyConditionRefinements(info.condition, info.is_true);
                 }
                 try self.visit(child);
                 self.facts.shrinkRetainingCapacity(facts_mark);
+                self.refinements.shrinkRetainingCapacity(refinements_mark);
                 self.gen = saved_gen;
             }
         }
@@ -91,6 +110,15 @@ const State = struct {
             if (bytesLessUnsigned(index_bytes, len_bytes)) redundant = true;
         }
         if (!redundant and self.hasFact(index, len)) redundant = true;
+        if (!redundant) {
+            if (self.effectiveRange(index)) |index_range| {
+                if (self.effectiveRange(len)) |len_range| {
+                    if (index_range.width == len_range.width and index_range.hi < len_range.lo) {
+                        redundant = true;
+                    }
+                }
+            }
+        }
 
         const key = CheckKey{
             .kind = .bounds,
@@ -151,7 +179,7 @@ const State = struct {
         return false;
     }
 
-    fn branchFact(self: *const State, block: *Block, child: *Block) ?Fact {
+    fn branchCondition(self: *const State, block: *Block, child: *Block) ?BranchCondition {
         _ = self;
         const term = block.last orelse return null;
         if (term.op != .brif) return null;
@@ -170,12 +198,53 @@ const State = struct {
             .br => return null,
         };
         if (edge.block != child) return null;
-        return factFromCondition(term.operands[0], kind == .then_);
+        return .{ .condition = term.operands[0], .is_true = kind == .then_ };
+    }
+
+    fn effectiveRange(self: *const State, value: *Value) ?ranges_mod.Range {
+        var current = self.analysis.rangeOf(value) orelse return null;
+        for (self.refinements.items) |refinement| {
+            if (refinement.gen != self.gen) continue;
+            if (refinement.value != value) continue;
+            if (refinement.range.width != current.width) continue;
+            current = current.intersection(refinement.range) orelse continue;
+        }
+        return current;
+    }
+
+    fn applyConditionRefinements(self: *State, condition: *Value, is_true: bool) !void {
+        if (condition.op != .icmp or condition.operands.len != 2) return;
+        const predicate = switch (condition.extra) {
+            .cmp => |cmp| cmp,
+            else => return,
+        };
+        const lhs = condition.operands[0];
+        const rhs = condition.operands[1];
+        if (!lhs.ty.isInt() or !rhs.ty.isInt()) return;
+        if (!lhs.ty.eql(rhs.ty)) return;
+        const left_range = self.effectiveRange(lhs) orelse return;
+        const right_range = self.effectiveRange(rhs) orelse return;
+        const refined = ranges_mod.refineCmp(predicate, is_true, left_range, right_range);
+        if (refined.left.isNarrowerThan(left_range)) {
+            try self.refinements.append(self.temp, .{
+                .value = lhs,
+                .range = refined.left,
+                .gen = self.gen,
+            });
+        }
+        if (refined.right.isNarrowerThan(right_range)) {
+            try self.refinements.append(self.temp, .{
+                .value = rhs,
+                .range = refined.right,
+                .gen = self.gen,
+            });
+        }
     }
 };
 
 pub fn eliminateChecks(temp: std.mem.Allocator, func: *ir.Function) !bool {
     const entry = func.entry orelse return false;
+    try edit.rebuildPreds(func);
 
     var dom = Dominators.compute(temp, func) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
@@ -210,15 +279,21 @@ pub fn eliminateChecks(temp: std.mem.Allocator, func: *ir.Function) !bool {
         try children[parent.id].append(temp, block);
     }
 
+    var analysis = try ranges_mod.analyze(temp, func);
+    defer analysis.deinit();
+
     var state = State{
         .temp = temp,
         .children = children,
         .seen = std.AutoHashMap(CheckKey, void).init(temp),
+        .analysis = analysis,
         .facts = .empty,
+        .refinements = .empty,
     };
     defer {
         state.seen.deinit();
         state.facts.deinit(temp);
+        state.refinements.deinit(temp);
     }
 
     try state.visit(entry);
@@ -249,6 +324,12 @@ fn factFromCondition(condition: *Value, is_true: bool) ?Fact {
     }
     if (!is_true and predicate == .uge) {
         return .{ .index = lhs, .len = rhs, .gen = 0 };
+    }
+    if (is_true and predicate == .ugt) {
+        return .{ .index = rhs, .len = lhs, .gen = 0 };
+    }
+    if (!is_true and predicate == .ule) {
+        return .{ .index = rhs, .len = lhs, .gen = 0 };
     }
     return null;
 }
