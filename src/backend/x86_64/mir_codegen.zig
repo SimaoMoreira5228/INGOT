@@ -550,12 +550,13 @@ pub const Emitter = struct {
                 }
             }
             if (inst.op == .call and self.func.gc_strategy != null) {
-                const roots = mir_stackmap.rootsAt(
+                const site = mir_stackmap.siteAt(
                     self.root_sites,
                     block_index,
                     @intCast(index),
                 ) orelse return error.MissingStackmapSite;
-                self.stackmap.pending = roots;
+                self.stackmap.pending = site.roots;
+                self.stackmap.pending_derived = site.derived;
             }
             if (index + 1 < block.insts.len and self.func.gc_strategy == null) {
                 const next = block.insts[index + 1];

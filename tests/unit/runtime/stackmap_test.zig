@@ -19,7 +19,7 @@ test "stackmap round-trip preserves sites and roots" {
     defer alloc.free(bytes);
 
     try std.testing.expectEqualSlices(u8, "IGSM", bytes[0..4]);
-    try std.testing.expectEqual(@as(u32, 1), std.mem.readInt(u32, bytes[4..][0..4], .little));
+    try std.testing.expectEqual(@as(u32, 2), std.mem.readInt(u32, bytes[4..][0..4], .little));
     try std.testing.expectEqual(@as(u32, 2), std.mem.readInt(u32, bytes[8..][0..4], .little));
     try std.testing.expectEqual(@as(u32, 0x20), std.mem.readInt(u32, bytes[12..][0..4], .little));
     try std.testing.expectEqual(@as(u32, 48), std.mem.readInt(u32, bytes[16..][0..4], .little));
@@ -62,7 +62,7 @@ test "stackmap decode rejects corrupt or incompatible input" {
 
     const valid = [_]u8{
         'I', 'G', 'S', 'M',
-        1,   0,   0,   0,
+        2,   0,   0,   0,
         1,   0,   0,   0,
         16,  0,   0,   0,
         32,  0,   0,   0,
@@ -81,7 +81,9 @@ test "stackmap decode rejects corrupt or incompatible input" {
     }
 
     var bad_version: [valid.len]u8 = valid;
-    putU32(&bad_version, 4, 2);
+    putU32(&bad_version, 4, 1);
+    try std.testing.expectError(error.UnsupportedVersion, stackmap.decode(alloc, &bad_version));
+    putU32(&bad_version, 4, 3);
     try std.testing.expectError(error.UnsupportedVersion, stackmap.decode(alloc, &bad_version));
 
     var trailing: [valid.len + 1]u8 = undefined;
@@ -89,15 +91,53 @@ test "stackmap decode rejects corrupt or incompatible input" {
     trailing[valid.len] = 0;
     try std.testing.expectError(error.TrailingData, stackmap.decode(alloc, &trailing));
 
-    var derived: [valid.len]u8 = valid;
-    putU32(&derived, 28, 1);
-    try std.testing.expectError(error.DerivedRootsUnsupported, stackmap.decode(alloc, &derived));
-
     var huge_root_count: [valid.len]u8 = valid;
     putU32(&huge_root_count, 20, std.math.maxInt(u32));
     try std.testing.expectError(error.Truncated, stackmap.decode(alloc, &huge_root_count));
 
+    var huge_derived_count: [valid.len]u8 = valid;
+    putU32(&huge_derived_count, 28, std.math.maxInt(u32));
+    try std.testing.expectError(error.Truncated, stackmap.decode(alloc, &huge_derived_count));
+
     var huge_entry_count: [valid.len]u8 = valid;
     putU32(&huge_entry_count, 8, std.math.maxInt(u32));
     try std.testing.expectError(error.Truncated, stackmap.decode(alloc, &huge_entry_count));
+}
+
+test "stackmap round-trip preserves derived root pairs" {
+    const roots = [_]i32{ 8, 16, 24 };
+    const derived = [_]stackmap.DerivedPair{
+        .{ .derived_slot = 24, .base_slot = 8 },
+        .{ .derived_slot = 32, .base_slot = 16 },
+    };
+    const sites = [_]stackmap.Site{
+        .{ .text_offset = 0x40, .frame_size = 64, .roots = &roots, .derived = &derived },
+    };
+
+    const bytes = try stackmap.encode(alloc, &sites);
+    defer alloc.free(bytes);
+    try std.testing.expectEqual(@as(usize, 12 + 16 + 12 + 16), bytes.len);
+    try std.testing.expectEqual(@as(u32, 2), std.mem.readInt(u32, bytes[4..][0..4], .little));
+    try std.testing.expectEqual(@as(u32, 2), std.mem.readInt(u32, bytes[36..][0..4], .little));
+    try std.testing.expectEqual(@as(i32, 24), std.mem.readInt(i32, bytes[40..][0..4], .little));
+    try std.testing.expectEqual(@as(i32, 8), std.mem.readInt(i32, bytes[44..][0..4], .little));
+    try std.testing.expectEqual(@as(i32, 32), std.mem.readInt(i32, bytes[48..][0..4], .little));
+    try std.testing.expectEqual(@as(i32, 16), std.mem.readInt(i32, bytes[52..][0..4], .little));
+
+    const decoded = try stackmap.decode(alloc, bytes);
+    defer decoded.deinit(alloc);
+    try std.testing.expectEqual(@as(usize, 1), decoded.entries.len);
+    try std.testing.expectEqualSlices(i32, &roots, decoded.entries[0].roots);
+    try std.testing.expectEqual(@as(usize, 2), decoded.entries[0].derived.len);
+    try std.testing.expectEqual(derived[0], decoded.entries[0].derived[0]);
+    try std.testing.expectEqual(derived[1], decoded.entries[0].derived[1]);
+
+    var cut: usize = 1;
+    while (cut < bytes.len) : (cut += 1) {
+        try std.testing.expectError(error.Truncated, stackmap.decode(alloc, bytes[0..cut]));
+    }
+
+    const again = try stackmap.encode(alloc, &sites);
+    defer alloc.free(again);
+    try std.testing.expectEqualSlices(u8, bytes, again);
 }

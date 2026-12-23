@@ -298,12 +298,13 @@ fn emitBlock(self: *Emitter, block_index: u32) Error!void {
             }
         }
         if (inst.op == .call and self.func.gc_strategy != null) {
-            const roots = mir_stackmap.rootsAt(
+            const site = mir_stackmap.siteAt(
                 self.root_sites,
                 block_index,
                 @intCast(index),
             ) orelse return error.MissingStackmapSite;
-            self.stackmap.pending = roots;
+            self.stackmap.pending = site.roots;
+            self.stackmap.pending_derived = site.derived;
         }
         try mir_ops.emitInst(self, inst);
         index += 1;

@@ -190,6 +190,23 @@ int main(void) {
     assert(tail_call != NULL);
     assert(ig_builder_ret(tlb, tail_call) == IG_OK);
 
+    ig_func *gc_fn = ig_func_new(checked_mod, "gc_refs", IG_CC_C, &ref, 1, ref);
+    assert(gc_fn != NULL);
+    assert(ig_func_set_gc_strategy(gc_fn, "") != IG_OK);
+    assert(ig_func_set_gc_strategy(gc_fn, "toy") == IG_OK);
+    ig_builder *gb = ig_builder_new(gc_fn);
+    assert(gb != NULL);
+    ig_value *gc_arg = ig_builder_use(gb, ig_builder_param_var(gb, 0));
+    ig_value *gc_slot = ig_alloca(gb, ref, NULL, 8);
+    assert(gc_slot != NULL);
+    assert(ig_gc_store_ref(gb, gc_slot, gc_arg) != NULL);
+    ig_value *gc_loaded = ig_gc_load_ref(gb, gc_slot);
+    assert(gc_loaded != NULL);
+    ig_value *gc_offset = ig_const_int(gb, i64, 8);
+    ig_value *gc_derived = ig_ref_derive(gb, gc_loaded, gc_offset);
+    assert(gc_derived != NULL);
+    assert(ig_builder_ret(gb, gc_derived) == IG_OK);
+
     assert(ig_module_verify(checked_mod) == IG_OK);
 
     ig_type *i32 = ig_type_int(ctx, 32);

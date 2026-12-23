@@ -658,7 +658,7 @@ pub fn analyze(arena: std.mem.Allocator, func: *const mir.Function) !?Analysis {
     @memset(call_crossing, false);
     for (func.blocks, 0..) |block, block_index| {
         for (block.insts, 0..) |inst, inst_index| {
-            if (inst.op != .call) continue;
+            if (!inst.op.isCallLike()) continue;
             if (inst_index + 1 >= block.insts.len) continue;
             const flat_index = @as(usize, block_inst_base[block_index]) + inst_index + 1;
             const after_words = live_before_words[flat_index * word_count ..][0..word_count];

@@ -156,7 +156,7 @@ fn evalValue(state: *State, results: []?Result, v: *ir.Value, depth: u32) Error!
         .splat => vector_mod.splat(state.alloc, results, v),
         .insert => vector_mod.insert(state.alloc, results, v),
         .shuffle => vector_mod.shuffle(state.alloc, results, v),
-        .ptradd => evalPtrAdd(state, results, v),
+        .ptradd, .ref_derive => evalPtrAdd(state, results, v),
         .alloca => evalAlloca(state, results, v),
         .load => blk: {
             if (v.ty.isVector()) {
@@ -171,6 +171,8 @@ fn evalValue(state: *State, results: []?Result, v: *ir.Value, depth: u32) Error!
             break :blk try evalStore(state, results, v);
         },
         .call => evalCall(state, results, v, depth),
+        .gc_load_ref => evalLoad(state, results, v),
+        .gc_store_ref => evalStore(state, results, v),
         .safepoint_poll => val.makeResult(v.ty, 0, false),
         .global_addr => evalGlobalAddr(state, v),
         .br, .brif, .ret, .trap, .unreachable_ => error.InvalidOperand,

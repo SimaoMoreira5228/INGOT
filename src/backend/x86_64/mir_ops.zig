@@ -6,6 +6,7 @@ const mir_call = @import("mir_call.zig");
 const mir_float = @import("mir_float.zig");
 const mir_isel = @import("mir_isel.zig");
 const mir_vector = @import("mir_vector.zig");
+const mir_gc = @import("mir_gc.zig");
 
 fn loadImmToReg(ctx: anytype, reg: encode.Reg, value: u64) !void {
     if (value == 0) {
@@ -167,12 +168,14 @@ pub fn emitInst(ctx: anytype, inst: mir.Inst) !void {
         .fptosi, .fptoui => try mir_float.emitFloatToInt(ctx, inst),
         .fpext, .fptrunc => try mir_float.emitFloatCast(ctx, inst),
         .select => try emitSelect(ctx, inst),
-        .ptradd => try emitPtrAdd(ctx, inst),
+        .ptradd, .ref_derive => try emitPtrAdd(ctx, inst),
         .alloca => try mir_memory.emitAlloca(ctx, inst),
         .load => try mir_memory.emitLoad(ctx, inst),
         .store => try mir_memory.emitStore(ctx, inst),
         .global_addr => try mir_memory.emitGlobalAddr(ctx, inst),
         .call => try mir_call.emitCall(ctx, inst),
+        .gc_load_ref => try mir_gc.emitLoadRef(ctx, inst),
+        .gc_store_ref => try mir_gc.emitStoreRef(ctx, inst),
         else => return error.Unsupported,
     }
 }

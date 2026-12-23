@@ -118,7 +118,21 @@ const ApplySink = struct {
 
 fn isEffectful(op: mir.Op) bool {
     return switch (op) {
-        .load, .store, .call, .alloca, .udiv, .sdiv, .urem, .srem, .br, .brif, .ret, .unreachable_ => true,
+        .load,
+        .store,
+        .gc_load_ref,
+        .gc_store_ref,
+        .call,
+        .alloca,
+        .udiv,
+        .sdiv,
+        .urem,
+        .srem,
+        .br,
+        .brif,
+        .ret,
+        .unreachable_,
+        => true,
         else => false,
     };
 }

@@ -74,6 +74,7 @@ fn mirOpFor(op: ir.Op) ?mir.Op {
         .select => .select,
         .freeze => .freeze,
         .ptradd => .ptradd,
+        .ref_derive => .ref_derive,
         else => null,
     };
 }
@@ -446,6 +447,26 @@ fn lowerInst(
         },
         .unreachable_ => {
             return .{ .op = .unreachable_, .ty = ty, .source_loc = v.source_loc };
+        },
+        .gc_load_ref => {
+            const operands = try mapOperands(arena, v.operands, map);
+            return .{
+                .op = .gc_load_ref,
+                .dst = dst,
+                .ty = ty,
+                .operands = operands,
+                .source_loc = v.source_loc,
+            };
+        },
+        .gc_store_ref => {
+            const operands = try mapOperands(arena, v.operands, map);
+            return .{
+                .op = .gc_store_ref,
+                .dst = dst,
+                .ty = ty,
+                .operands = operands,
+                .source_loc = v.source_loc,
+            };
         },
         .safepoint_poll => {
             return .{

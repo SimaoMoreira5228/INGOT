@@ -42,6 +42,7 @@ pub const Error = error{
     InvalidSourceLoc,
     InvalidVector,
     InvalidSafepoint,
+    InvalidBarrier,
     OutOfMemory,
 };
 
@@ -389,6 +390,27 @@ fn verifyValue(func: *Function, v: *Value) Error!void {
             try expectOperands(v, 2);
             if (!v.ty.isPointer() or !v.operands[0].ty.eql(v.ty)) return error.TypeMismatch;
             if (!v.operands[1].ty.isInt()) return error.TypeMismatch;
+        },
+        .ref_derive => {
+            try expectOperands(v, 2);
+            if (!v.ty.isRef() or !v.operands[0].ty.eql(v.ty)) return error.TypeMismatch;
+            if (!v.operands[1].ty.isInt()) return error.TypeMismatch;
+            if (v.extra != .none) return error.InvalidExtra;
+        },
+        .gc_load_ref => {
+            try expectOperands(v, 1);
+            if (!v.ty.isRef()) return error.TypeMismatch;
+            if (!v.operands[0].ty.isPointer()) return error.InvalidBarrier;
+            if (v.extra != .none) return error.InvalidExtra;
+            if (func.gc_strategy == null) return error.InvalidBarrier;
+        },
+        .gc_store_ref => {
+            try expectOperands(v, 2);
+            if (!v.ty.isVoid()) return error.TypeMismatch;
+            if (!v.operands[0].ty.isPointer()) return error.InvalidBarrier;
+            if (!v.operands[1].ty.isRef()) return error.InvalidBarrier;
+            if (v.extra != .none) return error.InvalidExtra;
+            if (func.gc_strategy == null) return error.InvalidBarrier;
         },
         .alloca => {
             if (!v.ty.isPtr()) return error.TypeMismatch;

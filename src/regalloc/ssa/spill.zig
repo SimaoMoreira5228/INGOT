@@ -13,7 +13,7 @@ pub const ClassPools = struct {
 fn functionHasCall(func: *const mir.Function) bool {
     for (func.blocks) |block| {
         for (block.insts) |inst| {
-            if (inst.op == .call) return true;
+            if (inst.op.isCallLike()) return true;
         }
     }
     return false;

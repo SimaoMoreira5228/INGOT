@@ -191,6 +191,8 @@ fn parseInstructionBody(
     if (eq(root, "select")) return parseSelect(p, func, block, lhs, rest);
     if (eq(root, "freeze")) return parseFreeze(p, func, block, lhs, rest);
     if (eq(root, "ptradd")) return parsePtrAdd(p, func, block, lhs, rest);
+    if (eq(root, "ref")) return parseRefOp(p, func, block, lhs, rest);
+    if (eq(root, "gc")) return parseGcOp(p, func, block, lhs, rest);
     if (eq(root, "alloca")) return parseAlloca(p, func, block, lhs, rest);
     if (eq(root, "load")) return parseLoad(p, func, block, lhs, rest);
     if (eq(root, "store")) return parseStore(p, func, block, lhs, rest);
@@ -551,6 +553,33 @@ fn parsePtrAdd(p: *Parser, func: *ir.Function, block: *ir.Block, lhs: ?[]const u
     const flags = try p.parseFlags();
     const ops = [_]*ir.Value{ base, offset };
     return p.finishValue(func, block, lhs, .ptradd, base.ty, &ops, flags, .none);
+}
+
+fn parseRefOp(p: *Parser, func: *ir.Function, block: *ir.Block, lhs: ?[]const u8, rest: []const u8) Error!*ir.Value {
+    if (!eq(rest, "derive")) return error.UnknownOp;
+    const base = try p.parseOperand();
+    _ = try p.expect(.comma);
+    const offset = try p.parseOperand();
+    const ops = [_]*ir.Value{ base, offset };
+    return p.finishValue(func, block, lhs, .ref_derive, base.ty, &ops, .{}, .none);
+}
+
+fn parseGcOp(p: *Parser, func: *ir.Function, block: *ir.Block, lhs: ?[]const u8, rest: []const u8) Error!*ir.Value {
+    if (eq(rest, "load_ref")) {
+        const ptr = try p.parseOperand();
+        const ops = [_]*ir.Value{ptr};
+        const ref_ty = try p.ctx.typeRef();
+        return p.finishValue(func, block, lhs, .gc_load_ref, ref_ty, &ops, .{}, .none);
+    }
+    if (eq(rest, "store_ref")) {
+        const ptr = try p.parseOperand();
+        _ = try p.expect(.comma);
+        const value = try p.parseOperand();
+        const void_ty = try p.ctx.typeVoid();
+        const ops = [_]*ir.Value{ ptr, value };
+        return p.finishValue(func, block, lhs, .gc_store_ref, void_ty, &ops, .{}, .none);
+    }
+    return error.UnknownOp;
 }
 
 fn parseAlloca(p: *Parser, func: *ir.Function, block: *ir.Block, lhs: ?[]const u8, rest: []const u8) Error!*ir.Value {

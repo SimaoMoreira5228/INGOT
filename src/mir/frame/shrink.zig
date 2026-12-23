@@ -28,7 +28,7 @@ fn containsId(ids: []const u8, id: u8) bool {
 fn hasCall(func: *const mir.Function) bool {
     for (func.blocks) |block| {
         for (block.insts) |inst| {
-            if (inst.op == .call) return true;
+            if (inst.op.isCallLike()) return true;
         }
     }
     return false;
@@ -117,7 +117,7 @@ fn instSafe(
     config: *const target.Config,
     inst: mir.Inst,
 ) bool {
-    if (inst.op == .call or inst.op == .alloca) return false;
+    if (inst.op.isCallLike() or inst.op == .alloca) return false;
     if (inst.ty.isVector()) return false;
     if (inst.dst) |dst| {
         if (!safeVreg(func, alloc, config, dst)) return false;
