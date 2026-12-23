@@ -321,3 +321,87 @@ test "loop vectorizer handles narrow induction with sign extension" {
         try expectSameResult(before, after);
     }
 }
+
+const range_guard_template =
+    \\func @kernel(%n: i64, %init: i32) -> i32 {
+    \\entry:
+    \\  %base = global.addr @in
+    \\  %zero = const.i64 0
+    \\  %one = const.i64 1
+    \\  br loop(%zero, %init)
+    \\loop(%i: i64, %acc: i32):
+    \\  %cond = icmp.@PRED@.i64 %i, %n
+    \\  brif %cond, body, exit(%acc)
+    \\body:
+    \\  %off = shl.i64 %i, 2
+    \\  %p = ptradd %base, %off
+    \\  %v = load.i32 %p, align 4
+    \\  %next_acc = add.i32 %acc, %v
+    \\  br latch
+    \\latch:
+    \\  %next_i = add.i64 %i, %one
+    \\  br loop(%next_i, %next_acc)
+    \\exit(%r: i32):
+    \\  ret %r
+    \\}
+    \\
+;
+
+test "loop vectorizer range guard preserves signed and unsigned boundaries" {
+    const values = try support.i32Bytes(alloc, &.{
+        3, -5, 7, 11, -13, 17, 19, 23, 29, -31, 37, 41, -43, 47, 53, 59,
+    });
+    defer alloc.free(values);
+    const out_bytes = try alloc.alloc(u8, values.len);
+    defer alloc.free(out_bytes);
+    @memset(out_bytes, 0);
+
+    const cases = [_]struct {
+        pred: []const u8,
+        ns: []const i64,
+    }{
+        .{ .pred = "slt", .ns = &.{ 0, 1, 2, 3, 4, 5, 7, 8, 15, -1, std.math.minInt(i64) } },
+        .{ .pred = "sle", .ns = &.{ 0, 1, 2, 3, 4, 5, 7, 8, 15, -1, std.math.minInt(i64) } },
+        .{ .pred = "ult", .ns = &.{ 0, 1, 2, 3, 4, 5, 7, 8, 15 } },
+        .{ .pred = "ule", .ns = &.{ 0, 1, 2, 3, 4, 5, 7, 8, 15 } },
+    };
+
+    for (cases) |case| {
+        const body = try support.replaceAll(alloc, range_guard_template, &.{
+            .{ .needle = "@PRED@", .text = case.pred },
+        });
+        defer alloc.free(body);
+        const source = try support.buildSource(alloc, "v16xi32", values, "v16xi32", out_bytes, body);
+        defer alloc.free(source);
+
+        var orig_ctx = try ir.Context.init(alloc);
+        defer orig_ctx.deinit();
+        var opt_ctx = try ir.Context.init(alloc);
+        defer opt_ctx.deinit();
+        const orig = try parseValid(&orig_ctx, source);
+        const opt = try parseValid(&opt_ctx, source);
+        try optimizeCheckedWithUnit(opt, 3, &support.test_unit);
+
+        const kernel = opt.findFunction("kernel").?;
+        try std.testing.expectEqual(@as(usize, 1), countVectorOp(kernel, .load));
+        try std.testing.expect(countVectorOp(kernel, .add) >= 1);
+
+        for (case.ns) |n| {
+            for ([_]i32{ 0, 5, -7 }) |init| {
+                const orig_args = [_]interp.Result{
+                    support.intArg(try orig_ctx.typeInt(64), n),
+                    support.intArg(try orig_ctx.typeInt(32), init),
+                };
+                const opt_args = [_]interp.Result{
+                    support.intArg(try opt_ctx.typeInt(64), n),
+                    support.intArg(try opt_ctx.typeInt(32), init),
+                };
+                const before = try evalArgs(orig, "kernel", &orig_args);
+                defer before.deinit(alloc);
+                const after = try evalArgs(opt, "kernel", &opt_args);
+                defer after.deinit(alloc);
+                try expectSameResult(before, after);
+            }
+        }
+    }
+}

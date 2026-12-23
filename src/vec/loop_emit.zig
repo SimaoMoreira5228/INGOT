@@ -33,7 +33,6 @@ const EmitState = struct {
     i64_ty: *const Type,
     ptr_ty: *const Type,
     lanes_const: *Value,
-    lanes_m1: *Value,
     vh_next_iv: *Value,
 };
 
@@ -98,14 +97,12 @@ pub fn emit(temp: std.mem.Allocator, func: *Function, plan: *const Plan) std.mem
         .i64_ty = i64_ty,
         .ptr_ty = ptr_ty,
         .lanes_const = undefined,
-        .lanes_m1 = undefined,
         .vh_next_iv = undefined,
     };
 
     const header_loc = plan.header_term.source_loc;
 
     state.lanes_const = try emitConstInt(&state, ventry, plan.iv.ty, @intCast(plan.lanes), header_loc);
-    state.lanes_m1 = try emitConstInt(&state, ventry, plan.iv.ty, @intCast(plan.lanes - 1), header_loc);
 
     for (plan.reductions, 0..) |red, index| {
         const loc = red.update_value.source_loc orelse header_loc;
@@ -124,9 +121,21 @@ pub fn emit(temp: std.mem.Allocator, func: *Function, plan: *const Plan) std.mem
         try state.splat_vals.append(temp, splat);
     }
 
-    var guard: ?*Value = null;
+    const range = try emitVectorRange(&state);
+    var guard = range.guard;
     if (plan.needs_guard) {
-        guard = try emitGuard(&state);
+        const alias_guard = try emitGuard(&state);
+        guard = try emitBinary(
+            &state,
+            ventry,
+            .and_,
+            i1_ty,
+            guard,
+            alias_guard,
+            .{},
+            .none,
+            header_loc,
+        );
     }
 
     const init_vh_args = try ctx_alloc.alloc(?*Value, 1 + red_count);
@@ -135,22 +144,18 @@ pub fn emit(temp: std.mem.Allocator, func: *Function, plan: *const Plan) std.mem
         init_vh_args[1 + index] = red_inits[index];
     }
 
-    if (guard) |condition| {
-        const scalar_args = try ctx_alloc.alloc(?*Value, plan.initial_args.len);
-        @memcpy(scalar_args, plan.initial_args);
-        try emitBrIf(
-            &state,
-            ventry,
-            condition,
-            .{ .block = vheader, .args = init_vh_args },
-            .{ .block = plan.header, .args = scalar_args },
-            header_loc,
-        );
-    } else {
-        try emitBr(&state, ventry, .{ .block = vheader, .args = init_vh_args }, header_loc);
-    }
+    const scalar_args = try ctx_alloc.alloc(?*Value, plan.initial_args.len);
+    @memcpy(scalar_args, plan.initial_args);
+    try emitBrIf(
+        &state,
+        ventry,
+        guard,
+        .{ .block = vheader, .args = init_vh_args },
+        .{ .block = plan.header, .args = scalar_args },
+        header_loc,
+    );
 
-    try emitVectorHeader(&state);
+    try emitVectorHeader(&state, range.limit);
     try emitVectorBody(&state);
     try emitTail(&state);
 
@@ -160,16 +165,54 @@ pub fn emit(temp: std.mem.Allocator, func: *Function, plan: *const Plan) std.mem
     try edit.rebuildPreds(func);
 }
 
-fn emitVectorHeader(st: *EmitState) std.mem.Allocator.Error!void {
+const VectorRange = struct {
+    limit: *Value,
+    guard: *Value,
+};
+
+fn emitVectorRange(st: *EmitState) std.mem.Allocator.Error!VectorRange {
+    const plan = st.plan;
+    const loc = plan.header_term.source_loc orelse plan.bound.source_loc;
+    const signed = plan.pred == .slt or plan.pred == .sle;
+    const strict = plan.pred == .slt or plan.pred == .ult;
+    const lanes: i128 = @intCast(plan.lanes);
+    const required_sub: i128 = if (strict) lanes else lanes - 1;
+    const bits = plan.iv.ty.bits;
+    const min_value: i128 = if (signed)
+        -(@as(i128, 1) << @intCast(bits - 1))
+    else
+        0;
+    const max_value: i128 = if (signed)
+        (@as(i128, 1) << @intCast(bits - 1)) - 1
+    else
+        (@as(i128, 1) << @intCast(bits)) - 1;
+    const lower = min_value + required_sub;
+    const upper = max_value - lanes + required_sub;
+
+    const lower_const = try emitConstInt(st, st.ventry, plan.iv.ty, lower, loc);
+    const upper_const = try emitConstInt(st, st.ventry, plan.iv.ty, upper, loc);
+    const lower_pred: CmpPred = if (signed) .sge else .uge;
+    const upper_pred: CmpPred = if (signed) .sle else .ule;
+    const lower_ok = try emitIcmp(st, st.ventry, lower_pred, plan.bound, lower_const, st.i1_ty, loc);
+    const upper_ok = try emitIcmp(st, st.ventry, upper_pred, plan.bound, upper_const, st.i1_ty, loc);
+    const range_ok = try emitBinary(st, st.ventry, .and_, st.i1_ty, lower_ok, upper_ok, .{}, .none, loc);
+
+    const sub_const = try emitConstInt(st, st.ventry, plan.iv.ty, required_sub, loc);
+    const limit = try emitBinary(st, st.ventry, .sub, plan.iv.ty, plan.bound, sub_const, .{}, .none, loc);
+    const enough_pred: CmpPred = if (signed) .sle else .ule;
+    const enough = try emitIcmp(st, st.ventry, enough_pred, plan.initial_iv, limit, st.i1_ty, loc);
+    const guard = try emitBinary(st, st.ventry, .and_, st.i1_ty, range_ok, enough, .{}, .none, loc);
+
+    return .{ .limit = limit, .guard = guard };
+}
+
+fn emitVectorHeader(st: *EmitState, limit: *Value) std.mem.Allocator.Error!void {
     const plan = st.plan;
     const loc = plan.header_term.source_loc orelse plan.bound.source_loc;
     const current_iv = st.vh_params[0];
-    const last = try emitBinary(st, st.vheader, .add, plan.iv.ty, current_iv, st.lanes_m1, .{}, .none, loc);
     const signed = plan.pred == .slt or plan.pred == .sle;
-    const wrap_pred: CmpPred = if (signed) .sge else .uge;
-    const wrap_ok = try emitIcmp(st, st.vheader, wrap_pred, last, current_iv, st.i1_ty, loc);
-    const bound_ok = try emitIcmp(st, st.vheader, plan.pred, last, plan.bound, st.i1_ty, loc);
-    const condition = try emitBinary(st, st.vheader, .and_, st.i1_ty, wrap_ok, bound_ok, .{}, .none, loc);
+    const limit_pred: CmpPred = if (signed) .sle else .ule;
+    const condition = try emitIcmp(st, st.vheader, limit_pred, current_iv, limit, st.i1_ty, loc);
     const next_iv = try emitBinary(st, st.vheader, .add, plan.iv.ty, current_iv, st.lanes_const, .{}, .none, loc);
 
     const ctx_alloc = st.func.module.ctx.alloc;
