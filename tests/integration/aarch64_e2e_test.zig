@@ -20,6 +20,8 @@ const hardening_harness = @embedFile("../fixtures/aarch64_e2e/hardening_harness.
 
 const legalize_ir = @embedFile("../fixtures/aarch64_e2e/legalize.ig");
 const legalize_harness = @embedFile("../fixtures/aarch64_e2e/legalize_harness.c");
+const atomics_ir = @embedFile("../fixtures/atomics/atomics.ig");
+const atomics_harness = @embedFile("../fixtures/atomics/atomics_harness.c");
 
 fn toolAvailable(io: std.Io, argv: []const []const u8) !bool {
     const result = std.process.run(std.testing.allocator, io, .{ .argv = argv }) catch |err| switch (err) {
@@ -176,4 +178,9 @@ test "aarch64 rotate lowering runs under qemu" {
 test "aarch64 legalization, wide returns, checked traps and conversions run under qemu" {
     try runAarch64Case(legalize_ir, legalize_harness);
     try runAarch64CaseOptions(legalize_ir, legalize_harness, .{ .opt_level = 2 });
+}
+
+test "aarch64 atomic operations run under qemu" {
+    try runAarch64Case(atomics_ir, atomics_harness);
+    try runAarch64CaseOptions(atomics_ir, atomics_harness, .{ .opt_level = 2 });
 }

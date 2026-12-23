@@ -64,6 +64,14 @@ const Printer = struct {
         if (flags.volatile_) try self.write(", volatile");
     }
 
+    fn writeAtomicInfo(self: *Printer, info: ir.AtomicInfo, include_failure: bool) !void {
+        try self.print(", ordering {s}", .{orderingName(info.ordering)});
+        if (include_failure) {
+            try self.print(", failure {s}", .{orderingName(info.failure_ordering)});
+        }
+        try self.writeMemory(info.memory);
+    }
+
     fn writeMemory(self: *Printer, mem: ir.MemoryInfo) !void {
         try self.print(", align {d}", .{mem.alignment});
         if (mem.volatile_) try self.write(", volatile");
@@ -469,6 +477,52 @@ const Printer = struct {
                 try self.writeOperand(value.operands[1]);
                 try self.writeMemory(value.extra.memory);
             },
+            .atomic_load => {
+                try self.write("atomic.load.");
+                try self.writeType(value.ty);
+                try self.write(" ");
+                try self.writeOperand(value.operands[0]);
+                try self.writeAtomicInfo(value.extra.atomic, false);
+            },
+            .atomic_store => {
+                try self.write("atomic.store.");
+                try self.writeType(value.operands[1].ty);
+                try self.write(" ");
+                try self.writeOperand(value.operands[0]);
+                try self.write(", ");
+                try self.writeOperand(value.operands[1]);
+                try self.writeAtomicInfo(value.extra.atomic, false);
+            },
+            .atomic_rmw => {
+                const info = switch (value.extra) {
+                    .atomic => |a| a,
+                    else => return error.InvalidExtra,
+                };
+                try self.write("atomic.rmw.");
+                try self.write(atomicRmwName(info.rmw_op));
+                try self.write(".");
+                try self.writeType(value.ty);
+                try self.write(" ");
+                try self.writeOperand(value.operands[0]);
+                try self.write(", ");
+                try self.writeOperand(value.operands[1]);
+                try self.writeAtomicInfo(info, false);
+            },
+            .atomic_cmpxchg => {
+                try self.write("atomic.cmpxchg.");
+                try self.writeType(value.ty);
+                try self.write(" ");
+                try self.writeOperand(value.operands[0]);
+                try self.write(", ");
+                try self.writeOperand(value.operands[1]);
+                try self.write(", ");
+                try self.writeOperand(value.operands[2]);
+                try self.writeAtomicInfo(value.extra.atomic, true);
+            },
+            .fence => {
+                try self.write("fence.");
+                try self.write(orderingName(value.extra.fence));
+            },
             .call => try self.writeCall(value),
             .global_addr => {
                 try self.write("global.addr @");
@@ -608,6 +662,21 @@ fn opName(op: ir.Op) []const u8 {
         .and_ => "and",
         .or_ => "or",
         else => @tagName(op),
+    };
+}
+
+fn orderingName(ordering: ir.MemoryOrdering) []const u8 {
+    return @tagName(ordering);
+}
+
+fn atomicRmwName(op: ir.AtomicRmwOp) []const u8 {
+    return switch (op) {
+        .xchg => "xchg",
+        .add => "add",
+        .sub => "sub",
+        .and_ => "and",
+        .or_ => "or",
+        .xor => "xor",
     };
 }
 

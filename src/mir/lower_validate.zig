@@ -405,8 +405,59 @@ pub fn valueSupported(v: *const Value, config: *const LowerConfig) bool {
         .safepoint_poll => {
             return v.operands.len == 0 and v.ty.isVoid() and v.extra == .none;
         },
+        .atomic_load => {
+            if (v.operands.len != 1) return false;
+            if (!atomicTypeSupported(v.ty, config)) return false;
+            if (!v.operands[0].ty.isPointer()) return false;
+            if (v.extra != .atomic) return false;
+            return atomicMemoryValid(v.ty, v.extra.atomic.memory);
+        },
+        .atomic_store => {
+            if (v.operands.len != 2 or !v.ty.isVoid()) return false;
+            if (!v.operands[0].ty.isPointer()) return false;
+            if (!atomicTypeSupported(v.operands[1].ty, config)) return false;
+            if (v.extra != .atomic) return false;
+            return atomicMemoryValid(v.operands[1].ty, v.extra.atomic.memory);
+        },
+        .atomic_rmw => {
+            if (v.operands.len != 2) return false;
+            if (!v.operands[0].ty.isPointer()) return false;
+            if (!atomicTypeSupported(v.ty, config)) return false;
+            if (!v.ty.eql(v.operands[1].ty)) return false;
+            if (v.extra != .atomic) return false;
+            if (v.extra.atomic.rmw_op != .xchg and !v.ty.isInt()) return false;
+            return atomicMemoryValid(v.ty, v.extra.atomic.memory);
+        },
+        .atomic_cmpxchg => {
+            if (v.operands.len != 3) return false;
+            if (!v.operands[0].ty.isPointer()) return false;
+            if (!atomicTypeSupported(v.ty, config)) return false;
+            if (!v.ty.eql(v.operands[1].ty) or !v.ty.eql(v.operands[2].ty)) return false;
+            if (v.extra != .atomic) return false;
+            return atomicMemoryValid(v.ty, v.extra.atomic.memory);
+        },
+        .fence => {
+            if (v.operands.len != 0 or !v.ty.isVoid()) return false;
+            if (v.extra != .fence) return false;
+            return v.extra.fence != .relaxed;
+        },
         else => return false,
     }
+}
+
+fn atomicTypeSupported(ty: *const Type, config: *const LowerConfig) bool {
+    if (!scalarTypeSupported(ty, config)) return false;
+    if (ty.isPointer()) return true;
+    if (!ty.isInt()) return false;
+    return ty.bits == 8 or ty.bits == 16 or ty.bits == 32 or ty.bits == 64;
+}
+
+fn atomicMemoryValid(ty: *const Type, mem: ir.MemoryInfo) bool {
+    const natural: u32 = if (ty.isPointer()) 8 else ty.sizeBytes();
+    if (mem.alignment < natural or !std.math.isPowerOfTwo(mem.alignment)) return false;
+    if (mem.volatile_) return false;
+    if ((mem.scope == 0) != (mem.scope_kind == .none)) return false;
+    return true;
 }
 
 pub fn edgeSupported(edge: ir.Edge) bool {

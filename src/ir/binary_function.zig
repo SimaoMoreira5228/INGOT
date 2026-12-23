@@ -207,6 +207,21 @@ fn encodeExtra(
                 try writer.writeU32(lane);
             }
         },
+        .atomic => |info| {
+            try writer.writeU8(13);
+            try writer.writeU8(@backingInt(info.ordering));
+            try writer.writeU8(@backingInt(info.failure_ordering));
+            try writer.writeU8(@backingInt(info.rmw_op));
+            try writer.writeU32(info.memory.alignment);
+            try writer.writeBool(info.memory.volatile_);
+            try writer.writeU32(info.memory.alias_class);
+            try writer.writeU32(info.memory.scope);
+            try writer.writeU8(@backingInt(info.memory.scope_kind));
+        },
+        .fence => |ordering| {
+            try writer.writeU8(14);
+            try writer.writeU8(@backingInt(ordering));
+        },
     }
 }
 
@@ -665,8 +680,55 @@ fn readExtra(
             }
             return .{ .resolved = .{ .shuffle = mask } };
         },
+        13 => {
+            const ordering_tag = try reader.readU8();
+            const ordering = decodeOrdering(ordering_tag) orelse return error.InvalidOrdering;
+            const failure_tag = try reader.readU8();
+            const failure = decodeOrdering(failure_tag) orelse return error.InvalidOrdering;
+            const rmw_tag = try reader.readU8();
+            const rmw_op = decodeAtomicRmwOp(rmw_tag) orelse return error.InvalidOrdering;
+            const alignment = try reader.readU32();
+            const is_volatile = try reader.readBool();
+            const alias_class = try reader.readU32();
+            const scope = try reader.readU32();
+            const scope_kind_tag = try reader.readU8();
+            const scope_kind: ir.ScopeKind = switch (scope_kind_tag) {
+                0 => .none,
+                1 => .alias,
+                2 => .no_alias,
+                else => return error.InvalidLoadStore,
+            };
+            const info: ir.AtomicInfo = .{
+                .ordering = ordering,
+                .failure_ordering = failure,
+                .rmw_op = rmw_op,
+                .memory = .{
+                    .alignment = alignment,
+                    .volatile_ = is_volatile,
+                    .alias_class = alias_class,
+                    .scope = scope,
+                    .scope_kind = scope_kind,
+                },
+            };
+            return .{ .resolved = .{ .atomic = info } };
+        },
+        14 => {
+            const ordering_tag = try reader.readU8();
+            const ordering = decodeOrdering(ordering_tag) orelse return error.InvalidOrdering;
+            return .{ .resolved = .{ .fence = ordering } };
+        },
         else => return error.InvalidExtraTag,
     }
+}
+
+fn decodeOrdering(tag: u8) ?ir.MemoryOrdering {
+    if (tag > @backingInt(ir.MemoryOrdering.seq_cst)) return null;
+    return @fromBackingInt(@intCast(tag));
+}
+
+fn decodeAtomicRmwOp(tag: u8) ?ir.AtomicRmwOp {
+    if (tag > @backingInt(ir.AtomicRmwOp.xor)) return null;
+    return @fromBackingInt(@intCast(tag));
 }
 
 fn readEdge(
@@ -690,7 +752,7 @@ fn readEdge(
 }
 
 fn decodeOp(tag: u8) !ir.Op {
-    if (tag > @backingInt(ir.Op.gc_store_ref)) return error.InvalidOpTag;
+    if (tag > @backingInt(ir.Op.fence)) return error.InvalidOpTag;
     return @fromBackingInt(@intCast(tag));
 }
 

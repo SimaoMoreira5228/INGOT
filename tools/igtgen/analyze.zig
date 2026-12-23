@@ -77,7 +77,7 @@ pub const X86Role = struct {
 };
 
 pub const X86Form = struct {
-    prefix: ?u8 = null,
+    prefixes: []const u8 = &.{},
     rex_mode: X86RexMode = .none,
     opcode: [3]u8 = .{ 0, 0, 0 },
     opcode_mask: [3]u8 = .{ 0xFF, 0xFF, 0xFF },
@@ -283,7 +283,8 @@ fn validateX86AddrMode(spec: *const ast.Spec, addrmode: *const ast.AddrModeDecl)
 }
 
 const X86Build = struct {
-    prefix: ?u8 = null,
+    prefixes: [4]u8 = undefined,
+    prefix_count: u8 = 0,
     rex_mode: X86RexMode = .none,
     rex_seen: bool = false,
     opcode: [3]u8 = .{ 0, 0, 0 },
@@ -313,9 +314,11 @@ fn analyzeX86(b: *Builder, operands: []const Operand, ops: []const ast.EncOp) An
     for (ops) |op| {
         switch (op) {
             .prefix => |byte| {
-                if (build.stage > 0 or build.prefix != null) return error.InvalidEncodingOrder;
-                if (byte != 0x66 and byte != 0xF2 and byte != 0xF3) return error.InvalidEncoding;
-                build.prefix = byte;
+                if (build.stage > 0) return error.InvalidEncodingOrder;
+                if (byte != 0x66 and byte != 0x67 and byte != 0xF0 and byte != 0xF2 and byte != 0xF3) return error.InvalidEncoding;
+                if (build.prefix_count >= build.prefixes.len) return error.InvalidEncoding;
+                build.prefixes[build.prefix_count] = byte;
+                build.prefix_count += 1;
             },
             .rex => |rex| {
                 if (build.stage > 1 or build.rex_seen) return error.InvalidEncodingOrder;
@@ -429,7 +432,7 @@ fn analyzeX86(b: *Builder, operands: []const Operand, ops: []const ast.EncOp) An
         return error.UnusedOperand;
     }
     return .{
-        .prefix = build.prefix,
+        .prefixes = try b.alloc.dupe(u8, build.prefixes[0..build.prefix_count]),
         .rex_mode = build.rex_mode,
         .opcode = build.opcode,
         .opcode_mask = build.opcode_mask,
@@ -457,7 +460,7 @@ fn x86ModrmCompatible(a: X86Form, b: X86Form) bool {
 }
 
 fn x86Overlaps(a: X86Form, b: X86Form) bool {
-    if (a.prefix != b.prefix) return false;
+    if (!std.mem.eql(u8, a.prefixes, b.prefixes)) return false;
     if (!x86RexCompatible(a.rex_mode, b.rex_mode)) return false;
     const common_len = @min(a.opcode_len, b.opcode_len);
     var i: usize = 0;

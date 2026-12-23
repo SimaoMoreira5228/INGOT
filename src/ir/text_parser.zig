@@ -26,6 +26,7 @@ pub const Error = error{
     InvalidNumber,
     InvalidFlag,
     InvalidPredicate,
+    InvalidOrdering,
     InvalidConst,
     InvalidAttribute,
     InvalidAssignment,

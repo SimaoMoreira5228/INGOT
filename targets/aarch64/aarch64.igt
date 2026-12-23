@@ -657,4 +657,105 @@ target aarch64 {
     semantics: (bitcast.i64 rn)
     asm: "fmov {rd:zreg}, {rn}"
   }
+
+  inst LDAXR8rt(rt: gpr32, rn: gpr) {
+    encode: 0x085FFC00 | rt@0:5 | rn@5:5
+    sched: mem, lat 4
+    asm: "ldaxrb {rt:zreg}, [{rn:zreg}]"
+  }
+  inst LDAXR16rt(rt: gpr32, rn: gpr) {
+    encode: 0x485FFC00 | rt@0:5 | rn@5:5
+    sched: mem, lat 4
+    asm: "ldaxrh {rt:zreg}, [{rn:zreg}]"
+  }
+  inst LDAXR32rt(rt: gpr32, rn: gpr) {
+    encode: 0x885FFC00 | rt@0:5 | rn@5:5
+    sched: mem, lat 4
+    asm: "ldaxr {rt:zreg}, [{rn:zreg}]"
+  }
+  inst LDAXR64rt(rt: gpr, rn: gpr) {
+    encode: 0xC85FFC00 | rt@0:5 | rn@5:5
+    sched: mem, lat 4
+    asm: "ldaxr {rt:zreg}, [{rn:zreg}]"
+  }
+  inst STLXR8rs(rs: gpr32, rt: gpr32, rn: gpr) {
+    encode: 0x0800FC00 | rs@16:5 | rt@0:5 | rn@5:5
+    sched: mem, lat 1
+    asm: "stlxrb {rs:zreg}, {rt:zreg}, [{rn:zreg}]"
+  }
+  inst STLXR16rs(rs: gpr32, rt: gpr32, rn: gpr) {
+    encode: 0x4800FC00 | rs@16:5 | rt@0:5 | rn@5:5
+    sched: mem, lat 1
+    asm: "stlxrh {rs:zreg}, {rt:zreg}, [{rn:zreg}]"
+  }
+  inst STLXR32rs(rs: gpr32, rt: gpr32, rn: gpr) {
+    encode: 0x8800FC00 | rs@16:5 | rt@0:5 | rn@5:5
+    sched: mem, lat 1
+    asm: "stlxr {rs:zreg}, {rt:zreg}, [{rn:zreg}]"
+  }
+  inst STLXR64rs(rs: gpr32, rt: gpr, rn: gpr) {
+    encode: 0xC800FC00 | rs@16:5 | rt@0:5 | rn@5:5
+    sched: mem, lat 1
+    asm: "stlxr {rs:zreg}, {rt:zreg}, [{rn:zreg}]"
+  }
+  inst LDAR8rt(rt: gpr32, rn: gpr) {
+    encode: 0x08DFFC00 | rt@0:5 | rn@5:5
+    sched: mem, lat 4
+    asm: "ldarb {rt:zreg}, [{rn:zreg}]"
+  }
+  inst LDAR16rt(rt: gpr32, rn: gpr) {
+    encode: 0x48DFFC00 | rt@0:5 | rn@5:5
+    sched: mem, lat 4
+    asm: "ldarh {rt:zreg}, [{rn:zreg}]"
+  }
+  inst LDAR32rt(rt: gpr32, rn: gpr) {
+    encode: 0x88DFFC00 | rt@0:5 | rn@5:5
+    sched: mem, lat 4
+    asm: "ldar {rt:zreg}, [{rn:zreg}]"
+  }
+  inst LDAR64rt(rt: gpr, rn: gpr) {
+    encode: 0xC8DFFC00 | rt@0:5 | rn@5:5
+    sched: mem, lat 4
+    asm: "ldar {rt:zreg}, [{rn:zreg}]"
+  }
+  inst STLR8rt(rt: gpr32, rn: gpr) {
+    encode: 0x089FFC00 | rt@0:5 | rn@5:5
+    sched: mem, lat 1
+    asm: "stlrb {rt:zreg}, [{rn:zreg}]"
+  }
+  inst STLR16rt(rt: gpr32, rn: gpr) {
+    encode: 0x489FFC00 | rt@0:5 | rn@5:5
+    sched: mem, lat 1
+    asm: "stlrh {rt:zreg}, [{rn:zreg}]"
+  }
+  inst STLR32rt(rt: gpr32, rn: gpr) {
+    encode: 0x889FFC00 | rt@0:5 | rn@5:5
+    sched: mem, lat 1
+    asm: "stlr {rt:zreg}, [{rn:zreg}]"
+  }
+  inst STLR64rt(rt: gpr, rn: gpr) {
+    encode: 0xC89FFC00 | rt@0:5 | rn@5:5
+    sched: mem, lat 1
+    asm: "stlr {rt:zreg}, [{rn:zreg}]"
+  }
+  inst CLREX() {
+    encode: 0xD5033F5F
+    sched: mem, lat 1
+    asm: "clrex"
+  }
+  inst DMB_ISH() {
+    encode: 0xD5033BBF
+    sched: mem, lat 1
+    asm: "dmb ish"
+  }
+  inst DMB_ISHLD() {
+    encode: 0xD50339BF
+    sched: mem, lat 1
+    asm: "dmb ishld"
+  }
+  inst DMB_ISHST() {
+    encode: 0xD5033ABF
+    sched: mem, lat 1
+    asm: "dmb ishst"
+  }
 }

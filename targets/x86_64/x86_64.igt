@@ -1029,4 +1029,105 @@ target x86_64 {
     pattern: (fdiv.vec.f64 src1 src2) unverified
     asm: "divpd {src2}, {dst}"
   }
+
+  inst MFENCE() {
+    encode: 0F AE F0
+    sched: mem, lat 1
+    asm: "mfence"
+  }
+  inst LFENCE() {
+    encode: 0F AE E8
+    sched: mem, lat 1
+    asm: "lfence"
+  }
+  inst SFENCE() {
+    encode: 0F AE F8
+    sched: mem, lat 1
+    asm: "sfence"
+  }
+  inst XCHG8mr(src: gpr8, m: base_index_scale_disp) {
+    encode: REX 86 /r(src, m)
+    flags: reads [RAX RCX RDX], writes [RAX RCX RDX]
+    sched: mem, lat 1
+    asm: "xchgb {src}, {m}"
+  }
+  inst XCHG16mr(src: gpr16, m: base_index_scale_disp) {
+    encode: prefix 66 REX 87 /r(src, m)
+    flags: reads [RAX RCX RDX], writes [RAX RCX RDX]
+    sched: mem, lat 1
+    asm: "xchgw {src}, {m}"
+  }
+  inst XCHG32mr(src: gpr32, m: base_index_scale_disp) {
+    encode: REX 87 /r(src, m)
+    flags: reads [RAX RCX RDX], writes [RAX RCX RDX]
+    sched: mem, lat 1
+    asm: "xchgl {src}, {m}"
+  }
+  inst XCHG64mr(src: gpr64, m: base_index_scale_disp) {
+    encode: REX.W 87 /r(src, m)
+    flags: reads [RAX RCX RDX], writes [RAX RCX RDX]
+    sched: mem, lat 1
+    asm: "xchgq {src}, {m}"
+  }
+  inst XADD8mr(src: gpr8, m: base_index_scale_disp) {
+    encode: prefix F0 REX 0F C0 /r(src, m)
+    flags: reads [RAX RCX RDX], writes [RAX RCX RDX CF OF SF ZF PF AF]
+    sched: mem, lat 1
+    asm: "lock xaddb {src}, {m}"
+  }
+  inst XADD16mr(src: gpr16, m: base_index_scale_disp) {
+    encode: prefix 66 prefix F0 REX 0F C1 /r(src, m)
+    flags: reads [RAX RCX RDX], writes [RAX RCX RDX CF OF SF ZF PF AF]
+    sched: mem, lat 1
+    asm: "lock xaddw {src}, {m}"
+  }
+  inst XADD32mr(src: gpr32, m: base_index_scale_disp) {
+    encode: prefix F0 REX 0F C1 /r(src, m)
+    flags: reads [RAX RCX RDX], writes [RAX RCX RDX CF OF SF ZF PF AF]
+    sched: mem, lat 1
+    asm: "lock xaddl {src}, {m}"
+  }
+  inst XADD64mr(src: gpr64, m: base_index_scale_disp) {
+    encode: prefix F0 REX.W 0F C1 /r(src, m)
+    flags: reads [RAX RCX RDX], writes [RAX RCX RDX CF OF SF ZF PF AF]
+    sched: mem, lat 1
+    asm: "lock xaddq {src}, {m}"
+  }
+  inst CMPXCHG8mr(src: gpr8, m: base_index_scale_disp) {
+    encode: prefix F0 REX 0F B0 /r(src, m)
+    flags: reads [RAX RCX RDX], writes [RAX RCX RDX CF OF SF ZF PF AF]
+    sched: mem, lat 1
+    asm: "lock cmpxchgb {src}, {m}"
+  }
+  inst CMPXCHG16mr(src: gpr16, m: base_index_scale_disp) {
+    encode: prefix 66 prefix F0 REX 0F B1 /r(src, m)
+    flags: reads [RAX RCX RDX], writes [RAX RCX RDX CF OF SF ZF PF AF]
+    sched: mem, lat 1
+    asm: "lock cmpxchgw {src}, {m}"
+  }
+  inst CMPXCHG32mr(src: gpr32, m: base_index_scale_disp) {
+    encode: prefix F0 REX 0F B1 /r(src, m)
+    flags: reads [RAX RCX RDX], writes [RAX RCX RDX CF OF SF ZF PF AF]
+    sched: mem, lat 1
+    asm: "lock cmpxchgl {src}, {m}"
+  }
+  inst CMPXCHG64mr(src: gpr64, m: base_index_scale_disp) {
+    encode: prefix F0 REX.W 0F B1 /r(src, m)
+    flags: reads [RAX RCX RDX], writes [RAX RCX RDX CF OF SF ZF PF AF]
+    sched: mem, lat 1
+    asm: "lock cmpxchgq {src}, {m}"
+  }
+
+  inst NEG32rr(reg: gpr32 = src1) {
+    encode: REX F7 /3(reg)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: alu, lat 1
+    asm: "negl {reg}"
+  }
+  inst NEG64rr(reg: gpr64 = src1) {
+    encode: REX.W F7 /3(reg)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: alu, lat 1
+    asm: "negq {reg}"
+  }
 }

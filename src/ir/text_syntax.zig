@@ -79,6 +79,25 @@ pub fn parsePredicate(text: []const u8) ?ir.CmpPred {
     return null;
 }
 
+pub fn parseOrdering(text: []const u8) ?ir.MemoryOrdering {
+    if (eq(text, "relaxed")) return .relaxed;
+    if (eq(text, "acquire")) return .acquire;
+    if (eq(text, "release")) return .release;
+    if (eq(text, "acq_rel")) return .acq_rel;
+    if (eq(text, "seq_cst")) return .seq_cst;
+    return null;
+}
+
+pub fn parseAtomicRmwOp(text: []const u8) ?ir.AtomicRmwOp {
+    if (eq(text, "xchg")) return .xchg;
+    if (eq(text, "add")) return .add;
+    if (eq(text, "sub")) return .sub;
+    if (eq(text, "and")) return .and_;
+    if (eq(text, "or")) return .or_;
+    if (eq(text, "xor")) return .xor;
+    return null;
+}
+
 pub fn parseCallingConvention(text: []const u8) ?ir.CallingConvention {
     if (eq(text, "c")) return .c;
     if (eq(text, "fast")) return .fast;

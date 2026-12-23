@@ -111,6 +111,12 @@ pub const Op = enum {
     gc_load_ref,
     gc_store_ref,
 
+    atomic_load,
+    atomic_store,
+    atomic_rmw,
+    atomic_cmpxchg,
+    fence,
+
     pub fn isTerminator(self: Op) bool {
         return switch (self) {
             .br, .brif, .ret, .unreachable_, .trap => true,
@@ -141,6 +147,11 @@ pub const Op = enum {
             .safepoint_poll,
             .gc_load_ref,
             .gc_store_ref,
+            .atomic_load,
+            .atomic_store,
+            .atomic_rmw,
+            .atomic_cmpxchg,
+            .fence,
             => false,
             else => true,
         };
@@ -230,6 +241,30 @@ pub const AllocaInfo = struct {
     alignment: u32 = 1,
 };
 
+pub const MemoryOrdering = enum(u8) {
+    relaxed,
+    acquire,
+    release,
+    acq_rel,
+    seq_cst,
+};
+
+pub const AtomicRmwOp = enum(u8) {
+    xchg,
+    add,
+    sub,
+    and_,
+    or_,
+    xor,
+};
+
+pub const AtomicInfo = struct {
+    ordering: MemoryOrdering = .seq_cst,
+    failure_ordering: MemoryOrdering = .relaxed,
+    rmw_op: AtomicRmwOp = .xchg,
+    memory: MemoryInfo = .{},
+};
+
 pub const Edge = struct {
     block: *Block,
     args: []?*Value = &.{},
@@ -277,6 +312,8 @@ pub const Extra = union(enum) {
     extract_index: u32,
     insert_lane: u32,
     shuffle: []const u32,
+    atomic: AtomicInfo,
+    fence: MemoryOrdering,
 };
 
 pub const SourceLoc = struct {

@@ -119,6 +119,11 @@ pub const Op = enum {
     gc_store_ref,
     call_second,
     check_bounds,
+    atomic_load,
+    atomic_store,
+    atomic_rmw,
+    atomic_cmpxchg,
+    fence,
 
     br,
     brif,
@@ -172,9 +177,16 @@ pub const CallTarget = union(enum) {
     indirect: VReg,
 };
 
+pub const AtomicExtra = struct {
+    ordering: ir.MemoryOrdering = .seq_cst,
+    failure_ordering: ir.MemoryOrdering = .relaxed,
+    rmw_op: ir.AtomicRmwOp = .xchg,
+};
+
 pub const Extra = union(enum) {
     none,
     cmp: CmpPred,
+    atomic: AtomicExtra,
     alloca: AllocaInfo,
     symbol: []const u8,
     call: CallTarget,

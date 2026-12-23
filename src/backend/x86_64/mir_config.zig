@@ -192,6 +192,38 @@ fn schedLookup(inst: *const mir.Inst) sched_mod.InstSchedule {
             32 => .MOV32mr,
             else => .MOV64mr,
         },
+        .atomic_load => switch (bits) {
+            8 => .MOVZX32m8,
+            16 => .MOVZX32m16,
+            32 => .MOV32rm,
+            else => .MOV64rm,
+        },
+        .atomic_store => switch (bits) {
+            8 => .MOV8mr,
+            16 => .MOV16mr,
+            32 => .MOV32mr,
+            else => .MOV64mr,
+        },
+        .atomic_rmw => switch (bits) {
+            8 => .XADD8mr,
+            16 => .XADD16mr,
+            32 => .XADD32mr,
+            else => .XADD64mr,
+        },
+        .atomic_cmpxchg => switch (bits) {
+            8 => .CMPXCHG8mr,
+            16 => .CMPXCHG16mr,
+            32 => .CMPXCHG32mr,
+            else => .CMPXCHG64mr,
+        },
+        .fence => switch (inst.extra) {
+            .atomic => |a| switch (a.ordering) {
+                .acquire => .LFENCE,
+                .release => .SFENCE,
+                else => .MFENCE,
+            },
+            else => .MFENCE,
+        },
         .alloca => .LEA64rm,
         .global_addr => .LEA64rip,
         .call => .CALLrel32,

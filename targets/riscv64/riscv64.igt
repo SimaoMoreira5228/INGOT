@@ -802,4 +802,40 @@ target riscv64 {
     pattern: (store.f64 rs1 rs2) unverified
     asm: "fsd {rs2}, {imm}({rs1})"
   }
+
+  inst LR_W(rd: gpr64, rs1: gpr64) {
+    encode: 0x1000202F | rd@7:5 | rs1@15:5
+    sched: mem, lat 4
+    asm: "lr.w {rd}, ({rs1})"
+  }
+  inst LR_D(rd: gpr64, rs1: gpr64) {
+    encode: 0x1000302F | rd@7:5 | rs1@15:5
+    sched: mem, lat 4
+    asm: "lr.d {rd}, ({rs1})"
+  }
+  inst SC_W(rd: gpr64, rs2: gpr64, rs1: gpr64) {
+    encode: 0x1800202F | rd@7:5 | rs1@15:5 | rs2@20:5
+    sched: mem, lat 1
+    asm: "sc.w {rd}, {rs2}, ({rs1})"
+  }
+  inst SC_D(rd: gpr64, rs2: gpr64, rs1: gpr64) {
+    encode: 0x1800302F | rd@7:5 | rs1@15:5 | rs2@20:5
+    sched: mem, lat 1
+    asm: "sc.d {rd}, {rs2}, ({rs1})"
+  }
+  inst FENCE_R_RW() {
+    encode: 0x0230000F
+    sched: mem, lat 1
+    asm: "fence r, rw"
+  }
+  inst FENCE_RW_W() {
+    encode: 0x0310000F
+    sched: mem, lat 1
+    asm: "fence rw, w"
+  }
+  inst FENCE_RW_RW() {
+    encode: 0x0330000F
+    sched: mem, lat 1
+    asm: "fence rw, rw"
+  }
 }
