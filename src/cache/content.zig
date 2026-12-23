@@ -223,6 +223,8 @@ pub fn computeObjectKey(
     hashBool(&hasher, options.hardening.pac);
     hashBool(&hasher, options.hardening.stack_protector);
     hashBool(&hasher, options.hardening.stack_clash);
+    hashBool(&hasher, options.hardening.init_locals_zero);
+    hashBool(&hasher, options.hardening.clear_call_clobbered);
     hashString(&hasher, cpu_model_tag);
     hashU64(&hasher, @intCast(ir_bytes.len));
     hasher.update(ir_bytes);

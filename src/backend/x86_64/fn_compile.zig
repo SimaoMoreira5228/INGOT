@@ -608,6 +608,10 @@ pub const FnCompiler = struct {
         const disp = try self.allocaDisp(v);
         try encode.encode_LEA64rm(self.enc, .rax, .{ .base = .rbp, .disp = disp });
         try self.storeRax(v);
+        if (self.hardening.init_locals_zero) {
+            const bytes = try hardening_mod.allocaBytes(v);
+            try hardening.emitZeroMemoryFromRax(self, bytes);
+        }
     }
 
     fn lowerLoad(self: *FnCompiler, v: *Value) Error!void {
@@ -717,11 +721,14 @@ pub const FnCompiler = struct {
         }
 
         try self.emitCanaryCheck();
+        var preserve_gpr: ?Reg = null;
+        var preserve_xmm: ?u8 = null;
         if (self.custom) |conv| {
             const loc = try conv.returnLocation(self.func.ret_type);
             switch (loc) {
                 .void => {},
                 .gpr => |reg| {
+                    preserve_gpr = reg;
                     const value = v.operands[0];
                     switch (self.func.ret_type.kind) {
                         .int => {
@@ -732,19 +739,25 @@ pub const FnCompiler = struct {
                         else => return error.Unsupported,
                     }
                 },
-                .xmm => |xmm| try self.loadFloatToXmm(v.operands[0], xmm),
+                .xmm => |xmm| {
+                    preserve_xmm = xmm;
+                    try self.loadFloatToXmm(v.operands[0], xmm);
+                },
             }
         } else if (!self.func.ret_type.isVoid()) {
             const value = v.operands[0];
             if (self.func.ret_type.kind == .float) {
                 try self.loadFloatToXmm(value, 0);
+                preserve_xmm = 0;
             } else {
                 try self.loadValueToReg(value, .rax);
+                preserve_gpr = .rax;
             }
         }
         try self.restorePreserved();
         try encode.encode_MOV64rr(self.enc, .rsp, .rbp);
         try encode.encode_POP64r(self.enc, .rbp);
+        try hardening.emitClearCallClobbered(self, preserve_gpr, preserve_xmm, self.preserved);
         try encode.encode_RET64(self.enc);
     }
 };

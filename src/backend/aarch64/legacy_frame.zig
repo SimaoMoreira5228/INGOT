@@ -53,5 +53,4 @@ pub fn emitEpilogue(ctx: anytype) !void {
         _ = try mir_isel.requireInst(.AUTIASP);
         try encode.encode_AUTIASP(ctx.enc);
     }
-    try encode.encode_RET(ctx.enc);
 }

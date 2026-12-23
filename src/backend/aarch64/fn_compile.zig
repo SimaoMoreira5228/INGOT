@@ -663,6 +663,10 @@ pub const FnCompiler = struct {
             try encode.encode_ADD64rr(self.enc, R.x9, R.x16, R.x17);
         }
         try self.storeRegTo(v, R.x9);
+        if (self.hardening.init_locals_zero) {
+            const bytes = try hardening_mod.allocaBytes(v);
+            try hardening_emit.emitZeroMemory(self, R.x9, bytes);
+        }
     }
 
     fn lowerBr(self: *FnCompiler, v: *Value) Error!void {
@@ -707,6 +711,8 @@ pub const FnCompiler = struct {
             try hardening_emit.emitLegacyCanaryCheck(self, symbol, self.frame_size - self.canary_slot);
         }
         const ret_ty = self.func.ret_type;
+        var preserve_gpr: ?Reg = null;
+        var preserve_fpr: ?encode.FReg = null;
         if (self.custom) |conv| {
             const loc = try conv.returnLocation(ret_ty);
             switch (loc) {
@@ -714,6 +720,7 @@ pub const FnCompiler = struct {
                     if (v.operands.len != 0) return error.Unsupported;
                 },
                 .gpr => |reg| {
+                    preserve_gpr = reg;
                     if (ret_ty.isVoid()) return error.Unsupported;
                     if (v.operands.len != 1) return error.Unsupported;
                     const value = v.operands[0];
@@ -728,6 +735,7 @@ pub const FnCompiler = struct {
                     }
                 },
                 .fpr => |fpr| {
+                    preserve_fpr = fpr;
                     if (ret_ty.isVoid()) return error.Unsupported;
                     if (v.operands.len != 1) return error.Unsupported;
                     try self.loadFloatToReg(v.operands[0], fpr);
@@ -738,13 +746,24 @@ pub const FnCompiler = struct {
             if (v.operands.len != 1) return error.Unsupported;
             const value = v.operands[0];
             switch (ret_ty.kind) {
-                .float => try self.loadFloatToReg(value, 0),
-                .int => try self.loadValueToReg(value, R.x0),
-                .ptr, .ref => try self.loadValueToReg(value, R.x0),
+                .float => {
+                    try self.loadFloatToReg(value, 0);
+                    preserve_fpr = 0;
+                },
+                .int => {
+                    try self.loadValueToReg(value, R.x0);
+                    preserve_gpr = R.x0;
+                },
+                .ptr, .ref => {
+                    try self.loadValueToReg(value, R.x0);
+                    preserve_gpr = R.x0;
+                },
                 else => return error.Unsupported,
             }
         }
         try self.restorePreserved();
         try self.emitEpilogue();
+        try hardening_emit.emitClearCallClobbered(self, preserve_gpr, preserve_fpr, self.preserved);
+        try encode.encode_RET(self.enc);
     }
 };

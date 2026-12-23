@@ -134,6 +134,24 @@ test "cached emit keys distinguish options targets formats and hardening" {
             .arch = .x86_64,
             .format = .elf,
         },
+        .{
+            .options = .{ .opt_level = 2, .hardening = .{ .init_locals_zero = true } },
+            .arch = .x86_64,
+            .format = .elf,
+        },
+        .{
+            .options = .{ .opt_level = 2, .hardening = .{ .clear_call_clobbered = true } },
+            .arch = .x86_64,
+            .format = .elf,
+        },
+        .{
+            .options = .{ .opt_level = 2, .hardening = .{
+                .init_locals_zero = true,
+                .clear_call_clobbered = true,
+            } },
+            .arch = .x86_64,
+            .format = .elf,
+        },
         .{ .options = baseline_options, .arch = .aarch64, .format = .elf },
         .{ .options = baseline_options, .arch = .riscv64, .format = .elf },
         .{ .options = baseline_options, .arch = .x86_64, .format = .coff },

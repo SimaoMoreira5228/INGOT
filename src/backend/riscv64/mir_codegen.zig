@@ -21,6 +21,7 @@ const mir_debug = @import("../../mir/debug.zig");
 const debug_info = @import("../../emit/dwarf/debug_info.zig");
 const runtime_stackmap = @import("../../runtime/stackmap.zig");
 const mir_stackmap = @import("../../mir/stackmap.zig");
+const hardening_emit = @import("hardening.zig");
 
 const Error = ct.Error;
 const FunctionInfo = ct.FunctionInfo;
@@ -200,11 +201,16 @@ fn emitEdgeCopies(self: *Emitter, edge: mir.Edge) Error!void {
 fn emitRet(self: *Emitter, inst: mir.Inst) Error!void {
     _ = try mir_isel.requireOpName("ret", 0, &.{.RET});
     const ret_ty = self.func.ret_ty;
+    var preserve_gpr: ?encode.Reg = null;
+    var preserve_fpr: ?encode.FReg = null;
     if (ret_ty.kind != .void) {
         if (inst.operands.len != 1) return error.Unsupported;
         const value = inst.operands[0];
         switch (ret_ty.kind) {
-            .float => try self.loadFloat(value, encode.FRegs.fa0),
+            .float => {
+                try self.loadFloat(value, encode.FRegs.fa0);
+                preserve_fpr = encode.FRegs.fa0;
+            },
             .int => {
                 try self.loadRaw(value, R.a0);
                 if (ret_ty.bits == 32) {
@@ -212,8 +218,12 @@ fn emitRet(self: *Emitter, inst: mir.Inst) Error!void {
                 } else {
                     try self.canonicalizeReg(R.a0, ret_ty.bits);
                 }
+                preserve_gpr = R.a0;
             },
-            .ptr, .ref => try self.loadRaw(value, R.a0),
+            .ptr, .ref => {
+                try self.loadRaw(value, R.a0);
+                preserve_gpr = R.a0;
+            },
             else => return error.Unsupported,
         }
     }
@@ -221,6 +231,7 @@ fn emitRet(self: *Emitter, inst: mir.Inst) Error!void {
         try emitCanaryCheck(self);
         try emitFrameEpilogue(self);
     }
+    try hardening_emit.emitClearCallClobbered(self, preserve_gpr, preserve_fpr);
     try encode.encode_RET(self.enc);
 }
 

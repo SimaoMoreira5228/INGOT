@@ -3,6 +3,7 @@ const mir = @import("../../mir/mir.zig");
 const encode = @import("aarch64_gen");
 const move_imm = @import("move_imm.zig");
 const mir_isel = @import("mir_isel.zig");
+const hardening_emit = @import("hardening.zig");
 
 const R = encode.Regs;
 
@@ -80,12 +81,21 @@ fn storeName(buf: []u8, ty: mir.MirType, bits: u16) ![]const u8 {
 pub fn emitAlloca(ctx: anytype, inst: mir.Inst) !void {
     const dst = inst.dst orelse return error.MissingSlot;
     const disp = try ctx.allocaDisp(dst);
+    const size = switch (inst.extra) {
+        .alloca => |a| a.bytes,
+        else => return error.Unsupported,
+    };
+    if (size > std.math.maxInt(u32)) return error.OutputTooLarge;
+    const bytes: u32 = @intCast(size);
     if (try ctx.gprLocation(dst)) |dreg| {
         if (disp >= 0 and disp <= 4095) {
             try encode.encode_ADD64ri(ctx.enc, dreg, R.sp, @intCast(disp));
         } else {
             move_imm.emit(ctx.enc, dreg, @intCast(disp)) catch return error.InvalidImmediate;
             try encode.encode_ADD64rr(ctx.enc, dreg, R.sp, dreg);
+        }
+        if (ctx.hardening.init_locals_zero) {
+            try hardening_emit.emitZeroMemory(ctx, dreg, bytes);
         }
         return;
     }
@@ -96,6 +106,9 @@ pub fn emitAlloca(ctx: anytype, inst: mir.Inst) !void {
         try encode.encode_ADD64rr(ctx.enc, R.x16, R.sp, R.x16);
     }
     try ctx.storeRaw(dst, R.x16);
+    if (ctx.hardening.init_locals_zero) {
+        try hardening_emit.emitZeroMemory(ctx, R.x16, bytes);
+    }
 }
 
 pub fn emitLoad(ctx: anytype, inst: mir.Inst) !void {

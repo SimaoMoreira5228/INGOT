@@ -79,6 +79,8 @@ pub const CallConvDesc = extern struct {
 pub const Options = extern struct {
     opt_level: i32 = 0,
     debug_info: i32 = 0,
+    init_locals_zero: i32 = 0,
+    clear_call_clobbered: i32 = 0,
 };
 
 pub const Builder = struct {
