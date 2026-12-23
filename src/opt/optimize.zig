@@ -12,6 +12,7 @@ const licm = @import("loop/licm.zig");
 const threading = @import("threading.zig");
 const select_form = @import("select.zig");
 const inliner = @import("inline.zig");
+const specialize = @import("specialize.zig");
 const reassociate = @import("reassociate.zig");
 const checks = @import("checks.zig");
 const strength = @import("strength.zig");
@@ -53,6 +54,9 @@ pub fn optimizeModuleWithOptions(
 ) !void {
     if (opt_level == 0) return;
     _ = try inliner.inlineModuleWithRemarks(gpa, module, opt_level, options.remarks);
+    var specialize_arena = std.heap.ArenaAllocator.init(gpa);
+    defer specialize_arena.deinit();
+    _ = try specialize.specializeModule(specialize_arena.allocator(), module, opt_level);
     for (module.functions.items) |func| {
         try optimizeFunctionWithOptions(gpa, func, opt_level, options);
     }
