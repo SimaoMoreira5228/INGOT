@@ -10,6 +10,7 @@ const memory = @import("mem/memory.zig");
 const sccp = @import("sccp.zig");
 const licm = @import("loop/licm.zig");
 const threading = @import("threading.zig");
+const select_form = @import("select.zig");
 const inliner = @import("inline.zig");
 const reassociate = @import("reassociate.zig");
 const checks = @import("checks.zig");
@@ -89,6 +90,11 @@ pub fn optimizeFunctionWithOptions(
 
         const threaded = try threading.threadJumps(temp, func);
         changed = changed or threaded;
+
+        if (opt_level >= 2) {
+            const selected = try select_form.formSelects(temp, func);
+            changed = changed or selected;
+        }
 
         const promoted = try mem2reg.promoteScalarAllocas(temp, func);
         changed = changed or promoted;

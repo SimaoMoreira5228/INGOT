@@ -216,7 +216,7 @@ test "jump threading removes trivial chains and preserves semantics" {
     try std.testing.expect(param_escape.findBlock("mid") == null);
 
     const param_escape_multi = opt.findFunction("param_escape_multi").?;
-    try std.testing.expect(param_escape_multi.findBlock("mid") != null);
+    try std.testing.expect(param_escape_multi.findBlock("mid") == null);
 
     const loop = opt.findFunction("keep_loop").?;
     try std.testing.expect(loop.findBlock("loop") != null);

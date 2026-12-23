@@ -84,6 +84,7 @@ test {
     _ = @import("tests/unit/opt/rewrite_test.zig");
     _ = @import("tests/unit/opt/safepoint_polls_test.zig");
     _ = @import("tests/unit/opt/sccp_test.zig");
+    _ = @import("tests/unit/opt/select_test.zig");
     _ = @import("tests/unit/opt/strength_test.zig");
     _ = @import("tests/unit/opt/threading_test.zig");
     _ = @import("tests/unit/opt/vector_test.zig");
