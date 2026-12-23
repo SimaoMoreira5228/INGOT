@@ -481,6 +481,48 @@ fn evalStore(state: *State, results: []?Result, v: *ir.Value) Error!Result {
     return val.makeResult(v.ty, 0, false);
 }
 
+fn evalMemoryBuiltin(
+    state: *State,
+    results: []?Result,
+    v: *ir.Value,
+    name: []const u8,
+) Error!Result {
+    if (v.operands.len != 3) return error.ArgumentCountMismatch;
+    const dst_arg = try val.getResult(results, v.operands[0]);
+    if (dst_arg.poison) return error.UndefinedBehavior;
+    const dst_addr = try memory_mod.pointerAddress(dst_arg.bits);
+    const value_arg = try val.getResult(results, v.operands[1]);
+    if (value_arg.poison) return error.UndefinedBehavior;
+    const size_arg = try val.getResult(results, v.operands[2]);
+    if (size_arg.poison) return error.UndefinedBehavior;
+    const count = wide_mod.toUsize(size_arg) orelse return error.InvalidOperand;
+
+    if (std.mem.eql(u8, name, "memset")) {
+        if (count > 0) {
+            try state.memory.checkBounds(dst_addr, count);
+            const dst: [*]u8 = @ptrFromInt(dst_addr);
+            @memset(dst[0..count], @truncate(value_arg.bits));
+        }
+    } else {
+        const src_addr = try memory_mod.pointerAddress(value_arg.bits);
+        if (count > 0) {
+            try state.memory.checkBounds(dst_addr, count);
+            try state.memory.checkBounds(src_addr, count);
+            const dst: [*]u8 = @ptrFromInt(dst_addr);
+            const src: [*]const u8 = @ptrFromInt(src_addr);
+            if (std.mem.eql(u8, name, "memmove") and dst_addr > src_addr) {
+                std.mem.copyBackwards(u8, dst[0..count], src[0..count]);
+            } else {
+                std.mem.copyForwards(u8, dst[0..count], src[0..count]);
+            }
+        }
+    }
+
+    if (v.ty.isVoid()) return val.makeResult(v.ty, 0, false);
+    if (v.ty.isPointer()) return val.makeResult(v.ty, dst_addr, false);
+    return error.TypeMismatch;
+}
+
 fn evalCall(state: *State, results: []?Result, v: *ir.Value, depth: u32) Error!Result {
     const info = switch (v.extra) {
         .call => |c| c,
@@ -513,6 +555,12 @@ fn evalCall(state: *State, results: []?Result, v: *ir.Value, depth: u32) Error!R
                 std.mem.eql(u8, name, "abort"))
             {
                 return error.UndefinedBehavior;
+            }
+            if (std.mem.eql(u8, name, "memset") or
+                std.mem.eql(u8, name, "memcpy") or
+                std.mem.eql(u8, name, "memmove"))
+            {
+                return evalMemoryBuiltin(state, results, v, name);
             }
             return error.UnsupportedExternalCall;
         },

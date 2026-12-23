@@ -68,6 +68,7 @@ test {
     _ = @import("tests/unit/opt/checks_test.zig");
     _ = @import("tests/unit/opt/cse_test.zig");
     _ = @import("tests/unit/opt/gcm_test.zig");
+    _ = @import("tests/unit/opt/idiom_test.zig");
     _ = @import("tests/unit/opt/inline_test.zig");
     _ = @import("tests/unit/opt/jit_opt_test.zig");
     _ = @import("tests/unit/opt/legalize_test.zig");
