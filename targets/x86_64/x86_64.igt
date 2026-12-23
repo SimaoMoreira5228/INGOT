@@ -622,6 +622,11 @@ target x86_64 {
     sched: alu, lat 1
     asm: "nop"
   }
+  inst ENDBR64() {
+    encode: prefix F3 0F 1E FA
+    sched: control, lat 1
+    asm: "endbr64"
+  }
   inst UD2() {
     encode: 0F 0B
     sched: control, lat 1

@@ -16,6 +16,7 @@ const mir_analysis = @import("../../mir/analysis.zig");
 const mir_edges = @import("mir_edges.zig");
 const shrink = @import("../../mir/frame/shrink.zig");
 const mir_emit = @import("mir_emit.zig");
+const hardening_mod = @import("../../mir/frame/hardening.zig");
 const mir_debug = @import("../../mir/debug.zig");
 const debug_info = @import("../../emit/dwarf/debug_info.zig");
 const runtime_stackmap = @import("../../runtime/stackmap.zig");
@@ -88,8 +89,72 @@ fn spillParams(self: *Emitter) Error!void {
     }
 }
 
+fn emitStackProbe(self: *Emitter, bytes: u32) Error!void {
+    try self.loadImm(R.t0, bytes);
+    try self.loadImm(R.t1, 4096);
+    const loop = try self.newLabel();
+    const final = try self.newLabel();
+    try self.bindLabel(loop);
+    try self.emitBranch(.geu, R.t1, R.t0, final);
+    try encode.encode_SUB(self.enc, R.sp, R.sp, R.t1);
+    try encode.encode_SD(self.enc, R.zero, R.sp, 0);
+    try encode.encode_SUB(self.enc, R.t0, R.t0, R.t1);
+    try self.emitJmp(loop);
+    try self.bindLabel(final);
+    try encode.encode_SUB(self.enc, R.sp, R.sp, R.t0);
+    try encode.encode_SD(self.enc, R.zero, R.sp, 0);
+}
+
+fn emitLoadGuardAddress(self: *Emitter, reg: encode.Reg, symbol: []const u8) Error!void {
+    _ = try mir_isel.requireInst(.AUIPC);
+    const auipc_offset = self.enc.len();
+    if (auipc_offset > std.math.maxInt(u32)) return error.OutputTooLarge;
+    try encode.encode_AUIPC(self.enc, reg, 0);
+    try self.relocs.append(self.gpa, .{
+        .offset = @intCast(auipc_offset),
+        .symbol = symbol,
+        .kind = .riscv_pcrel_hi20,
+        .addend = 0,
+    });
+    const add_offset = self.enc.len();
+    if (add_offset > std.math.maxInt(u32)) return error.OutputTooLarge;
+    try encode.encode_ADDI(self.enc, reg, reg, 0);
+    try self.relocs.append(self.gpa, .{
+        .offset = @intCast(add_offset),
+        .symbol = symbol,
+        .kind = .riscv_pcrel_lo12_i,
+        .addend = 0,
+        .anchor = @intCast(auipc_offset),
+    });
+}
+
+fn emitCanaryInit(self: *Emitter) Error!void {
+    if (self.frame.canary_disp == no_disp) return;
+    const symbol = self.guard_symbol orelse return error.MissingSlot;
+    try emitLoadGuardAddress(self, R.t0, symbol);
+    try encode.encode_LD(self.enc, R.t0, R.t0, 0);
+    try self.storeSlotGpr(R.t0, self.frame.canary_disp);
+}
+
+fn emitCanaryCheck(self: *Emitter) Error!void {
+    if (self.frame.canary_disp == no_disp) return;
+    const symbol = self.guard_symbol orelse return error.MissingSlot;
+    try self.loadSlotGprUsing(R.t0, self.frame.canary_disp, R.t1);
+    try emitLoadGuardAddress(self, R.t1, symbol);
+    try encode.encode_LD(self.enc, R.t1, R.t1, 0);
+    const ok = try self.newLabel();
+    try self.emitBranch(.eq, R.t0, R.t1, ok);
+    _ = try mir_isel.requireInst(.EBREAK);
+    try encode.encode_EBREAK(self.enc);
+    try self.bindLabel(ok);
+}
+
 fn emitFramePrologue(self: *Emitter) Error!void {
-    try self.adjustSp(-@as(i64, self.total_frame));
+    if (self.hardening.stack_clash and self.total_frame > 4096) {
+        try emitStackProbe(self, self.total_frame);
+    } else {
+        try self.adjustSp(-@as(i64, self.total_frame));
+    }
     try self.storeSlotGpr(R.ra, self.ra_disp);
     try self.storeSlotGpr(R.s0, self.s0_disp);
     try self.emitMoveGpr(R.s0, R.sp);
@@ -109,6 +174,7 @@ fn emitFramePrologue(self: *Emitter) Error!void {
 fn emitPrologue(self: *Emitter) Error!void {
     try emitFramePrologue(self);
     try spillParams(self);
+    try emitCanaryInit(self);
 }
 
 fn emitFrameEpilogue(self: *Emitter) Error!void {
@@ -152,6 +218,7 @@ fn emitRet(self: *Emitter, inst: mir.Inst) Error!void {
         }
     }
     if (!self.plan.isFast(self.current_block)) {
+        try emitCanaryCheck(self);
         try emitFrameEpilogue(self);
     }
     try encode.encode_RET(self.enc);
@@ -199,6 +266,7 @@ fn emitBlock(self: *Emitter, block_index: u32) Error!void {
     if (self.plan.prologue_block) |prologue_block| {
         if (prologue_block == block_index) {
             try emitFramePrologue(self);
+            try emitCanaryInit(self);
             self.prologue_end = self.enc.len() - self.start;
         }
     }
@@ -270,6 +338,7 @@ pub fn compileFunction(
     recorder: debug_info.Recorder,
     opt_level: u8,
     target_config: *const mir_target.Config,
+    hardening: ct.HardeningOptions,
 ) Error!FunctionInfo {
     const mir_func = try mir_lower.lower(arena, func, &mir_config.lower_config);
     try mir_opt.optimize(arena, mir_func, &mir_config.opt_config);
@@ -291,13 +360,19 @@ pub fn compileFunction(
     for (mir_func.blocks) |block| {
         max_params = @max(max_params, block.params.len);
     }
-    const frame = try mir_frame.layoutFrame(
+    const want_canary = hardening.stack_protector and hardening_mod.mirNeedsCanary(mir_func);
+    const frame = try mir_frame.layoutFrameWithCanary(
         arena,
         mir_func,
         &alloc,
         max_params,
         target_config,
+        want_canary,
     );
+    const guard_symbol: ?[]const u8 = if (want_canary)
+        (try hardening_mod.guardForModule(func.module)).name
+    else
+        null;
     if (opt_level >= 1) {
         if (target_config.sched_model) |model| {
             const sched_config = mir_sched.Config.fromTarget(target_config);
@@ -370,6 +445,8 @@ pub fn compileFunction(
             .enabled = mir_func.gc_strategy != null,
         },
         .root_sites = root_sites,
+        .hardening = hardening,
+        .guard_symbol = guard_symbol,
     };
     for (mir_func.blocks) |_| {
         try self.labels.append(arena, ct.no_label);

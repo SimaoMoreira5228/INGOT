@@ -152,7 +152,10 @@ fn verifyLlvmMc(comptime mod: type, target: Target) !void {
     argc += 1;
     argv_buf[argc] = triple;
     argc += 1;
-    if (target == .riscv64) {
+    if (target == .aarch64) {
+        argv_buf[argc] = "-mattr=+bti,+pauth";
+        argc += 1;
+    } else if (target == .riscv64) {
         argv_buf[argc] = "-mattr=+m,+f,+d";
         argc += 1;
     }

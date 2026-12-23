@@ -92,6 +92,7 @@ fn printUsage(io: Io) !void {
         \\  compile [-g] [-O0|-O1|-O2|-O3|-Os] [--target t] [--format elf|coff|rdi] <file.ig|.igb> -o <out>
         \\    targets: x86_64-linux, x86_64-windows, aarch64-linux, aarch64-windows, riscv64-linux
         \\    rdi output requires an x86_64 target
+        \\    hardening defaults: --no-hardening, --no-cet, --no-bti, --no-pac, --no-stack-protector, --no-stack-clash
         \\  encode <file.ig> -o <out.igb>
         \\  from-qbe <file.ssa> -o <out.ig|out.igb>
         \\  dump <file.ig|.igb>
@@ -332,6 +333,7 @@ fn cmdCompile(init: std.process.Init, args: []const []const u8) !void {
     var format: ?object.ObjectFormat = null;
     var target_format: ?object.ObjectFormat = null;
     var debug_info = false;
+    var hardening: object.HardeningOptions = .{};
     var i: usize = 0;
     while (i < args.len) : (i += 1) {
         const arg = args[i];
@@ -376,7 +378,7 @@ fn cmdCompile(init: std.process.Init, args: []const []const u8) !void {
             }
         } else if (std.mem.eql(u8, arg, "-g") or std.mem.eql(u8, arg, "--debug")) {
             debug_info = true;
-        } else if (parseOptFlag(arg)) |level| {
+        } else if (hardening.applyFlag(arg)) {} else if (parseOptFlag(arg)) |level| {
             opt_level = level;
         } else if (std.mem.startsWith(u8, arg, "-")) {
             return error.UnknownOption;
@@ -415,7 +417,11 @@ fn cmdCompile(init: std.process.Init, args: []const []const u8) !void {
     const bytes = try object.emitObjectBytesForArchFormat(
         init.gpa,
         module,
-        .{ .opt_level = opt_level, .debug_info = need_debug },
+        .{
+            .opt_level = opt_level,
+            .debug_info = need_debug,
+            .hardening = hardening,
+        },
         arch,
         resolved_format,
     );

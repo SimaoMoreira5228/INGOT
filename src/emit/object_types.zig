@@ -12,9 +12,52 @@ pub const ObjectFormat = enum {
     rdi,
 };
 
+pub const HardeningOptions = struct {
+    cet: bool = true,
+    bti: bool = true,
+    pac: bool = true,
+    stack_protector: bool = true,
+    stack_clash: bool = true,
+
+    pub fn applyFlag(self: *HardeningOptions, arg: []const u8) bool {
+        if (std.mem.eql(u8, arg, "--no-hardening")) {
+            self.* = .{
+                .cet = false,
+                .bti = false,
+                .pac = false,
+                .stack_protector = false,
+                .stack_clash = false,
+            };
+            return true;
+        }
+        if (std.mem.eql(u8, arg, "--no-cet")) {
+            self.cet = false;
+            return true;
+        }
+        if (std.mem.eql(u8, arg, "--no-bti")) {
+            self.bti = false;
+            return true;
+        }
+        if (std.mem.eql(u8, arg, "--no-pac")) {
+            self.pac = false;
+            return true;
+        }
+        if (std.mem.eql(u8, arg, "--no-stack-protector")) {
+            self.stack_protector = false;
+            return true;
+        }
+        if (std.mem.eql(u8, arg, "--no-stack-clash")) {
+            self.stack_clash = false;
+            return true;
+        }
+        return false;
+    }
+};
+
 pub const CompileOptions = struct {
     opt_level: u8 = 0,
     debug_info: bool = false,
+    hardening: HardeningOptions = .{},
 };
 
 pub const SavedReg = struct {

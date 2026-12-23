@@ -342,6 +342,23 @@ pub fn build(b: *std.Build) void {
     _ = cli_compile_riscv64.addOutputFileArg("sum_riscv64.o");
     test_step.dependOn(&cli_compile_riscv64.step);
 
+    const hardening_flags = [_][]const u8{
+        "--no-hardening",
+        "--no-cet",
+        "--no-bti",
+        "--no-pac",
+        "--no-stack-protector",
+        "--no-stack-clash",
+    };
+    for (hardening_flags, 0..) |flag, index| {
+        const run = b.addRunArtifact(cli);
+        run.addArgs(&.{ "compile", flag });
+        run.addFileArg(b.path("tests/ir/sum.ig"));
+        run.addArg("-o");
+        _ = run.addOutputFileArg(b.fmt("sum_hardening_{d}.o", .{index}));
+        test_step.dependOn(&run.step);
+    }
+
     const cli_compile_coff = b.addRunArtifact(cli);
     cli_compile_coff.addArgs(&.{ "compile", "--format", "coff" });
     cli_compile_coff.addFileArg(b.path("tests/ir/sum.ig"));

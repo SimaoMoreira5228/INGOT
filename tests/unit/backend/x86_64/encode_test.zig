@@ -62,6 +62,8 @@ test "x86 generated encoder golden bytes" {
     try expectCode(&enc, &.{0xC3});
     try encode.encode_UD2(&enc);
     try expectCode(&enc, &.{ 0x0F, 0x0B });
+    try encode.encode_ENDBR64(&enc);
+    try expectCode(&enc, &.{ 0xF3, 0x0F, 0x1E, 0xFA });
     try encode.encode_CQO(&enc);
     try expectCode(&enc, &.{ 0x48, 0x99 });
 }
