@@ -1,9 +1,14 @@
 const std = @import("std");
 const ir = @import("../../ir/ir.zig");
 const edit = @import("../edit.zig");
+const dominators_mod = @import("../../analysis/dominators.zig");
+
+const Dominators = dominators_mod.Dominators;
+const max_carried_loads: usize = 64;
 
 const Value = ir.Value;
 const Type = ir.Type;
+const Block = ir.Block;
 
 const RootKind = enum {
     alloca,
@@ -26,6 +31,11 @@ const LocationKey = struct {
     offset: i128,
     size: u32,
     ty: *const Type,
+};
+
+const LoadFact = struct {
+    key: LocationKey,
+    value: *Value,
 };
 
 const EntryKind = enum {
@@ -76,15 +86,64 @@ const Optimizer = struct {
     removals: std.ArrayList(LocationKey) = .empty,
     removed_values: std.ArrayList(*Value) = .empty,
     dead_stores: std.ArrayList(*Value) = .empty,
+    exit_loads: []std.ArrayList(LoadFact),
+    wanted_loads: []bool,
+    processed: []bool,
     poison_memo: []?bool,
     changed: bool = false,
 
     fn run(self: *Optimizer) !void {
+        var dom = Dominators.compute(self.temp, self.func) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            error.MissingEntry => return,
+        };
+        defer dom.deinit();
+
+        const block_slots = self.func.next_block_id;
+        const blocks_by_id = try self.temp.alloc(?*Block, block_slots);
+        @memset(blocks_by_id, null);
         for (self.func.blocks.items) |block| {
+            if (block.id < block_slots) blocks_by_id[block.id] = block;
+        }
+
+        const entry = self.func.entry;
+        for (dom.order) |block_id| {
+            if (block_id >= blocks_by_id.len) continue;
+            const block = blocks_by_id[block_id] orelse continue;
             self.table.clearRetainingCapacity();
+            if (entry != null and block != entry.? and block.preds.items.len == 1) {
+                const pred = block.preds.items[0].block;
+                if (pred.id < self.processed.len and self.processed[pred.id] and pred.id < self.exit_loads.len) {
+                    for (self.exit_loads[pred.id].items) |fact| {
+                        try self.table.put(fact.key, .{
+                            .kind = .load,
+                            .value = fact.value,
+                            .store = null,
+                            .exposed = false,
+                        });
+                    }
+                }
+            }
+
             var cur = block.first;
             while (cur) |value| : (cur = value.next) {
                 try self.processInstruction(value);
+            }
+            if (block.id < self.processed.len) self.processed[block.id] = true;
+            if (block.id >= self.wanted_loads.len or !self.wanted_loads[block.id]) continue;
+            if (block.id >= self.exit_loads.len) continue;
+            var iterator = self.table.iterator();
+            while (iterator.next()) |kv| {
+                if (kv.value_ptr.kind != .load) continue;
+                try self.exit_loads[block.id].append(self.temp, .{
+                    .key = kv.key_ptr.*,
+                    .value = kv.value_ptr.value,
+                });
+            }
+            const facts = &self.exit_loads[block.id];
+            if (facts.items.len > max_carried_loads) {
+                std.mem.sort(LoadFact, facts.items, {}, loadNewestFirst);
+                facts.shrinkRetainingCapacity(max_carried_loads);
             }
         }
     }
@@ -334,11 +393,32 @@ const Optimizer = struct {
     }
 };
 
+fn loadNewestFirst(_: void, a: LoadFact, b: LoadFact) bool {
+    return a.value.id > b.value.id;
+}
+
 pub fn optimizeMemory(temp: std.mem.Allocator, func: *ir.Function) !bool {
+    try edit.rebuildPreds(func);
+    const block_slots = func.next_block_id;
+    const exit_loads = try temp.alloc(std.ArrayList(LoadFact), block_slots);
+    for (exit_loads) |*list| list.* = .empty;
+    const wanted_loads = try temp.alloc(bool, block_slots);
+    @memset(wanted_loads, false);
+    for (func.blocks.items) |block| {
+        if (block.preds.items.len != 1) continue;
+        const pred = block.preds.items[0].block;
+        if (pred.id < block_slots) wanted_loads[pred.id] = true;
+    }
+    const processed = try temp.alloc(bool, block_slots);
+    @memset(processed, false);
+
     var state = Optimizer{
         .temp = temp,
         .func = func,
         .table = LocationTable.init(temp),
+        .exit_loads = exit_loads,
+        .wanted_loads = wanted_loads,
+        .processed = processed,
         .poison_memo = try temp.alloc(?bool, func.next_value_id),
     };
     defer state.table.deinit();

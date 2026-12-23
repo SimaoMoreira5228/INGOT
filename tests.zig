@@ -65,6 +65,7 @@ test {
     _ = @import("tests/unit/mir/shared_test.zig");
     _ = @import("tests/unit/mir/stackmap_test.zig");
     _ = @import("tests/unit/opt/checks_test.zig");
+    _ = @import("tests/unit/opt/cse_test.zig");
     _ = @import("tests/unit/opt/gcm_test.zig");
     _ = @import("tests/unit/opt/inline_test.zig");
     _ = @import("tests/unit/opt/jit_opt_test.zig");
@@ -74,6 +75,7 @@ test {
     _ = @import("tests/unit/opt/loop/unroll_test.zig");
     _ = @import("tests/unit/opt/mem/mem2reg_qbe_test.zig");
     _ = @import("tests/unit/opt/mem/mem2reg_test.zig");
+    _ = @import("tests/unit/opt/mem/memory_cfg_test.zig");
     _ = @import("tests/unit/opt/mem/memory_test.zig");
     _ = @import("tests/unit/opt/opt_test.zig");
     _ = @import("tests/unit/opt/reassociate_test.zig");
