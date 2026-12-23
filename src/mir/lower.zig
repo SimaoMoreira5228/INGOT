@@ -564,6 +564,93 @@ fn lowerInst(
                 .source_loc = v.source_loc,
             };
         },
+        .atomic_load => {
+            const info = switch (v.extra) {
+                .atomic => |a| a,
+                else => return error.Unsupported,
+            };
+            const operands = try mapOperands(arena, v.operands, map);
+            return .{
+                .op = .atomic_load,
+                .dst = dst,
+                .ty = ty,
+                .operands = operands,
+                .extra = .{ .atomic = .{
+                    .ordering = info.ordering,
+                    .failure_ordering = info.failure_ordering,
+                    .rmw_op = info.rmw_op,
+                } },
+                .source_loc = v.source_loc,
+            };
+        },
+        .atomic_store => {
+            const info = switch (v.extra) {
+                .atomic => |a| a,
+                else => return error.Unsupported,
+            };
+            const operands = try mapOperands(arena, v.operands, map);
+            return .{
+                .op = .atomic_store,
+                .ty = ty,
+                .operands = operands,
+                .extra = .{ .atomic = .{
+                    .ordering = info.ordering,
+                    .failure_ordering = info.failure_ordering,
+                    .rmw_op = info.rmw_op,
+                } },
+                .source_loc = v.source_loc,
+            };
+        },
+        .atomic_rmw => {
+            const info = switch (v.extra) {
+                .atomic => |a| a,
+                else => return error.Unsupported,
+            };
+            const operands = try mapOperands(arena, v.operands, map);
+            return .{
+                .op = .atomic_rmw,
+                .dst = dst,
+                .ty = ty,
+                .operands = operands,
+                .extra = .{ .atomic = .{
+                    .ordering = info.ordering,
+                    .failure_ordering = info.failure_ordering,
+                    .rmw_op = info.rmw_op,
+                } },
+                .source_loc = v.source_loc,
+            };
+        },
+        .atomic_cmpxchg => {
+            const info = switch (v.extra) {
+                .atomic => |a| a,
+                else => return error.Unsupported,
+            };
+            const operands = try mapOperands(arena, v.operands, map);
+            return .{
+                .op = .atomic_cmpxchg,
+                .dst = dst,
+                .ty = ty,
+                .operands = operands,
+                .extra = .{ .atomic = .{
+                    .ordering = info.ordering,
+                    .failure_ordering = info.failure_ordering,
+                    .rmw_op = info.rmw_op,
+                } },
+                .source_loc = v.source_loc,
+            };
+        },
+        .fence => {
+            const ordering = switch (v.extra) {
+                .fence => |o| o,
+                else => return error.Unsupported,
+            };
+            return .{
+                .op = .fence,
+                .ty = ty,
+                .extra = .{ .atomic = .{ .ordering = ordering } },
+                .source_loc = v.source_loc,
+            };
+        },
         else => return error.Unsupported,
     }
 }

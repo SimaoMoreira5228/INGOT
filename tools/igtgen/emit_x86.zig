@@ -410,10 +410,15 @@ pub fn emitDecoder(out: *Out, program: *const analyze.Program) EmitError!void {
         const inst_ast = info.ast_inst;
         const form = info.x86.?;
         try out.print("    .{{ .inst = .{s}, .prefixes = ", .{inst_ast.name});
-        if (form.prefix) |prefix| {
-            try out.print("&.{{0x{x:0>2}}}", .{prefix});
-        } else {
+        if (form.prefixes.len == 0) {
             try out.print("&.{{}}", .{});
+        } else {
+            try out.print("&.{{", .{});
+            for (form.prefixes, 0..) |prefix, i| {
+                if (i > 0) try out.print(", ", .{});
+                try out.print("0x{x:0>2}", .{prefix});
+            }
+            try out.print("}}", .{});
         }
         try out.print(", .rex_mode = {d}, .opcode_len = {d}, .opcode = .{{ 0x{x:0>2}, 0x{x:0>2}, 0x{x:0>2} }}, .opcode_mask = .{{ 0x{x:0>2}, 0x{x:0>2}, 0x{x:0>2} }}, .modrm_kind = {d}, .modrm_ext = ", .{
             rexModeValue(form.rex_mode),
@@ -467,7 +472,7 @@ pub fn emitDecoder(out: *Out, program: *const analyze.Program) EmitError!void {
         \\    var prefix_count: usize = 0;
         \\    while (pos < bytes.len) {{
         \\        const b = bytes[pos];
-        \\        if (b == 0x66 or b == 0xF2 or b == 0xF3) {{
+        \\        if (b == 0x66 or b == 0x67 or b == 0xF0 or b == 0xF2 or b == 0xF3) {{
         \\            if (prefix_count >= prefixes.len) return null;
         \\            prefixes[prefix_count] = b;
         \\            prefix_count += 1;

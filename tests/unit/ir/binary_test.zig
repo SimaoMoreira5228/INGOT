@@ -192,7 +192,7 @@ test "binary round-trip empty module" {
     defer alloc.free(bytes);
     try std.testing.expect(bytes.len > 12);
     try std.testing.expectEqualSlices(u8, bytes[0..4], &format.magic);
-    try std.testing.expectEqual(@as(u8, 9), bytes[4]);
+    try std.testing.expectEqual(@as(u8, 10), bytes[4]);
     try std.testing.expectEqual(@as(u8, 0), bytes[5]);
     try std.testing.expectEqual(@as(u8, 0), bytes[6]);
     try std.testing.expectEqual(@as(u8, 0), bytes[7]);
@@ -582,7 +582,7 @@ test "binary corrupt header and truncation" {
 }
 
 test "binary rejects unknown tags and invalid types" {
-    const unknown_op = @as(u8, @intCast(@backingInt(ir.Op.gc_store_ref) + 1));
+    const unknown_op = @as(u8, @intCast(@backingInt(ir.Op.fence) + 1));
     try expectRawError(error.InvalidOpTag, .{ .values = &.{.{ .op_tag = unknown_op }} });
     try expectRawError(error.InvalidExtraTag, .{ .values = &.{.{ .extra_tag = 200 }} });
 

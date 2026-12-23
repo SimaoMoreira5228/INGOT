@@ -451,6 +451,64 @@ fn verifyValue(func: *Function, v: *Value) Error!void {
             if (v.extra.memory.alias_class >= func.module.alias_names.items.len) return error.InvalidLoadStore;
             if ((v.extra.memory.scope == 0) != (v.extra.memory.scope_kind == .none)) return error.InvalidLoadStore;
         },
+        .atomic_load => {
+            try expectOperands(v, 1);
+            if (!v.operands[0].ty.isPointer()) return error.InvalidLoadStore;
+            if (!validAtomicType(v.ty)) return error.InvalidLoadStore;
+            if (v.extra != .atomic) return error.InvalidExtra;
+            try validateAtomicMemory(func, v.ty, v.extra.atomic.memory);
+            switch (v.extra.atomic.ordering) {
+                .relaxed, .acquire, .seq_cst => {},
+                .release, .acq_rel => return error.InvalidLoadStore,
+            }
+        },
+        .atomic_store => {
+            try expectOperands(v, 2);
+            if (!v.ty.isVoid()) return error.TypeMismatch;
+            if (!v.operands[0].ty.isPointer()) return error.InvalidLoadStore;
+            if (!validAtomicType(v.operands[1].ty)) return error.InvalidLoadStore;
+            if (v.extra != .atomic) return error.InvalidExtra;
+            try validateAtomicMemory(func, v.operands[1].ty, v.extra.atomic.memory);
+            switch (v.extra.atomic.ordering) {
+                .relaxed, .release, .seq_cst => {},
+                .acquire, .acq_rel => return error.InvalidLoadStore,
+            }
+        },
+        .atomic_rmw => {
+            try expectOperands(v, 2);
+            if (!v.operands[0].ty.isPointer()) return error.InvalidLoadStore;
+            if (!validAtomicType(v.ty)) return error.InvalidLoadStore;
+            try expectOperandType(v, 1, v.ty);
+            if (v.extra != .atomic) return error.InvalidExtra;
+            try validateAtomicMemory(func, v.ty, v.extra.atomic.memory);
+            if (v.extra.atomic.rmw_op != .xchg and !v.ty.isInt()) return error.TypeMismatch;
+        },
+        .atomic_cmpxchg => {
+            try expectOperands(v, 3);
+            if (!v.operands[0].ty.isPointer()) return error.InvalidLoadStore;
+            if (!validAtomicType(v.ty)) return error.InvalidLoadStore;
+            try expectOperandType(v, 1, v.ty);
+            try expectOperandType(v, 2, v.ty);
+            if (v.extra != .atomic) return error.InvalidExtra;
+            try validateAtomicMemory(func, v.ty, v.extra.atomic.memory);
+            const success = v.extra.atomic.ordering;
+            const failure = v.extra.atomic.failure_ordering;
+            if (failure == .release or failure == .acq_rel) return error.InvalidLoadStore;
+            const failure_ok = switch (success) {
+                .relaxed => failure == .relaxed,
+                .acquire => failure == .relaxed or failure == .acquire,
+                .release => failure == .relaxed,
+                .acq_rel => failure == .relaxed or failure == .acquire,
+                .seq_cst => true,
+            };
+            if (!failure_ok) return error.InvalidLoadStore;
+        },
+        .fence => {
+            if (v.operands.len != 0) return error.InvalidOperandCount;
+            if (!v.ty.isVoid()) return error.TypeMismatch;
+            if (v.extra != .fence) return error.InvalidExtra;
+            if (v.extra.fence == .relaxed) return error.InvalidLoadStore;
+        },
         .call => {
             if (v.extra != .call) return error.InvalidExtra;
             const info = v.extra.call;
@@ -598,6 +656,20 @@ fn tailScalarSupported(ty: *const Type) bool {
         .ptr, .ref => true,
         else => false,
     };
+}
+
+fn validAtomicType(ty: *const Type) bool {
+    if (ty.isPointer()) return true;
+    if (!ty.isInt()) return false;
+    return ty.bits == 8 or ty.bits == 16 or ty.bits == 32 or ty.bits == 64;
+}
+
+fn validateAtomicMemory(func: *Function, ty: *const Type, mem: ir.MemoryInfo) Error!void {
+    const natural: u32 = if (ty.isPointer()) 8 else ty.sizeBytes();
+    if (mem.alignment < natural or !std.math.isPowerOfTwo(mem.alignment)) return error.InvalidLoadStore;
+    if (mem.volatile_) return error.InvalidLoadStore;
+    if (mem.alias_class >= func.module.alias_names.items.len) return error.InvalidLoadStore;
+    if ((mem.scope == 0) != (mem.scope_kind == .none)) return error.InvalidLoadStore;
 }
 
 fn expectOperands(v: *Value, n: usize) Error!void {

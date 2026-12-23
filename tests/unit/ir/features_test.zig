@@ -606,3 +606,141 @@ test "binary round-trip source locations and reject invalid file index" {
     defer alloc.free(bad);
     try std.testing.expectError(error.InvalidSourceLoc, binary.decodeModule(alloc, &ctx, bad));
 }
+
+test "atomic operations text and binary round-trip and verification" {
+    var ctx = try ir.Context.init(alloc);
+    defer ctx.deinit();
+    const source =
+        \\func @atom(%p: ptr, %x: i64) -> i64 {
+        \\  entry:
+        \\    %empty = alloca.i64, align 8
+        \\    atomic.store.i64 %p, %x, ordering release, align 8
+        \\    %a = atomic.load.i64 %p, ordering acquire, align 8
+        \\    %b = atomic.rmw.xchg.i64 %p, %x, ordering relaxed, align 8
+        \\    %c = atomic.rmw.add.i64 %p, %x, ordering acq_rel, align 8
+        \\    %d = atomic.rmw.sub.i64 %p, %x, ordering seq_cst, align 8
+        \\    %e = atomic.rmw.and.i64 %p, %x, ordering acquire, align 8
+        \\    %f = atomic.rmw.or.i64 %p, %x, ordering release, align 8
+        \\    %g = atomic.rmw.xor.i64 %p, %x, ordering relaxed, align 8
+        \\    %h = atomic.cmpxchg.i64 %p, %a, %x, ordering seq_cst, failure acquire, align 8
+        \\    fence.acquire
+        \\    fence.release
+        \\    fence.acq_rel
+        \\    fence.seq_cst
+        \\    %s1 = add.i64 %a, %b
+        \\    %s2 = add.i64 %s1, %c
+        \\    %s3 = add.i64 %s2, %d
+        \\    %s4 = add.i64 %s3, %e
+        \\    %s5 = add.i64 %s4, %f
+        \\    %s6 = add.i64 %s5, %g
+        \\    %s7 = add.i64 %s6, %h
+        \\    ret %s7
+        \\}
+        \\func @atom8(%p: ptr, %x: i8) -> i8 {
+        \\  entry:
+        \\    atomic.store.i8 %p, %x, ordering relaxed, align 1
+        \\    %r = atomic.load.i8 %p, ordering seq_cst, align 1
+        \\    ret %r
+        \\}
+        \\func @atomptr(%p: ptr, %a: ptr, %b: ptr) -> ptr {
+        \\  entry:
+        \\    %old = atomic.rmw.xchg.ptr %p, %a, ordering acq_rel, align 8
+        \\    %cx = atomic.cmpxchg.ptr %p, %a, %b, ordering acquire, failure relaxed, align 8
+        \\    ret %cx
+        \\}
+    ;
+    const module = try text.parseModule(alloc, &ctx, source);
+    try verifier.verifyModule(alloc, module);
+    const printed = try text.printModule(alloc, module);
+    defer alloc.free(printed);
+    try std.testing.expect(std.mem.indexOf(u8, printed, "atomic.store.i64 %p, %x, ordering release, align 8") != null);
+    try std.testing.expect(std.mem.indexOf(u8, printed, "atomic.rmw.add.i64 %p, %x, ordering acq_rel, align 8") != null);
+    try std.testing.expect(std.mem.indexOf(u8, printed, "atomic.cmpxchg.i64 %p, %a, %x, ordering seq_cst, failure acquire, align 8") != null);
+    try std.testing.expect(std.mem.indexOf(u8, printed, "fence.seq_cst") != null);
+    const decoded = try binaryRoundTrip(&ctx, module);
+    const decoded_text = try text.printModule(alloc, decoded);
+    defer alloc.free(decoded_text);
+    try std.testing.expectEqualStrings(printed, decoded_text);
+}
+
+test "atomic validation rejects invalid orderings alignments and widths" {
+    const cases = [_]struct { source: []const u8, expected: anyerror }{
+        .{
+            .source =
+            \\func @f(%p: ptr) -> i64 {
+            \\  entry:
+            \\    %r = atomic.load.i64 %p, ordering release, align 8
+            \\    ret %r
+            \\}
+            ,
+            .expected = error.InvalidLoadStore,
+        },
+        .{
+            .source =
+            \\func @f(%p: ptr, %x: i64) -> i64 {
+            \\  entry:
+            \\    atomic.store.i64 %p, %x, ordering acquire, align 8
+            \\    %z = const.i64 0
+            \\    ret %z
+            \\}
+            ,
+            .expected = error.InvalidLoadStore,
+        },
+        .{
+            .source =
+            \\func @f(%p: ptr, %x: i64) -> i64 {
+            \\  entry:
+            \\    %r = atomic.cmpxchg.i64 %p, %x, %x, ordering acquire, failure release, align 8
+            \\    ret %r
+            \\}
+            ,
+            .expected = error.InvalidLoadStore,
+        },
+        .{
+            .source =
+            \\func @f(%p: ptr, %x: i64) -> i64 {
+            \\  entry:
+            \\    %r = atomic.cmpxchg.i64 %p, %x, %x, ordering acquire, failure seq_cst, align 8
+            \\    ret %r
+            \\}
+            ,
+            .expected = error.InvalidLoadStore,
+        },
+        .{
+            .source =
+            \\func @f(%p: ptr) -> i64 {
+            \\  entry:
+            \\    %r = atomic.load.i64 %p, ordering relaxed, align 4
+            \\    ret %r
+            \\}
+            ,
+            .expected = error.InvalidLoadStore,
+        },
+        .{
+            .source =
+            \\func @f(%p: ptr) -> i128 {
+            \\  entry:
+            \\    %r = atomic.load.i128 %p, ordering relaxed, align 16
+            \\    ret %r
+            \\}
+            ,
+            .expected = error.InvalidLoadStore,
+        },
+        .{
+            .source =
+            \\func @f() -> i64 {
+            \\  entry:
+            \\    fence.relaxed
+            \\    %z = const.i64 0
+            \\    ret %z
+            \\}
+            ,
+            .expected = error.InvalidLoadStore,
+        },
+    };
+    for (cases) |case| {
+        var ctx = try ir.Context.init(alloc);
+        defer ctx.deinit();
+        try std.testing.expectError(case.expected, text.parseModule(alloc, &ctx, case.source));
+    }
+}

@@ -3,6 +3,30 @@ const ir = @import("../../src/ir/ir.zig");
 const text = @import("../../src/ir/text.zig");
 const interp = @import("../../src/interp/interp.zig");
 const jit_mod = @import("../../src/jit/jit.zig");
+const atomics_ir = @embedFile("../fixtures/atomics/atomics.ig");
+
+fn expectedAtomicAll(x: u64, bits: u7) u64 {
+    const mask: u64 = if (bits == 64) ~@as(u64, 0) else (@as(u64, 1) << @as(u6, @intCast(bits))) - 1;
+    const xm = x & mask;
+    const old_add: u64 = 10;
+    var mem: u64 = (10 +% xm) & mask;
+    const old_sub = mem;
+    mem = (mem -% xm) & mask;
+    const old_xor = mem;
+    mem = (mem ^ xm) & mask;
+    const old_or = mem;
+    mem = (mem | xm) & mask;
+    const old_and = mem;
+    mem = (mem & xm) & mask;
+    const old_xchg = mem;
+    mem = xm;
+    const load = mem;
+    const cx1 = mem;
+    mem = 10 & mask;
+    const cx2 = mem;
+    const final = mem;
+    return (old_add +% old_sub +% old_xor +% old_or +% old_and +% old_xchg +% load +% cx1 +% cx2 +% final) & mask;
+}
 
 const SourceCase = struct {
     source: []const u8,
@@ -142,4 +166,72 @@ test "differential floats" {
     const interp_value: f64 = @bitCast(@as(u64, @truncate(interpreted.bits)));
     try std.testing.expectApproxEqAbs(@as(f64, 4.5), interp_value, 1e-12);
     try std.testing.expectApproxEqAbs(@as(f64, 4.5), compiled, 1e-12);
+}
+
+test "differential atomics across widths and pointer cmpxchg" {
+    const gpa = std.testing.allocator;
+    var ctx = try ir.Context.init(gpa);
+    defer ctx.deinit();
+    const module = try text.parseModule(gpa, &ctx, atomics_ir);
+
+    var jit = jit_mod.Jit.init(gpa);
+    defer jit.deinit();
+    try jit.addModule(module, .{});
+
+    const fn64 = module.findFunction("i64_all") orelse return error.MissingFunction;
+    const j64: *const fn (i64) callconv(.c) i64 = @ptrCast(@alignCast(jit.lookup("i64_all").?));
+    const i64_ty = try ctx.typeInt(64);
+    for ([_]i64{ 5, -3 }) |x| {
+        const interpreted = try interp.evalFunction(gpa, fn64, &.{
+            .{ .ty = i64_ty, .bits = @as(u128, @as(u64, @bitCast(@as(i64, x)))) },
+        });
+        const expected = expectedAtomicAll(@bitCast(@as(i64, x)), 64);
+        try std.testing.expectEqual(expected, @as(u64, @truncate(interpreted.bits)));
+        try std.testing.expectEqual(expected, @as(u64, @bitCast(j64(x))));
+    }
+
+    const fn32 = module.findFunction("i32_all") orelse return error.MissingFunction;
+    const j32: *const fn (i32) callconv(.c) i32 = @ptrCast(@alignCast(jit.lookup("i32_all").?));
+    const i32_ty = try ctx.typeInt(32);
+    for ([_]i32{ 5, -3 }) |x| {
+        const interpreted = try interp.evalFunction(gpa, fn32, &.{
+            .{ .ty = i32_ty, .bits = @as(u32, @bitCast(x)) },
+        });
+        const expected = expectedAtomicAll(@as(u64, @as(u32, @bitCast(@as(i32, x)))), 32);
+        try std.testing.expectEqual(expected, @as(u64, @as(u32, @truncate(interpreted.bits))));
+        try std.testing.expectEqual(expected, @as(u64, @as(u32, @bitCast(j32(x)))));
+    }
+
+    const fn16 = module.findFunction("i16_all") orelse return error.MissingFunction;
+    const j16: *const fn (i16) callconv(.c) i16 = @ptrCast(@alignCast(jit.lookup("i16_all").?));
+    const i16_ty = try ctx.typeInt(16);
+    for ([_]i16{ 5, -3 }) |x| {
+        const interpreted = try interp.evalFunction(gpa, fn16, &.{
+            .{ .ty = i16_ty, .bits = @as(u16, @bitCast(x)) },
+        });
+        const expected = expectedAtomicAll(@as(u64, @as(u16, @bitCast(@as(i16, x)))), 16);
+        try std.testing.expectEqual(expected, @as(u64, @as(u16, @truncate(interpreted.bits))));
+        try std.testing.expectEqual(expected, @as(u64, @as(u16, @bitCast(j16(x)))));
+    }
+
+    const fn8 = module.findFunction("i8_all") orelse return error.MissingFunction;
+    const j8: *const fn (i8) callconv(.c) i8 = @ptrCast(@alignCast(jit.lookup("i8_all").?));
+    const i8_ty = try ctx.typeInt(8);
+    for ([_]i8{ 5, -3 }) |x| {
+        const interpreted = try interp.evalFunction(gpa, fn8, &.{
+            .{ .ty = i8_ty, .bits = @as(u8, @bitCast(x)) },
+        });
+        const expected = expectedAtomicAll(@as(u64, @as(u8, @bitCast(@as(i8, x)))), 8);
+        try std.testing.expectEqual(expected, @as(u64, @as(u8, @truncate(interpreted.bits))));
+        try std.testing.expectEqual(expected, @as(u64, @as(u8, @bitCast(j8(x)))));
+    }
+
+    var a: u64 = 0;
+    var b: u64 = 0;
+    var slot: usize = 0;
+    const ptr_fn: *const fn (*usize, *anyopaque, *anyopaque) callconv(.c) i64 =
+        @ptrCast(@alignCast(jit.lookup("ptr_ops").?));
+    const result = ptr_fn(&slot, &a, &b);
+    try std.testing.expectEqual(@as(i64, 2), result);
+    try std.testing.expectEqual(@intFromPtr(&b), slot);
 }

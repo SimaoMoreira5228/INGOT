@@ -7,6 +7,7 @@ const mir_float = @import("mir_float.zig");
 const mir_isel = @import("mir_isel.zig");
 const mir_vector = @import("mir_vector.zig");
 const mir_gc = @import("mir_gc.zig");
+const mir_atomic = @import("mir_atomic.zig");
 
 fn loadImmToReg(ctx: anytype, reg: encode.Reg, value: u64) !void {
     if (value == 0) {
@@ -179,6 +180,11 @@ pub fn emitInst(ctx: anytype, inst: mir.Inst) !void {
         .check_bounds => try emitCheckBounds(ctx, inst),
         .gc_load_ref => try mir_gc.emitLoadRef(ctx, inst),
         .gc_store_ref => try mir_gc.emitStoreRef(ctx, inst),
+        .atomic_load => try mir_atomic.emitLoad(ctx, inst),
+        .atomic_store => try mir_atomic.emitStore(ctx, inst),
+        .atomic_rmw => try mir_atomic.emitRmw(ctx, inst),
+        .atomic_cmpxchg => try mir_atomic.emitCmpxchgInst(ctx, inst),
+        .fence => try mir_atomic.emitFence(ctx, inst),
         else => return error.Unsupported,
     }
 }

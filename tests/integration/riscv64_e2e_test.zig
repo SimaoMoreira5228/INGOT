@@ -16,6 +16,8 @@ const hardening_harness = @embedFile("../fixtures/riscv64_e2e/hardening_harness.
 
 const legalize_ir = @embedFile("../fixtures/riscv64_e2e/legalize.ig");
 const legalize_harness = @embedFile("../fixtures/riscv64_e2e/legalize_harness.c");
+const atomics_ir = @embedFile("../fixtures/atomics/atomics.ig");
+const atomics_harness = @embedFile("../fixtures/atomics/atomics_harness.c");
 
 fn toolAvailable(io: std.Io, argv: []const []const u8) !bool {
     const result = std.process.run(std.testing.allocator, io, .{ .argv = argv }) catch |err| switch (err) {
@@ -169,4 +171,9 @@ test "riscv64 rotate lowering runs under qemu" {
 test "riscv64 legalization, wide returns, checked traps and conversions run under qemu" {
     try runRiscv64Case(legalize_ir, legalize_harness, 0);
     try runRiscv64Case(legalize_ir, legalize_harness, 2);
+}
+
+test "riscv64 atomic operations run under qemu" {
+    try runRiscv64Case(atomics_ir, atomics_harness, 0);
+    try runRiscv64Case(atomics_ir, atomics_harness, 2);
 }

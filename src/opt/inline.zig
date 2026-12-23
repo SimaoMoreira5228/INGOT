@@ -628,6 +628,8 @@ fn remapExtra(
         .extract_index => |index| .{ .extract_index = index },
         .insert_lane => |lane| .{ .insert_lane = lane },
         .shuffle => |mask| .{ .shuffle = try alloc.dupe(u32, mask) },
+        .atomic => |info| .{ .atomic = info },
+        .fence => |ordering| .{ .fence = ordering },
         .br => |edge| .{ .br = try remapEdge(alloc, edge, value_map, block_map) },
         .brif => |info| .{ .brif = .{
             .then_edge = try remapEdge(alloc, info.then_edge, value_map, block_map),

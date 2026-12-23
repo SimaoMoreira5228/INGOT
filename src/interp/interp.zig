@@ -173,6 +173,11 @@ fn evalValue(state: *State, results: []?Result, v: *ir.Value, depth: u32) Error!
         .call => evalCall(state, results, v, depth),
         .gc_load_ref => evalLoad(state, results, v),
         .gc_store_ref => evalStore(state, results, v),
+        .atomic_load => evalLoad(state, results, v),
+        .atomic_store => evalStore(state, results, v),
+        .atomic_rmw => evalAtomicRmw(state, results, v),
+        .atomic_cmpxchg => evalAtomicCmpxchg(state, results, v),
+        .fence => val.makeResult(v.ty, 0, false),
         .safepoint_poll => val.makeResult(v.ty, 0, false),
         .global_addr => evalGlobalAddr(state, v),
         .br, .brif, .ret, .trap, .unreachable_ => error.InvalidOperand,
@@ -389,6 +394,55 @@ fn evalAlloca(state: *State, results: []?Result, v: *ir.Value) Error!Result {
     const size = std.math.mul(usize, elem_size, count) catch return error.InvalidAllocation;
     const addr = try state.memory.allocate(size, info.alignment);
     return val.makeResult(v.ty, addr, false);
+}
+
+fn evalAtomicRmw(state: *State, results: []?Result, v: *ir.Value) Error!Result {
+    const info = switch (v.extra) {
+        .atomic => |a| a,
+        else => return error.InvalidOperand,
+    };
+    const ptr = try val.getResult(results, v.operands[0]);
+    if (ptr.poison) return error.UndefinedBehavior;
+    const operand = try val.getResult(results, v.operands[1]);
+    if (operand.poison) return error.UndefinedBehavior;
+
+    const addr = try memory_mod.pointerAddress(ptr.bits);
+    const size = try memory_mod.typeByteSize(v.ty);
+    try state.memory.checkBounds(addr, size);
+
+    const old_bits = val.maskForType(v.ty, memory_mod.loadLittleEndian(addr, size));
+    const operand_bits = val.maskForType(v.ty, operand.bits);
+    const new_bits: u128 = switch (info.rmw_op) {
+        .xchg => operand_bits,
+        .add => old_bits +% operand_bits,
+        .sub => old_bits -% operand_bits,
+        .and_ => old_bits & operand_bits,
+        .or_ => old_bits | operand_bits,
+        .xor => old_bits ^ operand_bits,
+    };
+    memory_mod.storeLittleEndian(addr, size, val.maskForType(v.ty, new_bits));
+    return val.makeResult(v.ty, old_bits, false);
+}
+
+fn evalAtomicCmpxchg(state: *State, results: []?Result, v: *ir.Value) Error!Result {
+    const ptr = try val.getResult(results, v.operands[0]);
+    if (ptr.poison) return error.UndefinedBehavior;
+    const expected = try val.getResult(results, v.operands[1]);
+    if (expected.poison) return error.UndefinedBehavior;
+    const desired = try val.getResult(results, v.operands[2]);
+    if (desired.poison) return error.UndefinedBehavior;
+
+    const addr = try memory_mod.pointerAddress(ptr.bits);
+    const size = try memory_mod.typeByteSize(v.ty);
+    try state.memory.checkBounds(addr, size);
+
+    const old_bits = val.maskForType(v.ty, memory_mod.loadLittleEndian(addr, size));
+    const expected_bits = val.maskForType(v.ty, expected.bits);
+    if (old_bits == expected_bits) {
+        const desired_bits = val.maskForType(v.ty, desired.bits);
+        memory_mod.storeLittleEndian(addr, size, desired_bits);
+    }
+    return val.makeResult(v.ty, old_bits, false);
 }
 
 fn evalLoad(state: *State, results: []?Result, v: *ir.Value) Error!Result {

@@ -156,7 +156,7 @@ fn verifyLlvmMc(comptime mod: type, target: Target) !void {
         argv_buf[argc] = "-mattr=+bti,+pauth";
         argc += 1;
     } else if (target == .riscv64) {
-        argv_buf[argc] = "-mattr=+m,+f,+d";
+        argv_buf[argc] = "-mattr=+m,+f,+d,+a";
         argc += 1;
     }
     const result = try runWithInput(alloc, argv_buf[0..argc], input.items);
@@ -173,10 +173,24 @@ fn verifyLlvmMc(comptime mod: type, target: Target) !void {
         actual.deinit(alloc);
     }
     var lines = std.mem.splitScalar(u8, result.stdout, '\n');
+    var pending_lock = false;
     while (lines.next()) |line| {
         const trimmed = std.mem.trim(u8, line, " \t\r");
         if (trimmed.len == 0) continue;
-        try actual.append(alloc, try normalizeAsm(alloc, trimmed, target));
+        const normalized = try normalizeAsm(alloc, trimmed, target);
+        if (target == .x86_64 and std.mem.eql(u8, normalized, "lock")) {
+            alloc.free(normalized);
+            pending_lock = true;
+            continue;
+        }
+        if (pending_lock) {
+            const merged = try std.fmt.allocPrint(alloc, "lock {s}", .{normalized});
+            alloc.free(normalized);
+            try actual.append(alloc, merged);
+            pending_lock = false;
+            continue;
+        }
+        try actual.append(alloc, normalized);
     }
     if (actual.items.len != expected.items.len) {
         std.debug.print("llvm-mc output lines {d} != instructions {d}\n", .{ actual.items.len, expected.items.len });
