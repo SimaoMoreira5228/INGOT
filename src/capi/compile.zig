@@ -27,7 +27,14 @@ const CacheHandle = struct {
 fn mapOptions(options: ?*const Options) object.CompileOptions {
     const opts = options orelse return .{};
     const level: u8 = if (opts.opt_level < 0) 0 else if (opts.opt_level > 3) 3 else @intCast(opts.opt_level);
-    return .{ .opt_level = level, .debug_info = opts.debug_info != 0 };
+    return .{
+        .opt_level = level,
+        .debug_info = opts.debug_info != 0,
+        .hardening = .{
+            .init_locals_zero = opts.init_locals_zero != 0,
+            .clear_call_clobbered = opts.clear_call_clobbered != 0,
+        },
+    };
 }
 
 fn statusFromError(err: anyerror) Status {

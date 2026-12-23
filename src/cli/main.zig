@@ -94,7 +94,7 @@ fn printUsage(io: Io) !void {
         \\  compile [-g] [-O0|-O1|-O2|-O3|-Os] [--target t] [--format elf|coff|rdi] [--cache dir] <file.ig|.igb> -o <out>
         \\    targets: x86_64-linux, x86_64-windows, aarch64-linux, aarch64-windows, riscv64-linux
         \\    rdi output requires an x86_64 target
-        \\    hardening defaults: --no-hardening, --no-cet, --no-bti, --no-pac, --no-stack-protector, --no-stack-clash
+        \\    hardening defaults: --no-hardening, --no-cet, --no-bti, --no-pac, --no-stack-protector, --no-stack-clash; enable: --init-locals=zero, --clear-call-clobbered
         \\  encode <file.ig> -o <out.igb>
         \\  from-qbe <file.ssa> -o <out.ig|out.igb>
         \\  dump <file.ig|.igb>

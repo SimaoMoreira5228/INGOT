@@ -92,6 +92,8 @@ test "hardening options default on and parse CLI flags" {
     try std.testing.expect(defaults.hardening.pac);
     try std.testing.expect(defaults.hardening.stack_protector);
     try std.testing.expect(defaults.hardening.stack_clash);
+    try std.testing.expect(!defaults.hardening.init_locals_zero);
+    try std.testing.expect(!defaults.hardening.clear_call_clobbered);
 
     var options = HardeningOptions{};
     try std.testing.expect(options.applyFlag("--no-cet"));
@@ -105,12 +107,22 @@ test "hardening options default on and parse CLI flags" {
     try std.testing.expect(!options.stack_protector);
     try std.testing.expect(options.applyFlag("--no-stack-clash"));
     try std.testing.expect(!options.stack_clash);
+    try std.testing.expect(options.applyFlag("--init-locals=zero"));
+    try std.testing.expect(options.init_locals_zero);
+    try std.testing.expect(options.applyFlag("--clear-call-clobbered"));
+    try std.testing.expect(options.clear_call_clobbered);
 
     var all_off = HardeningOptions{};
     try std.testing.expect(all_off.applyFlag("--no-hardening"));
     try std.testing.expect(!all_off.cet and !all_off.bti and !all_off.pac);
     try std.testing.expect(!all_off.stack_protector and !all_off.stack_clash);
+    try std.testing.expect(!all_off.init_locals_zero and !all_off.clear_call_clobbered);
     try std.testing.expect(!all_off.applyFlag("--unknown"));
+    var cleared = HardeningOptions{};
+    try std.testing.expect(cleared.applyFlag("--init-locals=zero"));
+    try std.testing.expect(cleared.applyFlag("--clear-call-clobbered"));
+    try std.testing.expect(cleared.applyFlag("--no-hardening"));
+    try std.testing.expect(!cleared.init_locals_zero and !cleared.clear_call_clobbered);
 }
 
 test "x86 cet emits endbr64 at every entry including shrink and legacy paths" {

@@ -3,6 +3,7 @@ const encode = @import("aarch64_gen");
 const mir_isel = @import("mir_isel.zig");
 const move_imm = @import("move_imm.zig");
 const frame_layout = @import("../../mir/frame/layout.zig");
+const abi = @import("abi.zig");
 
 const R = encode.Regs;
 
@@ -79,4 +80,78 @@ pub fn emitLegacyCanaryInit(ctx: anytype, symbol: []const u8, offset: u32) !void
 pub fn emitLegacyCanaryCheck(ctx: anytype, symbol: []const u8, offset: u32) !void {
     try ctx.loadSlotAtScratch(offset, R.x16, R.x30);
     try emitCanaryCompare(ctx, symbol);
+}
+
+pub fn emitZeroMemory(ctx: anytype, base: encode.Reg, bytes: u32) !void {
+    if (bytes == 0) return;
+    try encode.encode_ORR64rr(ctx.enc, R.x8, base, base);
+    try encode.encode_ORR64rr(ctx.enc, R.x17, R.xzr, R.xzr);
+
+    const qwords = bytes / 8;
+    if (qwords > 0) {
+        move_imm.emit(ctx.enc, R.x16, qwords) catch return error.InvalidImmediate;
+        const loop = try ctx.newLabel();
+        try ctx.bindLabel(loop);
+        try encode.encode_STR64rt(ctx.enc, R.x17, R.x8, 0);
+        try encode.encode_ADD64ri(ctx.enc, R.x8, R.x8, 8);
+        try encode.encode_SUB64ri(ctx.enc, R.x16, R.x16, 1);
+        try ctx.emitCbnz(R.x16, loop);
+    }
+
+    const tail = bytes % 8;
+    if (tail > 0) {
+        move_imm.emit(ctx.enc, R.x16, tail) catch return error.InvalidImmediate;
+        const loop = try ctx.newLabel();
+        try ctx.bindLabel(loop);
+        try encode.encode_STR8rt(ctx.enc, R.x17, R.x8, 0);
+        try encode.encode_ADD64ri(ctx.enc, R.x8, R.x8, 1);
+        try encode.encode_SUB64ri(ctx.enc, R.x16, R.x16, 1);
+        try ctx.emitCbnz(R.x16, loop);
+    }
+}
+
+fn preservedHasGpr(preserved: []const abi.Preserved, reg: encode.Reg) bool {
+    for (preserved) |item| {
+        switch (item) {
+            .gpr => |candidate| if (candidate == reg) return true,
+            else => {},
+        }
+    }
+    return false;
+}
+
+fn preservedHasFpr(preserved: []const abi.Preserved, fpr: encode.FReg) bool {
+    for (preserved) |item| {
+        switch (item) {
+            .fpr => |candidate| if (candidate == fpr) return true,
+            else => {},
+        }
+    }
+    return false;
+}
+
+pub fn emitClearCallClobbered(
+    ctx: anytype,
+    preserve_gpr: ?encode.Reg,
+    preserve_fpr: ?encode.FReg,
+    preserved: []const abi.Preserved,
+) !void {
+    if (!ctx.hardening.clear_call_clobbered) return;
+
+    var reg_index: u8 = 0;
+    while (reg_index < 18) : (reg_index += 1) {
+        const reg: encode.Reg = @intCast(reg_index);
+        if (preserve_gpr) |keep| if (keep == reg) continue;
+        if (preservedHasGpr(preserved, reg)) continue;
+        try encode.encode_ORR64rr(ctx.enc, reg, R.xzr, R.xzr);
+    }
+
+    var fpr_index: u8 = 0;
+    while (fpr_index < 32) : (fpr_index += 1) {
+        if (fpr_index >= 8 and fpr_index < 16) continue;
+        const fpr: encode.FReg = @intCast(fpr_index);
+        if (preserve_fpr) |keep| if (keep == fpr) continue;
+        if (preservedHasFpr(preserved, fpr)) continue;
+        try encode.encode_FMOVDGpr(ctx.enc, fpr, R.xzr);
+    }
 }

@@ -18,6 +18,8 @@ pub const HardeningOptions = struct {
     pac: bool = true,
     stack_protector: bool = true,
     stack_clash: bool = true,
+    init_locals_zero: bool = false,
+    clear_call_clobbered: bool = false,
 
     pub fn applyFlag(self: *HardeningOptions, arg: []const u8) bool {
         if (std.mem.eql(u8, arg, "--no-hardening")) {
@@ -27,7 +29,17 @@ pub const HardeningOptions = struct {
                 .pac = false,
                 .stack_protector = false,
                 .stack_clash = false,
+                .init_locals_zero = false,
+                .clear_call_clobbered = false,
             };
+            return true;
+        }
+        if (std.mem.eql(u8, arg, "--init-locals=zero")) {
+            self.init_locals_zero = true;
+            return true;
+        }
+        if (std.mem.eql(u8, arg, "--clear-call-clobbered")) {
+            self.clear_call_clobbered = true;
             return true;
         }
         if (std.mem.eql(u8, arg, "--no-cet")) {

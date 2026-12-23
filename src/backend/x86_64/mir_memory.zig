@@ -3,6 +3,7 @@ const mir = @import("../../mir/mir.zig");
 const encode = @import("x86_64_gen");
 const mir_config = @import("mir_config.zig");
 const mir_isel = @import("mir_isel.zig");
+const hardening = @import("hardening.zig");
 
 const AddrOperand = encode.AddrMode;
 
@@ -187,12 +188,24 @@ pub fn emitAlloca(ctx: anytype, inst: mir.Inst) !void {
     const dst = inst.dst orelse return error.MissingSlot;
     _ = try mir_isel.requirePattern(.ptradd, 64, null, &.{.LEA64rm});
     const disp = try ctx.allocaDisp(dst);
+    const size = switch (inst.extra) {
+        .alloca => |a| a.bytes,
+        else => return error.Unsupported,
+    };
+    if (size > std.math.maxInt(u32)) return error.OutputTooLarge;
+    const bytes: u32 = @intCast(size);
     if (try ctx.gprLocation(dst)) |dreg| {
         try encode.encode_LEA64rm(ctx.enc, dreg, .{ .base = .rsp, .disp = disp });
+        if (ctx.hardening.init_locals_zero) {
+            try hardening.emitZeroMemoryPreserve(ctx, dreg, bytes);
+        }
         return;
     }
     try encode.encode_LEA64rm(ctx.enc, .rax, .{ .base = .rsp, .disp = disp });
     try ctx.storeRaw(dst, .rax);
+    if (ctx.hardening.init_locals_zero) {
+        try hardening.emitZeroMemoryFromRax(ctx, bytes);
+    }
 }
 
 fn emitVectorLoadMemory(ctx: anytype, dst_xmm: u8, addr: AddrOperand, ty: mir.MirType) !void {

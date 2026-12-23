@@ -1,6 +1,7 @@
 const std = @import("std");
 const encode = @import("x86_64_gen");
 const mir_isel = @import("mir_isel.zig");
+const abi = @import("abi.zig");
 
 pub fn emitStackProbe(ctx: anytype, bytes: u32, counter: encode.Reg, zero: encode.Reg) !void {
     try encode.encode_MOV32ri(ctx.enc, counter, bytes);
@@ -48,4 +49,85 @@ pub fn emitCanaryCheck(ctx: anytype, symbol: []const u8, base: encode.Reg, disp:
     _ = try mir_isel.requireInst(.UD2);
     try encode.encode_UD2(ctx.enc);
     try ctx.bindLabel(ok);
+}
+
+fn zeroFromRax(ctx: anytype, bytes: u32) !void {
+    if (bytes == 0) return;
+    _ = try mir_isel.requireInst(.XOR32rr);
+    try encode.encode_XOR32rr(ctx.enc, .rdx, .rdx);
+
+    const qwords = bytes / 8;
+    if (qwords > 0) {
+        try encode.encode_MOV32ri(ctx.enc, .rcx, @intCast(qwords));
+        const loop = try ctx.newLabel();
+        try ctx.bindLabel(loop);
+        try encode.encode_MOV64mr(ctx.enc, .rdx, .{ .base = .rax, .disp = 0 });
+        try encode.encode_ADD64ri32(ctx.enc, .rax, 8);
+        try encode.encode_SUB64ri32(ctx.enc, .rcx, 1);
+        try ctx.emitJcc(.ne, loop);
+    }
+
+    const tail = bytes % 8;
+    if (tail > 0) {
+        try encode.encode_MOV32ri(ctx.enc, .rcx, @intCast(tail));
+        const loop = try ctx.newLabel();
+        try ctx.bindLabel(loop);
+        try encode.encode_MOV8mr(ctx.enc, .rdx, .{ .base = .rax, .disp = 0 });
+        try encode.encode_ADD64ri32(ctx.enc, .rax, 1);
+        try encode.encode_SUB64ri32(ctx.enc, .rcx, 1);
+        try ctx.emitJcc(.ne, loop);
+    }
+}
+
+pub fn emitZeroMemoryPreserve(ctx: anytype, base: encode.Reg, bytes: u32) !void {
+    if (bytes == 0) return;
+    if (base != .rax) {
+        try encode.encode_MOV64rr(ctx.enc, .rax, base);
+    }
+    try zeroFromRax(ctx, bytes);
+}
+
+pub fn emitZeroMemoryFromRax(ctx: anytype, bytes: u32) !void {
+    try zeroFromRax(ctx, bytes);
+}
+
+fn preservedHasGpr(preserved: []const abi.Preserved, reg: encode.Reg) bool {
+    for (preserved) |item| {
+        switch (item) {
+            .gpr => |candidate| if (candidate == reg) return true,
+            else => {},
+        }
+    }
+    return false;
+}
+
+fn preservedHasXmm(preserved: []const abi.Preserved, xmm: u8) bool {
+    for (preserved) |item| {
+        switch (item) {
+            .xmm => |candidate| if (candidate == xmm) return true,
+            else => {},
+        }
+    }
+    return false;
+}
+
+pub fn emitClearCallClobbered(
+    ctx: anytype,
+    preserve_gpr: ?encode.Reg,
+    preserve_xmm: ?u8,
+    preserved: []const abi.Preserved,
+) !void {
+    if (!ctx.hardening.clear_call_clobbered) return;
+    const gprs = [_]encode.Reg{ .rax, .rcx, .rdx, .rsi, .rdi, .r8, .r9, .r10, .r11 };
+    for (gprs) |reg| {
+        if (preserve_gpr) |keep| if (keep == reg) continue;
+        if (preservedHasGpr(preserved, reg)) continue;
+        try encode.encode_XOR32rr(ctx.enc, reg, reg);
+    }
+    var xmm: u8 = 0;
+    while (xmm < 16) : (xmm += 1) {
+        if (preserve_xmm) |keep| if (keep == xmm) continue;
+        if (preservedHasXmm(preserved, xmm)) continue;
+        try encode.encode_XORPSrr(ctx.enc, xmm, xmm);
+    }
 }

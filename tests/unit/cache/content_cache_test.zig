@@ -89,6 +89,9 @@ test "object key is deterministic and sensitive to every input dimension" {
         .{ .pac = false },
         .{ .stack_protector = false },
         .{ .stack_clash = false },
+        .{ .init_locals_zero = true },
+        .{ .clear_call_clobbered = true },
+        .{ .init_locals_zero = true, .clear_call_clobbered = true },
     };
     for (hardening_variants) |hardening| {
         const key = try keyFor(

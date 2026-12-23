@@ -110,7 +110,26 @@ int main(void) {
     assert(object[1] == 'E');
     assert(object[2] == 'L');
     assert(object[3] == 'F');
+    const size_t default_object_size = object_size;
     ig_free(object);
+
+    ig_options hardened_options = {0};
+    hardened_options.init_locals_zero = 1;
+    hardened_options.clear_call_clobbered = 1;
+    uint8_t *hardened_object = NULL;
+    size_t hardened_size = 0;
+    status = ig_compile_object_mem(m, target, &hardened_options, &hardened_object, &hardened_size);
+    if (status != IG_OK) {
+        fprintf(stderr, "compile hardened object failed: %s\n", ig_status_string(status));
+        return 1;
+    }
+    assert(hardened_object != NULL);
+    assert(hardened_size > default_object_size);
+    assert(hardened_object[0] == 0x7f);
+    assert(hardened_object[1] == 'E');
+    assert(hardened_object[2] == 'L');
+    assert(hardened_object[3] == 'F');
+    ig_free(hardened_object);
 
     ig_options debug_options = {0};
     debug_options.debug_info = 1;

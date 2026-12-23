@@ -11,6 +11,8 @@ const mir_ir = @embedFile("../fixtures/riscv64_e2e/mir.ig");
 const mir_harness = @embedFile("../fixtures/riscv64_e2e/mir_harness.c");
 const gc_barrier_ir = @embedFile("../fixtures/riscv64_e2e/gc_barrier.ig");
 const gc_barrier_harness = @embedFile("../fixtures/riscv64_e2e/gc_barrier_harness.c");
+const hardening_ir = @embedFile("../fixtures/riscv64_e2e/hardening.ig");
+const hardening_harness = @embedFile("../fixtures/riscv64_e2e/hardening_harness.c");
 
 fn toolAvailable(io: std.Io, argv: []const []const u8) !bool {
     const result = std.process.run(std.testing.allocator, io, .{ .argv = argv }) catch |err| switch (err) {
@@ -23,6 +25,14 @@ fn toolAvailable(io: std.Io, argv: []const []const u8) !bool {
 }
 
 fn runRiscv64Case(ir_source: []const u8, harness_source: []const u8, opt_level: u8) !void {
+    return runRiscv64CaseOptions(ir_source, harness_source, .{ .opt_level = opt_level });
+}
+
+fn runRiscv64CaseOptions(
+    ir_source: []const u8,
+    harness_source: []const u8,
+    options: object.CompileOptions,
+) !void {
     const alloc = std.testing.allocator;
     const io = std.testing.io;
 
@@ -33,12 +43,7 @@ fn runRiscv64Case(ir_source: []const u8, harness_source: []const u8, opt_level: 
     defer ctx.deinit();
     const module = try text.parseModule(alloc, &ctx, ir_source);
 
-    const object_bytes = try object.emitObjectBytesForArch(
-        alloc,
-        module,
-        .{ .opt_level = opt_level },
-        .riscv64,
-    );
+    const object_bytes = try object.emitObjectBytesForArch(alloc, module, options, .riscv64);
     defer alloc.free(object_bytes);
 
     var tmp = std.testing.tmpDir(.{});
@@ -105,4 +110,11 @@ test "riscv64 optimized integer and float cases run under qemu" {
 
 test "riscv64 gc barriers and derived root maps run under qemu" {
     try runRiscv64Case(gc_barrier_ir, gc_barrier_harness, 0);
+}
+
+test "riscv64 zero locals and call-clobbered clearing run under qemu" {
+    try runRiscv64CaseOptions(hardening_ir, hardening_harness, .{ .hardening = .{
+        .init_locals_zero = true,
+        .clear_call_clobbered = true,
+    } });
 }

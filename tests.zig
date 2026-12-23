@@ -11,6 +11,7 @@ test {
     _ = @import("tests/unit/backend/aarch64/mir_test.zig");
     _ = @import("tests/unit/backend/asm_oracle_test.zig");
     _ = @import("tests/unit/backend/hardening_test.zig");
+    _ = @import("tests/unit/backend/hardening_options_test.zig");
     _ = @import("tests/unit/backend/riscv64/encode_test.zig");
     _ = @import("tests/unit/backend/riscv64/mir_test.zig");
     _ = @import("tests/unit/backend/riscv64_spec_test.zig");

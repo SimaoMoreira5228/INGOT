@@ -62,6 +62,30 @@ pub fn guardForModule(module: *const ir.Module) !Guard {
     }
 }
 
+pub fn allocaBytes(v: *const ir.Value) !u32 {
+    const info = switch (v.extra) {
+        .alloca => |a| a,
+        else => return error.Unsupported,
+    };
+    const elem_size = info.elem_ty.sizeBytes();
+    var count: u64 = 1;
+    if (v.operands.len == 1) {
+        const count_value = v.operands[0];
+        if (count_value.op != .const_int) return error.Unsupported;
+        const bytes = switch (count_value.extra) {
+            .int_const => |b| b,
+            else => return error.Unsupported,
+        };
+        const raw = ir.intConstToU64(bytes) orelse return error.Unsupported;
+        if (raw > std.math.maxInt(u32)) return error.Unsupported;
+        count = raw;
+    }
+    const total = std.math.mul(u64, elem_size, count) catch return error.OutputTooLarge;
+    const size = @max(total, 1);
+    if (size > std.math.maxInt(u32)) return error.OutputTooLarge;
+    return @intCast(size);
+}
+
 pub fn mirNeedsCanary(func: *const mir.Function) bool {
     for (func.blocks) |block| {
         for (block.insts) |inst| {

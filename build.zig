@@ -267,6 +267,38 @@ pub fn build(b: *std.Build) void {
     cli_cache_check.addFileArg(b.path("tests/ir/fact.ig"));
     test_step.dependOn(&cli_cache_check.step);
 
+    const cli_hardening_check = b.addSystemCommand(&.{
+        "sh",
+        "-c",
+        \\cli="$1"
+        \\fixture="$2"
+        \\work=".zig-cache/ingot-hardening-test-$$"
+        \\rm -rf "$work"
+        \\mkdir -p "$work"
+        \\trap 'rm -rf "$work"' EXIT
+        \\"$cli" compile -O1 "$fixture" -o "$work/base.o"
+        \\"$cli" compile -O1 --init-locals=zero "$fixture" -o "$work/zero.o"
+        \\"$cli" compile -O1 --clear-call-clobbered "$fixture" -o "$work/clear.o"
+        \\"$cli" compile -O1 --init-locals=zero --clear-call-clobbered "$fixture" -o "$work/both.o"
+        \\if cmp -s "$work/base.o" "$work/zero.o"; then
+        \\  echo "init-locals=zero did not change object" >&2
+        \\  exit 1
+        \\fi
+        \\if cmp -s "$work/base.o" "$work/clear.o"; then
+        \\  echo "clear-call-clobbered did not change object" >&2
+        \\  exit 1
+        \\fi
+        \\if cmp -s "$work/zero.o" "$work/both.o"; then
+        \\  echo "hardening flags collapsed to one object" >&2
+        \\  exit 1
+        \\fi
+        ,
+        "sh",
+    });
+    cli_hardening_check.addArtifactArg(cli);
+    cli_hardening_check.addFileArg(b.path("tests/ir/hardening.ig"));
+    test_step.dependOn(&cli_hardening_check.step);
+
     const cli_explain_check = b.addSystemCommand(&.{
         "sh",
         "-c",

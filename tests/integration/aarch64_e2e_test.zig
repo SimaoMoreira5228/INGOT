@@ -15,6 +15,8 @@ const mir_ir = @embedFile("../fixtures/aarch64_e2e/mir.ig");
 const mir_harness = @embedFile("../fixtures/aarch64_e2e/mir_harness.c");
 const gc_barrier_ir = @embedFile("../fixtures/aarch64_e2e/gc_barrier.ig");
 const gc_barrier_harness = @embedFile("../fixtures/aarch64_e2e/gc_barrier_harness.c");
+const hardening_ir = @embedFile("../fixtures/aarch64_e2e/hardening.ig");
+const hardening_harness = @embedFile("../fixtures/aarch64_e2e/hardening_harness.c");
 
 fn toolAvailable(io: std.Io, argv: []const []const u8) !bool {
     const result = std.process.run(std.testing.allocator, io, .{ .argv = argv }) catch |err| switch (err) {
@@ -27,6 +29,14 @@ fn toolAvailable(io: std.Io, argv: []const []const u8) !bool {
 }
 
 fn runAarch64Case(ir_source: []const u8, harness_source: []const u8) !void {
+    return runAarch64CaseOptions(ir_source, harness_source, .{});
+}
+
+fn runAarch64CaseOptions(
+    ir_source: []const u8,
+    harness_source: []const u8,
+    options: object.CompileOptions,
+) !void {
     const alloc = std.testing.allocator;
     const io = std.testing.io;
 
@@ -37,7 +47,7 @@ fn runAarch64Case(ir_source: []const u8, harness_source: []const u8) !void {
     defer ctx.deinit();
     const module = try text.parseModule(alloc, &ctx, ir_source);
 
-    const object_bytes = try object.emitObjectBytesForArch(alloc, module, .{}, .aarch64);
+    const object_bytes = try object.emitObjectBytesForArch(alloc, module, options, .aarch64);
     defer alloc.free(object_bytes);
 
     var tmp = std.testing.tmpDir(.{});
@@ -107,4 +117,11 @@ test "aarch64 MIR pressure, memory, globals, indirect calls, and narrow widths r
 
 test "aarch64 gc barriers and derived root maps run under qemu" {
     try runAarch64Case(gc_barrier_ir, gc_barrier_harness);
+}
+
+test "aarch64 zero locals and call-clobbered clearing run under qemu" {
+    try runAarch64CaseOptions(hardening_ir, hardening_harness, .{ .hardening = .{
+        .init_locals_zero = true,
+        .clear_call_clobbered = true,
+    } });
 }

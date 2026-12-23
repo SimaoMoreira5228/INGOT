@@ -2,6 +2,7 @@ const std = @import("std");
 const mir = @import("../../mir/mir.zig");
 const encode = @import("riscv64_gen");
 const mir_isel = @import("mir_isel.zig");
+const hardening_emit = @import("hardening.zig");
 
 const R = encode.Regs;
 
@@ -85,6 +86,14 @@ pub fn emitAlloca(ctx: anytype, inst: mir.Inst) !void {
     }
     if (try ctx.gprLocation(dst) == null) {
         try ctx.storeRaw(dst, out_reg);
+    }
+    if (ctx.hardening.init_locals_zero) {
+        const size = switch (inst.extra) {
+            .alloca => |a| a.bytes,
+            else => return error.Unsupported,
+        };
+        if (size > std.math.maxInt(u32)) return error.OutputTooLarge;
+        try hardening_emit.emitZeroMemory(ctx, out_reg, @intCast(size));
     }
 }
 
