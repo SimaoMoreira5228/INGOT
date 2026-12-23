@@ -30,6 +30,7 @@ test {
     _ = @import("tests/unit/emit/aarch64_test.zig");
     _ = @import("tests/unit/emit/coff_test.zig");
     _ = @import("tests/unit/emit/coff_toolchain_test.zig");
+    _ = @import("tests/unit/emit/determinism_test.zig");
     _ = @import("tests/unit/emit/dwarf_test.zig");
     _ = @import("tests/unit/emit/dwarf_variables_test.zig");
     _ = @import("tests/unit/emit/elf_test.zig");
@@ -82,6 +83,7 @@ test {
     _ = @import("tests/unit/regalloc/ssa_rewrite_test.zig");
     _ = @import("tests/unit/sched/model_test.zig");
     _ = @import("tests/unit/sched/sched_test.zig");
+    _ = @import("tests/unit/tools/igfuzz_test.zig");
     _ = @import("tests/unit/tools/igtgen_test.zig");
     _ = @import("tests/unit/vec/loop_edge_test.zig");
     _ = @import("tests/unit/vec/loop_test.zig");

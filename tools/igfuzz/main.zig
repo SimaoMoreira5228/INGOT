@@ -1,0 +1,248 @@
+const std = @import("std");
+const generator = @import("generator.zig");
+const reducer = @import("reduce.zig");
+
+const Allocator = std.mem.Allocator;
+const Io = std.Io;
+
+const Options = struct {
+    ingot: []const u8,
+    iterations: u32 = 20,
+    seed: u64 = 1,
+    opt: ?u8 = null,
+    verbose: bool = false,
+    keep: bool = false,
+};
+
+const CommandResult = struct {
+    success: bool,
+    stdout: []u8,
+    stderr: []u8,
+
+    fn deinit(self: CommandResult, alloc: Allocator) void {
+        alloc.free(self.stdout);
+        alloc.free(self.stderr);
+    }
+};
+
+const RunContext = struct {
+    gpa: Allocator,
+    io: Io,
+    ingot: []const u8,
+    temp_dir: Io.Dir,
+    case_path: []const u8,
+    opt_level: u8 = 0,
+};
+
+pub fn main(init: std.process.Init) !void {
+    run(init) catch |err| {
+        if (err != error.FuzzMismatch) {
+            std.debug.print("igfuzz: {s}\n", .{@errorName(err)});
+        }
+        std.process.exit(1);
+    };
+}
+
+fn usage() void {
+    std.debug.print(
+        \\usage: igfuzz --ingot <path> [--iterations N] [--seed S] [--opt O0..O3] [--verbose] [--keep]
+        \\
+    , .{});
+}
+
+fn parseOptLevel(arg: []const u8) ?u8 {
+    var text = arg;
+    if (text.len > 0 and text[0] == '-') {
+        text = text[1..];
+    }
+    if (text.len != 2) return null;
+    if (text[0] != 'O' and text[0] != 'o') return null;
+    if (text[1] < '0' or text[1] > '3') return null;
+    return text[1] - '0';
+}
+
+fn parseOptions(args: []const []const u8) !Options {
+    var options = Options{ .ingot = "" };
+    var have_ingot = false;
+    var index: usize = 0;
+    while (index < args.len) : (index += 1) {
+        const arg = args[index];
+        if (std.mem.eql(u8, arg, "--ingot")) {
+            index += 1;
+            if (index >= args.len) return error.MissingIngotPath;
+            options.ingot = args[index];
+            have_ingot = true;
+        } else if (std.mem.eql(u8, arg, "--iterations")) {
+            index += 1;
+            if (index >= args.len) return error.MissingIterations;
+            options.iterations = try std.fmt.parseInt(u32, args[index], 10);
+        } else if (std.mem.eql(u8, arg, "--seed")) {
+            index += 1;
+            if (index >= args.len) return error.MissingSeed;
+            options.seed = try std.fmt.parseInt(u64, args[index], 10);
+        } else if (std.mem.eql(u8, arg, "--opt")) {
+            index += 1;
+            if (index >= args.len) return error.MissingOptLevel;
+            options.opt = parseOptLevel(args[index]) orelse return error.InvalidOptLevel;
+        } else if (std.mem.eql(u8, arg, "--verbose")) {
+            options.verbose = true;
+        } else if (std.mem.eql(u8, arg, "--keep")) {
+            options.keep = true;
+        } else if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) {
+            usage();
+            return error.HelpRequested;
+        } else {
+            return error.UnknownOption;
+        }
+    }
+    if (!have_ingot or options.ingot.len == 0) return error.MissingIngotPath;
+    return options;
+}
+
+fn writeOutput(io: Io, bytes: []const u8) !void {
+    var buffer: [4096]u8 = undefined;
+    var writer: Io.File.Writer = .init(.stdout(), io, &buffer);
+    try writer.interface.writeAll(bytes);
+    try writer.interface.flush();
+}
+
+fn printSummary(io: Io, iterations: u32, base_seed: u64) !void {
+    var buffer: [512]u8 = undefined;
+    var writer: Io.File.Writer = .init(.stdout(), io, &buffer);
+    if (iterations == 0) {
+        try writer.interface.writeAll("igfuzz: 0 iterations passed\n");
+    } else {
+        const last_seed = base_seed +% @as(u64, iterations - 1);
+        try writer.interface.print(
+            "igfuzz: {d} iterations passed (seeds {d}..{d})\n",
+            .{ iterations, base_seed, last_seed },
+        );
+    }
+    try writer.interface.flush();
+}
+
+fn runDiffCommand(ctx: *RunContext, level: u8) !CommandResult {
+    var opt_buffer: [8]u8 = undefined;
+    const opt_flag = try std.fmt.bufPrint(&opt_buffer, "-O{d}", .{level});
+    const result = try std.process.run(ctx.gpa, ctx.io, .{
+        .argv = &.{ ctx.ingot, "diff", opt_flag, ctx.case_path },
+    });
+    return .{
+        .success = result.term.success(),
+        .stdout = result.stdout,
+        .stderr = result.stderr,
+    };
+}
+
+fn runDiffAtLevel(ctx: *RunContext, text: []const u8, level: u8) !CommandResult {
+    try ctx.temp_dir.writeFile(ctx.io, .{ .sub_path = "case.ig", .data = text });
+    return runDiffCommand(ctx, level);
+}
+
+fn verifyText(ctx: *RunContext, text: []const u8) !bool {
+    try ctx.temp_dir.writeFile(ctx.io, .{ .sub_path = "case.ig", .data = text });
+    const result = try std.process.run(ctx.gpa, ctx.io, .{
+        .argv = &.{ ctx.ingot, "verify", ctx.case_path },
+    });
+    defer ctx.gpa.free(result.stdout);
+    defer ctx.gpa.free(result.stderr);
+    return result.term.success();
+}
+
+fn stillFails(alloc: Allocator, text: []const u8, ctx: *RunContext) anyerror!bool {
+    _ = alloc;
+    if (!try verifyText(ctx, text)) return false;
+    const result = try runDiffCommand(ctx, ctx.opt_level);
+    defer result.deinit(ctx.gpa);
+    return !result.success;
+}
+
+fn failSeed(
+    alloc: Allocator,
+    ctx: *RunContext,
+    options: Options,
+    seed: u64,
+    level: u8,
+    text: []const u8,
+    result: CommandResult,
+    root_path: []const u8,
+) !void {
+    std.debug.print(
+        "igfuzz: seed {d} failed at -O{d} (exit failure)\n{s}",
+        .{ seed, level, result.stderr },
+    );
+    ctx.opt_level = level;
+    const reduced = try reducer.reduce(alloc, text, ctx, stillFails);
+    try ctx.temp_dir.writeFile(ctx.io, .{ .sub_path = "reduced.ig", .data = reduced });
+    std.debug.print("igfuzz: reduced {d} bytes to {d} bytes\n", .{ text.len, reduced.len });
+    if (options.keep) {
+        std.debug.print("igfuzz: kept files in {s}\n", .{root_path});
+    }
+    try writeOutput(ctx.io, reduced);
+    return error.FuzzMismatch;
+}
+
+fn run(init: std.process.Init) !void {
+    const io = init.io;
+    const gpa = init.gpa;
+    const arena = init.arena.allocator();
+    const args = try init.minimal.args.toSlice(arena);
+    const options = parseOptions(args[1..]) catch |err| switch (err) {
+        error.HelpRequested => return,
+        else => {
+            std.debug.print("igfuzz: {s}\n", .{@errorName(err)});
+            usage();
+            return error.InvalidArguments;
+        },
+    };
+
+    var nonce: [8]u8 = undefined;
+    io.random(&nonce);
+    const nonce_hex = std.fmt.bytesToHex(nonce, .lower);
+    const temp_name = try std.fmt.allocPrint(arena, "igfuzz-tmp-{s}", .{nonce_hex});
+    const temp_rel = try std.fs.path.join(arena, &.{ ".zig-cache", temp_name });
+    const temp_dir = try Io.Dir.cwd().createDirPathOpen(io, temp_rel, .{});
+    defer if (!options.keep) Io.Dir.cwd().deleteTree(io, temp_rel) catch {};
+    defer temp_dir.close(io);
+
+    var root_buffer: [std.fs.max_path_bytes]u8 = undefined;
+    const root_len = try temp_dir.realPath(io, &root_buffer);
+    const root_path = try arena.dupe(u8, root_buffer[0..root_len]);
+    const case_path = try std.fs.path.join(arena, &.{ root_path, "case.ig" });
+
+    var ctx = RunContext{
+        .gpa = gpa,
+        .io = io,
+        .ingot = options.ingot,
+        .temp_dir = temp_dir,
+        .case_path = case_path,
+    };
+
+    var levels: [4]u8 = .{ 0, 1, 2, 3 };
+    var level_count: usize = levels.len;
+    if (options.opt) |level| {
+        levels[0] = level;
+        level_count = 1;
+    }
+
+    var iteration: u32 = 0;
+    while (iteration < options.iterations) : (iteration += 1) {
+        const seed = options.seed +% @as(u64, iteration);
+        const text = try generator.generate(arena, seed);
+        for (levels[0..level_count]) |level| {
+            const result = try runDiffAtLevel(&ctx, text, level);
+            defer result.deinit(gpa);
+            if (!result.success) {
+                try failSeed(arena, &ctx, options, seed, level, text, result, root_path);
+            }
+        }
+        if (options.verbose) {
+            std.debug.print("igfuzz: seed {d} passed\n", .{seed});
+        }
+    }
+
+    if (options.keep) {
+        std.debug.print("igfuzz: kept files in {s}\n", .{root_path});
+    }
+    try printSummary(io, options.iterations, options.seed);
+}
