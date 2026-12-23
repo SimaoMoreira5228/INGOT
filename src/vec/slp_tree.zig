@@ -30,6 +30,7 @@ pub const PlanNode = struct {
     alignment: u32 = 1,
     alias_class: u32 = 0,
     scope: u32 = 0,
+    scope_kind: ir.ScopeKind = .none,
     source_loc: ?ir.SourceLoc = null,
 };
 
@@ -201,6 +202,7 @@ fn matchLoads(
     var alignment: u32 = std.math.maxInt(u32);
     var alias_class: u32 = 0;
     var scope: u32 = 0;
+    var scope_kind: ir.ScopeKind = .none;
 
     for (values, 0..) |value, lane| {
         if (value.op != .load) return null;
@@ -224,6 +226,7 @@ fn matchLoads(
             load_start = resolved.offset;
             alias_class = memory.alias_class;
             scope = memory.scope;
+            scope_kind = memory.scope_kind;
             if (@rem(load_start, @as(i128, ctx.elem_size)) != 0) return null;
             if (std.math.cast(i64, load_start) == null) return null;
         } else {
@@ -231,7 +234,7 @@ fn matchLoads(
             const lane_offset = @as(i128, lane) * @as(i128, ctx.elem_size);
             const expected = std.math.add(i128, load_start, lane_offset) catch return null;
             if (resolved.offset != expected) return null;
-            if (memory.alias_class != alias_class or memory.scope != scope) return null;
+            if (memory.alias_class != alias_class or memory.scope != scope or memory.scope_kind != scope_kind) return null;
         }
         alignment = @min(alignment, memory.alignment);
     }
@@ -248,6 +251,7 @@ fn matchLoads(
         .alignment = alignment,
         .alias_class = alias_class,
         .scope = scope,
+        .scope_kind = scope_kind,
         .source_loc = loc,
     });
     return ctx.plan.items.len - 1;

@@ -201,6 +201,7 @@ fn analyzeLoads(
     var start_offset: i128 = 0;
     var alias_class: u32 = 0;
     var scope: u32 = 0;
+    var scope_kind: ir.ScopeKind = .none;
     for (values, 0..) |value, index| {
         if (value.op != .load) return genericTree();
         if (value.block != block) {
@@ -255,6 +256,7 @@ fn analyzeLoads(
             start_offset = resolved.offset;
             alias_class = memory.alias_class;
             scope = memory.scope;
+            scope_kind = memory.scope_kind;
             if (@rem(start_offset, @as(i128, elem_size)) != 0) {
                 return .{
                     .message = "legality: load offsets are not contiguous",
@@ -279,7 +281,7 @@ fn analyzeLoads(
                     .hint = "load lanes at consecutive element offsets from one base",
                 };
             }
-            if (memory.alias_class != alias_class or memory.scope != scope) {
+            if (memory.alias_class != alias_class or memory.scope != scope or memory.scope_kind != scope_kind) {
                 return .{
                     .message = "legality: loads have mismatched alias classes or scopes",
                     .hint = "use the same alias class and scope for all lanes",

@@ -2,6 +2,8 @@ const std = @import("std");
 const ir = @import("../../ir/ir.zig");
 const edit = @import("../edit.zig");
 const dominators_mod = @import("../../analysis/dominators.zig");
+const memory_ssa = @import("memory_ssa.zig");
+const load_pre = @import("load_pre.zig");
 
 const Dominators = dominators_mod.Dominators;
 const max_carried_loads: usize = 64;
@@ -10,27 +12,16 @@ const Value = ir.Value;
 const Type = ir.Type;
 const Block = ir.Block;
 
-const RootKind = enum {
-    alloca,
-    global,
-    unknown,
-};
-
-const Root = struct {
-    kind: RootKind,
-    id: usize,
-};
-
-const PointerLocation = struct {
-    root: Root,
-    offset: ?i128,
-};
+const Root = memory_ssa.Root;
 
 const LocationKey = struct {
     root: Root,
     offset: i128,
     size: u32,
     ty: *const Type,
+    alias_class: u32,
+    scope: u32,
+    scope_kind: ir.ScopeKind,
 };
 
 const LoadFact = struct {
@@ -65,6 +56,9 @@ const LocationContext = struct {
         mix(&h, @truncate(offset_bits >> 64));
         mix(&h, key.size);
         mix(&h, @intFromPtr(key.ty));
+        mix(&h, key.alias_class);
+        mix(&h, key.scope);
+        mix(&h, @backingInt(key.scope_kind));
         return h;
     }
 
@@ -73,7 +67,10 @@ const LocationContext = struct {
         if (a.root.id != b.root.id) return false;
         if (a.offset != b.offset) return false;
         if (a.size != b.size) return false;
-        return a.ty == b.ty;
+        if (a.ty != b.ty) return false;
+        if (a.alias_class != b.alias_class) return false;
+        if (a.scope != b.scope) return false;
+        return a.scope_kind == b.scope_kind;
     }
 };
 
@@ -163,7 +160,7 @@ const Optimizer = struct {
     }
 
     fn processLoad(self: *Optimizer, load: *Value) !void {
-        if (isVolatile(load)) {
+        if (memory_ssa.isVolatile(load)) {
             self.table.clearRetainingCapacity();
             return;
         }
@@ -173,21 +170,28 @@ const Optimizer = struct {
         }
 
         const pointer = load.operands[0];
-        const location = resolvePointer(pointer);
+        const location = memory_ssa.resolvePointer(pointer);
         const offset = location.offset orelse {
             self.table.clearRetainingCapacity();
             return;
         };
-        const size = storageSize(load.ty) orelse {
+        const size = memory_ssa.storageSize(load.ty) orelse {
             self.table.clearRetainingCapacity();
             return;
         };
 
+        const mem = memoryInfo(load) orelse {
+            self.table.clearRetainingCapacity();
+            return;
+        };
         const key = LocationKey{
             .root = location.root,
             .offset = offset,
             .size = size,
             .ty = load.ty,
+            .alias_class = mem.alias_class,
+            .scope = mem.scope,
+            .scope_kind = mem.scope_kind,
         };
 
         if (self.table.getPtr(key)) |entry| {
@@ -197,11 +201,11 @@ const Optimizer = struct {
                 self.changed = true;
                 return;
             }
-            self.markObserved(location.root, offset, size);
+            self.markObserved(key);
             return;
         }
 
-        self.markObserved(location.root, offset, size);
+        self.markObserved(key);
         try self.table.put(key, .{
             .kind = .load,
             .value = load,
@@ -211,7 +215,7 @@ const Optimizer = struct {
     }
 
     fn processStore(self: *Optimizer, store_inst: *Value) !void {
-        if (isVolatile(store_inst)) {
+        if (memory_ssa.isVolatile(store_inst)) {
             self.table.clearRetainingCapacity();
             return;
         }
@@ -222,21 +226,34 @@ const Optimizer = struct {
 
         const pointer = store_inst.operands[0];
         const stored = store_inst.operands[1];
-        const location = resolvePointer(pointer);
+        const location = memory_ssa.resolvePointer(pointer);
         const offset = location.offset orelse {
             self.table.clearRetainingCapacity();
             return;
         };
-        const size = storageSize(stored.ty) orelse {
+        const size = memory_ssa.storageSize(stored.ty) orelse {
             self.table.clearRetainingCapacity();
             return;
         };
 
+        const mem = memoryInfo(store_inst) orelse {
+            self.table.clearRetainingCapacity();
+            return;
+        };
+        const store_key = LocationKey{
+            .root = location.root,
+            .offset = offset,
+            .size = size,
+            .ty = stored.ty,
+            .alias_class = mem.alias_class,
+            .scope = mem.scope,
+            .scope_kind = mem.scope_kind,
+        };
         self.removals.clearRetainingCapacity();
         var iterator = self.table.iterator();
         while (iterator.next()) |kv| {
             const key = kv.key_ptr.*;
-            if (!mayAlias(location.root, offset, size, key.root, key.offset, key.size)) continue;
+            if (!keysMayAlias(store_key, key, self.func.module)) continue;
             try self.removals.append(self.temp, key);
 
             if (!sameRoot(location.root, key.root)) continue;
@@ -254,13 +271,7 @@ const Optimizer = struct {
             _ = self.table.remove(key);
         }
 
-        const key = LocationKey{
-            .root = location.root,
-            .offset = offset,
-            .size = size,
-            .ty = stored.ty,
-        };
-        try self.table.put(key, .{
+        try self.table.put(store_key, .{
             .kind = .store,
             .value = stored,
             .store = store_inst,
@@ -288,11 +299,11 @@ const Optimizer = struct {
         return candidate;
     }
 
-    fn markObserved(self: *Optimizer, root: Root, offset: i128, size: u32) void {
+    fn markObserved(self: *Optimizer, observed: LocationKey) void {
         var iterator = self.table.iterator();
         while (iterator.next()) |kv| {
             const key = kv.key_ptr.*;
-            if (!mayAlias(root, offset, size, key.root, key.offset, key.size)) continue;
+            if (!keysMayAlias(observed, key, self.func.module)) continue;
             kv.value_ptr.exposed = true;
         }
     }
@@ -324,7 +335,7 @@ const Optimizer = struct {
             .shl, .lshr, .ashr => {
                 if (value.flags.nsw or value.flags.nuw or value.flags.exact) return true;
                 if (value.operands.len == 2 and value.ty.isInt()) {
-                    const amount = constSignedOffset(value.operands[1]) orelse return true;
+                    const amount = memory_ssa.constSignedOffset(value.operands[1]) orelse return true;
                     if (amount < 0) return true;
                     if (amount >= @as(i128, value.ty.bits)) return true;
                     return self.mayBePoison(value.operands[0]);
@@ -398,6 +409,7 @@ fn loadNewestFirst(_: void, a: LoadFact, b: LoadFact) bool {
 }
 
 pub fn optimizeMemory(temp: std.mem.Allocator, func: *ir.Function) !bool {
+    var changed = try load_pre.hoistLoads(temp, func);
     try edit.rebuildPreds(func);
     const block_slots = func.next_block_id;
     const exit_loads = try temp.alloc(std.ArrayList(LoadFact), block_slots);
@@ -431,85 +443,43 @@ pub fn optimizeMemory(temp: std.mem.Allocator, func: *ir.Function) !bool {
     }
 
     try state.run();
-    if (!state.changed) return false;
-
-    state.removeMarked();
-    return true;
-}
-
-fn isVolatile(value: *const Value) bool {
-    if (value.flags.volatile_) return true;
-    return switch (value.extra) {
-        .memory => |info| info.volatile_,
-        else => false,
-    };
-}
-
-fn storageSize(ty: *const Type) ?u32 {
-    if (ty.isVoid()) return null;
-    if (ty.isTuple()) return null;
-    if (ty.isVector() and ty.scalable) return null;
-    const size = ty.sizeBytes();
-    if (size == 0) return null;
-    return size;
-}
-
-fn constSignedOffset(value: *const Value) ?i128 {
-    if (value.op != .const_int) return null;
-    if (!value.ty.isInt()) return null;
-    const bytes = switch (value.extra) {
-        .int_const => |data| data,
-        else => return null,
-    };
-    const bits = value.ty.bits;
-    if (bits == 0 or bits > 128) return null;
-
-    var raw: u128 = 0;
-    for (bytes, 0..) |byte, index| {
-        if (index >= 16) break;
-        const shift: u7 = @intCast(index * 8);
-        raw |= @as(u128, byte) << shift;
+    if (state.changed) {
+        state.removeMarked();
+        changed = true;
     }
-
-    if (bits == 128) return @bitCast(raw);
-    const sign_bit: u128 = @as(u128, 1) << @intCast(bits - 1);
-    const mask: u128 = (sign_bit - 1) | sign_bit;
-    raw &= mask;
-    if ((raw & sign_bit) != 0) raw |= ~mask;
-    return @bitCast(raw);
+    return changed;
 }
 
-fn resolvePointer(pointer: *Value) PointerLocation {
-    var current = pointer;
-    var offset: ?i128 = 0;
-    var steps: usize = 0;
-    while (current.op == .ptradd and steps < 4096) : (steps += 1) {
-        if (current.operands.len != 2) {
-            offset = null;
-            return .{ .root = rootOf(current), .offset = offset };
-        }
-        const base = current.operands[0];
-        if (offset != null) {
-            if (constSignedOffset(current.operands[1])) |delta| {
-                offset = std.math.add(i128, offset.?, delta) catch null;
-            } else {
-                offset = null;
-            }
-        }
-        current = base;
-    }
-    if (current.op == .ptradd) offset = null;
-    return .{ .root = rootOf(current), .offset = offset };
-}
-
-fn rootOf(value: *Value) Root {
-    return switch (value.op) {
-        .alloca => .{ .kind = .alloca, .id = @intFromPtr(value) },
-        .global_addr => switch (value.extra) {
-            .global => |global| .{ .kind = .global, .id = @intFromPtr(global) },
-            else => .{ .kind = .unknown, .id = @intFromPtr(value) },
+fn keysMayAlias(a: LocationKey, b: LocationKey, module: *const ir.Module) bool {
+    const a_access = memory_ssa.Access{
+        .mem = .{
+            .alias_class = a.alias_class,
+            .scope = a.scope,
+            .scope_kind = a.scope_kind,
         },
-        else => .{ .kind = .unknown, .id = @intFromPtr(value) },
+        .root = a.root,
+        .root_value = null,
+        .offset = a.offset,
+        .size = a.size,
+    };
+    const b_access = memory_ssa.Access{
+        .mem = .{
+            .alias_class = b.alias_class,
+            .scope = b.scope,
+            .scope_kind = b.scope_kind,
+        },
+        .root = b.root,
+        .root_value = null,
+        .offset = b.offset,
+        .size = b.size,
+    };
+    return memory_ssa.accessMayAlias(module, a_access, b_access);
+}
+
+fn memoryInfo(value: *const Value) ?ir.MemoryInfo {
+    return switch (value.extra) {
+        .memory => |info| info,
+        else => null,
     };
 }
 
@@ -537,25 +507,10 @@ fn covers(outer_offset: i128, outer_size: u32, inner_offset: i128, inner_size: u
     return outer_offset <= inner_offset and outer_end >= inner_end;
 }
 
-fn mayAlias(
-    a_root: Root,
-    a_offset: i128,
-    a_size: u32,
-    b_root: Root,
-    b_offset: i128,
-    b_size: u32,
-) bool {
-    if (sameRoot(a_root, b_root)) {
-        return rangesOverlap(a_offset, a_size, b_offset, b_size);
-    }
-    if (isKnownRoot(a_root) and isKnownRoot(b_root)) return false;
-    return true;
-}
-
 fn canRemoveStore(store_inst: *const Value) bool {
     if (store_inst.op != .store) return false;
     if (store_inst.block == null) return false;
-    if (isVolatile(store_inst)) return false;
+    if (memory_ssa.isVolatile(store_inst)) return false;
     if (store_inst.secret) return false;
     if (store_inst.frame_state.len != 0) return false;
     if (store_inst.operands.len != 2) return false;
@@ -570,7 +525,7 @@ fn isKnownNonPoisonPointer(pointer: *const Value) bool {
     while (current.op == .ptradd and steps < 4096) : (steps += 1) {
         if (current.flags.inbounds) return false;
         if (current.operands.len != 2) return false;
-        if (constSignedOffset(current.operands[1]) == null) return false;
+        if (memory_ssa.constSignedOffset(current.operands[1]) == null) return false;
         current = current.operands[0];
     }
     if (current.op == .ptradd) return false;

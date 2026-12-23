@@ -24,6 +24,7 @@ const StoreShape = struct {
     alignment: u32,
     alias_class: u32,
     scope: u32,
+    scope_kind: ir.ScopeKind,
 };
 
 pub fn diagnoseNoRun(
@@ -195,7 +196,7 @@ pub fn diagnoseGroup(
                 .hint = "place stores at consecutive element offsets from one base",
             };
         }
-        if (shape.alias_class != first_shape.alias_class or shape.scope != first_shape.scope) {
+        if (shape.alias_class != first_shape.alias_class or shape.scope != first_shape.scope or shape.scope_kind != first_shape.scope_kind) {
             return .{
                 .message = "legality: stores have mismatched alias classes or scopes",
                 .hint = "use the same alias class and scope for all lanes",
@@ -339,6 +340,7 @@ fn inspectStore(
         .alignment = memory.alignment,
         .alias_class = memory.alias_class,
         .scope = memory.scope,
+        .scope_kind = memory.scope_kind,
     } };
 }
 

@@ -127,11 +127,16 @@ fn decodeCallConvs(
 fn encodeAliases(writer: *format.Writer, module: *ir.Module) !void {
     if (module.alias_names.items.len == 0) return error.InvalidAliasClass;
     if (module.alias_names.items[0].len != 0) return error.InvalidAliasClass;
+    if (module.alias_parents.items.len != module.alias_names.items.len) return error.InvalidAliasClass;
+    if (module.alias_parents.items[0] != 0) return error.InvalidAliasClass;
 
     const section_pos = try writer.beginSection();
     try writer.writeCount(module.alias_names.items.len);
-    for (module.alias_names.items) |name| {
+    for (module.alias_names.items, 0..) |name, id| {
+        const parent = module.alias_parents.items[id];
+        if (id > 0 and parent >= id) return error.InvalidAliasClass;
         try writer.writeString(name);
+        try writer.writeU32(parent);
     }
     try writer.endSection(section_pos);
 }
@@ -229,11 +234,16 @@ fn decodeAliases(reader: *format.Reader, module: *ir.Module) !void {
     var i: u32 = 0;
     while (i < count) : (i += 1) {
         const alias_name = try reader.readString();
+        const parent = try reader.readU32();
         if (i == 0) {
-            if (alias_name.len != 0) return error.InvalidAliasClass;
+            if (alias_name.len != 0 or parent != 0) return error.InvalidAliasClass;
             continue;
         }
-        const id = try module.aliasClass(alias_name);
+        if (parent >= i) return error.InvalidAliasClass;
+        const id = module.addAliasClassWithParent(alias_name, parent) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            error.InvalidAliasClass => return error.InvalidAliasClass,
+        };
         if (id != i) return error.InvalidAliasClass;
     }
 }

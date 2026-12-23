@@ -150,6 +150,7 @@ fn encodeExtra(
             try writer.writeBool(info.volatile_);
             try writer.writeU32(info.alias_class);
             try writer.writeU32(info.scope);
+            try writer.writeU8(@backingInt(info.scope_kind));
         },
         .alloca => |info| {
             try writer.writeU8(5);
@@ -587,11 +588,19 @@ fn readExtra(
             const is_volatile = try reader.readBool();
             const alias_class = try reader.readU32();
             const scope = try reader.readU32();
+            const scope_kind_tag = try reader.readU8();
+            const scope_kind: ir.ScopeKind = switch (scope_kind_tag) {
+                0 => .none,
+                1 => .alias,
+                2 => .no_alias,
+                else => return error.InvalidLoadStore,
+            };
             const info: ir.MemoryInfo = .{
                 .alignment = alignment,
                 .volatile_ = is_volatile,
                 .alias_class = alias_class,
                 .scope = scope,
+                .scope_kind = scope_kind,
             };
             return .{ .resolved = .{ .memory = info } };
         },

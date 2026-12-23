@@ -399,6 +399,7 @@ pub fn analyze(
             .alignment = memory.alignment,
             .alias_class = memory.alias_class,
             .scope = memory.scope,
+            .scope_kind = memory.scope_kind,
             .source_loc = instruction.source_loc,
         };
         const index = access_tmp.items.len;

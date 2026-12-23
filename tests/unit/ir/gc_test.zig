@@ -19,7 +19,7 @@ const gc_source =
     \\
 ;
 
-test "gc strategy text, binary version 8, and safepoint poll round-trip" {
+test "gc strategy text, binary version 9, and safepoint poll round-trip" {
     var ctx = try ir.Context.init(alloc);
     defer ctx.deinit();
 
@@ -36,7 +36,7 @@ test "gc strategy text, binary version 8, and safepoint poll round-trip" {
 
     const bytes = try binary.encodeModule(alloc, module);
     defer alloc.free(bytes);
-    try std.testing.expectEqual(@as(u8, 8), bytes[4]);
+    try std.testing.expectEqual(@as(u8, 9), bytes[4]);
 
     const decoded = try binary.decodeModule(alloc, &ctx, bytes);
     try verifier.verifyModule(alloc, decoded);
@@ -179,7 +179,7 @@ test "ref derive and gc barrier ops text and binary round-trip" {
 
     const bytes = try binary.encodeModule(alloc, module);
     defer alloc.free(bytes);
-    try std.testing.expectEqual(@as(u8, 8), bytes[4]);
+    try std.testing.expectEqual(@as(u8, 9), bytes[4]);
 
     const decoded = try binary.decodeModule(alloc, &ctx, bytes);
     try verifier.verifyModule(alloc, decoded);

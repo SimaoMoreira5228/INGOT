@@ -631,6 +631,11 @@ fn parseMemoryInfo(p: *Parser) Error!ir.MemoryInfo {
             } else if (eq(attr.text, "scope")) {
                 const num = try p.expect(.int);
                 info.scope = parseUnsigned(u32, num.text) catch return error.InvalidNumber;
+                info.scope_kind = if (info.scope == 0) .none else .alias;
+            } else if (eq(attr.text, "noalias")) {
+                const num = try p.expect(.int);
+                info.scope = parseUnsigned(u32, num.text) catch return error.InvalidNumber;
+                info.scope_kind = if (info.scope == 0) .none else .no_alias;
             } else {
                 return error.InvalidAttribute;
             }
