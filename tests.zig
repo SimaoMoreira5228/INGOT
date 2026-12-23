@@ -27,8 +27,10 @@ test {
     _ = @import("tests/unit/backend/x86_64/mir_test.zig");
     _ = @import("tests/unit/backend/x86_64/vector_codegen_test.zig");
     _ = @import("tests/unit/backend/x86_64/vector_meta_test.zig");
+    _ = @import("tests/unit/cache/content_cache_test.zig");
     _ = @import("tests/unit/diagnostics/remarks_test.zig");
     _ = @import("tests/unit/emit/aarch64_test.zig");
+    _ = @import("tests/unit/emit/cache_test.zig");
     _ = @import("tests/unit/emit/coff_test.zig");
     _ = @import("tests/unit/emit/coff_toolchain_test.zig");
     _ = @import("tests/unit/emit/determinism_test.zig");

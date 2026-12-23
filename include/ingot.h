@@ -25,6 +25,7 @@ typedef struct ig_type ig_type;
 typedef struct ig_global ig_global;
 typedef struct ig_target ig_target;
 typedef struct ig_jit ig_jit;
+typedef struct ig_cache ig_cache;
 
 typedef enum ig_status {
     IG_OK = 0,
@@ -357,6 +358,24 @@ IG_API ig_status ig_compile_object_mem(
     size_t *out_size
 );
 IG_API void ig_free(void *ptr);
+
+IG_API ig_cache *ig_cache_new(ig_context *ctx, const char *directory);
+IG_API void ig_cache_free(ig_cache *cache);
+IG_API ig_status ig_compile_object_cached(
+    ig_module *module,
+    ig_target *target,
+    const ig_options *options,
+    ig_cache *cache,
+    const char *path
+);
+IG_API ig_status ig_compile_object_mem_cached(
+    ig_module *module,
+    ig_target *target,
+    const ig_options *options,
+    ig_cache *cache,
+    uint8_t **out_data,
+    size_t *out_size
+);
 
 IG_API ig_jit *ig_jit_new(ig_context *ctx, ig_target *target);
 IG_API void ig_jit_free(ig_jit *jit);

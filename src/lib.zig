@@ -20,6 +20,7 @@ pub const elf = @import("emit/elf/elf.zig");
 pub const coff = @import("emit/coff/coff.zig");
 pub const rdi = @import("emit/rdi/rdi.zig");
 pub const object = @import("emit/object.zig");
+pub const cache = @import("cache/content.zig");
 pub const jit = @import("jit/jit.zig");
 pub const capi = @import("capi/ingot_c.zig");
 pub const capi_builder_ops = @import("capi/builder_ops.zig");

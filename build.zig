@@ -208,6 +208,65 @@ pub fn build(b: *std.Build) void {
     const run_capi_compile_test = b.addRunArtifact(capi_compile_test);
     test_step.dependOn(&run_capi_compile_test.step);
 
+    const cli_cache_check = b.addSystemCommand(&.{
+        "sh",
+        "-c",
+        \\cli="$1"
+        \\fixture="$2"
+        \\other="$3"
+        \\if "$cli" compile --cache 2>/dev/null; then
+        \\  echo "missing cache argument accepted" >&2
+        \\  exit 1
+        \\fi
+        \\work=".zig-cache/ingot-cache-test-$$"
+        \\rm -rf "$work"
+        \\mkdir -p "$work"
+        \\trap 'rm -rf "$work"' EXIT
+        \\cache="$work/cache"
+        \\"$cli" compile -O2 --cache "$cache" "$fixture" -o "$work/a.o"
+        \\entry=$(find "$cache" -type f -name '*.igoc')
+        \\count=$(find "$cache" -type f -name '*.igoc' | wc -l | tr -d ' ')
+        \\test "$count" = "1"
+        \\inode_before=$(ls -i "$entry" | cut -d' ' -f1)
+        \\"$cli" compile -O2 --cache "$cache" "$fixture" -o "$work/b.o"
+        \\cmp "$work/a.o" "$work/b.o"
+        \\inode_after=$(ls -i "$entry" | cut -d' ' -f1)
+        \\test "$inode_before" = "$inode_after"
+        \\count=$(find "$cache" -type f -name '*.igoc' | wc -l | tr -d ' ')
+        \\test "$count" = "1"
+        \\if find "$cache" -type f ! -name '*.igoc' | grep -q .; then
+        \\  echo "stray cache temp file" >&2
+        \\  exit 1
+        \\fi
+        \\"$cli" compile -O1 --cache "$cache" "$fixture" -o "$work/o1.o"
+        \\count=$(find "$cache" -type f -name '*.igoc' | wc -l | tr -d ' ')
+        \\test "$count" = "2"
+        \\"$cli" compile -O2 --no-cet --cache "$cache" "$fixture" -o "$work/nocet.o"
+        \\count=$(find "$cache" -type f -name '*.igoc' | wc -l | tr -d ' ')
+        \\test "$count" = "3"
+        \\"$cli" compile -O2 --target aarch64-linux --cache "$cache" "$fixture" -o "$work/arm.o"
+        \\count=$(find "$cache" -type f -name '*.igoc' | wc -l | tr -d ' ')
+        \\test "$count" = "4"
+        \\"$cli" compile -O2 --format coff --cache "$cache" "$fixture" -o "$work/coff.o"
+        \\count=$(find "$cache" -type f -name '*.igoc' | wc -l | tr -d ' ')
+        \\test "$count" = "5"
+        \\"$cli" compile -O2 --cache "$cache" "$other" -o "$work/other.o"
+        \\count=$(find "$cache" -type f -name '*.igoc' | wc -l | tr -d ' ')
+        \\test "$count" = "6"
+        \\printf 'corrupt' > "$entry"
+        \\"$cli" compile -O2 --cache "$cache" "$fixture" -o "$work/c.o"
+        \\cmp "$work/a.o" "$work/c.o"
+        \\test "$(head -c 4 "$entry")" = "IGOC"
+        \\count=$(find "$cache" -type f -name '*.igoc' | wc -l | tr -d ' ')
+        \\test "$count" = "6"
+        ,
+        "sh",
+    });
+    cli_cache_check.addArtifactArg(cli);
+    cli_cache_check.addFileArg(b.path("tests/ir/sum.ig"));
+    cli_cache_check.addFileArg(b.path("tests/ir/fact.ig"));
+    test_step.dependOn(&cli_cache_check.step);
+
     const cli_explain_check = b.addSystemCommand(&.{
         "sh",
         "-c",

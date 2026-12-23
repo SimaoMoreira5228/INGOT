@@ -8,7 +8,9 @@ const binary = ingot.binary;
 const interp = ingot.interp;
 const qbe = ingot.qbe;
 const object = ingot.object;
+const cache_mod = ingot.cache;
 const jit_mod = ingot.jit;
+const result_output = @import("result.zig");
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -89,7 +91,7 @@ fn printUsage(io: Io) !void {
         \\  interp [--func name] <file.ig> [-- args...]
         \\  run [--jit|--interp] [-O0|-O1|-O2|-O3|-Os] [--func name] <file.ig> [-- args...]
         \\  diff [-O0|-O1|-O2|-O3|-Os] [--func name] <file.ig> [-- args...]
-        \\  compile [-g] [-O0|-O1|-O2|-O3|-Os] [--target t] [--format elf|coff|rdi] <file.ig|.igb> -o <out>
+        \\  compile [-g] [-O0|-O1|-O2|-O3|-Os] [--target t] [--format elf|coff|rdi] [--cache dir] <file.ig|.igb> -o <out>
         \\    targets: x86_64-linux, x86_64-windows, aarch64-linux, aarch64-windows, riscv64-linux
         \\    rdi output requires an x86_64 target
         \\    hardening defaults: --no-hardening, --no-cet, --no-bti, --no-pac, --no-stack-protector, --no-stack-clash
@@ -334,6 +336,7 @@ fn cmdCompile(init: std.process.Init, args: []const []const u8) !void {
     var target_format: ?object.ObjectFormat = null;
     var debug_info = false;
     var hardening: object.HardeningOptions = .{};
+    var cache_directory: ?[]const u8 = null;
     var i: usize = 0;
     while (i < args.len) : (i += 1) {
         const arg = args[i];
@@ -341,6 +344,10 @@ fn cmdCompile(init: std.process.Init, args: []const []const u8) !void {
             i += 1;
             if (i >= args.len) return error.MissingOutput;
             output = args[i];
+        } else if (std.mem.eql(u8, arg, "--cache")) {
+            i += 1;
+            if (i >= args.len) return error.MissingCache;
+            cache_directory = args[i];
         } else if (std.mem.eql(u8, arg, "--target")) {
             i += 1;
             if (i >= args.len) return error.MissingTarget;
@@ -414,7 +421,13 @@ fn cmdCompile(init: std.process.Init, args: []const []const u8) !void {
         try loadModule(init, in_path);
     defer destroyModuleContext(moduleContext(module));
 
-    const bytes = try object.emitObjectBytesForArchFormat(
+    var cache_state: ?cache_mod.Cache = if (cache_directory) |directory|
+        try cache_mod.Cache.init(init.gpa, directory)
+    else
+        null;
+    defer if (cache_state) |*cache| cache.deinit();
+
+    const bytes = try object.emitObjectBytesForArchFormatCached(
         init.gpa,
         module,
         .{
@@ -424,6 +437,7 @@ fn cmdCompile(init: std.process.Init, args: []const []const u8) !void {
         },
         arch,
         resolved_format,
+        if (cache_state) |*cache| cache else null,
     );
     defer init.gpa.free(bytes);
     try Io.Dir.cwd().writeFile(init.io, .{ .sub_path = out_path, .data = bytes });
@@ -472,7 +486,7 @@ fn cmdInterp(init: std.process.Init, args: []const []const u8, allow_jit: bool) 
     else
         try interp.evalFunction(init.gpa, func, parsed_args);
     defer result.deinit(init.gpa);
-    try printResult(init.gpa, init.io, result);
+    try result_output.printResult(init.gpa, init.io, result);
 }
 
 fn cmdDiff(init: std.process.Init, args: []const []const u8) !void {
@@ -660,88 +674,4 @@ fn callFloatAbi(addr: *anyopaque, ret: *const types.Type, regs: *const [8]f64) !
     const f: *const fn (f64, f64, f64, f64, f64, f64, f64, f64) callconv(.c) u64 = @ptrCast(@alignCast(addr));
     const value = f(regs[0], regs[1], regs[2], regs[3], regs[4], regs[5], regs[6], regs[7]);
     return .{ .ty = ret, .bits = if (ret.isPointer()) value else value & maskFor(ret.bits) };
-}
-
-fn writeResultValue(w: anytype, alloc: Allocator, result: interp.Result) !void {
-    const ty = result.ty;
-    if (ty.isVoid()) return;
-    if (result.poison) {
-        try w.writeAll("poison");
-        return;
-    }
-    if (ty.isTuple()) {
-        for (result.elements, 0..) |element, i| {
-            if (i > 0) try w.writeAll(", ");
-            try writeResultValue(w, alloc, element);
-        }
-        return;
-    }
-    if (ty.isVector()) {
-        try w.writeAll("[");
-        for (result.elements, 0..) |element, i| {
-            if (i > 0) try w.writeAll(", ");
-            try writeResultValue(w, alloc, element);
-        }
-        try w.writeAll("]");
-        return;
-    }
-    if (ty.isInt()) {
-        if (ty.bits > 128) {
-            const limbs = result.wide orelse return error.UnsupportedType;
-            const decimal = try interp.wide.formatDecimal(alloc, ty, limbs);
-            defer alloc.free(decimal);
-            try w.writeAll(decimal);
-        } else if (ty.bits == 1) {
-            try w.print("{d}", .{result.bits & 1});
-        } else if (ty.bits >= 128) {
-            const signed: i128 = @bitCast(result.bits);
-            try w.print("{d}", .{signed});
-        } else {
-            const shift: u7 = @intCast(@as(u16, 128) - ty.bits);
-            const signed: i128 = @as(i128, @bitCast(result.bits << shift)) >> shift;
-            try w.print("{d}", .{signed});
-        }
-    } else if (ty.isFloat()) {
-        if (ty.isBf16()) {
-            const bits: u16 = @truncate(result.bits);
-            const value: f32 = @bitCast(types.bf16ToF32Bits(bits));
-            try w.print("{d}", .{@as(f64, value)});
-            return;
-        }
-        switch (ty.bits) {
-            16 => {
-                const bits: u16 = @truncate(result.bits);
-                const value: f16 = @bitCast(bits);
-                try w.print("{d}", .{@as(f64, value)});
-            },
-            32 => {
-                const bits: u32 = @truncate(result.bits);
-                const value: f32 = @bitCast(bits);
-                try w.print("{d}", .{@as(f64, value)});
-            },
-            64 => {
-                const bits: u64 = @truncate(result.bits);
-                const value: f64 = @bitCast(bits);
-                try w.print("{d}", .{value});
-            },
-            else => return error.UnsupportedType,
-        }
-    } else if (ty.isPointer()) {
-        try w.print("0x{x}", .{@as(u64, @truncate(result.bits))});
-    } else {
-        return error.UnsupportedType;
-    }
-}
-
-fn printResult(alloc: Allocator, io: Io, result: interp.Result) !void {
-    var buf: [512]u8 = undefined;
-    var fw: Io.File.Writer = .init(.stdout(), io, &buf);
-    const w = &fw.interface;
-    if (result.ty.isVoid()) {
-        try w.flush();
-        return;
-    }
-    try writeResultValue(w, alloc, result);
-    try w.writeAll("\n");
-    try w.flush();
 }
