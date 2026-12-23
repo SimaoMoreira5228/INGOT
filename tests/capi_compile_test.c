@@ -132,6 +132,66 @@ int main(void) {
     assert(saw_eh_frame);
     ig_free(debug_object);
 
+    ig_cache *mem_cache = ig_cache_new(ctx, NULL);
+    assert(mem_cache != NULL);
+    uint8_t *cached_first = NULL;
+    size_t cached_first_size = 0;
+    status = ig_compile_object_mem_cached(
+        m,
+        target,
+        NULL,
+        mem_cache,
+        &cached_first,
+        &cached_first_size
+    );
+    if (status != IG_OK) {
+        fprintf(stderr, "compile cached object failed: %s\n", ig_status_string(status));
+        return 1;
+    }
+    assert(cached_first != NULL);
+    assert(cached_first_size > 64);
+    assert(cached_first[0] == 0x7f);
+    assert(cached_first[1] == 'E');
+
+    uint8_t *cached_second = NULL;
+    size_t cached_second_size = 0;
+    status = ig_compile_object_mem_cached(
+        m,
+        target,
+        NULL,
+        mem_cache,
+        &cached_second,
+        &cached_second_size
+    );
+    assert(status == IG_OK);
+    assert(cached_second != NULL);
+    assert(cached_second_size == cached_first_size);
+    assert(memcmp(cached_first, cached_second, cached_first_size) == 0);
+    ig_free(cached_first);
+    ig_free(cached_second);
+
+    uint8_t *unused_data = NULL;
+    size_t unused_size = 0;
+    assert(ig_compile_object_mem_cached(NULL, target, NULL, mem_cache, &unused_data, &unused_size) == IG_ERROR_INVALID_ARGUMENT);
+    assert(ig_compile_object_mem_cached(m, target, NULL, NULL, &unused_data, &unused_size) == IG_ERROR_INVALID_ARGUMENT);
+    assert(ig_compile_object_cached(m, target, NULL, NULL, "unused.o") == IG_ERROR_INVALID_ARGUMENT);
+    ig_cache_free(mem_cache);
+    ig_cache_free(NULL);
+    assert(ig_cache_new(NULL, NULL) == NULL);
+
+    ig_cache *disk_cache = ig_cache_new(ctx, ".zig-cache/capi-cache-test");
+    assert(disk_cache != NULL);
+    const char *cached_path = ".zig-cache/capi-cache-test/out.o";
+    status = ig_compile_object_cached(m, target, NULL, disk_cache, cached_path);
+    if (status != IG_OK) {
+        fprintf(stderr, "compile cached file failed: %s\n", ig_status_string(status));
+        return 1;
+    }
+    status = ig_compile_object_cached(m, target, NULL, disk_cache, cached_path);
+    assert(status == IG_OK);
+    assert(remove(cached_path) == 0);
+    ig_cache_free(disk_cache);
+
     ig_jit *jit = ig_jit_new(ctx, target);
     assert(jit != NULL);
     status = ig_jit_add_module(jit, m, NULL);

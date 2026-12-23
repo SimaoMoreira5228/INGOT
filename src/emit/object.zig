@@ -8,6 +8,7 @@ const coff = @import("coff/coff.zig");
 const rdi = @import("rdi/rdi.zig");
 const object_types = @import("object_types.zig");
 const debug_info = @import("dwarf/debug_info.zig");
+const cache_mod = @import("../cache/content.zig");
 
 pub const Arch = object_types.Arch;
 pub const ObjectFormat = object_types.ObjectFormat;
@@ -66,6 +67,54 @@ pub fn emitObjectBytesForArch(
     return emitObjectBytesForArchFormat(gpa, module, options, arch, .elf);
 }
 
+fn validateTarget(arch: Arch, format: ObjectFormat) !void {
+    if (format == .coff and arch != .x86_64 and arch != .aarch64) return error.Unsupported;
+    if (format == .rdi and arch != .x86_64) return error.Unsupported;
+}
+
+fn effectiveOptions(options: CompileOptions, format: ObjectFormat) CompileOptions {
+    var effective = options;
+    if (format == .rdi) effective.debug_info = true;
+    return effective;
+}
+
+pub fn emitObjectBytesCached(
+    gpa: std.mem.Allocator,
+    module: *ir.Module,
+    options: CompileOptions,
+    cache: ?*cache_mod.Cache,
+) ![]u8 {
+    return emitObjectBytesForArchFormatCached(gpa, module, options, .x86_64, .elf, cache);
+}
+
+pub fn emitObjectBytesForArchFormatCached(
+    gpa: std.mem.Allocator,
+    module: *ir.Module,
+    options: CompileOptions,
+    arch: Arch,
+    format: ObjectFormat,
+    cache: ?*cache_mod.Cache,
+) ![]u8 {
+    const cache_ptr = cache orelse return emitObjectBytesForArchFormat(gpa, module, options, arch, format);
+    try validateTarget(arch, format);
+    const effective = effectiveOptions(options, format);
+
+    // NOTE: the key is computed before codegen mutates the module; hits leave it untouched.
+    const key = try cache_mod.computeObjectKey(gpa, module, effective, arch, format);
+    if (try cache_ptr.get(&key)) |cached| {
+        defer cache_ptr.gpa.free(cached);
+        return gpa.dupe(u8, cached);
+    }
+
+    const bytes = try emitObjectBytesForArchFormat(gpa, module, effective, arch, format);
+    errdefer gpa.free(bytes);
+    cache_ptr.put(&key, bytes) catch |err| switch (err) {
+        error.OutOfMemory => return err,
+        else => {},
+    };
+    return bytes;
+}
+
 pub fn emitObjectBytesForArchFormat(
     gpa: std.mem.Allocator,
     module: *ir.Module,
@@ -73,11 +122,9 @@ pub fn emitObjectBytesForArchFormat(
     arch: Arch,
     format: ObjectFormat,
 ) ![]u8 {
-    if (format == .coff and arch != .x86_64 and arch != .aarch64) return error.Unsupported;
-    if (format == .rdi and arch != .x86_64) return error.Unsupported;
+    try validateTarget(arch, format);
 
-    var effective = options;
-    if (format == .rdi) effective.debug_info = true;
+    const effective = effectiveOptions(options, format);
     const compiled = try compileModuleForArch(gpa, module, effective, arch);
     defer freeCompiled(gpa, compiled);
 
