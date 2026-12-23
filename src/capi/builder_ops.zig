@@ -71,6 +71,26 @@ pub export fn ig_call_indirect_ex(
     return b.fb.callIndirectWithTail(fn_ptr, vals, ret, ir_cc, tail != 0) catch null;
 }
 
+pub export fn ig_ref_derive(builder: ?*Builder, base: ?*Value, offset: ?*Value) ?*Value {
+    const b = builder orelse return null;
+    const p = base orelse return null;
+    const o = offset orelse return null;
+    return b.fb.refDerive(p, o) catch null;
+}
+
+pub export fn ig_gc_load_ref(builder: ?*Builder, ptr: ?*Value) ?*Value {
+    const b = builder orelse return null;
+    const p = ptr orelse return null;
+    return b.fb.gcLoadRef(p) catch null;
+}
+
+pub export fn ig_gc_store_ref(builder: ?*Builder, ptr: ?*Value, value: ?*Value) ?*Value {
+    const b = builder orelse return null;
+    const p = ptr orelse return null;
+    const v = value orelse return null;
+    return b.fb.gcStoreRef(p, v) catch null;
+}
+
 pub export fn ig_extract(builder: ?*Builder, tuple: ?*Value, index: u32) ?*Value {
     const b = builder orelse return null;
     const t = tuple orelse return null;

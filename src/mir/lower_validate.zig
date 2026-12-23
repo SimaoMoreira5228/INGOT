@@ -278,6 +278,21 @@ pub fn valueSupported(v: *const Value, config: *const LowerConfig) bool {
             if (!v.ty.isPointer() or !v.operands[0].ty.eql(v.ty)) return false;
             return v.operands[1].ty.isInt();
         },
+        .ref_derive => {
+            if (v.operands.len != 2) return false;
+            if (!v.ty.isRef() or !v.operands[0].ty.eql(v.ty)) return false;
+            return v.operands[1].ty.isInt() and v.extra == .none;
+        },
+        .gc_load_ref => {
+            if (v.operands.len != 1) return false;
+            if (!v.ty.isRef() or !v.operands[0].ty.isPointer()) return false;
+            return v.extra == .none;
+        },
+        .gc_store_ref => {
+            if (v.operands.len != 2) return false;
+            if (!v.ty.isVoid() or !v.operands[0].ty.isPointer()) return false;
+            return v.operands[1].ty.isRef() and v.extra == .none;
+        },
         .alloca => {
             if (v.ty.kind != .ptr or v.extra != .alloca) return false;
             const info = v.extra.alloca;

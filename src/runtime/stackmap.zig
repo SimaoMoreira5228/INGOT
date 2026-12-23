@@ -1,7 +1,7 @@
 const std = @import("std");
 
 pub const magic = [_]u8{ 'I', 'G', 'S', 'M' };
-pub const version: u32 = 1;
+pub const version: u32 = 2;
 
 pub const EncodeError = error{
     OutputTooLarge,
@@ -14,14 +14,19 @@ pub const DecodeError = error{
     Truncated,
     TrailingData,
     OutputTooLarge,
-    DerivedRootsUnsupported,
     OutOfMemory,
+};
+
+pub const DerivedPair = struct {
+    derived_slot: i32,
+    base_slot: i32,
 };
 
 pub const Site = struct {
     text_offset: u32,
     frame_size: u32,
     roots: []const i32,
+    derived: []const DerivedPair = &.{},
 };
 
 pub const Builder = struct {
@@ -30,6 +35,7 @@ pub const Builder = struct {
     frame_size: u32 = 0,
     enabled: bool = false,
     pending: []const i32 = &.{},
+    pending_derived: []const DerivedPair = &.{},
 
     pub fn record(self: *Builder, text_offset: usize) !void {
         if (!self.enabled) return;
@@ -38,20 +44,16 @@ pub const Builder = struct {
             .text_offset = @intCast(text_offset),
             .frame_size = self.frame_size,
             .roots = self.pending,
+            .derived = self.pending_derived,
         });
     }
-};
-
-pub const DerivedPair = struct {
-    derived_slot: i32,
-    base_slot: i32,
 };
 
 pub const Entry = struct {
     text_offset: u32,
     frame_size: u32,
     roots: []i32,
-    derived: []DerivedPair = &.{},
+    derived: []DerivedPair,
 };
 
 pub const Decoded = struct {
@@ -91,9 +93,12 @@ pub fn encode(gpa: std.mem.Allocator, sites: []const Site) EncodeError![]u8 {
     var total = header_size;
     for (sites) |site| {
         if (site.roots.len > std.math.maxInt(u32)) return error.OutputTooLarge;
+        if (site.derived.len > std.math.maxInt(u32)) return error.OutputTooLarge;
         const root_bytes = try checkedMul(site.roots.len, 4);
+        const derived_bytes = try checkedMul(site.derived.len, 8);
         total = try checkedAdd(total, fixed_entry_size);
         total = try checkedAdd(total, root_bytes);
+        total = try checkedAdd(total, derived_bytes);
     }
 
     const out = try gpa.alloc(u8, total);
@@ -107,12 +112,19 @@ pub fn encode(gpa: std.mem.Allocator, sites: []const Site) EncodeError![]u8 {
         writeU32(out, offset + 4, site.frame_size);
         writeU32(out, offset + 8, @intCast(site.roots.len));
         offset += 12;
+
         for (site.roots) |slot| {
             writeI32(out, offset, slot);
             offset += 4;
         }
-        writeU32(out, offset, 0);
+
+        writeU32(out, offset, @intCast(site.derived.len));
         offset += 4;
+        for (site.derived) |pair| {
+            writeI32(out, offset, pair.derived_slot);
+            writeI32(out, offset + 4, pair.base_slot);
+            offset += 8;
+        }
     }
     return out;
 }
@@ -183,14 +195,28 @@ pub fn decode(gpa: std.mem.Allocator, bytes: []const u8) DecodeError!Decoded {
         for (roots) |*slot| {
             slot.* = try reader.readI32();
         }
+
         const derived_count = try reader.readU32();
-        // NOTE: version 1 reserves derived_count followed by derived_count pairs of
-        // { derived_slot: i32, base_slot: i32 }; encoders leave it zero until derived roots land.
-        if (derived_count != 0) return error.DerivedRootsUnsupported;
+        const derived_bytes = try checkedMul(@as(usize, derived_count), 8);
+        if (derived_bytes > reader.remaining()) return error.Truncated;
+
+        var derived: []DerivedPair = &.{};
+        if (derived_count != 0) {
+            derived = try gpa.alloc(DerivedPair, @as(usize, derived_count));
+        }
+        errdefer if (derived.len > 0) gpa.free(derived);
+        for (derived) |*pair| {
+            pair.* = .{
+                .derived_slot = try reader.readI32(),
+                .base_slot = try reader.readI32(),
+            };
+        }
+
         entry.* = .{
             .text_offset = text_offset,
             .frame_size = frame_size,
             .roots = roots,
+            .derived = derived,
         };
         built += 1;
     }

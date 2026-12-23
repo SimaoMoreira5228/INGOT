@@ -100,7 +100,7 @@ pub fn layoutFrameWithCanary(
     var max_align: u64 = if (has_vector) 16 else config.word_size;
     for (func.blocks) |block| {
         for (block.insts) |inst| {
-            if (inst.op == .call) has_call = true;
+            if (inst.op.isCallLike()) has_call = true;
             if (inst.op != .alloca) continue;
             const dst = inst.dst orelse return error.MissingSlot;
             if (dst >= alloca_disp.len) return error.MissingSlot;

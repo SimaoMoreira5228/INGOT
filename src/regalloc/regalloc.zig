@@ -532,7 +532,7 @@ fn allocateClass(
 fn functionHasCall(func: *const mir.Function) bool {
     for (func.blocks) |block| {
         for (block.insts) |inst| {
-            if (inst.op == .call) return true;
+            if (inst.op.isCallLike()) return true;
         }
     }
     return false;
@@ -676,7 +676,7 @@ fn allocateLinear(
     for (func.blocks, 0..) |block, block_index| {
         const layout = layouts[block_index];
         for (block.insts, 0..) |inst, inst_index| {
-            if (inst.op != .call) continue;
+            if (!inst.op.isCallLike()) continue;
             const pos = layout.insts_start + @as(u32, @intCast(inst_index));
             try call_positions.append(arena, pos);
         }

@@ -548,7 +548,7 @@ fn transformInst(
             try foldIntBinary(arena, constants.is_const, constants.values, &inst, config);
         },
         .icmp => try foldIcmp(arena, func, constants.is_const, constants.values, &inst, config),
-        .ptradd => try foldPtrAdd(arena, func, constants.is_const, constants.values, &inst),
+        .ptradd, .ref_derive => try foldPtrAdd(arena, func, constants.is_const, constants.values, &inst),
         .load, .store => try foldMemory(arena, func, defs, constants, &inst),
         else => {},
     }
@@ -576,6 +576,7 @@ fn isRemovablePure(op: mir.Op) bool {
         .trunc,
         .bitcast,
         .ptradd,
+        .ref_derive,
         .splat,
         .extract,
         .insert,

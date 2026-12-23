@@ -120,6 +120,8 @@ pub fn statusFromError(err: anyerror) Status {
             error.UndefinedCallConv,
             error.InvalidSourceLoc,
             error.InvalidVector,
+            error.InvalidSafepoint,
+            error.InvalidBarrier,
             => .verify,
             else => .invalid_argument,
         },
@@ -323,6 +325,15 @@ pub export fn ig_func_new(
         params = p[0..param_count];
     }
     return m.createFunction(n, ir_cc, params, ret) catch null;
+}
+
+pub export fn ig_func_set_gc_strategy(func: ?*Function, strategy: ?[*:0]const u8) Status {
+    const f = func orelse return .invalid_argument;
+    const s = cString(strategy) orelse return .invalid_argument;
+    if (s.len == 0) return .invalid_argument;
+    const owned = f.module.ctx.alloc.dupe(u8, s) catch |err| return statusFromError(err);
+    f.gc_strategy = owned;
+    return .ok;
 }
 
 pub export fn ig_module_find_func(module: ?*Module, name: ?[*:0]const u8) ?*Function {

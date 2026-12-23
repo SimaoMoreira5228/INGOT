@@ -107,6 +107,9 @@ pub const Op = enum {
     insert,
     shuffle,
     safepoint_poll,
+    ref_derive,
+    gc_load_ref,
+    gc_store_ref,
 
     pub fn isTerminator(self: Op) bool {
         return switch (self) {
@@ -136,6 +139,8 @@ pub const Op = enum {
             .check_null,
             .trap,
             .safepoint_poll,
+            .gc_load_ref,
+            .gc_store_ref,
             => false,
             else => true,
         };

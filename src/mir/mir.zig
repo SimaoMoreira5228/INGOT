@@ -113,11 +113,21 @@ pub const Op = enum {
     store,
     global_addr,
     call,
+    ref_derive,
+    gc_load_ref,
+    gc_store_ref,
 
     br,
     brif,
     ret,
     unreachable_,
+
+    pub fn isCallLike(self: Op) bool {
+        return switch (self) {
+            .call, .gc_load_ref, .gc_store_ref => true,
+            else => false,
+        };
+    }
 
     pub fn isTerminator(self: Op) bool {
         return switch (self) {

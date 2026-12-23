@@ -5,6 +5,7 @@ const mir = @import("../../../src/mir/mir.zig");
 const mir_lower = @import("../../../src/mir/lower.zig");
 const mir_opt = @import("../../../src/mir/opt.zig");
 const mir_stackmap = @import("../../../src/mir/stackmap.zig");
+const runtime_stackmap = @import("../../../src/runtime/stackmap.zig");
 const mir_frame = @import("../../../src/mir/frame/layout.zig");
 const regalloc = @import("../../../src/regalloc/regalloc.zig");
 const mir_config = @import("../../../src/backend/x86_64/mir_config.zig");
@@ -338,4 +339,100 @@ test "ssa allocator keeps forced roots in slots without splitting or remateriali
         );
         try std.testing.expectEqual(@as(usize, 4), sites.len);
     }
+}
+
+const derived_source =
+    \\func @derived(%base: ref, %x: i64) -> ref gc "toy" {
+    \\entry:
+    \\  %off = const.i64 8
+    \\  %d1 = ref.derive %base, %off
+    \\  %d2 = ref.derive %d1, %off
+    \\  call.void @sink_ref(%d2)
+    \\  ret %d2
+    \\}
+    \\
+;
+
+test "derived roots force base chain slots and emit base pairs" {
+    var ctx = try ir.Context.init(alloc);
+    defer ctx.deinit();
+    const module = try text.parseModule(alloc, &ctx, derived_source);
+    const func = module.findFunction("derived").?;
+    const value_base = findValue(func, "base");
+    const value_d1 = findValue(func, "d1");
+    const value_d2 = findValue(func, "d2");
+
+    var arena_state = std.heap.ArenaAllocator.init(alloc);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const mir_func = try mir_lower.lower(arena, func, &mir_config.lower_config);
+    try mir_opt.optimize(arena, mir_func, &mir_config.opt_config);
+
+    const vreg_base = mir_func.value_vregs[value_base.id];
+    const vreg_d1 = mir_func.value_vregs[value_d1.id];
+    const vreg_d2 = mir_func.value_vregs[value_d2.id];
+    const pre = try mir_stackmap.analyzeForAlloc(arena, mir_func);
+    try std.testing.expectEqual(@as(usize, 1), pre.sites.len);
+    try std.testing.expect(pre.forced[vreg_base]);
+    try std.testing.expect(pre.forced[vreg_d1]);
+    try std.testing.expect(pre.forced[vreg_d2]);
+    try std.testing.expectEqual(@as(usize, 2), pre.sites[0].derived.len);
+
+    const alloc_slots = try regalloc.allocateWithOptions(
+        arena,
+        mir_func,
+        &mir_config.target_config,
+        .{ .opt_level = 0, .force_slots = pre.forced },
+    );
+    try std.testing.expect(alloc_slots.locations[vreg_base] == .slot);
+    try std.testing.expect(alloc_slots.locations[vreg_d1] == .slot);
+    try std.testing.expect(alloc_slots.locations[vreg_d2] == .slot);
+
+    var max_params: usize = 0;
+    for (mir_func.blocks) |block| {
+        max_params = @max(max_params, block.params.len);
+    }
+    const frame = try mir_frame.layoutFrame(
+        arena,
+        mir_func,
+        &alloc_slots,
+        max_params,
+        &mir_config.target_config,
+    );
+    const sites = try mir_stackmap.computeRootSites(
+        arena,
+        mir_func,
+        frame.value_disp,
+        alloc_slots.locations,
+    );
+    try std.testing.expectEqual(@as(usize, 1), sites.len);
+    try std.testing.expectEqual(@as(usize, 3), sites[0].roots.len);
+    try std.testing.expectEqual(@as(usize, 2), sites[0].derived.len);
+
+    const disp_base = frame.value_disp[vreg_base];
+    const disp_d1 = frame.value_disp[vreg_d1];
+    const disp_d2 = frame.value_disp[vreg_d2];
+    var expected_roots = [3]i32{ disp_base, disp_d1, disp_d2 };
+    std.mem.sort(i32, &expected_roots, {}, std.sort.asc(i32));
+    try std.testing.expectEqualSlices(i32, &expected_roots, sites[0].roots);
+
+    var expected_pairs = [2]runtime_stackmap.DerivedPair{
+        .{ .derived_slot = disp_d1, .base_slot = disp_base },
+        .{ .derived_slot = disp_d2, .base_slot = disp_d1 },
+    };
+    std.mem.sort(runtime_stackmap.DerivedPair, &expected_pairs, {}, struct {
+        fn less(
+            _: void,
+            a: runtime_stackmap.DerivedPair,
+            b: runtime_stackmap.DerivedPair,
+        ) bool {
+            if (a.derived_slot != b.derived_slot) return a.derived_slot < b.derived_slot;
+            return a.base_slot < b.base_slot;
+        }
+    }.less);
+    try std.testing.expectEqualSlices(
+        runtime_stackmap.DerivedPair,
+        &expected_pairs,
+        sites[0].derived,
+    );
 }

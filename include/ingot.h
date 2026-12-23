@@ -236,6 +236,10 @@ IG_API ig_value *ig_fptrunc(ig_builder *b, ig_value *v, ig_type *to);
 IG_API ig_value *ig_select(ig_builder *b, ig_value *cond, ig_value *if_true, ig_value *if_false);
 IG_API ig_value *ig_freeze(ig_builder *b, ig_value *v);
 IG_API ig_value *ig_ptradd(ig_builder *b, ig_value *base, ig_value *offset, uint32_t flags);
+IG_API ig_value *ig_ref_derive(ig_builder *b, ig_value *base, ig_value *offset);
+IG_API ig_value *ig_gc_load_ref(ig_builder *b, ig_value *ptr);
+IG_API ig_value *ig_gc_store_ref(ig_builder *b, ig_value *ptr, ig_value *value);
+IG_API ig_status ig_func_set_gc_strategy(ig_func *func, const char *strategy);
 IG_API ig_value *ig_global_addr(ig_builder *b, ig_global *global);
 
 IG_API ig_value *ig_alloca(ig_builder *b, ig_type *elem_ty, ig_value *count, uint32_t alignment);

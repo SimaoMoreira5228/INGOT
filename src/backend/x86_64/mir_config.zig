@@ -175,7 +175,9 @@ fn schedLookup(inst: *const mir.Inst) sched_mod.InstSchedule {
         .extract => .PSHUFD,
         .insert => .PUNPCKLQDQ,
         .shuffle => .PSHUFD,
-        .ptradd => if (is32) .LEA32rm else .LEA64rm,
+        .ptradd, .ref_derive => if (is32) .LEA32rm else .LEA64rm,
+        .gc_load_ref => .MOV64rm,
+        .gc_store_ref => .MOV64mr,
         .load => if (vector) .MOVDQUrm else if (ty.isFloat()) (if (is32) .MOVSSrm else .MOVSDrm) else switch (bits) {
             1, 8 => .MOVZX32m8,
             16 => .MOVZX32m16,

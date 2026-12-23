@@ -9,6 +9,8 @@ const float_ir = @embedFile("../fixtures/riscv64_e2e/float.ig");
 const float_harness = @embedFile("../fixtures/riscv64_e2e/float_harness.c");
 const mir_ir = @embedFile("../fixtures/riscv64_e2e/mir.ig");
 const mir_harness = @embedFile("../fixtures/riscv64_e2e/mir_harness.c");
+const gc_barrier_ir = @embedFile("../fixtures/riscv64_e2e/gc_barrier.ig");
+const gc_barrier_harness = @embedFile("../fixtures/riscv64_e2e/gc_barrier_harness.c");
 
 fn toolAvailable(io: std.Io, argv: []const []const u8) !bool {
     const result = std.process.run(std.testing.allocator, io, .{ .argv = argv }) catch |err| switch (err) {
@@ -99,4 +101,8 @@ test "riscv64 register pressure, callee-saved registers, indirect calls, and nar
 test "riscv64 optimized integer and float cases run under qemu" {
     try runRiscv64Case(int_ir, int_harness, 1);
     try runRiscv64Case(float_ir, float_harness, 1);
+}
+
+test "riscv64 gc barriers and derived root maps run under qemu" {
+    try runRiscv64Case(gc_barrier_ir, gc_barrier_harness, 0);
 }

@@ -173,3 +173,112 @@ test "compiled module exposes encoded stackmaps" {
     defer decoded.deinit(alloc);
     try std.testing.expectEqual(@as(usize, 4), decoded.entries.len);
 }
+
+const derived_gc_source =
+    \\func @derive_roots(%base: ref) -> ref gc "toy" {
+    \\entry:
+    \\  %off = const.i64 8
+    \\  %d1 = ref.derive %base, %off
+    \\  %d2 = ref.derive %d1, %off
+    \\  safepoint.poll
+    \\  ret %d2
+    \\}
+    \\
+;
+
+const barrier_source =
+    \\func @barrier_user(%p: ref) -> ref gc "toy" {
+    \\entry:
+    \\  %slot = alloca.ref, align 8
+    \\  gc.store_ref %slot, %p
+    \\  %r = gc.load_ref %slot
+    \\  safepoint.poll
+    \\  ret %r
+    \\}
+    \\
+;
+
+test "elf stackmaps encode derived root slot pairs for all targets" {
+    for ([_]Arch{ .x86_64, .aarch64, .riscv64 }) |arch| {
+        var ctx = try ir.Context.init(alloc);
+        defer ctx.deinit();
+        const module = try text.parseModule(alloc, &ctx, derived_gc_source);
+        const bytes = try object.emitObjectBytesForArch(alloc, module, .{}, arch);
+        defer alloc.free(bytes);
+
+        const stackmap_section = findSection(bytes, ".ingot_stackmaps").?;
+        const decoded = try stackmap.decode(alloc, stackmap_section.bytes);
+        defer decoded.deinit(alloc);
+        try std.testing.expectEqual(@as(usize, 1), decoded.entries.len);
+
+        const entry = decoded.entries[0];
+        try std.testing.expect(entry.frame_size > 0);
+        try std.testing.expectEqual(@as(usize, 3), entry.roots.len);
+        try std.testing.expectEqual(@as(usize, 2), entry.derived.len);
+        for (entry.roots) |slot| {
+            try std.testing.expect(slot >= 0);
+            try std.testing.expect(@as(u32, @intCast(slot)) < entry.frame_size);
+        }
+        for (entry.derived) |pair| {
+            try std.testing.expect(pair.derived_slot >= 0);
+            try std.testing.expect(pair.base_slot >= 0);
+            try std.testing.expect(@as(u32, @intCast(pair.derived_slot)) < entry.frame_size);
+            try std.testing.expect(@as(u32, @intCast(pair.base_slot)) < entry.frame_size);
+            var derived_in_roots = false;
+            var base_in_roots = false;
+            for (entry.roots) |slot| {
+                if (slot == pair.derived_slot) derived_in_roots = true;
+                if (slot == pair.base_slot) base_in_roots = true;
+            }
+            try std.testing.expect(derived_in_roots and base_in_roots);
+        }
+    }
+}
+
+test "gc barriers emit runtime symbol relocations for all targets" {
+    const barriers = @import("../../../src/runtime/gc_barriers.zig");
+    const names = [_][]const u8{
+        barriers.load_active_symbol,
+        barriers.load_barrier_symbol,
+        barriers.store_active_symbol,
+        barriers.store_barrier_symbol,
+    };
+
+    for ([_]Arch{ .x86_64, .aarch64, .riscv64 }) |arch| {
+        var ctx = try ir.Context.init(alloc);
+        defer ctx.deinit();
+        const module = try text.parseModule(alloc, &ctx, barrier_source);
+        const compiled = try object.compileModuleForArch(alloc, module, .{}, arch);
+        defer {
+            alloc.free(compiled.text);
+            alloc.free(compiled.functions);
+            alloc.free(compiled.relocs);
+            alloc.free(compiled.data);
+            alloc.free(compiled.globals);
+            alloc.free(compiled.traps);
+            if (compiled.debug_lines.len > 0) alloc.free(compiled.debug_lines);
+            if (compiled.source_files.len > 0) {
+                for (compiled.source_files) |path| alloc.free(path);
+                alloc.free(compiled.source_files);
+            }
+            const debug_info = @import("../../../src/emit/dwarf/debug_info.zig");
+            debug_info.freeDebug(alloc, &compiled.debug);
+            if (compiled.stackmaps.len > 0) alloc.free(compiled.stackmaps);
+        }
+
+        for (names) |symbol| {
+            var found = false;
+            for (compiled.relocs) |reloc| {
+                if (std.mem.eql(u8, reloc.symbol, symbol)) {
+                    found = true;
+                    break;
+                }
+            }
+            try std.testing.expect(found);
+        }
+
+        const decoded = try stackmap.decode(alloc, compiled.stackmaps);
+        defer decoded.deinit(alloc);
+        try std.testing.expectEqual(@as(usize, 1), decoded.entries.len);
+    }
+}

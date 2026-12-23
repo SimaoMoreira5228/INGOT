@@ -681,7 +681,7 @@ fn readEdge(
 }
 
 fn decodeOp(tag: u8) !ir.Op {
-    if (tag > @backingInt(ir.Op.safepoint_poll)) return error.InvalidOpTag;
+    if (tag > @backingInt(ir.Op.gc_store_ref)) return error.InvalidOpTag;
     return @fromBackingInt(@intCast(tag));
 }
 

@@ -42,7 +42,7 @@ pub fn lowerScalar(ctx: anytype, v: *Value) !void {
         .fpext, .fptrunc => try lowerFloatCast(ctx, v),
         .select => try lowerSelect(ctx, v),
         .freeze => try lowerFreeze(ctx, v),
-        .ptradd => try lowerPtrAdd(ctx, v),
+        .ptradd, .ref_derive => try lowerPtrAdd(ctx, v),
         .udiv_safe, .sdiv_safe, .urem_safe, .srem_safe => try lowerIntBinary(ctx, v),
         else => return error.Unsupported,
     }

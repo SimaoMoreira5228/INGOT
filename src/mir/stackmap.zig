@@ -2,13 +2,20 @@ const std = @import("std");
 const mir = @import("mir.zig");
 const mir_target = @import("target.zig");
 const regalloc = @import("../regalloc/regalloc.zig");
+const runtime_stackmap = @import("../runtime/stackmap.zig");
 
 const no_disp = mir_target.no_disp;
+
+pub const DerivedVRegs = struct {
+    derived: mir.VReg,
+    base: mir.VReg,
+};
 
 pub const RootVRegs = struct {
     block: u32,
     inst_index: u32,
     vregs: []mir.VReg,
+    derived: []DerivedVRegs = &.{},
 };
 
 pub const PreAlloc = struct {
@@ -16,10 +23,13 @@ pub const PreAlloc = struct {
     sites: []const RootVRegs,
 };
 
+pub const DerivedSlotPair = runtime_stackmap.DerivedPair;
+
 pub const RootSite = struct {
     block: u32,
     inst_index: u32,
     roots: []i32,
+    derived: []DerivedSlotPair = &.{},
 };
 
 const BlockSets = struct {
@@ -105,6 +115,11 @@ fn unionLiveIn(target: u32, live_out: []bool, live_in_all: []const []bool) !void
     }
 }
 
+fn siteLess(a: RootVRegs, b: RootVRegs) bool {
+    if (a.block != b.block) return a.block < b.block;
+    return a.inst_index < b.inst_index;
+}
+
 fn sortSites(sites: []RootVRegs) void {
     var index: usize = 1;
     while (index < sites.len) : (index += 1) {
@@ -117,9 +132,107 @@ fn sortSites(sites: []RootVRegs) void {
     }
 }
 
-fn siteLess(a: RootVRegs, b: RootVRegs) bool {
-    if (a.block != b.block) return a.block < b.block;
-    return a.inst_index < b.inst_index;
+fn collectDefs(arena: std.mem.Allocator, func: *const mir.Function) ![]?*const mir.Inst {
+    const defs = try arena.alloc(?*const mir.Inst, func.vregs.len);
+    @memset(defs, null);
+    for (func.blocks) |*block| {
+        for (block.insts) |*inst| {
+            const dst = inst.dst orelse continue;
+            if (dst < defs.len) defs[dst] = inst;
+        }
+    }
+    return defs;
+}
+
+fn sameType(a: mir.MirType, b: mir.MirType) bool {
+    return a.kind == b.kind and a.bits == b.bits and a.lanes == b.lanes and a.elem_kind == b.elem_kind;
+}
+
+fn resolveCopy(func: *const mir.Function, defs: []const ?*const mir.Inst, vreg: mir.VReg) mir.VReg {
+    var current = vreg;
+    var steps: usize = 0;
+    while (steps < 64 and current < defs.len) : (steps += 1) {
+        const def = defs[current] orelse break;
+        if (def.op != .mov and def.op != .freeze) break;
+        if (def.operands.len != 1) break;
+        const source = def.operands[0];
+        if (source >= func.vregs.len) break;
+        if (!sameType(func.vregs[current].ty, func.vregs[source].ty)) break;
+        current = source;
+    }
+    return current;
+}
+
+fn derivedBaseOf(
+    func: *const mir.Function,
+    defs: []const ?*const mir.Inst,
+    vreg: mir.VReg,
+) ?mir.VReg {
+    const resolved = resolveCopy(func, defs, vreg);
+    if (resolved >= defs.len) return null;
+    const def = defs[resolved] orelse return null;
+    if (def.op != .ref_derive or def.operands.len == 0) return null;
+    const base = def.operands[0];
+    if (base >= func.vregs.len) return null;
+    return base;
+}
+
+fn appendUniqueVreg(list: *std.ArrayList(mir.VReg), arena: std.mem.Allocator, vreg: mir.VReg) !void {
+    for (list.items) |existing| {
+        if (existing == vreg) return;
+    }
+    try list.append(arena, vreg);
+}
+
+fn sortAndDedupVregs(arena: std.mem.Allocator, list: *std.ArrayList(mir.VReg)) ![]mir.VReg {
+    const items = list.items;
+    var index: usize = 1;
+    while (index < items.len) : (index += 1) {
+        const item = items[index];
+        var cursor = index;
+        while (cursor > 0 and item < items[cursor - 1]) : (cursor -= 1) {
+            items[cursor] = items[cursor - 1];
+        }
+        items[cursor] = item;
+    }
+    if (items.len == 0) return &.{};
+    var unique: usize = 1;
+    for (items[1..]) |vreg| {
+        if (vreg == items[unique - 1]) continue;
+        items[unique] = vreg;
+        unique += 1;
+    }
+    return try arena.dupe(mir.VReg, items[0..unique]);
+}
+
+fn sortAndDedupDerived(
+    arena: std.mem.Allocator,
+    list: *std.ArrayList(DerivedVRegs),
+) ![]DerivedVRegs {
+    const items = list.items;
+    var index: usize = 1;
+    while (index < items.len) : (index += 1) {
+        const item = items[index];
+        var cursor = index;
+        while (cursor > 0 and derivedLess(item, items[cursor - 1])) : (cursor -= 1) {
+            items[cursor] = items[cursor - 1];
+        }
+        items[cursor] = item;
+    }
+    if (items.len == 0) return &.{};
+    var unique: usize = 1;
+    for (items[1..]) |pair| {
+        if (pair.derived == items[unique - 1].derived and
+            pair.base == items[unique - 1].base) continue;
+        items[unique] = pair;
+        unique += 1;
+    }
+    return try arena.dupe(DerivedVRegs, items[0..unique]);
+}
+
+fn derivedLess(a: DerivedVRegs, b: DerivedVRegs) bool {
+    if (a.derived != b.derived) return a.derived < b.derived;
+    return a.base < b.base;
 }
 
 fn computeCallRoots(arena: std.mem.Allocator, func: *const mir.Function) ![]RootVRegs {
@@ -180,6 +293,7 @@ fn computeCallRoots(arena: std.mem.Allocator, func: *const mir.Function) ![]Root
         }
     }
 
+    const defs = try collectDefs(arena, func);
     var roots_list: std.ArrayList(RootVRegs) = .empty;
     for (func.blocks, 0..) |block, block_index| {
         const set = &sets[block_index];
@@ -192,18 +306,29 @@ fn computeCallRoots(arena: std.mem.Allocator, func: *const mir.Function) ![]Root
             const inst = &block.insts[index];
             if (inst.op == .call) {
                 var vregs: std.ArrayList(mir.VReg) = .empty;
+                var derived_pairs: std.ArrayList(DerivedVRegs) = .empty;
                 for (live, 0..) |is_live, v| {
                     if (!is_live) continue;
                     if (inst.dst) |dst| {
                         if (dst == v) continue;
                     }
                     if (func.vregs[v].ty.kind != .ref) continue;
-                    try vregs.append(arena, @intCast(v));
+
+                    var current: mir.VReg = @intCast(v);
+                    try appendUniqueVreg(&vregs, arena, current);
+                    var depth: usize = 0;
+                    while (depth < 64) : (depth += 1) {
+                        const base = derivedBaseOf(func, defs, current) orelse break;
+                        try derived_pairs.append(arena, .{ .derived = current, .base = base });
+                        try appendUniqueVreg(&vregs, arena, base);
+                        current = base;
+                    }
                 }
                 try roots_list.append(arena, .{
                     .block = @intCast(block_index),
                     .inst_index = @intCast(index),
-                    .vregs = vregs.items,
+                    .vregs = try sortAndDedupVregs(arena, &vregs),
+                    .derived = try sortAndDedupDerived(arena, &derived_pairs),
                 });
             }
             if (inst.dst) |dst| {
@@ -255,6 +380,44 @@ fn sortAndDedupSlots(slots: []i32) usize {
     return unique;
 }
 
+fn slotPairLess(a: DerivedSlotPair, b: DerivedSlotPair) bool {
+    if (a.derived_slot != b.derived_slot) return a.derived_slot < b.derived_slot;
+    return a.base_slot < b.base_slot;
+}
+
+fn sortAndDedupSlotPairs(arena: std.mem.Allocator, list: *std.ArrayList(DerivedSlotPair)) ![]DerivedSlotPair {
+    const items = list.items;
+    var index: usize = 1;
+    while (index < items.len) : (index += 1) {
+        const item = items[index];
+        var cursor = index;
+        while (cursor > 0 and slotPairLess(item, items[cursor - 1])) : (cursor -= 1) {
+            items[cursor] = items[cursor - 1];
+        }
+        items[cursor] = item;
+    }
+    if (items.len == 0) return &.{};
+    var unique: usize = 1;
+    for (items[1..]) |pair| {
+        if (pair.derived_slot == items[unique - 1].derived_slot and
+            pair.base_slot == items[unique - 1].base_slot) continue;
+        items[unique] = pair;
+        unique += 1;
+    }
+    return try arena.dupe(DerivedSlotPair, items[0..unique]);
+}
+
+fn requireSlot(vreg: mir.VReg, locations: []const regalloc.Location, value_disp: []const i32) !i32 {
+    if (vreg >= locations.len or vreg >= value_disp.len) return error.MissingSlot;
+    switch (locations[vreg]) {
+        .slot => {},
+        else => return error.Unsupported,
+    }
+    const disp = value_disp[vreg];
+    if (disp == no_disp) return error.MissingSlot;
+    return disp;
+}
+
 pub fn computeRootSites(
     arena: std.mem.Allocator,
     func: *const mir.Function,
@@ -268,28 +431,31 @@ pub fn computeRootSites(
     for (vreg_sites, 0..) |site, site_index| {
         var slots: std.ArrayList(i32) = .empty;
         for (site.vregs) |vreg| {
-            if (vreg >= locations.len or vreg >= value_disp.len) return error.MissingSlot;
-            switch (locations[vreg]) {
-                .slot => {},
-                else => return error.Unsupported,
-            }
-            const disp = value_disp[vreg];
-            if (disp == no_disp) return error.MissingSlot;
+            const disp = try requireSlot(vreg, locations, value_disp);
             try slots.append(arena, disp);
         }
+
+        var pairs: std.ArrayList(DerivedSlotPair) = .empty;
+        for (site.derived) |pair| {
+            const derived_disp = try requireSlot(pair.derived, locations, value_disp);
+            const base_disp = try requireSlot(pair.base, locations, value_disp);
+            try pairs.append(arena, .{ .derived_slot = derived_disp, .base_slot = base_disp });
+        }
+
         const unique = sortAndDedupSlots(slots.items);
         sites[site_index] = .{
             .block = site.block,
             .inst_index = site.inst_index,
             .roots = try arena.dupe(i32, slots.items[0..unique]),
+            .derived = try sortAndDedupSlotPairs(arena, &pairs),
         };
     }
     return sites;
 }
 
-pub fn rootsAt(sites: []const RootSite, block: u32, inst_index: u32) ?[]const i32 {
+pub fn siteAt(sites: []const RootSite, block: u32, inst_index: u32) ?RootSite {
     for (sites) |site| {
-        if (site.block == block and site.inst_index == inst_index) return site.roots;
+        if (site.block == block and site.inst_index == inst_index) return site;
     }
     return null;
 }

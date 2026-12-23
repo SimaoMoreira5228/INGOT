@@ -414,6 +414,22 @@ const Printer = struct {
                 try self.writeOperand(value.operands[1]);
                 try self.writeFlags(value.flags);
             },
+            .ref_derive => {
+                try self.write("ref.derive ");
+                try self.writeOperand(value.operands[0]);
+                try self.write(", ");
+                try self.writeOperand(value.operands[1]);
+            },
+            .gc_load_ref => {
+                try self.write("gc.load_ref ");
+                try self.writeOperand(value.operands[0]);
+            },
+            .gc_store_ref => {
+                try self.write("gc.store_ref ");
+                try self.writeOperand(value.operands[0]);
+                try self.write(", ");
+                try self.writeOperand(value.operands[1]);
+            },
             .alloca => {
                 try self.write("alloca.");
                 try self.writeType(value.extra.alloca.elem_ty);

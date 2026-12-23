@@ -19,7 +19,7 @@ const gc_source =
     \\
 ;
 
-test "gc strategy text, binary version 7, and safepoint poll round-trip" {
+test "gc strategy text, binary version 8, and safepoint poll round-trip" {
     var ctx = try ir.Context.init(alloc);
     defer ctx.deinit();
 
@@ -36,7 +36,7 @@ test "gc strategy text, binary version 7, and safepoint poll round-trip" {
 
     const bytes = try binary.encodeModule(alloc, module);
     defer alloc.free(bytes);
-    try std.testing.expectEqual(@as(u8, 7), bytes[4]);
+    try std.testing.expectEqual(@as(u8, 8), bytes[4]);
 
     const decoded = try binary.decodeModule(alloc, &ctx, bytes);
     try verifier.verifyModule(alloc, decoded);
@@ -135,4 +135,141 @@ test "verifier rejects non-void safepoint poll" {
     const ret = try func.newValue(.ret, void_ty, &.{}, .{}, .none);
     try func.appendInst(entry, ret);
     try std.testing.expectError(error.TypeMismatch, verifier.verifyModule(alloc, module));
+}
+
+const barrier_source =
+    \\global @slot: i64 = 0
+    \\func @roundtrip(%p: ref) -> ref gc "toy" {
+    \\entry:
+    \\  %slot = global.addr @slot
+    \\  gc.store_ref %slot, %p
+    \\  %loaded = gc.load_ref %slot
+    \\  %four = const.i64 4
+    \\  %derived = ref.derive %loaded, %four
+    \\  ret %derived
+    \\}
+    \\
+;
+
+test "ref derive and gc barrier ops text and binary round-trip" {
+    var ctx = try ir.Context.init(alloc);
+    defer ctx.deinit();
+    const module = try text.parseModule(alloc, &ctx, barrier_source);
+    try verifier.verifyModule(alloc, module);
+
+    const func = module.findFunction("roundtrip").?;
+    var saw_derive = false;
+    var saw_load = false;
+    var saw_store = false;
+    for (func.values.items) |value| {
+        if (value.op == .ref_derive) saw_derive = true;
+        if (value.op == .gc_load_ref) saw_load = true;
+        if (value.op == .gc_store_ref) saw_store = true;
+    }
+    try std.testing.expect(saw_derive and saw_load and saw_store);
+    try std.testing.expect(ir.Op.ref_derive.isPure());
+    try std.testing.expect(!ir.Op.gc_load_ref.isPure());
+    try std.testing.expect(!ir.Op.gc_store_ref.isPure());
+
+    const printed = try text.printModule(alloc, module);
+    defer alloc.free(printed);
+    try std.testing.expect(std.mem.indexOf(u8, printed, "gc.store_ref %") != null);
+    try std.testing.expect(std.mem.indexOf(u8, printed, "gc.load_ref %") != null);
+    try std.testing.expect(std.mem.indexOf(u8, printed, "ref.derive %") != null);
+
+    const bytes = try binary.encodeModule(alloc, module);
+    defer alloc.free(bytes);
+    try std.testing.expectEqual(@as(u8, 8), bytes[4]);
+
+    const decoded = try binary.decodeModule(alloc, &ctx, bytes);
+    try verifier.verifyModule(alloc, decoded);
+    const decoded_text = try text.printModule(alloc, decoded);
+    defer alloc.free(decoded_text);
+    try std.testing.expectEqualStrings(printed, decoded_text);
+
+    const reencoded = try binary.encodeModule(alloc, decoded);
+    defer alloc.free(reencoded);
+    try std.testing.expectEqualSlices(u8, bytes, reencoded);
+}
+
+test "gc barriers and ref derive execute in the interpreter" {
+    var ctx = try ir.Context.init(alloc);
+    defer ctx.deinit();
+    const module = try text.parseModule(alloc, &ctx, barrier_source);
+    const result = try interp.evalFunction(alloc, module.findFunction("roundtrip").?, &.{
+        .{ .ty = try ctx.typeRef(), .bits = 0x1000 },
+    });
+    defer result.deinit(alloc);
+    try std.testing.expectEqual(@as(u128, 0x1004), result.bits);
+}
+
+test "gc barrier verifier rejects non-gc functions and wrong operand types" {
+    var ctx = try ir.Context.init(alloc);
+    defer ctx.deinit();
+
+    try std.testing.expectError(
+        error.InvalidBarrier,
+        text.parseModule(alloc, &ctx,
+            \\func @plain(%p: ptr) -> ref {
+            \\entry:
+            \\  %r = gc.load_ref %p
+            \\  ret %r
+            \\}
+            \\
+        ),
+    );
+    try std.testing.expectError(
+        error.InvalidBarrier,
+        text.parseModule(alloc, &ctx,
+            \\func @bad(%p: ptr, %x: i64) -> void gc "toy" {
+            \\entry:
+            \\  gc.store_ref %p, %x
+            \\  ret
+            \\}
+            \\
+        ),
+    );
+    try std.testing.expectError(
+        error.TypeMismatch,
+        text.parseModule(alloc, &ctx,
+            \\func @bad_derive(%p: ptr) -> ptr {
+            \\entry:
+            \\  %off = const.i64 4
+            \\  %d = ref.derive %p, %off
+            \\  ret %d
+            \\}
+            \\
+        ),
+    );
+    try std.testing.expectError(
+        error.TypeMismatch,
+        text.parseModule(alloc, &ctx,
+            \\func @bad_derive_offset(%p: ref, %off: f64) -> ref {
+            \\entry:
+            \\  %d = ref.derive %p, %off
+            \\  ret %d
+            \\}
+            \\
+        ),
+    );
+}
+
+test "builder emits gc barriers and ref derive" {
+    var ctx = try ir.Context.init(alloc);
+    defer ctx.deinit();
+    const module = try ctx.createModule("gc_ops_builder");
+    const glob = try module.createGlobal("slot", try ctx.typeInt(64), false);
+    const ref_ty = try ctx.typeRef();
+    const i64_ty = try ctx.typeInt(64);
+    const func = try module.createFunction("roundtrip", .c, &.{ref_ty}, ref_ty);
+    func.gc_strategy = try ctx.alloc.dupe(u8, "toy");
+    var fb = try FunctionBuilder.init(func);
+    const p = try fb.paramVar(0, "p");
+    const slot = try fb.globalAddr(glob);
+    _ = try fb.gcStoreRef(slot, try fb.use(p));
+    const loaded = try fb.gcLoadRef(slot);
+    const four = try fb.constInt(i64_ty, 4);
+    const derived = try fb.refDerive(loaded, four);
+    _ = try fb.ret(derived);
+    try verifier.verifyModule(alloc, module);
 }

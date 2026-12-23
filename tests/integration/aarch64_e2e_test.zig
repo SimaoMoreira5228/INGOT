@@ -13,6 +13,8 @@ const tail_ir = @embedFile("../fixtures/aarch64_e2e/tail.ig");
 const tail_harness = @embedFile("../fixtures/aarch64_e2e/tail_harness.c");
 const mir_ir = @embedFile("../fixtures/aarch64_e2e/mir.ig");
 const mir_harness = @embedFile("../fixtures/aarch64_e2e/mir_harness.c");
+const gc_barrier_ir = @embedFile("../fixtures/aarch64_e2e/gc_barrier.ig");
+const gc_barrier_harness = @embedFile("../fixtures/aarch64_e2e/gc_barrier_harness.c");
 
 fn toolAvailable(io: std.Io, argv: []const []const u8) !bool {
     const result = std.process.run(std.testing.allocator, io, .{ .argv = argv }) catch |err| switch (err) {
@@ -101,4 +103,8 @@ test "aarch64 guaranteed tail calls run under qemu" {
 
 test "aarch64 MIR pressure, memory, globals, indirect calls, and narrow widths run under qemu" {
     try runAarch64Case(mir_ir, mir_harness);
+}
+
+test "aarch64 gc barriers and derived root maps run under qemu" {
+    try runAarch64Case(gc_barrier_ir, gc_barrier_harness);
 }

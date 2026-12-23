@@ -42,6 +42,7 @@ fn isPureSpeculatable(op: mir.Op) bool {
         .fptrunc,
         .select,
         .ptradd,
+        .ref_derive,
         .global_addr,
         .splat,
         .extract,

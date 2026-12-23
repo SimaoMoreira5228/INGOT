@@ -277,6 +277,23 @@ pub const FunctionBuilder = struct {
         return self.emit(.ptradd, base.ty, &ops, .{ .inbounds = inbounds }, .none);
     }
 
+    pub fn refDerive(self: *FunctionBuilder, base: *Value, offset: *Value) !*Value {
+        const ops = [_]*Value{ base, offset };
+        return self.emit(.ref_derive, base.ty, &ops, .{}, .none);
+    }
+
+    pub fn gcLoadRef(self: *FunctionBuilder, ptr: *Value) !*Value {
+        const ref_ty = try self.func.module.ctx.typeRef();
+        const ops = [_]*Value{ptr};
+        return self.emit(.gc_load_ref, ref_ty, &ops, .{}, .none);
+    }
+
+    pub fn gcStoreRef(self: *FunctionBuilder, ptr: *Value, value: *Value) !*Value {
+        const void_ty = try self.func.module.ctx.typeVoid();
+        const ops = [_]*Value{ ptr, value };
+        return self.emit(.gc_store_ref, void_ty, &ops, .{}, .none);
+    }
+
     pub fn load(self: *FunctionBuilder, ty: *const Type, ptr: *Value, mem: MemoryInfo) !*Value {
         const ops = [_]*Value{ptr};
         return self.emit(.load, ty, &ops, .{}, .{ .memory = mem });
