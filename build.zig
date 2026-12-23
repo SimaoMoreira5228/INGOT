@@ -394,6 +394,27 @@ pub fn build(b: *std.Build) void {
     cli_arm64_coff_check.addFileArg(globals_arm64_windows_obj);
     test_step.dependOn(&cli_arm64_coff_check.step);
 
+    const fuzz_iterations = b.option(u32, "fuzz-iterations", "Fuzzing iterations per run") orelse 20;
+    const fuzz_seed = b.option(u64, "fuzz-seed", "Base seed for generated fuzz cases") orelse 1;
+    const igfuzz_mod = b.createModule(.{
+        .root_source_file = b.path("tools/igfuzz/main.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    const igfuzz = b.addExecutable(.{
+        .name = "igfuzz",
+        .root_module = igfuzz_mod,
+    });
+    b.installArtifact(igfuzz);
+    const fuzz_run = b.addRunArtifact(igfuzz);
+    fuzz_run.addArg("--ingot");
+    fuzz_run.addArtifactArg(cli);
+    fuzz_run.addArgs(&.{ "--iterations", b.fmt("{d}", .{fuzz_iterations}) });
+    fuzz_run.addArgs(&.{ "--seed", b.fmt("{d}", .{fuzz_seed}) });
+    fuzz_run.stdio = .inherit;
+    const fuzz_step = b.step("fuzz", "Run differential fuzzing with generated Mid IR");
+    fuzz_step.dependOn(&fuzz_run.step);
+
     const bench_mod = b.createModule(.{
         .root_source_file = b.path("bench/main.zig"),
         .target = target,
