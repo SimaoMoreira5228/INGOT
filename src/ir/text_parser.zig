@@ -43,6 +43,7 @@ pub const Error = error{
     TrailingTokens,
     InvalidGlobal,
     InvalidSourceFile,
+    InvalidAliasClass,
     InstructionOutsideBlock,
     OutOfMemory,
 };
@@ -206,6 +207,7 @@ pub const Parser = struct {
         if (tok.kind != .ident) return error.UnexpectedToken;
 
         if (eq(tok.text, "func")) return self.parseFunction();
+        if (eq(tok.text, "alias")) return self.parseAlias();
         if (eq(tok.text, "callconv")) return self.parseCallConv();
         if (eq(tok.text, "file")) return self.parseSourceFile();
         if (eq(tok.text, "global")) {
@@ -263,6 +265,20 @@ pub const Parser = struct {
             self.pos += 1;
             try out.append(self.gpa, tok.text);
         }
+    }
+
+    fn parseAlias(self: *Parser) Error!void {
+        try self.expectWord("alias");
+        const name_tok = try self.expect(.global);
+        var parent_name: ?[]const u8 = null;
+        if (self.match(.colon)) {
+            const parent_tok = try self.expect(.global);
+            parent_name = parent_tok.text;
+        }
+        _ = self.module.defineAliasClass(name_tok.text, parent_name) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            error.InvalidAliasClass => return error.InvalidAliasClass,
+        };
     }
 
     fn parseCallConv(self: *Parser) Error!void {

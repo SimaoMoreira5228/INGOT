@@ -246,6 +246,7 @@ fn emitVectorBody(st: *EmitState) std.mem.Allocator.Error!void {
                     .volatile_ = false,
                     .alias_class = access.alias_class,
                     .scope = access.scope,
+                    .scope_kind = access.scope_kind,
                 };
                 const loaded = try emitValue(
                     st,
@@ -270,6 +271,7 @@ fn emitVectorBody(st: *EmitState) std.mem.Allocator.Error!void {
                     .volatile_ = false,
                     .alias_class = access.alias_class,
                     .scope = access.scope,
+                    .scope_kind = access.scope_kind,
                 };
                 _ = try emitValue(
                     st,

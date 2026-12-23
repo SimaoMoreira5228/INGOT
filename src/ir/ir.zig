@@ -211,11 +211,18 @@ pub const CmpPred = enum {
     uno,
 };
 
+pub const ScopeKind = enum(u8) {
+    none,
+    alias,
+    no_alias,
+};
+
 pub const MemoryInfo = struct {
     alignment: u32 = 1,
     volatile_: bool = false,
     alias_class: u32 = 0,
     scope: u32 = 0,
+    scope_kind: ScopeKind = .none,
 };
 
 pub const AllocaInfo = struct {
@@ -493,6 +500,7 @@ pub const Module = struct {
     global_map: std.StringHashMap(*Global),
     callconv_map: std.StringHashMap(*CallConvDesc),
     alias_names: std.ArrayList([]const u8) = .empty,
+    alias_parents: std.ArrayList(u32) = .empty,
     alias_map: std.StringHashMap(u32),
     source_files: std.ArrayList([]const u8) = .empty,
     source_file_map: std.StringHashMap(u32),
@@ -558,12 +566,32 @@ pub const Module = struct {
 
     pub fn aliasClass(self: *Module, name: []const u8) !u32 {
         if (self.alias_map.get(name)) |id| return id;
+        return self.addAliasClassWithParent(name, 0);
+    }
+
+    pub fn addAliasClassWithParent(self: *Module, name: []const u8, parent: u32) !u32 {
+        if (name.len == 0) return error.InvalidAliasClass;
+        if (self.alias_map.contains(name)) return error.InvalidAliasClass;
+        if (parent >= self.alias_names.items.len or parent == self.alias_names.items.len) {
+            return error.InvalidAliasClass;
+        }
         const alloc = self.ctx.alloc;
         const id: u32 = @intCast(self.alias_names.items.len);
         const owned = try alloc.dupe(u8, name);
         try self.alias_names.append(alloc, owned);
+        try self.alias_parents.append(alloc, parent);
         try self.alias_map.put(owned, id);
         return id;
+    }
+
+    pub fn defineAliasClass(self: *Module, name: []const u8, parent_name: ?[]const u8) !u32 {
+        if (name.len == 0 or self.alias_map.contains(name)) return error.InvalidAliasClass;
+        var parent: u32 = 0;
+        if (parent_name) |parent_text| {
+            if (parent_text.len == 0 or std.mem.eql(u8, parent_text, name)) return error.InvalidAliasClass;
+            parent = try self.aliasClass(parent_text);
+        }
+        return self.addAliasClassWithParent(name, parent);
     }
 
     pub fn addSourceFile(self: *Module, name: []const u8) !u32 {
@@ -689,6 +717,7 @@ pub const Context = struct {
             .source_file_map = std.StringHashMap(u32).init(alloc),
         };
         try m.alias_names.append(alloc, "");
+        try m.alias_parents.append(alloc, 0);
         try m.alias_map.put("", 0);
         try self.modules.append(alloc, m);
         return m;

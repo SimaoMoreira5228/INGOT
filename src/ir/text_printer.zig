@@ -71,7 +71,13 @@ const Printer = struct {
             const name = self.module.alias_names.items[mem.alias_class];
             if (name.len > 0) try self.print(", class @{s}", .{name});
         }
-        if (mem.scope != 0) try self.print(", scope {d}", .{mem.scope});
+        if (mem.scope != 0) {
+            if (mem.scope_kind == .no_alias) {
+                try self.print(", noalias {d}", .{mem.scope});
+            } else {
+                try self.print(", scope {d}", .{mem.scope});
+            }
+        }
     }
 
     fn writeEdge(self: *Printer, edge: ir.Edge) !void {
@@ -97,6 +103,14 @@ const Printer = struct {
         for (self.module.source_files.items, 0..) |path, i| {
             try self.writeSpaces(indent);
             try self.print("file @{d} \"{s}\"\n", .{ i, path });
+        }
+        for (self.module.alias_names.items[1..], 1..) |name, id| {
+            if (id >= self.module.alias_parents.items.len) continue;
+            const parent = self.module.alias_parents.items[id];
+            if (parent == 0) continue;
+            if (parent >= self.module.alias_names.items.len) continue;
+            try self.writeSpaces(indent);
+            try self.print("alias @{s}: @{s}\n", .{ name, self.module.alias_names.items[parent] });
         }
         for (self.module.callconvs.items) |desc| {
             try self.writeCallConv(desc, indent);

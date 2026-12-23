@@ -28,6 +28,7 @@ pub const ResolvedAccess = struct {
     alignment: u32,
     alias_class: u32,
     scope: u32,
+    scope_kind: ir.ScopeKind,
     source_loc: ?ir.SourceLoc,
 };
 

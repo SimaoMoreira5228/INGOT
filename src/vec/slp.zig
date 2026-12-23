@@ -239,6 +239,7 @@ fn vectorizeGroup(
         const memory = storeMemory(entry.store) orelse return false;
         if (memory.alias_class != first_memory.alias_class) return false;
         if (memory.scope != first_memory.scope) return false;
+        if (memory.scope_kind != first_memory.scope_kind) return false;
         store_alignment = @min(store_alignment, memory.alignment);
     }
 
@@ -321,6 +322,7 @@ fn vectorizeGroup(
                     .volatile_ = false,
                     .alias_class = node.alias_class,
                     .scope = node.scope,
+                    .scope_kind = node.scope_kind,
                 };
                 const value = try func.newValue(.load, vec_ty, &.{pointer}, .{}, .{ .memory = memory });
                 value.source_loc = node.source_loc;
@@ -366,6 +368,7 @@ fn vectorizeGroup(
         .volatile_ = false,
         .alias_class = first_memory.alias_class,
         .scope = first_memory.scope,
+        .scope_kind = first_memory.scope_kind,
     };
     const vector_store = try func.newValue(
         .store,

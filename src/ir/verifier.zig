@@ -43,6 +43,7 @@ pub const Error = error{
     InvalidVector,
     InvalidSafepoint,
     InvalidBarrier,
+    InvalidAliasClass,
     OutOfMemory,
 };
 
@@ -52,6 +53,13 @@ const DefInfo = struct {
 };
 
 pub fn verifyModule(gpa: std.mem.Allocator, module: *Module) Error!void {
+    if (module.alias_names.items.len == 0) return error.InvalidAliasClass;
+    if (module.alias_names.items[0].len != 0) return error.InvalidAliasClass;
+    if (module.alias_parents.items.len != module.alias_names.items.len) return error.InvalidAliasClass;
+    if (module.alias_parents.items[0] != 0) return error.InvalidAliasClass;
+    for (module.alias_parents.items[1..], 1..) |parent, id| {
+        if (parent >= id) return error.InvalidAliasClass;
+    }
     callconv_mod.verifyModuleCallConvs(module) catch |err| switch (err) {
         error.DuplicateCallConv => return error.DuplicateCallConv,
         error.InvalidCallConv => return error.InvalidCallConv,
@@ -429,6 +437,8 @@ fn verifyValue(func: *Function, v: *Value) Error!void {
             if (v.ty.isVector()) try validateFixedVector(v.ty);
             if (v.extra != .memory) return error.InvalidExtra;
             if (v.extra.memory.alignment == 0 or !std.math.isPowerOfTwo(v.extra.memory.alignment)) return error.InvalidLoadStore;
+            if (v.extra.memory.alias_class >= func.module.alias_names.items.len) return error.InvalidLoadStore;
+            if ((v.extra.memory.scope == 0) != (v.extra.memory.scope_kind == .none)) return error.InvalidLoadStore;
         },
         .store => {
             try expectOperands(v, 2);
@@ -438,6 +448,8 @@ fn verifyValue(func: *Function, v: *Value) Error!void {
             if (v.operands[1].ty.isVector()) try validateFixedVector(v.operands[1].ty);
             if (v.extra != .memory) return error.InvalidExtra;
             if (v.extra.memory.alignment == 0 or !std.math.isPowerOfTwo(v.extra.memory.alignment)) return error.InvalidLoadStore;
+            if (v.extra.memory.alias_class >= func.module.alias_names.items.len) return error.InvalidLoadStore;
+            if ((v.extra.memory.scope == 0) != (v.extra.memory.scope_kind == .none)) return error.InvalidLoadStore;
         },
         .call => {
             if (v.extra != .call) return error.InvalidExtra;
