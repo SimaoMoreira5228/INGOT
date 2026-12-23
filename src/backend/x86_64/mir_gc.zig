@@ -41,6 +41,7 @@ pub fn emitLoadRef(ctx: anytype, inst: mir.Inst) !void {
     try ctx.emitJmp(done);
     try ctx.bindLabel(slow);
     try emitRuntimeCall(ctx, barriers.load_barrier_symbol);
+    try ctx.stackmap.record(ctx.enc.len());
     try ctx.bindLabel(done);
     try ctx.storeRaw(dst, .rax);
 }
@@ -62,5 +63,6 @@ pub fn emitStoreRef(ctx: anytype, inst: mir.Inst) !void {
     try ctx.emitJmp(done);
     try ctx.bindLabel(slow);
     try emitRuntimeCall(ctx, barriers.store_barrier_symbol);
+    try ctx.stackmap.record(ctx.enc.len());
     try ctx.bindLabel(done);
 }

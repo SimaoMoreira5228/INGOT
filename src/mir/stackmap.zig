@@ -304,7 +304,7 @@ fn computeCallRoots(arena: std.mem.Allocator, func: *const mir.Function) ![]Root
         while (index > 0) {
             index -= 1;
             const inst = &block.insts[index];
-            if (inst.op == .call) {
+            if (inst.op.isCallLike()) {
                 var vregs: std.ArrayList(mir.VReg) = .empty;
                 var derived_pairs: std.ArrayList(DerivedVRegs) = .empty;
                 for (live, 0..) |is_live, v| {

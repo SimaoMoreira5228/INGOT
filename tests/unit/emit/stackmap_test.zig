@@ -235,6 +235,39 @@ test "elf stackmaps encode derived root slot pairs for all targets" {
     }
 }
 
+const barrier_live_source =
+    \\func @barrier_live(%p: ref) -> ref gc "toy" {
+    \\entry:
+    \\  %slot = alloca.ref, align 8
+    \\  gc.store_ref %slot, %p
+    \\  %r = gc.load_ref %slot
+    \\  call.void @touch_ref(%p)
+    \\  ret %r
+    \\}
+    \\
+;
+
+test "elf stackmaps include live roots at barrier slow paths" {
+    for ([_]Arch{ .x86_64, .aarch64, .riscv64 }) |arch| {
+        var ctx = try ir.Context.init(alloc);
+        defer ctx.deinit();
+        const module = try text.parseModule(alloc, &ctx, barrier_live_source);
+        const bytes = try object.emitObjectBytesForArch(alloc, module, .{}, arch);
+        defer alloc.free(bytes);
+
+        const stackmap_section = findSection(bytes, ".ingot_stackmaps").?;
+        const decoded = try stackmap.decode(alloc, stackmap_section.bytes);
+        defer decoded.deinit(alloc);
+        try std.testing.expectEqual(@as(usize, 3), decoded.entries.len);
+        for (decoded.entries) |entry| {
+            try std.testing.expectEqual(@as(usize, 1), entry.roots.len);
+            try std.testing.expectEqual(@as(usize, 0), entry.derived.len);
+            try std.testing.expect(entry.roots[0] >= 0);
+            try std.testing.expect(@as(u32, @intCast(entry.roots[0])) < entry.frame_size);
+        }
+    }
+}
+
 test "gc barriers emit runtime symbol relocations for all targets" {
     const barriers = @import("../../../src/runtime/gc_barriers.zig");
     const names = [_][]const u8{
@@ -279,6 +312,17 @@ test "gc barriers emit runtime symbol relocations for all targets" {
 
         const decoded = try stackmap.decode(alloc, compiled.stackmaps);
         defer decoded.deinit(alloc);
-        try std.testing.expectEqual(@as(usize, 1), decoded.entries.len);
+        try std.testing.expectEqual(@as(usize, 3), decoded.entries.len);
+        for (decoded.entries, 0..) |entry, index| {
+            try std.testing.expect(entry.text_offset > 0);
+            try std.testing.expect(entry.text_offset <= compiled.text.len);
+            try std.testing.expect(entry.frame_size > 0);
+            if (index > 0) {
+                try std.testing.expect(decoded.entries[index - 1].text_offset < entry.text_offset);
+            }
+        }
+        try std.testing.expectEqual(@as(usize, 0), decoded.entries[0].roots.len);
+        try std.testing.expectEqual(@as(usize, 0), decoded.entries[1].roots.len);
+        try std.testing.expectEqual(@as(usize, 1), decoded.entries[2].roots.len);
     }
 }
