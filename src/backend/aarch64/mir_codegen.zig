@@ -169,25 +169,36 @@ fn emitRet(self: *Emitter, inst: mir.Inst) Error!void {
     _ = try mir_isel.requireOpName("ret", 0, &.{.RET});
     const ret_ty = self.func.ret_ty;
     var preserve_gpr: ?encode.Reg = null;
+    var preserve_gpr2: ?encode.Reg = null;
     var preserve_fpr: ?encode.FReg = null;
     if (ret_ty.kind != .void) {
-        if (inst.operands.len != 1) return error.Unsupported;
-        const value = inst.operands[0];
-        switch (ret_ty.kind) {
-            .float => {
-                try self.loadFloat(value, 0);
-                preserve_fpr = 0;
-            },
-            .int => {
-                try self.loadRaw(value, R.x0);
-                try self.canonicalizeReg(R.x0, ret_ty.bits);
-                preserve_gpr = R.x0;
-            },
-            .ptr, .ref => {
-                try self.loadRaw(value, R.x0);
-                preserve_gpr = R.x0;
-            },
-            else => return error.Unsupported,
+        if (self.func.ret_arity == 2) {
+            if (inst.operands.len != 2) return error.Unsupported;
+            try self.loadRaw(inst.operands[1], R.x1);
+            try self.canonicalizeReg(R.x1, self.func.vregs[inst.operands[1]].ty.bits);
+            try self.loadRaw(inst.operands[0], R.x0);
+            try self.canonicalizeReg(R.x0, ret_ty.bits);
+            preserve_gpr = R.x0;
+            preserve_gpr2 = R.x1;
+        } else {
+            if (inst.operands.len != 1) return error.Unsupported;
+            const value = inst.operands[0];
+            switch (ret_ty.kind) {
+                .float => {
+                    try self.loadFloat(value, 0);
+                    preserve_fpr = 0;
+                },
+                .int => {
+                    try self.loadRaw(value, R.x0);
+                    try self.canonicalizeReg(R.x0, ret_ty.bits);
+                    preserve_gpr = R.x0;
+                },
+                .ptr, .ref => {
+                    try self.loadRaw(value, R.x0);
+                    preserve_gpr = R.x0;
+                },
+                else => return error.Unsupported,
+            }
         }
     }
     if (!self.plan.isFast(self.current_block)) {
@@ -198,7 +209,7 @@ fn emitRet(self: *Emitter, inst: mir.Inst) Error!void {
         _ = try mir_isel.requireInst(.AUTIASP);
         try encode.encode_AUTIASP(self.enc);
     }
-    try hardening_emit.emitClearCallClobbered(self, preserve_gpr, preserve_fpr, &.{});
+    try hardening_emit.emitClearCallClobbered(self, preserve_gpr, preserve_gpr2, preserve_fpr, &.{});
     try encode.encode_RET(self.enc);
 }
 

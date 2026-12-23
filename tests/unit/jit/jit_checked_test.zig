@@ -78,7 +78,7 @@ test "jit lowers safe division checks and traps" {
     try std.testing.expectEqual(@as(i64, 5), nonnull(@intFromPtr(&local)));
 }
 
-test "codegen rejects tuple and bf16 values as unsupported" {
+test "codegen accepts tuple returns and rejects bf16 values" {
     var ctx = try ir.Context.init(std.testing.allocator);
     defer ctx.deinit();
     const tuple_source =
@@ -90,7 +90,16 @@ test "codegen rejects tuple and bf16 values as unsupported" {
         \\}
     ;
     const tuple_module = try text.parseModule(std.testing.allocator, &ctx, tuple_source);
-    try std.testing.expectError(error.Unsupported, codegen.compileModule(std.testing.allocator, tuple_module, .{}));
+    const compiled = try codegen.compileModule(std.testing.allocator, tuple_module, .{});
+    defer {
+        std.testing.allocator.free(compiled.text);
+        std.testing.allocator.free(compiled.functions);
+        std.testing.allocator.free(compiled.relocs);
+        std.testing.allocator.free(compiled.data);
+        std.testing.allocator.free(compiled.globals);
+        std.testing.allocator.free(compiled.traps);
+    }
+    try std.testing.expect(compiled.text.len > 0);
 
     const bf16_source =
         \\func @bf() -> bf16 {

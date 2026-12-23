@@ -757,7 +757,7 @@ pub const FnCompiler = struct {
         try self.restorePreserved();
         try encode.encode_MOV64rr(self.enc, .rsp, .rbp);
         try encode.encode_POP64r(self.enc, .rbp);
-        try hardening.emitClearCallClobbered(self, preserve_gpr, preserve_xmm, self.preserved);
+        try hardening.emitClearCallClobbered(self, preserve_gpr, null, preserve_xmm, self.preserved);
         try encode.encode_RET64(self.enc);
     }
 };

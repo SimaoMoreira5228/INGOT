@@ -123,6 +123,7 @@ fn isEffectful(op: mir.Op) bool {
         .gc_load_ref,
         .gc_store_ref,
         .call,
+        .call_second,
         .alloca,
         .udiv,
         .sdiv,
@@ -231,6 +232,9 @@ fn buildUnits(
             count = 2;
             effectful = true;
             dst = block.insts[index + 1].dst;
+        } else if (index + 1 < block.insts.len and inst.op == .call and block.insts[index + 1].op == .call_second) {
+            count = 2;
+            effectful = true;
         }
 
         var uses_list: std.ArrayList(UseEntry) = .empty;

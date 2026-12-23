@@ -691,7 +691,7 @@ pub fn loadWide(alloc: std.mem.Allocator, ty: *const Type, addr: usize) Error!Re
     const bytes = try alloc.alloc(u8, size);
     defer alloc.free(bytes);
     memory_mod.loadBytes(addr, bytes);
-    const limbs = try limbsFromBytes(alloc, ty, bytes);
+    const limbs = try limbsFromBytes(alloc, ty, bytes[0..ty.sizeBytes()]);
     return makeWideResult(ty, limbs);
 }
 
@@ -700,11 +700,10 @@ pub fn storeWide(alloc: std.mem.Allocator, ty: *const Type, addr: usize, stored:
     if (size == 0) return error.UnsupportedType;
     const bytes = try alloc.alloc(u8, size);
     defer alloc.free(bytes);
-    if (stored.poison) {
-        @memset(bytes, 0);
-    } else {
+    @memset(bytes, 0);
+    if (!stored.poison) {
         const limbs = try getLimbs(stored);
-        writeBytes(ty, limbs, bytes);
+        writeBytes(ty, limbs, bytes[0..ty.sizeBytes()]);
     }
     memory_mod.storeBytes(addr, bytes);
 }

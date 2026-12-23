@@ -763,7 +763,7 @@ pub const FnCompiler = struct {
         }
         try self.restorePreserved();
         try self.emitEpilogue();
-        try hardening_emit.emitClearCallClobbered(self, preserve_gpr, preserve_fpr, self.preserved);
+        try hardening_emit.emitClearCallClobbered(self, preserve_gpr, null, preserve_fpr, self.preserved);
         try encode.encode_RET(self.enc);
     }
 };

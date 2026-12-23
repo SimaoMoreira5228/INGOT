@@ -117,6 +117,7 @@ pub const Op = enum {
     ref_derive,
     gc_load_ref,
     gc_store_ref,
+    call_second,
 
     br,
     brif,
@@ -210,6 +211,7 @@ pub const Function = struct {
     name: []const u8,
     gc_strategy: ?[]const u8 = null,
     ret_ty: MirType,
+    ret_arity: u8 = 1,
     params: []VReg,
     entry: u32,
     blocks: []Block,

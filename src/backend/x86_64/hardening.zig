@@ -114,6 +114,7 @@ fn preservedHasXmm(preserved: []const abi.Preserved, xmm: u8) bool {
 pub fn emitClearCallClobbered(
     ctx: anytype,
     preserve_gpr: ?encode.Reg,
+    preserve_gpr2: ?encode.Reg,
     preserve_xmm: ?u8,
     preserved: []const abi.Preserved,
 ) !void {
@@ -121,6 +122,7 @@ pub fn emitClearCallClobbered(
     const gprs = [_]encode.Reg{ .rax, .rcx, .rdx, .rsi, .rdi, .r8, .r9, .r10, .r11 };
     for (gprs) |reg| {
         if (preserve_gpr) |keep| if (keep == reg) continue;
+        if (preserve_gpr2) |keep| if (keep == reg) continue;
         if (preservedHasGpr(preserved, reg)) continue;
         try encode.encode_XOR32rr(ctx.enc, reg, reg);
     }

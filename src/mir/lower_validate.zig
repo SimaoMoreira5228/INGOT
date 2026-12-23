@@ -104,7 +104,9 @@ fn vectorOpSupported(op: ir.Op, ty: *const Type, config: *const LowerConfig) boo
 }
 
 pub fn valueSupported(v: *const Value, config: *const LowerConfig) bool {
-    if (mirTypeOf(v.ty, config) == null) return false;
+    if (mirTypeOf(v.ty, config) == null) {
+        if (!(v.ty.isTuple() and v.op == .call)) return false;
+    }
     if (v.secret or v.frame_state.len != 0) return false;
 
     switch (v.op) {
@@ -213,17 +215,23 @@ pub fn valueSupported(v: *const Value, config: *const LowerConfig) bool {
         .extract => {
             if (v.operands.len != 1) return false;
             const source_ty = v.operands[0].ty;
+            const extract_index = switch (v.extra) {
+                .extract_index => |index| index,
+                else => return false,
+            };
+            if (source_ty.isTuple()) {
+                if (source_ty.elems.len < 1 or source_ty.elems.len > 2) return false;
+                if (extract_index >= source_ty.elems.len) return false;
+                if (!v.ty.eql(source_ty.elems[extract_index])) return false;
+                return scalarTypeSupported(v.ty, config);
+            }
             if (!source_ty.isVector()) return false;
             if (!vectorElemSupported(source_ty, config, false) and !vectorElemSupported(source_ty, config, true)) return false;
             if (!vectorOpSupported(.extract, source_ty, config)) return false;
             const elem = source_ty.elem orelse return false;
             if (!v.ty.eql(elem)) return false;
             if (!scalarTypeSupported(v.ty, config)) return false;
-            const lane = switch (v.extra) {
-                .extract_index => |index| index,
-                else => return false,
-            };
-            return lane < source_ty.lanes;
+            return extract_index < source_ty.lanes;
         },
         .insert => {
             if (v.operands.len != 2) return false;
@@ -335,8 +343,15 @@ pub fn valueSupported(v: *const Value, config: *const LowerConfig) bool {
                 else => return false,
             }
             if (info.tail) return false;
-            if (mirTypeOf(v.ty, config) == null) return false;
-            if (!v.ty.isVoid() and !scalarTypeSupported(v.ty, config)) return false;
+            if (v.ty.isTuple()) {
+                if (v.ty.elems.len < 1 or v.ty.elems.len > 2) return false;
+                for (v.ty.elems) |elem| {
+                    if (!scalarTypeSupported(elem, config)) return false;
+                }
+            } else {
+                if (mirTypeOf(v.ty, config) == null) return false;
+                if (!v.ty.isVoid() and !scalarTypeSupported(v.ty, config)) return false;
+            }
             const args: []const *Value = switch (info.callee) {
                 .indirect => blk: {
                     if (v.operands.len == 0) return false;
@@ -370,8 +385,10 @@ pub fn valueSupported(v: *const Value, config: *const LowerConfig) bool {
         .ret => {
             if (!v.ty.isVoid()) return false;
             if (v.operands.len == 0) return true;
-            if (v.operands.len != 1) return false;
-            return scalarTypeSupported(v.operands[0].ty, config);
+            if (v.operands.len == 1) return scalarTypeSupported(v.operands[0].ty, config);
+            if (v.operands.len != 2) return false;
+            return scalarTypeSupported(v.operands[0].ty, config) and
+                scalarTypeSupported(v.operands[1].ty, config);
         },
         .unreachable_ => {
             return v.operands.len == 0 and v.ty.isVoid();
@@ -395,8 +412,15 @@ pub fn supports(func: *const Function, config: *const LowerConfig) bool {
         .c => {},
         else => return false,
     }
-    if (mirTypeOf(func.ret_type, config) == null) return false;
-    if (func.ret_type.isVector()) return false;
+    if (func.ret_type.isTuple()) {
+        if (func.ret_type.elems.len < 1 or func.ret_type.elems.len > 2) return false;
+        for (func.ret_type.elems) |elem| {
+            if (!scalarTypeSupported(elem, config)) return false;
+        }
+    } else {
+        if (mirTypeOf(func.ret_type, config) == null) return false;
+        if (func.ret_type.isVector()) return false;
+    }
     if (func.entry == null) return false;
     if (func.next_block_id == 0) return false;
 

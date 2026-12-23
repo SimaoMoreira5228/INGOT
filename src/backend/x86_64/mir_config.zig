@@ -101,7 +101,7 @@ fn scheduleFrom(id: encode.InstId, op: mir.Op) sched_mod.InstSchedule {
         .fpext,
         .fptrunc,
         => result.unit = .fp,
-        .call => result.unit = .call,
+        .call, .call_second => result.unit = .call,
         else => {},
     }
     return result;
@@ -195,6 +195,7 @@ fn schedLookup(inst: *const mir.Inst) sched_mod.InstSchedule {
         .alloca => .LEA64rm,
         .global_addr => .LEA64rip,
         .call => .CALLrel32,
+        .call_second => .CALLrel32,
         .br => .JMPrel32,
         .brif => .JCCrel32,
         .ret => .RET64,

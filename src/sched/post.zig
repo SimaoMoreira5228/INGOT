@@ -188,6 +188,7 @@ fn isFusedBarrier(
             return true;
         }
     }
+    if (inst.op == .call and next.op == .call_second) return true;
     return false;
 }
 

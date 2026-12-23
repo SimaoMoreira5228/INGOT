@@ -34,6 +34,7 @@ pub fn emitZeroMemory(ctx: anytype, base: encode.Reg, bytes: u32) !void {
 pub fn emitClearCallClobbered(
     ctx: anytype,
     preserve_gpr: ?encode.Reg,
+    preserve_gpr2: ?encode.Reg,
     preserve_fpr: ?encode.FReg,
 ) !void {
     if (!ctx.hardening.clear_call_clobbered) return;
@@ -45,6 +46,7 @@ pub fn emitClearCallClobbered(
     };
     for (gprs) |reg| {
         if (preserve_gpr) |keep| if (keep == reg) continue;
+        if (preserve_gpr2) |keep| if (keep == reg) continue;
         try encode.encode_ADDI(ctx.enc, reg, R.zero, 0);
     }
 

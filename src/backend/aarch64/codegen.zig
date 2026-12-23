@@ -3,6 +3,7 @@ const ir = @import("../../ir/ir.zig");
 const types = @import("../../ir/types.zig");
 const verifier = @import("../../ir/verifier.zig");
 const opt = @import("../../opt/optimize.zig");
+const legalize = @import("../../opt/legalize.zig");
 const encode = @import("aarch64_gen");
 const abi = @import("abi.zig");
 const ct = @import("codegen_types.zig");
@@ -42,8 +43,9 @@ pub fn compileModule(gpa: std.mem.Allocator, module: *ir.Module, options: Compil
     try verifier.verifyModule(gpa, module);
     if (options.opt_level > 0) {
         try opt.optimizeModuleWithVecUnit(gpa, module, options.opt_level, targetVecUnit());
-        try verifier.verifyModule(gpa, module);
     }
+    _ = try legalize.legalizeModule(gpa, module, .{ .legal_widths = mir_config.lower_config.int_widths });
+    try verifier.verifyModule(gpa, module);
 
     var arena_state = std.heap.ArenaAllocator.init(gpa);
     defer arena_state.deinit();
@@ -156,8 +158,8 @@ fn compileGlobals(
     for (module.globals.items) |global| {
         if (global.is_extern) continue;
         if (global.ty.isVoid()) return error.Unsupported;
-        if (!typeSupported(global.ty)) return error.Unsupported;
-        const size: u64 = typeSize(global.ty);
+        if (!global.ty.isInt() and !typeSupported(global.ty)) return error.Unsupported;
+        const size: u64 = if (global.ty.isInt()) global.ty.storageSizeBytes() else typeSize(global.ty);
         if (size == 0) return error.Unsupported;
         const alignment = global.alignment;
         if (alignment == 0 or !std.math.isPowerOfTwo(alignment) or alignment > 4096) return error.Unsupported;

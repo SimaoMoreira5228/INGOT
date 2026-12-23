@@ -133,6 +133,7 @@ fn preservedHasFpr(preserved: []const abi.Preserved, fpr: encode.FReg) bool {
 pub fn emitClearCallClobbered(
     ctx: anytype,
     preserve_gpr: ?encode.Reg,
+    preserve_gpr2: ?encode.Reg,
     preserve_fpr: ?encode.FReg,
     preserved: []const abi.Preserved,
 ) !void {
@@ -142,6 +143,7 @@ pub fn emitClearCallClobbered(
     while (reg_index < 18) : (reg_index += 1) {
         const reg: encode.Reg = @intCast(reg_index);
         if (preserve_gpr) |keep| if (keep == reg) continue;
+        if (preserve_gpr2) |keep| if (keep == reg) continue;
         if (preservedHasGpr(preserved, reg)) continue;
         try encode.encode_ORR64rr(ctx.enc, reg, R.xzr, R.xzr);
     }
