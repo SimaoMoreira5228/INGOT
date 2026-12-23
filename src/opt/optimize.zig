@@ -25,6 +25,7 @@ const vec_unit = @import("vec_unit");
 const loops_mod = @import("../analysis/loops.zig");
 const remarks = @import("../diagnostics/remarks.zig");
 const safepoint_polls = @import("safepoint_polls.zig");
+const idiom = @import("idiom.zig");
 
 const max_iterations: usize = 16;
 
@@ -117,6 +118,11 @@ pub fn optimizeFunctionWithOptions(
 
         const reduced = try strength.reduceStrength(temp, func);
         changed = changed or reduced;
+
+        if (opt_level >= 2) {
+            const idiom_changed = try idiom.recognizeIdioms(temp, func);
+            changed = changed or idiom_changed;
+        }
 
         if (opt_level >= 3) {
             var has_loops = false;
