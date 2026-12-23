@@ -175,7 +175,8 @@ pub fn wideShift(l: anytype, op: ir.Op, a: []*Value, shift_limbs: []*Value, bits
     const word = try l.emit(.lshr, limb_ty, &.{ sh, shift6 }, .{}, .none, loc, false);
     const bit = try l.emit(.and_, limb_ty, &.{ sh, shift63 }, .{}, .none, loc, false);
     const bit_is_zero = try l.emit(.icmp, i1_ty, &.{ bit, zero }, .{}, .{ .cmp = .eq }, loc, false);
-    const inverse = try l.emit(.sub, limb_ty, &.{ shift64, bit }, .{}, .none, loc, false);
+    const raw_inverse = try l.emit(.sub, limb_ty, &.{ shift64, bit }, .{}, .none, loc, false);
+    const inverse = try l.emit(.select, limb_ty, &.{ bit_is_zero, zero, raw_inverse }, .{}, .none, loc, false);
 
     var sign_fill: *Value = zero;
     var source = a;

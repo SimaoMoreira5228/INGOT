@@ -1,6 +1,7 @@
 const std = @import("std");
 const ir = @import("../ir/ir.zig");
 const types = @import("../ir/types.zig");
+const wide_float = @import("wide_float.zig");
 
 const Type = types.Type;
 
@@ -418,15 +419,20 @@ pub fn evalBitcast(results: []?Result, v: *ir.Value) Error!Result {
     return makeResult(v.ty, x.bits, false);
 }
 
-pub fn evalIntToFloat(results: []?Result, v: *ir.Value) Error!Result {
+pub fn evalIntToFloat(alloc: std.mem.Allocator, results: []?Result, v: *ir.Value) Error!Result {
     const x = try getResult(results, v.operands[0]);
     if (x.poison) return poisonResult(v.ty);
 
     const from = v.operands[0].ty;
     if (!from.isInt()) return error.TypeMismatch;
-    if (from.bits == 0 or from.bits > 128) return error.UnsupportedType;
+    if (from.bits == 0 or from.bits > types.max_int_bits) return error.UnsupportedType;
     _ = try floatWidth(v.ty);
 
+    if (from.bits > 128) {
+        const limbs = x.wide orelse return error.InvalidOperand;
+        const raw = try wide_float.intToFloatRaw(alloc, from, limbs, v.op == .sitofp, v.ty);
+        return makeResult(v.ty, raw, false);
+    }
     const raw = if (v.op == .sitofp)
         try signedToFloatRaw(asSigned(x.bits, from.bits), v.ty)
     else
@@ -478,15 +484,20 @@ fn unsignedToFloatRaw(value: u128, to: *const Type) Error!u128 {
     };
 }
 
-pub fn evalFloatToInt(results: []?Result, v: *ir.Value) Error!Result {
+pub fn evalFloatToInt(alloc: std.mem.Allocator, results: []?Result, v: *ir.Value) Error!Result {
     const x = try getResult(results, v.operands[0]);
     if (x.poison) return poisonResult(v.ty);
 
     const from = v.operands[0].ty;
     if (!from.isFloat()) return error.TypeMismatch;
     if (!v.ty.isInt()) return error.TypeMismatch;
-    if (v.ty.bits == 0 or v.ty.bits > 128) return error.UnsupportedType;
+    if (v.ty.bits == 0 or v.ty.bits > types.max_int_bits) return error.UnsupportedType;
 
+    if (v.ty.bits > 128) {
+        const value = try f64FromBits(x.bits, from);
+        const limbs = try wide_float.floatToIntLimbs(alloc, v.ty.bits, value, v.op == .fptosi);
+        return .{ .ty = v.ty, .bits = 0, .wide = limbs, .poison = false };
+    }
     const raw = try floatToIntRaw(x.bits, from, v.ty.bits, v.op == .fptosi);
     return makeResult(v.ty, raw, false);
 }

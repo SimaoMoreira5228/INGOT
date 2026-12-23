@@ -302,8 +302,8 @@ fn evalScalarOp(alloc: std.mem.Allocator, results: []?Result, v: *ir.Value) Erro
             }
             break :blk try val.evalBitcast(results, v);
         },
-        .sitofp, .uitofp => val.evalIntToFloat(results, v),
-        .fptosi, .fptoui => val.evalFloatToInt(results, v),
+        .sitofp, .uitofp => val.evalIntToFloat(alloc, results, v),
+        .fptosi, .fptoui => val.evalFloatToInt(alloc, results, v),
         .fpext, .fptrunc => val.evalFloatConv(results, v),
         .select => blk: {
             if (wide_mod.isWideInt(v.ty)) {

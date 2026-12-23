@@ -297,8 +297,8 @@ fn evaluateOp(
         .fcmp => val.evalFcmp(results, value),
         .sext, .zext, .trunc => val.evalIntConv(results, value),
         .bitcast => val.evalBitcast(results, value),
-        .sitofp, .uitofp => val.evalIntToFloat(results, value),
-        .fptosi, .fptoui => val.evalFloatToInt(results, value),
+        .sitofp, .uitofp => val.evalIntToFloat(temp, results, value),
+        .fptosi, .fptoui => val.evalFloatToInt(temp, results, value),
         .fpext, .fptrunc => val.evalFloatConv(results, value),
         else => error.InvalidOperand,
     };

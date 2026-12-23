@@ -329,7 +329,7 @@ pub const Emitter = struct {
         self.labels.items[label] = self.enc.len();
     }
 
-    fn emitTrap(self: *Emitter, code: u16) Error!void {
+    pub fn emitTrap(self: *Emitter, code: u16) Error!void {
         const offset = self.enc.len();
         if (offset > std.math.maxInt(u32)) return error.OutputTooLarge;
         try self.traps.append(self.gpa, .{
@@ -442,7 +442,7 @@ pub const Emitter = struct {
                 try branch_emit.emitFusedBranch(self, .ne, info);
             },
             .ret => try frame_emit.emitRet(self, inst),
-            .unreachable_ => try self.emitTrap(0),
+            .unreachable_ => try self.emitTrap(inst.trap_code),
             else => return error.Unsupported,
         }
     }

@@ -18,6 +18,9 @@ const gc_barrier_harness = @embedFile("../fixtures/aarch64_e2e/gc_barrier_harnes
 const hardening_ir = @embedFile("../fixtures/aarch64_e2e/hardening.ig");
 const hardening_harness = @embedFile("../fixtures/aarch64_e2e/hardening_harness.c");
 
+const legalize_ir = @embedFile("../fixtures/aarch64_e2e/legalize.ig");
+const legalize_harness = @embedFile("../fixtures/aarch64_e2e/legalize_harness.c");
+
 fn toolAvailable(io: std.Io, argv: []const []const u8) !bool {
     const result = std.process.run(std.testing.allocator, io, .{ .argv = argv }) catch |err| switch (err) {
         error.FileNotFound => return false,
@@ -168,4 +171,9 @@ const rotate_harness =
 
 test "aarch64 rotate lowering runs under qemu" {
     try runAarch64CaseOptions(rotate_ir, rotate_harness, .{ .opt_level = 2 });
+}
+
+test "aarch64 legalization, wide returns, checked traps and conversions run under qemu" {
+    try runAarch64Case(legalize_ir, legalize_harness);
+    try runAarch64CaseOptions(legalize_ir, legalize_harness, .{ .opt_level = 2 });
 }

@@ -193,6 +193,7 @@ fn schedLookup(inst: *const mir.Inst) sched_mod.InstSchedule {
         .global_addr => .AUIPC,
         .call => .JALR,
         .call_second => .JALR,
+        .check_bounds => .SLT,
         .br => .JAL,
         .brif => .BNE,
         .ret => .JALR,

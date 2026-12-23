@@ -393,6 +393,15 @@ pub fn valueSupported(v: *const Value, config: *const LowerConfig) bool {
         .unreachable_ => {
             return v.operands.len == 0 and v.ty.isVoid();
         },
+        .trap => {
+            return v.operands.len == 0 and v.ty.isVoid();
+        },
+        .check_bounds => {
+            if (v.operands.len != 2 or !v.ty.isVoid()) return false;
+            if (!v.operands[0].ty.isInt() or !v.operands[1].ty.isInt()) return false;
+            if (!v.operands[0].ty.eql(v.operands[1].ty)) return false;
+            return scalarTypeSupported(v.operands[0].ty, config);
+        },
         .safepoint_poll => {
             return v.operands.len == 0 and v.ty.isVoid() and v.extra == .none;
         },

@@ -124,6 +124,7 @@ fn isEffectful(op: mir.Op) bool {
         .gc_store_ref,
         .call,
         .call_second,
+        .check_bounds,
         .alloca,
         .udiv,
         .sdiv,

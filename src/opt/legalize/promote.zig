@@ -3,6 +3,8 @@ const ir = @import("../../ir/ir.zig");
 const types = @import("../../ir/types.zig");
 const wide_arith = @import("wide_arith.zig");
 const wide_ops = @import("wide_ops.zig");
+const checked = @import("checked.zig");
+const float_convert = @import("float_convert.zig");
 const Value = ir.Value;
 const Type = types.Type;
 const Error = error{Unsupported} || std.mem.Allocator.Error;
@@ -312,6 +314,32 @@ pub fn rewritePointerAdd(l: anytype, v: *Value, loc: ?ir.SourceLoc) !void {
     try l.setSingle(v.id, v, v.ty);
 }
 
+fn isCheckedOverflow(op: ir.Op) bool {
+    return switch (op) {
+        .add_ovf_s,
+        .add_ovf_u,
+        .sub_ovf_s,
+        .sub_ovf_u,
+        .mul_ovf_s,
+        .mul_ovf_u,
+        => true,
+        else => false,
+    };
+}
+
+fn isCheckedTrap(op: ir.Op) bool {
+    return switch (op) {
+        .add_trap_s,
+        .add_trap_u,
+        .sub_trap_s,
+        .sub_trap_u,
+        .mul_trap_s,
+        .mul_trap_u,
+        => true,
+        else => false,
+    };
+}
+
 pub fn rewriteValue(l: anytype, v: *Value) !void {
     const orig_ty = v.ty;
     const loc = v.source_loc;
@@ -337,6 +365,18 @@ pub fn rewriteValue(l: anytype, v: *Value) !void {
                 return;
             }
         }
+    }
+    if (isCheckedOverflow(v.op)) {
+        try checked.rewriteOverflow(l, v, loc, secret);
+        return;
+    }
+    if (isCheckedTrap(v.op)) {
+        try checked.rewriteTrap(l, v, loc, secret);
+        return;
+    }
+    if (v.op == .check_bounds) {
+        try checked.rewriteCheckBounds(l, v, loc);
+        return;
     }
     if (v.op == .store) {
         const value_ty = l.origType(v.operands[1].id);
@@ -416,28 +456,37 @@ pub fn rewriteValue(l: anytype, v: *Value) !void {
             return;
         }
     }
-    if ((v.op == .sitofp or v.op == .uitofp) and l.origType(v.operands[0].id).isInt() and
-        !isLegalWidth(l.origType(v.operands[0].id).bits, l.config))
-    {
+    if (v.op == .sitofp or v.op == .uitofp) {
         const source = v.operands[0];
-        const src_bits = l.origType(source.id).bits;
-        const src_w = nextLegalWidth(src_bits, l.config) orelse return error.Unsupported;
-        if (src_w > (maxLegalWidth(l.config) orelse 0)) return error.Unsupported;
-        const src_rep = try l.repOf(source);
-        if (src_rep.vals.len != 1) return error.Unsupported;
-        const src_ty = try l.intType(src_w);
-        const operand = if (v.op == .sitofp)
-            try signExtendPromoted(l, src_rep.vals[0], src_bits, src_w, src_ty, loc)
-        else
-            src_rep.vals[0];
-        v.operands = try l.ctx().alloc.dupe(*Value, &.{operand});
-        v.flags = .{};
-        try l.func.appendInst(l.block, v);
-        try l.setSingle(v.id, v, orig_ty);
-        return;
+        const source_ty = l.origType(source.id);
+        const src_bits = source_ty.bits;
+        if (source_ty.isInt() and l.isWideBits(src_bits)) {
+            try float_convert.rewriteIntToFloat(l, v, src_bits, loc, secret);
+            return;
+        }
+        if (source_ty.isInt() and !isLegalWidth(src_bits, l.config)) {
+            const src_w = nextLegalWidth(src_bits, l.config) orelse return error.Unsupported;
+            if (src_w > (maxLegalWidth(l.config) orelse 0)) return error.Unsupported;
+            const src_rep = try l.repOf(source);
+            if (src_rep.vals.len != 1) return error.Unsupported;
+            const src_ty = try l.intType(src_w);
+            const operand = if (v.op == .sitofp)
+                try signExtendPromoted(l, src_rep.vals[0], src_bits, src_w, src_ty, loc)
+            else
+                src_rep.vals[0];
+            v.operands = try l.ctx().alloc.dupe(*Value, &.{operand});
+            v.flags = .{};
+            try l.func.appendInst(l.block, v);
+            try l.setSingle(v.id, v, orig_ty);
+            return;
+        }
     }
     if (v.op == .fptosi or v.op == .fptoui) {
         if (!orig_ty.isInt()) return error.Unsupported;
+        if (l.isWideBits(orig_ty.bits)) {
+            try float_convert.rewriteFloatToInt(l, v, orig_ty.bits, loc, secret);
+            return;
+        }
         if (!isLegalWidth(orig_ty.bits, l.config)) {
             const bits = orig_ty.bits;
             const width = nextLegalWidth(bits, l.config) orelse return error.Unsupported;
@@ -680,27 +729,6 @@ pub fn rewriteValue(l: anytype, v: *Value) !void {
             try l.func.appendInst(l.block, v);
             try l.setSingle(v.id, v, orig_ty);
         },
-        .check_bounds => {
-            const lhs = (try l.repOf(v.operands[0])).vals[0];
-            const rhs = (try l.repOf(v.operands[1])).vals[0];
-            v.ty = try l.voidType();
-            v.operands = try l.ctx().alloc.dupe(*Value, &.{ lhs, rhs });
-            try l.func.appendInst(l.block, v);
-            try l.setSingle(v.id, v, orig_ty);
-        },
-        .add_ovf_s,
-        .add_ovf_u,
-        .sub_ovf_s,
-        .sub_ovf_u,
-        .mul_ovf_s,
-        .mul_ovf_u,
-        .add_trap_s,
-        .add_trap_u,
-        .sub_trap_s,
-        .sub_trap_u,
-        .mul_trap_s,
-        .mul_trap_u,
-        => return error.Unsupported,
         .fptosi, .fptoui => {
             const source = v.operands[0];
             const source_rep = try l.repOf(source);

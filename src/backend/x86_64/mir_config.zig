@@ -196,6 +196,7 @@ fn schedLookup(inst: *const mir.Inst) sched_mod.InstSchedule {
         .global_addr => .LEA64rip,
         .call => .CALLrel32,
         .call_second => .CALLrel32,
+        .check_bounds => .CMP64rr,
         .br => .JMPrel32,
         .brif => .JCCrel32,
         .ret => .RET64,

@@ -2,9 +2,8 @@ const std = @import("std");
 const ir = @import("../ir/ir.zig");
 const types = @import("../ir/types.zig");
 const edit = @import("edit.zig");
-const wide_arith = @import("legalize/wide_arith.zig");
-const wide_ops = @import("legalize/wide_ops.zig");
 const promote = @import("legalize/promote.zig");
+const wide_return = @import("legalize/wide_return.zig");
 
 const Value = ir.Value;
 const Block = ir.Block;
@@ -70,8 +69,32 @@ fn typeNeedsLegalization(ty: *const Type, config: Config) bool {
     return false;
 }
 
+fn returnUsesHiddenBuffer(ty: *const Type, config: Config) bool {
+    return wide_return.usesHiddenBuffer(ty, maxLegalWidth(config) orelse 0);
+}
+
+fn isCheckedArithmetic(op: ir.Op) bool {
+    return switch (op) {
+        .add_ovf_s,
+        .add_ovf_u,
+        .sub_ovf_s,
+        .sub_ovf_u,
+        .mul_ovf_s,
+        .mul_ovf_u,
+        .add_trap_s,
+        .add_trap_u,
+        .sub_trap_s,
+        .sub_trap_u,
+        .mul_trap_s,
+        .mul_trap_u,
+        => true,
+        else => false,
+    };
+}
+
 fn functionNeedsLegalization(func: *const Function, config: Config) bool {
     if (typeNeedsLegalization(func.ret_type, config)) return true;
+    if (returnUsesHiddenBuffer(func.ret_type, config)) return true;
     for (func.params.items) |param| {
         if (typeNeedsLegalization(param.ty, config)) return true;
     }
@@ -82,6 +105,8 @@ fn functionNeedsLegalization(func: *const Function, config: Config) bool {
         var cur = block.first;
         while (cur) |v| : (cur = v.next) {
             if (typeNeedsLegalization(v.ty, config)) return true;
+            if (isCheckedArithmetic(v.op)) return true;
+            if (returnUsesHiddenBuffer(v.ty, config)) return true;
         }
     }
     return false;
@@ -111,6 +136,7 @@ const Legalizer = struct {
     orig_block_params: [][]*Value,
     entry_consts: std.ArrayList(*Value),
     limb_consts: std.AutoHashMapUnmanaged(u64, *Value) = .empty,
+    hidden_ret_buf: ?*Value = null,
     block: *Block = undefined,
 
     pub fn ctx(self: *Legalizer) *ir.Context {
@@ -138,6 +164,47 @@ const Legalizer = struct {
         };
     }
 
+    pub fn ptrType(self: *Legalizer) Error!*const Type {
+        return self.ctx().typePtr(0) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => return error.Unsupported,
+        };
+    }
+
+    pub fn floatType(self: *Legalizer, bits: u16) Error!*const Type {
+        return self.ctx().typeFloat(bits) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => return error.Unsupported,
+        };
+    }
+
+    pub fn setOverflowTuple(
+        self: *Legalizer,
+        id: u32,
+        result_vals: []*Value,
+        result_ty: *const Type,
+        overflow: *Value,
+    ) Error!void {
+        const flat = try self.alloc.alloc(*Value, result_vals.len + 1);
+        @memcpy(flat[0..result_vals.len], result_vals);
+        flat[result_vals.len] = overflow;
+        const ranges = try self.alloc.alloc(LeafRange, 2);
+        ranges[0] = .{
+            .start = 0,
+            .len = result_vals.len,
+            .bits = result_ty.bits,
+            .ty = result_ty,
+        };
+        const flag_ty = try self.intType(1);
+        ranges[1] = .{
+            .start = result_vals.len,
+            .len = 1,
+            .bits = 1,
+            .ty = flag_ty,
+        };
+        self.tuple_reps[id] = .{ .flat = flat, .ranges = ranges };
+    }
+
     pub fn limbBits(self: *const Legalizer) u16 {
         return maxLegalWidth(self.config) orelse 0;
     }
@@ -163,6 +230,7 @@ const Legalizer = struct {
 
     pub fn leafTypeForElement(self: *Legalizer, ty: *const Type) Error!*const Type {
         if (!ty.isInt()) return ty;
+        if (self.isWideBits(ty.bits)) return self.limbType();
         if (!isLegalWidth(ty.bits, self.config)) {
             const w = nextLegalWidth(ty.bits, self.config) orelse return error.Unsupported;
             if (w > self.limbBits()) return self.limbType();
@@ -371,6 +439,10 @@ const Legalizer = struct {
                     const rep = try self.repOf(operand);
                     for (rep.vals) |value| try flat.append(self.alloc, value);
                 }
+                if (self.hidden_ret_buf != null) {
+                    try wide_return.rewriteRet(self, v, flat.items);
+                    return;
+                }
                 v.operands = try self.ctx().alloc.dupe(*Value, flat.items);
                 try self.func.appendInst(self.block, v);
                 try self.setSingle(v.id, v, orig_ty);
@@ -396,6 +468,7 @@ const Legalizer = struct {
         };
 
         var needs_rewrite = typeNeedsLegalization(orig_ty, self.config);
+        if (returnUsesHiddenBuffer(orig_ty, self.config)) needs_rewrite = true;
         for (v.operands) |operand| {
             if (typeNeedsLegalization(self.origType(operand.id), self.config)) needs_rewrite = true;
         }
@@ -415,6 +488,11 @@ const Legalizer = struct {
             for (rep.vals) |value| try flat.append(self.alloc, value);
         }
         const flat_ops = try self.ctx().alloc.dupe(*Value, flat.items);
+
+        if (returnUsesHiddenBuffer(orig_ty, self.config)) {
+            try wide_return.rewriteCall(self, v, orig_ty, info, flat_ops, loc, secret);
+            return;
+        }
 
         if (orig_ty.isVoid()) {
             v.operands = flat_ops;
@@ -527,8 +605,15 @@ const Legalizer = struct {
         self.orig_block_params = orig_block_params;
         self.orig_ret_type = func.ret_type;
 
+        const orig_ret = self.orig_ret_type;
+        const hidden_ret = returnUsesHiddenBuffer(orig_ret, self.config);
+
         var new_func_params: std.ArrayList(*Value) = .empty;
         defer new_func_params.deinit(self.alloc);
+        if (hidden_ret) {
+            const buf = try wide_return.createHiddenParam(self);
+            try new_func_params.append(self.alloc, buf);
+        }
         const limb_ty = try self.limbType();
         for (func.params.items) |param| {
             const orig_ty = param.ty;
@@ -558,8 +643,9 @@ const Legalizer = struct {
         try func.params.appendSlice(self.ctx().alloc, new_func_params.items);
         for (func.params.items, 0..) |param, i| param.param_index = @intCast(i);
 
-        const orig_ret = self.orig_ret_type;
-        if (orig_ret.isInt() and !isLegalWidth(orig_ret.bits, self.config)) {
+        if (hidden_ret) {
+            func.ret_type = try self.voidType();
+        } else if (orig_ret.isInt() and !isLegalWidth(orig_ret.bits, self.config)) {
             if (self.isWideBits(orig_ret.bits)) {
                 const count = self.wideSlotCount(orig_ret.bits);
                 const elems = try self.alloc.alloc(*const Type, count);

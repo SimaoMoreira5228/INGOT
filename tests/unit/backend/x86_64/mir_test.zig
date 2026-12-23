@@ -52,7 +52,7 @@ test "mir supports scalar C functions and rejects fallback features" {
         var fb = try FunctionBuilder.init(trap_fn);
         _ = try fb.trap(1);
     }
-    try std.testing.expect(!mir_codegen.supports(trap_fn));
+    try std.testing.expect(mir_codegen.supports(trap_fn));
 
     const bounds = try mod.createFunction("bounds", .c, &.{ i64_ty, i64_ty }, i64_ty);
     {
@@ -62,7 +62,7 @@ test "mir supports scalar C functions and rejects fallback features" {
         _ = try fb.checkBounds(try fb.use(i), try fb.use(len), 1);
         _ = try fb.ret(try fb.use(i));
     }
-    try std.testing.expect(!mir_codegen.supports(bounds));
+    try std.testing.expect(mir_codegen.supports(bounds));
 
     const secret = try mod.createFunction("secret", .c, &.{i64_ty}, i64_ty);
     {

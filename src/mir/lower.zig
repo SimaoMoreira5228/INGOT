@@ -523,6 +523,19 @@ fn lowerInst(
         .unreachable_ => {
             return .{ .op = .unreachable_, .ty = ty, .source_loc = v.source_loc };
         },
+        .trap => {
+            return .{ .op = .unreachable_, .ty = ty, .trap_code = v.trap_code, .source_loc = v.source_loc };
+        },
+        .check_bounds => {
+            const operands = try mapOperands(arena, v.operands, map);
+            return .{
+                .op = .check_bounds,
+                .ty = ty,
+                .operands = operands,
+                .trap_code = v.trap_code,
+                .source_loc = v.source_loc,
+            };
+        },
         .gc_load_ref => {
             const operands = try mapOperands(arena, v.operands, map);
             return .{
