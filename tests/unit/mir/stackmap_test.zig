@@ -40,6 +40,15 @@ const CallSite = struct {
     index: u32,
 };
 
+fn findOp(func: *const mir.Function, op: mir.Op) ?CallSite {
+    for (func.blocks, 0..) |block, block_index| {
+        for (block.insts, 0..) |inst, index| {
+            if (inst.op == op) return .{ .block = @intCast(block_index), .index = @intCast(index) };
+        }
+    }
+    return null;
+}
+
 fn findCall(func: *const mir.Function, symbol: []const u8) ?CallSite {
     for (func.blocks, 0..) |block, block_index| {
         for (block.insts, 0..) |inst, index| {
@@ -153,6 +162,94 @@ test "stackmap liveness finds live ref roots and excludes dead refs and call res
     try std.testing.expectEqual(poll_site.block, sites[3].block);
     try std.testing.expectEqual(poll_site.index, sites[3].inst_index);
     try std.testing.expectEqualSlices(i32, &[_]i32{frame.value_disp[value_made]}, sites[3].roots);
+}
+
+const barrier_roots_source =
+    \\func @barrier_roots(%base: ref, %other: ref) -> ref gc "toy" {
+    \\entry:
+    \\  %slot = alloca.ref, align 8
+    \\  %off = const.i64 8
+    \\  %derived = ref.derive %base, %off
+    \\  gc.store_ref %slot, %other
+    \\  %loaded = gc.load_ref %slot
+    \\  call.void @sink_ref(%derived, %loaded)
+    \\  ret %base
+    \\}
+    \\
+;
+
+test "gc barrier slow paths create root sites for live references" {
+    var ctx = try ir.Context.init(alloc);
+    defer ctx.deinit();
+    const module = try text.parseModule(alloc, &ctx, barrier_roots_source);
+    const func = module.findFunction("barrier_roots").?;
+
+    var arena_state = std.heap.ArenaAllocator.init(alloc);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const mir_func = try mir_lower.lower(arena, func, &mir_config.lower_config);
+    try mir_opt.optimize(arena, mir_func, &mir_config.opt_config);
+
+    const value_base = mir_func.value_vregs[findValue(func, "base").id];
+    const value_derived = mir_func.value_vregs[findValue(func, "derived").id];
+    const pre = try mir_stackmap.analyzeForAlloc(arena, mir_func);
+    try std.testing.expect(pre.forced[value_base]);
+    try std.testing.expect(pre.forced[value_derived]);
+
+    const store_site = findOp(mir_func, .gc_store_ref).?;
+    const load_site = findOp(mir_func, .gc_load_ref).?;
+    const sink_site = findCall(mir_func, "sink_ref").?;
+    try std.testing.expectEqual(@as(usize, 3), pre.sites.len);
+
+    const alloc_slots = try regalloc.allocateWithOptions(
+        arena,
+        mir_func,
+        &mir_config.target_config,
+        .{ .opt_level = 0, .force_slots = pre.forced },
+    );
+    var max_params: usize = 0;
+    for (mir_func.blocks) |block| {
+        max_params = @max(max_params, block.params.len);
+    }
+    const frame = try mir_frame.layoutFrame(
+        arena,
+        mir_func,
+        &alloc_slots,
+        max_params,
+        &mir_config.target_config,
+    );
+    const sites = try mir_stackmap.computeRootSites(
+        arena,
+        mir_func,
+        frame.value_disp,
+        alloc_slots.locations,
+    );
+    try std.testing.expectEqual(@as(usize, 3), sites.len);
+
+    const base_disp = frame.value_disp[value_base];
+    const derived_disp = frame.value_disp[value_derived];
+    const pair_roots = sortTwo(base_disp, derived_disp);
+
+    for ([_]CallSite{ store_site, load_site }) |site| {
+        var matched = false;
+        for (sites) |root_site| {
+            if (root_site.block != site.block or root_site.inst_index != site.index) continue;
+            try std.testing.expectEqualSlices(i32, &pair_roots, root_site.roots);
+            try std.testing.expectEqual(@as(usize, 1), root_site.derived.len);
+            try std.testing.expectEqual(derived_disp, root_site.derived[0].derived_slot);
+            try std.testing.expectEqual(base_disp, root_site.derived[0].base_slot);
+            matched = true;
+        }
+        try std.testing.expect(matched);
+    }
+
+    var sink_matched = false;
+    for (sites) |root_site| {
+        if (root_site.block != sink_site.block or root_site.inst_index != sink_site.index) continue;
+        try std.testing.expectEqualSlices(i32, &[_]i32{base_disp}, root_site.roots);
+        sink_matched = true;
+    }
+    try std.testing.expect(sink_matched);
 }
 
 test "non-gc functions produce no roots or forced slots" {

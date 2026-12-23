@@ -550,7 +550,7 @@ pub const Emitter = struct {
                     }
                 }
             }
-            if (inst.op == .call and self.func.gc_strategy != null) {
+            if (inst.op.isCallLike() and self.func.gc_strategy != null) {
                 const site = mir_stackmap.siteAt(
                     self.root_sites,
                     block_index,
