@@ -16,6 +16,8 @@ const mir_analysis = @import("../../mir/analysis.zig");
 const mir_edges = @import("mir_edges.zig");
 const shrink = @import("../../mir/frame/shrink.zig");
 const mir_emit = @import("mir_emit.zig");
+const hardening_mod = @import("../../mir/frame/hardening.zig");
+const hardening_emit = @import("hardening.zig");
 const mir_debug = @import("../../mir/debug.zig");
 const debug_info = @import("../../emit/dwarf/debug_info.zig");
 const runtime_stackmap = @import("../../runtime/stackmap.zig");
@@ -116,7 +118,11 @@ fn addSp(self: *Emitter, bytes: u32) Error!void {
 fn emitFramePrologue(self: *Emitter) Error!void {
     try encode.encode_STP64pre(self.enc, R.x29, R.x30, R.sp, -16);
     try encode.encode_ADD64ri(self.enc, R.x29, R.sp, 0);
-    try subSp(self, self.total_frame);
+    if (self.hardening.stack_clash and self.total_frame > 4096) {
+        try hardening_emit.emitStackProbe(self, self.total_frame, R.x16);
+    } else {
+        try subSp(self, self.total_frame);
+    }
 
     for (mir_config.callee_gprs, 0..) |id, i| {
         if (!self.alloc.callee_used[i]) continue;
@@ -133,6 +139,7 @@ fn emitFramePrologue(self: *Emitter) Error!void {
 fn emitPrologue(self: *Emitter) Error!void {
     try emitFramePrologue(self);
     try spillParams(self);
+    if (self.guard_symbol) |symbol| try hardening_emit.emitMirCanaryInit(self, symbol);
 }
 
 fn emitFrameEpilogue(self: *Emitter) Error!void {
@@ -175,7 +182,12 @@ fn emitRet(self: *Emitter, inst: mir.Inst) Error!void {
         }
     }
     if (!self.plan.isFast(self.current_block)) {
+        if (self.guard_symbol) |symbol| try hardening_emit.emitMirCanaryCheck(self, symbol);
         try emitFrameEpilogue(self);
+    }
+    if (self.hardening.pac) {
+        _ = try mir_isel.requireInst(.AUTIASP);
+        try encode.encode_AUTIASP(self.enc);
     }
     try encode.encode_RET(self.enc);
 }
@@ -274,6 +286,7 @@ fn emitBlock(self: *Emitter, block_index: u32) Error!void {
     if (self.plan.prologue_block) |prologue_block| {
         if (prologue_block == block_index) {
             try emitFramePrologue(self);
+            if (self.guard_symbol) |symbol| try hardening_emit.emitMirCanaryInit(self, symbol);
             self.prologue_end = self.enc.len() - self.start;
         }
     }
@@ -346,6 +359,7 @@ pub fn compileFunction(
     recorder: debug_info.Recorder,
     opt_level: u8,
     target_config: *const mir_target.Config,
+    hardening: ct.HardeningOptions,
 ) Error!FunctionInfo {
     const mir_func = try mir_lower.lower(arena, func, &mir_config.lower_config);
     try mir_opt.optimize(arena, mir_func, &mir_config.opt_config);
@@ -367,13 +381,19 @@ pub fn compileFunction(
     for (mir_func.blocks) |block| {
         max_params = @max(max_params, block.params.len);
     }
-    const frame = try mir_frame.layoutFrame(
+    const want_canary = hardening.stack_protector and hardening_mod.mirNeedsCanary(mir_func);
+    const frame = try mir_frame.layoutFrameWithCanary(
         arena,
         mir_func,
         &alloc,
         max_params,
         target_config,
+        want_canary,
     );
+    const guard_symbol: ?[]const u8 = if (want_canary)
+        (try hardening_mod.guardForModule(func.module)).name
+    else
+        null;
     if (opt_level >= 1) {
         if (target_config.sched_model) |model| {
             const sched_config = mir_sched.Config.fromTarget(target_config);
@@ -439,11 +459,21 @@ pub fn compileFunction(
             .enabled = mir_func.gc_strategy != null,
         },
         .root_sites = root_sites,
+        .hardening = hardening,
+        .guard_symbol = guard_symbol,
     };
     for (mir_func.blocks) |_| {
         try self.labels.append(arena, ct.no_label);
     }
 
+    if (hardening.bti) {
+        _ = try mir_isel.requireInst(.BTI);
+        try encode.encode_BTI(enc);
+    }
+    if (hardening.pac) {
+        _ = try mir_isel.requireInst(.PACIASP);
+        try encode.encode_PACIASP(enc);
+    }
     if (plan.frameless or plan.prologue_block != null) {
         try spillParams(&self);
     } else {

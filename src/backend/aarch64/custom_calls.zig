@@ -35,6 +35,9 @@ pub fn emitJumpSymbol(ctx: anytype, symbol: []const u8) !void {
 pub fn leaveFrame(ctx: anytype) !void {
     try encode.encode_ADD64ri(ctx.enc, R.sp, R.x29, 0);
     try encode.encode_LDP64post(ctx.enc, R.x29, R.x30, R.sp, 16);
+    if (ctx.hardening.pac) {
+        try encode.encode_AUTIASP(ctx.enc);
+    }
 }
 
 fn usesArgGpr(arg_regs: []const Reg, reg: Reg) bool {

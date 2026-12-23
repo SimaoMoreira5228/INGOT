@@ -7,6 +7,8 @@ const mir_isel = @import("mir_isel.zig");
 const abi = @import("abi.zig");
 const ct = @import("codegen_types.zig");
 const debug_info = @import("../../emit/dwarf/debug_info.zig");
+const hardening_mod = @import("../../mir/frame/hardening.zig");
+const hardening = @import("hardening.zig");
 
 const Type = types.Type;
 const Value = ir.Value;
@@ -48,6 +50,9 @@ pub const FnCompiler = struct {
     preserved: []abi.Preserved,
     preserve_slots: []u32,
     recorder: debug_info.Recorder,
+    hardening: ct.HardeningOptions,
+    guard_symbol: ?[]const u8 = null,
+    canary_slot: u32 = no_slot,
 
     pub fn layout(self: *FnCompiler) Error!u32 {
         for (self.func.values.items) |v| {
@@ -131,6 +136,14 @@ pub const FnCompiler = struct {
                 if (cursor > max_frame_size) return error.OutputTooLarge;
                 self.preserve_slots[i] = @intCast(cursor);
             }
+        }
+
+        if (self.hardening.stack_protector and has_alloca) {
+            cursor = alignUpU64(cursor, 8);
+            cursor += 8;
+            if (cursor > max_frame_size) return error.OutputTooLarge;
+            self.canary_slot = @intCast(cursor);
+            self.guard_symbol = (try hardening_mod.guardForModule(self.func.module)).name;
         }
 
         const frame_align: u64 = if (self.custom) |conv|
@@ -243,11 +256,67 @@ pub const FnCompiler = struct {
         }
     }
 
+    fn isArgReg(self: *const FnCompiler, reg: Reg) bool {
+        if (self.custom) |conv| {
+            for (conv.args) |arg| {
+                if (arg == reg) return true;
+            }
+            return false;
+        }
+        for (int_arg_regs) |arg| {
+            if (arg == reg) return true;
+        }
+        return false;
+    }
+
+    fn isPreservedReg(self: *const FnCompiler, reg: Reg) bool {
+        for (self.preserved) |item| {
+            switch (item) {
+                .gpr => |preserved| if (preserved == reg) return true,
+                .xmm => {},
+            }
+        }
+        return false;
+    }
+
+    fn stackProbeScratch(self: *const FnCompiler, slot: usize) Error!Reg {
+        const candidates = [_]Reg{ .r11, .r10, .rax, .rcx, .rdx, .rsi, .rdi, .r8, .r9 };
+        var found: usize = 0;
+        for (candidates) |reg| {
+            if (self.isArgReg(reg) or self.isPreservedReg(reg)) continue;
+            if (found == slot) return reg;
+            found += 1;
+        }
+        return error.Unsupported;
+    }
+
+    fn emitCanaryInit(self: *FnCompiler) Error!void {
+        if (self.canary_slot == no_slot) return;
+        const symbol = self.guard_symbol orelse return error.MissingSlot;
+        const disp: i32 = -@as(i32, @intCast(self.canary_slot));
+        try hardening.emitCanaryInit(self, symbol, .rbp, disp);
+    }
+
+    fn emitCanaryCheck(self: *FnCompiler) Error!void {
+        if (self.canary_slot == no_slot) return;
+        const symbol = self.guard_symbol orelse return error.MissingSlot;
+        const disp: i32 = -@as(i32, @intCast(self.canary_slot));
+        try hardening.emitCanaryCheck(self, symbol, .rbp, disp);
+    }
+
     pub fn emitPrologue(self: *FnCompiler, frame: u32) Error!void {
+        if (self.hardening.cet) {
+            _ = try mir_isel.requireInst(.ENDBR64);
+            try encode.encode_ENDBR64(self.enc);
+        }
         try encode.encode_PUSH64r(self.enc, .rbp);
         try encode.encode_MOV64rr(self.enc, .rbp, .rsp);
         if (frame > 0) {
-            if (frame <= 127) {
+            if (self.hardening.stack_clash and frame > 4096) {
+                const counter = try self.stackProbeScratch(0);
+                const zero = try self.stackProbeScratch(1);
+                try hardening.emitStackProbe(self, frame, counter, zero);
+            } else if (frame <= 127) {
                 try encode.encode_SUB64ri8(self.enc, .rsp, @intCast(frame));
             } else {
                 try encode.encode_SUB64ri32(self.enc, .rsp, @bitCast(frame));
@@ -260,6 +329,7 @@ pub const FnCompiler = struct {
             }
         }
         try self.spillParams();
+        try self.emitCanaryInit();
     }
 
     fn savePreserved(self: *FnCompiler) Error!void {
@@ -642,6 +712,7 @@ pub const FnCompiler = struct {
             }
         }
 
+        try self.emitCanaryCheck();
         if (self.custom) |conv| {
             const loc = try conv.returnLocation(self.func.ret_type);
             switch (loc) {

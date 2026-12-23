@@ -14,6 +14,21 @@ target aarch64 {
     sched: alu, lat 1
     asm: "nop"
   }
+  inst BTI() {
+    encode: 0xD503245F
+    sched: control, lat 1
+    asm: "bti c"
+  }
+  inst PACIASP() {
+    encode: 0xD503233F
+    sched: alu, lat 1
+    asm: "paciasp"
+  }
+  inst AUTIASP() {
+    encode: 0xD50323BF
+    sched: control, lat 1
+    asm: "autiasp"
+  }
   inst RET() {
     encode: 0xD65F03C0
     sched: control, lat 1

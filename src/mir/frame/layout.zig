@@ -11,6 +11,7 @@ pub const FrameInfo = struct {
     alloca_disp: []i32,
     temp_disp: []i32,
     scratch_disp: i32 = no_disp,
+    canary_disp: i32 = no_disp,
     frame_size: u32,
 };
 
@@ -24,6 +25,17 @@ pub fn layoutFrame(
     alloc: *const regalloc.Alloc,
     max_params: usize,
     config: *const target.Config,
+) !FrameInfo {
+    return layoutFrameWithCanary(arena, func, alloc, max_params, config, false);
+}
+
+pub fn layoutFrameWithCanary(
+    arena: std.mem.Allocator,
+    func: *const mir.Function,
+    alloc: *const regalloc.Alloc,
+    max_params: usize,
+    config: *const target.Config,
+    want_canary: bool,
 ) !FrameInfo {
     const vcount = func.vregs.len;
     const value_disp = try arena.alloc(i32, vcount);
@@ -104,6 +116,14 @@ pub fn layoutFrame(
         }
     }
 
+    var canary_disp: i32 = no_disp;
+    if (want_canary) {
+        cursor = alignUp(cursor, config.word_size);
+        if (cursor + config.word_size > target.max_frame_size) return error.OutputTooLarge;
+        canary_disp = @intCast(cursor);
+        cursor += config.word_size;
+    }
+
     var callee_count: usize = 0;
     for (alloc.callee_used) |used| {
         if (used) callee_count += 1;
@@ -131,6 +151,7 @@ pub fn layoutFrame(
         .alloca_disp = alloca_disp,
         .temp_disp = temp_disp,
         .scratch_disp = scratch_disp,
+        .canary_disp = canary_disp,
         .frame_size = @intCast(frame),
     };
 }

@@ -11,6 +11,7 @@ const debug_info = @import("dwarf/debug_info.zig");
 
 pub const Arch = object_types.Arch;
 pub const ObjectFormat = object_types.ObjectFormat;
+pub const HardeningOptions = object_types.HardeningOptions;
 pub const CompileOptions = object_types.CompileOptions;
 pub const CompiledModule = object_types.CompiledModule;
 pub const FunctionInfo = object_types.FunctionInfo;

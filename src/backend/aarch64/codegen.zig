@@ -12,6 +12,7 @@ const mir_config = @import("mir_config.zig");
 const mir_debug = @import("../../mir/debug.zig");
 const debug_info = @import("../../emit/dwarf/debug_info.zig");
 const runtime_stackmap = @import("../../runtime/stackmap.zig");
+const hardening_mod = @import("../../mir/frame/hardening.zig");
 const vec_unit = @import("vec_unit");
 
 const Type = types.Type;
@@ -87,6 +88,7 @@ pub fn compileModule(gpa: std.mem.Allocator, module: *ir.Module, options: Compil
             &stackmap_sites,
             recorder,
             options.opt_level,
+            options.hardening,
         );
         try functions.append(gpa, info);
     }
@@ -96,6 +98,7 @@ pub fn compileModule(gpa: std.mem.Allocator, module: *ir.Module, options: Compil
     var globals: std.ArrayList(GlobalInfo) = .empty;
     errdefer globals.deinit(gpa);
     try compileGlobals(gpa, module, &data, &globals);
+    try hardening_mod.ensureGuardGlobal(gpa, module, relocs.items, &data, &globals);
 
     const text = try enc.code.toOwnedSlice(gpa);
     errdefer gpa.free(text);
@@ -188,6 +191,7 @@ fn compileFunction(
     stackmap_sites: *std.ArrayList(runtime_stackmap.Site),
     recorder: debug_info.Recorder,
     opt_level: u8,
+    hardening: ct.HardeningOptions,
 ) Error!FunctionInfo {
     if (mir_codegen.supports(func)) {
         return mir_codegen.compileFunction(
@@ -201,6 +205,7 @@ fn compileFunction(
             recorder,
             opt_level,
             &mir_config.target_config,
+            hardening,
         );
     }
     if (func.gc_strategy != null) return error.Unsupported;
@@ -260,6 +265,7 @@ fn compileFunction(
         .preserved = preserved,
         .preserve_slots = &.{},
         .recorder = recorder,
+        .hardening = hardening,
     };
 
     const frame = try self.layout();

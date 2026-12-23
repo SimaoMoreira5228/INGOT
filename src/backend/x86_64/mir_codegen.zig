@@ -21,6 +21,9 @@ const mir_debug = @import("../../mir/debug.zig");
 const debug_info = @import("../../emit/dwarf/debug_info.zig");
 const runtime_stackmap = @import("../../runtime/stackmap.zig");
 const mir_stackmap = @import("../../mir/stackmap.zig");
+const hardening_mod = @import("../../mir/frame/hardening.zig");
+const frame_emit = @import("mir_frame_emit.zig");
+const branch_emit = @import("mir_branch.zig");
 
 const Error = ct.Error;
 const FunctionInfo = ct.FunctionInfo;
@@ -50,6 +53,8 @@ pub const Emitter = struct {
     recorder: debug_info.Recorder,
     stackmap: runtime_stackmap.Builder,
     root_sites: []const mir_stackmap.RootSite,
+    hardening: ct.HardeningOptions,
+    guard_symbol: ?[]const u8 = null,
     current_block: u32 = 0,
     prologue_end: usize = 0,
     fallthrough_block: ?u32 = null,
@@ -372,48 +377,7 @@ pub const Emitter = struct {
         }
     }
 
-    fn emitFramePrologue(self: *Emitter) Error!void {
-        for (mir_config.callee_gprs, 0..) |id, i| {
-            if (!self.alloc.callee_used[i]) continue;
-            const reg = try mir_config.regFromId(id);
-            try encode.encode_PUSH64r(self.enc, reg);
-        }
-        if (self.frame.frame_size > 0) {
-            if (self.frame.frame_size <= 127) {
-                try encode.encode_SUB64ri8(self.enc, .rsp, @intCast(self.frame.frame_size));
-            } else {
-                try encode.encode_SUB64ri32(self.enc, .rsp, @bitCast(self.frame.frame_size));
-            }
-        }
-    }
-
-    fn emitPrologue(self: *Emitter) Error!void {
-        if (self.plan.frameless or self.plan.prologue_block != null) {
-            try mir_call.storeParams(self);
-            return;
-        }
-        try self.emitFramePrologue();
-        try mir_call.storeParams(self);
-    }
-
-    fn emitEpilogue(self: *Emitter) Error!void {
-        if (self.frame.frame_size > 0) {
-            if (self.frame.frame_size <= 127) {
-                try encode.encode_ADD64ri8(self.enc, .rsp, @intCast(self.frame.frame_size));
-            } else {
-                try encode.encode_ADD64ri32(self.enc, .rsp, @bitCast(self.frame.frame_size));
-            }
-        }
-        var i = mir_config.callee_gprs.len;
-        while (i > 0) {
-            i -= 1;
-            if (!self.alloc.callee_used[i]) continue;
-            const reg = try mir_config.regFromId(mir_config.callee_gprs[i]);
-            try encode.encode_POP64r(self.enc, reg);
-        }
-    }
-
-    fn edgeTargetLabel(self: *Emitter, edge: mir.Edge) Error!u32 {
+    pub fn edgeTargetLabel(self: *Emitter, edge: mir.Edge) Error!u32 {
         if (edge.target >= self.func.blocks.len) return error.InvalidBlock;
         return edge.target;
     }
@@ -422,7 +386,7 @@ pub const Emitter = struct {
         return mir_edges.emitEdgeCopies(self, edge);
     }
 
-    fn edgeHasCopies(self: *const Emitter, edge: mir.Edge) Error!bool {
+    pub fn edgeHasCopies(self: *const Emitter, edge: mir.Edge) Error!bool {
         return mir_edges.edgeHasCopies(self, edge);
     }
 
@@ -438,77 +402,10 @@ pub const Emitter = struct {
             }
         }
         if (!self.plan.isFast(self.current_block)) {
+            try self.emitCanaryCheck();
             try self.emitEpilogue();
         }
         try encode.encode_RET64(self.enc);
-    }
-
-    fn invertCondition(cond: encode.Condition) encode.Condition {
-        return switch (cond) {
-            .e => .ne,
-            .ne => .e,
-            .b => .ae,
-            .ae => .b,
-            .be => .a,
-            .a => .be,
-            .l => .ge,
-            .ge => .l,
-            .le => .g,
-            .g => .le,
-            .o => .no,
-            .no => .o,
-            .s => .ns,
-            .ns => .s,
-            .p => .np,
-            .np => .p,
-        };
-    }
-
-    fn emitFusedBranch(
-        self: *Emitter,
-        cond: encode.Condition,
-        info: mir.BrIfInfo,
-    ) Error!void {
-        const then_label = try self.edgeTargetLabel(info.then_edge);
-        const else_target = try self.edgeTargetLabel(info.else_edge);
-
-        if (self.fallthrough_block != null and self.fallthrough_block.? == else_target) {
-            if (!try self.edgeHasCopies(info.then_edge)) {
-                try self.emitJcc(cond, then_label);
-                try self.emitEdgeCopies(info.else_edge);
-                return;
-            }
-            const else_label = try self.newLabel();
-            try self.emitJcc(invertCondition(cond), else_label);
-            try self.emitEdgeCopies(info.then_edge);
-            try self.emitJmp(then_label);
-            try self.bindLabel(else_label);
-            try self.emitEdgeCopies(info.else_edge);
-            return;
-        }
-
-        if (self.fallthrough_block != null and self.fallthrough_block.? == then_label) {
-            if (!try self.edgeHasCopies(info.else_edge)) {
-                try self.emitJcc(invertCondition(cond), else_target);
-                try self.emitEdgeCopies(info.then_edge);
-                return;
-            }
-            const then_local = try self.newLabel();
-            try self.emitJcc(cond, then_local);
-            try self.emitEdgeCopies(info.else_edge);
-            try self.emitJmp(else_target);
-            try self.bindLabel(then_local);
-            try self.emitEdgeCopies(info.then_edge);
-            return;
-        }
-
-        const else_label = try self.newLabel();
-        try self.emitJcc(invertCondition(cond), else_label);
-        try self.emitEdgeCopies(info.then_edge);
-        try self.emitJmp(then_label);
-        try self.bindLabel(else_label);
-        try self.emitEdgeCopies(info.else_edge);
-        try self.emitJmp(else_target);
     }
 
     fn emitTerminator(self: *Emitter, inst: mir.Inst) Error!void {
@@ -536,9 +433,9 @@ pub const Emitter = struct {
                     try self.loadRaw(cond, .rax);
                     try encode.encode_TEST64rr(self.enc, .rax, .rax);
                 }
-                try self.emitFusedBranch(.ne, info);
+                try branch_emit.emitFusedBranch(self, .ne, info);
             },
-            .ret => try self.emitRet(inst),
+            .ret => try frame_emit.emitRet(self, inst),
             .unreachable_ => try self.emitTrap(0),
             else => return error.Unsupported,
         }
@@ -619,7 +516,8 @@ pub const Emitter = struct {
         try self.bindBlock(block_index);
         if (self.plan.prologue_block) |prologue_block| {
             if (prologue_block == block_index) {
-                try self.emitFramePrologue();
+                try frame_emit.emitFramePrologue(self);
+                try frame_emit.emitCanaryInit(self);
                 self.prologue_end = self.enc.len() - self.start;
             }
         }
@@ -644,7 +542,7 @@ pub const Emitter = struct {
                                 else => return error.Unsupported,
                             };
                             const cond = try mir_ops.emitIcmpFlags(self, inst);
-                            try self.emitFusedBranch(cond, info);
+                            try branch_emit.emitFusedBranch(self, cond, info);
                             terminated = true;
                             break;
                         }
@@ -696,6 +594,7 @@ pub fn compileFunction(
     recorder: debug_info.Recorder,
     opt_level: u8,
     target_config: *const mir_target.Config,
+    hardening: ct.HardeningOptions,
 ) Error!FunctionInfo {
     const mir_func = try mir_lower.lower(arena, func, &mir_config.lower_config);
     try mir_opt.optimize(arena, mir_func, &mir_config.opt_config);
@@ -717,7 +616,19 @@ pub fn compileFunction(
     for (mir_func.blocks) |block| {
         max_params = @max(max_params, block.params.len);
     }
-    const frame = try mir_frame.layoutFrame(arena, mir_func, &alloc, max_params, target_config);
+    const want_canary = hardening.stack_protector and hardening_mod.mirNeedsCanary(mir_func);
+    const frame = try mir_frame.layoutFrameWithCanary(
+        arena,
+        mir_func,
+        &alloc,
+        max_params,
+        target_config,
+        want_canary,
+    );
+    const guard_symbol: ?[]const u8 = if (want_canary)
+        (try hardening_mod.guardForModule(func.module)).name
+    else
+        null;
     if (opt_level >= 1) {
         if (target_config.sched_model) |model| {
             const sched_config = mir_sched.Config.fromTarget(target_config);
@@ -759,12 +670,14 @@ pub fn compileFunction(
             .enabled = mir_func.gc_strategy != null,
         },
         .root_sites = root_sites,
+        .hardening = hardening,
+        .guard_symbol = guard_symbol,
     };
     for (mir_func.blocks) |_| {
         try self.labels.append(arena, ct.no_label);
     }
 
-    try self.emitPrologue();
+    try frame_emit.emitPrologue(&self);
     self.prologue_end = enc.len() - start;
     try self.emitBlocks();
     try self.resolveFixups();

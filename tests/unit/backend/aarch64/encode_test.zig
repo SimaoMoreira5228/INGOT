@@ -136,6 +136,15 @@ test "aarch64 encoder extensions, comparisons, memory, and branches" {
     try encode.encode_BRK(&enc, 0x1234);
     try expectCode(&enc, &.{ 0x80, 0x46, 0x22, 0xD4 });
 
+    try encode.encode_BTI(&enc);
+    try expectCode(&enc, &.{ 0x5F, 0x24, 0x03, 0xD5 });
+
+    try encode.encode_PACIASP(&enc);
+    try expectCode(&enc, &.{ 0x3F, 0x23, 0x03, 0xD5 });
+
+    try encode.encode_AUTIASP(&enc);
+    try expectCode(&enc, &.{ 0xBF, 0x23, 0x03, 0xD5 });
+
     try encode.encode_B(&enc, 0);
     try expectCode(&enc, &.{ 0x00, 0x00, 0x00, 0x14 });
 

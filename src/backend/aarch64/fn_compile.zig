@@ -1,11 +1,15 @@
 const std = @import("std");
 const ir = @import("../../ir/ir.zig");
 const encode = @import("aarch64_gen");
+const mir_isel = @import("mir_isel.zig");
 const move_imm = @import("move_imm.zig");
 const lower = @import("lower.zig");
 const abi = @import("abi.zig");
 const ct = @import("codegen_types.zig");
 const debug_info = @import("../../emit/dwarf/debug_info.zig");
+const hardening_mod = @import("../../mir/frame/hardening.zig");
+const hardening_emit = @import("hardening.zig");
+const legacy_frame = @import("legacy_frame.zig");
 
 const Value = ir.Value;
 const Block = ir.Block;
@@ -47,6 +51,9 @@ pub const FnCompiler = struct {
     preserved: []abi.Preserved,
     preserve_slots: []u32,
     recorder: debug_info.Recorder,
+    hardening: ct.HardeningOptions,
+    guard_symbol: ?[]const u8 = null,
+    canary_slot: u32 = no_slot,
 
     pub fn layout(self: *FnCompiler) Error!u32 {
         var has_alloca = false;
@@ -131,6 +138,14 @@ pub const FnCompiler = struct {
             }
         }
 
+        if (self.hardening.stack_protector and has_alloca) {
+            cursor = alignUpU64(cursor, 8);
+            cursor += 8;
+            if (cursor > max_frame_size) return error.OutputTooLarge;
+            self.canary_slot = @intCast(cursor);
+            self.guard_symbol = (try hardening_mod.guardForModule(self.func.module)).name;
+        }
+
         const frame_align: u64 = if (self.custom) |conv|
             @max(@as(u64, 16), @as(u64, conv.stack_align))
         else
@@ -186,7 +201,7 @@ pub const FnCompiler = struct {
         }
     }
 
-    fn subConstant(self: *FnCompiler, reg: Reg, value: u32) Error!void {
+    pub fn subConstant(self: *FnCompiler, reg: Reg, value: u32) Error!void {
         var remaining: u32 = value;
         while (remaining >= 4096) {
             const chunk: u32 = @min(remaining >> 12, 4095);
@@ -198,7 +213,7 @@ pub const FnCompiler = struct {
         }
     }
 
-    fn loadSlotAtScratch(self: *FnCompiler, offset: u32, reg: Reg, scratch: Reg) Error!void {
+    pub fn loadSlotAtScratch(self: *FnCompiler, offset: u32, reg: Reg, scratch: Reg) Error!void {
         if (offset <= 32760) {
             try encode.encode_LDR64rt(self.enc, reg, R.sp, offset);
             return;
@@ -207,7 +222,7 @@ pub const FnCompiler = struct {
         try encode.encode_LDR64rt(self.enc, reg, scratch, 0);
     }
 
-    fn storeSlotAtScratch(self: *FnCompiler, offset: u32, reg: Reg, scratch: Reg) Error!void {
+    pub fn storeSlotAtScratch(self: *FnCompiler, offset: u32, reg: Reg, scratch: Reg) Error!void {
         if (offset <= 32760) {
             try encode.encode_STR64rt(self.enc, reg, R.sp, offset);
             return;
@@ -284,7 +299,7 @@ pub const FnCompiler = struct {
         return error.Unsupported;
     }
 
-    fn savePreserved(self: *FnCompiler) Error!void {
+    pub fn savePreserved(self: *FnCompiler) Error!void {
         for (self.preserved, 0..) |item, i| {
             const offset = try self.preserveOffsetSp(i);
             switch (item) {
@@ -341,7 +356,7 @@ pub const FnCompiler = struct {
         try encode.encode_SBFM64(self.enc, reg, reg, 0, @intCast(bits - 1));
     }
 
-    fn spillParams(self: *FnCompiler) Error!void {
+    pub fn spillParams(self: *FnCompiler) Error!void {
         if (self.custom != null) return self.spillCustomParams();
         return self.spillCParams();
     }
@@ -428,34 +443,11 @@ pub const FnCompiler = struct {
     }
 
     pub fn emitPrologue(self: *FnCompiler, frame: u32) Error!void {
-        try encode.encode_STP64pre(self.enc, R.x29, R.x30, R.sp, -16);
-        try encode.encode_ADD64ri(self.enc, R.x29, R.sp, 0);
-        if (frame > 0 and frame <= 4095) {
-            try encode.encode_SUB64ri(self.enc, R.sp, R.sp, @intCast(frame));
-        } else if (frame > 4095) {
-            try encode.encode_ADD64ri(self.enc, R.x30, R.sp, 0);
-            try self.subConstant(R.x30, frame);
-            try encode.encode_ADD64ri(self.enc, R.sp, R.x30, 0);
-        }
-        if (self.custom) |conv| {
-            if (conv.stack_align > 16) {
-                const shift: u6 = @intCast(std.math.log2_int(u32, conv.stack_align));
-                try encode.encode_ADD64ri(self.enc, R.x30, R.sp, 0);
-                if (shift < 1 or shift > 63) return error.InvalidImmediate;
-                const immr: u6 = @intCast((64 - @as(u32, shift)) & 0x3F);
-                const imms: u6 = @intCast((63 - @as(u32, shift)) & 0x3F);
-                try encode.encode_AND64bitmask(self.enc, R.x30, R.x30, immr, imms);
-                try encode.encode_ADD64ri(self.enc, R.sp, R.x30, 0);
-            }
-        }
-        try self.savePreserved();
-        try self.spillParams();
+        return legacy_frame.emitPrologue(self, frame);
     }
 
     fn emitEpilogue(self: *FnCompiler) Error!void {
-        try encode.encode_ADD64ri(self.enc, R.sp, R.x29, 0);
-        try encode.encode_LDP64post(self.enc, R.x29, R.x30, R.sp, 16);
-        try encode.encode_RET(self.enc);
+        return legacy_frame.emitEpilogue(self);
     }
 
     pub fn newLabel(self: *FnCompiler) Error!u32 {
@@ -705,6 +697,11 @@ pub const FnCompiler = struct {
             }
         }
 
+        if (self.canary_slot != no_slot) {
+            const symbol = self.guard_symbol orelse return error.MissingSlot;
+            if (self.canary_slot > self.frame_size) return error.MissingSlot;
+            try hardening_emit.emitLegacyCanaryCheck(self, symbol, self.frame_size - self.canary_slot);
+        }
         const ret_ty = self.func.ret_type;
         if (self.custom) |conv| {
             const loc = try conv.returnLocation(ret_ty);

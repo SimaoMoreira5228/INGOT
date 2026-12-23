@@ -53,6 +53,8 @@ pub const Emitter = struct {
     recorder: debug_info.Recorder,
     stackmap: runtime_stackmap.Builder,
     root_sites: []const mir_stackmap.RootSite,
+    hardening: ct.HardeningOptions,
+    guard_symbol: ?[]const u8 = null,
     current_block: u32 = 0,
     prologue_end: usize = 0,
     fallthrough_block: ?u32 = null,

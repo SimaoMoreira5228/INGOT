@@ -6,6 +6,7 @@ const object_types = @import("../../emit/object_types.zig");
 
 const Type = types.Type;
 
+pub const HardeningOptions = object_types.HardeningOptions;
 pub const CompileOptions = object_types.CompileOptions;
 pub const FunctionInfo = object_types.FunctionInfo;
 pub const RelocKind = object_types.RelocKind;
