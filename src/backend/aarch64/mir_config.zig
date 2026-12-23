@@ -145,6 +145,7 @@ fn schedLookup(inst: *const mir.Inst) sched_mod.InstSchedule {
         .mov, .freeze => if (ty.isFloat()) .FMOVDGpr else .ADD64rr,
         .const_int, .const_null, .const_float => .MOVZ64,
         .add, .sub, .mul, .and_, .or_, .xor, .shl, .lshr, .ashr => intBinaryId(inst.op, is32),
+        .rotl => if (is32) .EXTR32rr else .EXTR64rr,
         .udiv, .urem, .udiv_safe, .urem_safe => if (is32) .UDIV32rr else .UDIV64rr,
         .sdiv, .srem, .sdiv_safe, .srem_safe => if (is32) .SDIV32rr else .SDIV64rr,
         .fadd => if (is32) .FADD32rr else .FADD64rr,

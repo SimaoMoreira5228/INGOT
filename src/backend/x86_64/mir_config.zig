@@ -132,6 +132,7 @@ fn intBinaryId(op: mir.Op, is32: bool, vector: bool, imm: bool) encode.InstId {
         .shl => if (imm) (if (is32) .SHL32ri8 else .SHL64ri8) else (if (is32) .SHL32rCL else .SHL64rCL),
         .lshr => if (imm) (if (is32) .SHR32ri8 else .SHR64ri8) else (if (is32) .SHR32rCL else .SHR64rCL),
         .ashr => if (imm) (if (is32) .SAR32ri8 else .SAR64ri8) else (if (is32) .SAR32rCL else .SAR64rCL),
+        .rotl => if (is32) .ROL32ri8 else .ROL64ri8,
         else => .ADD64rr,
     };
 }
@@ -152,6 +153,7 @@ fn schedLookup(inst: *const mir.Inst) sched_mod.InstSchedule {
         .const_int, .const_null => if (is32) .MOV32ri else .MOV64ri,
         .const_float => .MOV64ri,
         .add, .sub, .mul, .and_, .or_, .xor, .shl, .lshr, .ashr => intBinaryId(inst.op, is32, vector, imm),
+        .rotl => if (is32) .ROL32ri8 else .ROL64ri8,
         .udiv, .urem, .udiv_safe, .urem_safe => if (is32) .DIV32r else .DIV64r,
         .sdiv, .srem, .sdiv_safe, .srem_safe => if (is32) .IDIV32r else .IDIV64r,
         .fadd => if (vector) (if (is32) .ADDPSrr else .ADDPDrr) else (if (is32) .ADDSSrr else .ADDSDrr),

@@ -2,6 +2,7 @@ const std = @import("std");
 const mir = @import("mir.zig");
 const mir_cfg = @import("cfg.zig");
 const opt_cleanup = @import("opt_cleanup.zig");
+const opt_rotate = @import("opt_rotate.zig");
 
 pub const Config = struct {
     immediate_bits: u16,
@@ -636,6 +637,7 @@ pub fn optimize(arena: std.mem.Allocator, func: *mir.Function, config: *const Co
     }
 
     try opt_cleanup.propagateAliases(arena, func, lists);
+    _ = try opt_rotate.simplifyRotates(arena, func, lists);
     try opt_cleanup.eliminateDead(arena, func.vregs.len, lists);
     for (func.blocks, 0..) |*block, block_index| {
         block.insts = lists[block_index].items;

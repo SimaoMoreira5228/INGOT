@@ -332,6 +332,18 @@ target x86_64 {
     pattern: (icmp.ne.i8 dst cc) unverified
     asm: "set{cc} {dst}"
   }
+  inst ROL64ri8(reg: gpr64 = src1, amount: u8) {
+    encode: REX.W C1 /0(reg) imm8(amount)
+    flags: writes [CF OF]
+    sched: alu, lat 1
+    asm: "rolq {amount}, {reg}"
+  }
+  inst ROL32ri8(reg: gpr32 = src1, amount: u8) {
+    encode: REX C1 /0(reg) imm8(amount)
+    flags: writes [CF OF]
+    sched: alu, lat 1
+    asm: "roll {amount}, {reg}"
+  }
   inst SHL64ri8(reg: gpr64 = src1, amount: u8) {
     encode: REX.W C1 /4(reg) imm8(amount)
     flags: writes [CF OF SF ZF PF AF]

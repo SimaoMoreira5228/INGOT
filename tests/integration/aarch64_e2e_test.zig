@@ -125,3 +125,47 @@ test "aarch64 zero locals and call-clobbered clearing run under qemu" {
         .clear_call_clobbered = true,
     } });
 }
+
+const rotate_ir =
+    \\func @rot64(%x: i64) -> i64 {
+    \\entry:
+    \\  %l = const.i64 27
+    \\  %r = const.i64 37
+    \\  %left = shl.i64 %x, %l
+    \\  %right = lshr.i64 %x, %r
+    \\  %res = or.i64 %left, %right
+    \\  ret %res
+    \\}
+    \\func @rot32(%x: i32) -> i32 {
+    \\entry:
+    \\  %l = const.i32 7
+    \\  %r = const.i32 25
+    \\  %left = shl.i32 %x, %l
+    \\  %right = lshr.i32 %x, %r
+    \\  %res = or.i32 %left, %right
+    \\  ret %res
+    \\}
+    \\
+;
+
+const rotate_harness =
+    \\#include <stdint.h>
+    \\#include <stdio.h>
+    \\extern uint64_t rot64(uint64_t x);
+    \\extern uint32_t rot32(uint32_t x);
+    \\int main(void) {
+    \\    uint64_t a = 0x0123456789abcdefULL;
+    \\    uint64_t ea = (a << 27) | (a >> 37);
+    \\    if (rot64(a) != ea) return 1;
+    \\    uint32_t b = 0x89abcdefu;
+    \\    uint32_t eb = (b << 7) | (b >> 25);
+    \\    if (rot32(b) != eb) return 2;
+    \\    puts("ok");
+    \\    return 0;
+    \\}
+    \\
+;
+
+test "aarch64 rotate lowering runs under qemu" {
+    try runAarch64CaseOptions(rotate_ir, rotate_harness, .{ .opt_level = 2 });
+}

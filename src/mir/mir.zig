@@ -72,6 +72,7 @@ pub const Op = enum {
     shl,
     lshr,
     ashr,
+    rotl,
 
     udiv_safe,
     sdiv_safe,

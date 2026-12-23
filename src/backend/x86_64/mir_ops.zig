@@ -121,6 +121,7 @@ pub fn emitInst(ctx: anytype, inst: mir.Inst) !void {
         },
         .const_int, .const_null => try emitConstInt(ctx, inst),
         .const_float => try emitConstFloat(ctx, inst),
+        .rotl => try emitRotate(ctx, inst),
         .add,
         .sub,
         .mul,
@@ -249,6 +250,38 @@ fn emitMulImm(ctx: anytype, bits: u16, dst: encode.Reg, src: encode.Reg, imm: i3
         .IMUL64rri => try encode.encode_IMUL64rri(ctx.enc, dst, src, imm),
         else => return error.Unsupported,
     }
+}
+
+fn emitRotate(ctx: anytype, inst: mir.Inst) !void {
+    const dst = inst.dst orelse return error.MissingSlot;
+    const amount_u64 = inst.imm;
+    const bits = inst.ty.bits;
+    if (bits != 32 and bits != 64) return error.Unsupported;
+    if (inst.operands.len != 1 or inst.imm_operand != .rhs) return error.Unsupported;
+    const amount: u8 = @intCast(amount_u64 & (bits - 1));
+    const src = inst.operands[0];
+
+    if (try ctx.gprLocation(dst)) |dreg| {
+        try ctx.loadRaw(src, dreg);
+        if (bits == 32) {
+            _ = try mir_isel.requireInst(.ROL32ri8);
+            try encode.encode_ROL32ri8(ctx.enc, dreg, amount);
+        } else {
+            _ = try mir_isel.requireInst(.ROL64ri8);
+            try encode.encode_ROL64ri8(ctx.enc, dreg, amount);
+        }
+        return;
+    }
+
+    try ctx.loadRaw(src, .rax);
+    if (bits == 32) {
+        _ = try mir_isel.requireInst(.ROL32ri8);
+        try encode.encode_ROL32ri8(ctx.enc, .rax, amount);
+    } else {
+        _ = try mir_isel.requireInst(.ROL64ri8);
+        try encode.encode_ROL64ri8(ctx.enc, .rax, amount);
+    }
+    try ctx.storeRaw(dst, .rax);
 }
 
 fn emitIntBinary(ctx: anytype, inst: mir.Inst) !void {

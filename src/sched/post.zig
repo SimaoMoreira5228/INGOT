@@ -68,6 +68,7 @@ fn isMovableOp(op: mir.Op) bool {
         .shl,
         .lshr,
         .ashr,
+        .rotl,
         .fadd,
         .fsub,
         .fmul,

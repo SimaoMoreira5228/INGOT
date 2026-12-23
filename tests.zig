@@ -23,6 +23,7 @@ test {
     _ = @import("tests/unit/backend/x86_64/mir_global_test.zig");
     _ = @import("tests/unit/backend/x86_64/mir_isel_test.zig");
     _ = @import("tests/unit/backend/x86_64/mir_opt_test.zig");
+    _ = @import("tests/unit/backend/x86_64/mir_rotate_test.zig");
     _ = @import("tests/unit/backend/x86_64/mir_sched_test.zig");
     _ = @import("tests/unit/backend/x86_64/mir_ssa_alloc_test.zig");
     _ = @import("tests/unit/backend/x86_64/mir_test.zig");
