@@ -2,6 +2,8 @@ const std = @import("std");
 const ir = @import("../ir/ir.zig");
 const edit = @import("edit.zig");
 
+const max_expansion_nodes: usize = 4096;
+
 const Value = ir.Value;
 const Block = ir.Block;
 const Type = ir.Type;
@@ -129,7 +131,10 @@ fn reassociateRoot(
     try stack.append(temp, root.operands[1]);
     try stack.append(temp, root.operands[0]);
 
+    var expanded_count: usize = 0;
     while (stack.pop()) |v| {
+        expanded_count += 1;
+        if (expanded_count > max_expansion_nodes) return false;
         if (v.secret or v.frame_state.len != 0 or v.trap_code != 0) return false;
         if (v.op == .const_int) {
             const bytes = constBytes(v) orelse return false;

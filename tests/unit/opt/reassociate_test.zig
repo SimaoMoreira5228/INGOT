@@ -395,3 +395,59 @@ test "jit compiles reassociated arithmetic with matching results" {
         try std.testing.expectEqual(expected, jit_fn(args[0], args[1]));
     }
 }
+
+const shared_source =
+    \\func @shared_dag(%x: i64) -> i64 {
+    \\entry:
+    \\  %a0 = add.i64 %x, %x
+    \\  %a1 = add.i64 %a0, %a0
+    \\  %a2 = add.i64 %a1, %a1
+    \\  %a3 = add.i64 %a2, %a2
+    \\  %a4 = add.i64 %a3, %a3
+    \\  %a5 = add.i64 %a4, %a4
+    \\  %a6 = add.i64 %a5, %a5
+    \\  %a7 = add.i64 %a6, %a6
+    \\  %a8 = add.i64 %a7, %a7
+    \\  %a9 = add.i64 %a8, %a8
+    \\  %a10 = add.i64 %a9, %a9
+    \\  %a11 = add.i64 %a10, %a10
+    \\  %a12 = add.i64 %a11, %a11
+    \\  %a13 = add.i64 %a12, %a12
+    \\  %a14 = add.i64 %a13, %a13
+    \\  %a15 = add.i64 %a14, %a14
+    \\  %a16 = add.i64 %a15, %a15
+    \\  %a17 = add.i64 %a16, %a16
+    \\  %a18 = add.i64 %a17, %a17
+    \\  ret %a18
+    \\}
+    \\;
+;
+
+test "reassociation bounds shared expression DAG expansion" {
+    var orig_ctx = try ir.Context.init(alloc);
+    defer orig_ctx.deinit();
+    var opt_ctx = try ir.Context.init(alloc);
+    defer opt_ctx.deinit();
+
+    const orig = try parseModule(&orig_ctx, shared_source);
+    const opt = try parseModule(&opt_ctx, shared_source);
+    const func = opt.findFunction("shared_dag").?;
+    const before = func.values.items.len;
+
+    var arena_state = std.heap.ArenaAllocator.init(alloc);
+    defer arena_state.deinit();
+    const temp = arena_state.allocator();
+
+    try std.testing.expect(!try reassociate.reassociate(temp, func));
+    try verifier.verifyModule(alloc, opt);
+    try std.testing.expectEqual(before, func.values.items.len);
+    try optimizeChecked(opt);
+
+    const arg_sets = [_][]const i128{
+        &.{0},
+        &.{1},
+        &.{-7},
+        &.{123456789},
+    };
+    try expectSameInt(&orig_ctx, orig, &opt_ctx, opt, "shared_dag", 64, &arg_sets);
+}
