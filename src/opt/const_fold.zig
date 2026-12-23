@@ -98,8 +98,8 @@ fn evaluate(
         .fcmp => val.evalFcmp(results, v),
         .int_conv => val.evalIntConv(results, v),
         .bitcast => val.evalBitcast(results, v),
-        .int_to_float => val.evalIntToFloat(results, v),
-        .float_to_int => val.evalFloatToInt(results, v),
+        .int_to_float => val.evalIntToFloat(temp, results, v),
+        .float_to_int => val.evalFloatToInt(temp, results, v),
         .float_conv => val.evalFloatConv(results, v),
     };
 }

@@ -14,6 +14,9 @@ const gc_barrier_harness = @embedFile("../fixtures/riscv64_e2e/gc_barrier_harnes
 const hardening_ir = @embedFile("../fixtures/riscv64_e2e/hardening.ig");
 const hardening_harness = @embedFile("../fixtures/riscv64_e2e/hardening_harness.c");
 
+const legalize_ir = @embedFile("../fixtures/riscv64_e2e/legalize.ig");
+const legalize_harness = @embedFile("../fixtures/riscv64_e2e/legalize_harness.c");
+
 fn toolAvailable(io: std.Io, argv: []const []const u8) !bool {
     const result = std.process.run(std.testing.allocator, io, .{ .argv = argv }) catch |err| switch (err) {
         error.FileNotFound => return false,
@@ -161,4 +164,9 @@ const rotate_harness =
 
 test "riscv64 rotate lowering runs under qemu" {
     try runRiscv64CaseOptions(rotate_ir, rotate_harness, .{ .opt_level = 2 });
+}
+
+test "riscv64 legalization, wide returns, checked traps and conversions run under qemu" {
+    try runRiscv64Case(legalize_ir, legalize_harness, 0);
+    try runRiscv64Case(legalize_ir, legalize_harness, 2);
 }

@@ -346,3 +346,346 @@ test "legalization compiles promoted and wide code for every target" {
         try std.testing.expect(bytes.len > 0);
     }
 }
+
+test "legalization handles checked arithmetic at promoted legal and wide widths" {
+    const source =
+        \\func @checked_mix(%x: i64) -> i64 {
+        \\entry:
+        \\  %a = sext.i128 %x
+        \\  %b = const.i128 340282366920938463463374607431768211
+        \\  %t1 = add.ovf.s.i128 %a, %b
+        \\  %r1 = extract.0 %t1
+        \\  %f1 = extract.1 %t1
+        \\  %t2 = sub.ovf.u.i128 %r1, %a
+        \\  %r2 = extract.0 %t2
+        \\  %f2 = extract.1 %t2
+        \\  %t3 = mul.ovf.s.i128 %r2, %b
+        \\  %r3 = extract.0 %t3
+        \\  %f3 = extract.1 %t3
+        \\  %lo = trunc.i64 %r3
+        \\  %fz1 = zext.i64 %f1
+        \\  %fz2 = zext.i64 %f2
+        \\  %fz3 = zext.i64 %f3
+        \\  %s1 = add.i64 %lo, %fz1
+        \\  %s2 = add.i64 %s1, %fz2
+        \\  %s3 = add.i64 %s2, %fz3
+        \\  %x24 = trunc.i24 %x
+        \\  %t4 = add.ovf.s.i24 %x24, %x24
+        \\  %r4 = extract.0 %t4
+        \\  %f4 = extract.1 %t4
+        \\  %r4i = sext.i64 %r4
+        \\  %f4i = zext.i64 %f4
+        \\  %s4 = add.i64 %s3, %r4i
+        \\  %s5 = add.i64 %s4, %f4i
+        \\  %t5 = mul.ovf.u.i24 %r4, %r4
+        \\  %r5 = extract.0 %t5
+        \\  %f5 = extract.1 %t5
+        \\  %r5i = zext.i64 %r5
+        \\  %f5i = zext.i64 %f5
+        \\  %s6 = xor.i64 %s5, %r5i
+        \\  %res = add.i64 %s6, %f5i
+        \\  ret %res
+        \\}
+    ;
+    for ([_]i64{ -1000000007, -1, 0, 3, 999999999999, 123456789012 }) |arg| {
+        try expectMatches(source, "checked_mix", arg);
+    }
+}
+
+test "legalization handles wide float conversions" {
+    const source =
+        \\func @wide_float(%x: i64) -> i64 {
+        \\entry:
+        \\  %a = sext.i128 %x
+        \\  %big = const.i128 123456789012345678901234567890
+        \\  %v = add.i128 %a, %big
+        \\  %f = sitofp.f64 %v
+        \\  %g = fadd.f64 %f, %f
+        \\  %back = fptosi.i128 %g
+        \\  %fb = sitofp.f32 %v
+        \\  %backf = fptosi.i128 %fb
+        \\  %sum = add.i128 %back, %backf
+        \\  %uconst = const.i128 170141183460469231731687303715884105728
+        \\  %uf = uitofp.f64 %uconst
+        \\  %uback = fptoui.i128 %uf
+        \\  %ucmp = icmp.eq.i128 %uback, %uconst
+        \\  %ucmpi = zext.i64 %ucmp
+        \\  %r = trunc.i64 %sum
+        \\  %res = xor.i64 %r, %ucmpi
+        \\  ret %res
+        \\}
+    ;
+    for ([_]i64{ -1000, -1, 0, 77, 12345 }) |arg| {
+        try expectMatches(source, "wide_float", arg);
+    }
+}
+
+test "legalization lowers returns wider than two limbs and multi-element tuples" {
+    const source =
+        \\func @ret256(%x: i64) -> i256 {
+        \\entry:
+        \\  %a = sext.i256 %x
+        \\  %big = const.i256 123456789012345678901234567890123456789
+        \\  %r = add.i256 %a, %big
+        \\  ret %r
+        \\}
+        \\func @call256(%x: i64) -> i64 {
+        \\entry:
+        \\  %v = call.i256 @ret256(%x)
+        \\  %lo = trunc.i64 %v
+        \\  %sh = const.i256 64
+        \\  %hi = lshr.i256 %v, %sh
+        \\  %hi64 = trunc.i64 %hi
+        \\  %res = xor.i64 %lo, %hi64
+        \\  ret %res
+        \\}
+        \\func @triple(%x: i64) -> (i64, i64, i64) {
+        \\entry:
+        \\  %one = const.i64 1
+        \\  %two = const.i64 2
+        \\  %a = add.i64 %x, %one
+        \\  %b = add.i64 %x, %two
+        \\  %c = mul.i64 %x, %two
+        \\  ret %a, %b, %c
+        \\}
+        \\func @call_triple(%x: i64) -> i64 {
+        \\entry:
+        \\  %a, %b, %c = call @triple(%x)
+        \\  %ab = add.i64 %a, %b
+        \\  %res = add.i64 %ab, %c
+        \\  ret %res
+        \\}
+        \\func @mixed(%x: i64) -> (i64, i128, i64) {
+        \\entry:
+        \\  %w = sext.i128 %x
+        \\  %one = const.i64 1
+        \\  %y = add.i64 %x, %one
+        \\  ret %x, %w, %y
+        \\}
+        \\func @call_mixed(%x: i64) -> i64 {
+        \\entry:
+        \\  %a, %w, %c = call @mixed(%x)
+        \\  %lo = trunc.i64 %w
+        \\  %ab = add.i64 %a, %lo
+        \\  %res = add.i64 %ab, %c
+        \\  ret %res
+        \\}
+    ;
+    for ([_]i64{ -1000, -1, 0, 7, 123456789 }) |arg| {
+        try expectMatches(source, "call256", arg);
+        try expectMatches(source, "call_triple", arg);
+        try expectMatches(source, "call_mixed", arg);
+    }
+}
+
+test "legalization handles trapping arithmetic and bounds at wide and promoted widths" {
+    const source =
+        \\func @trap_safe(%x: i64) -> i64 {
+        \\entry:
+        \\  %a = sext.i128 %x
+        \\  %one = const.i128 1
+        \\  %r = add.trap.s.i128 %a, %one, trap 42
+        \\  %x24 = trunc.i24 %x
+        \\  %two24 = const.i24 2
+        \\  %m = mul.trap.s.i24 %x24, %two24, trap 7
+        \\  %mi = sext.i128 %m
+        \\  %sum = add.i128 %r, %mi
+        \\  %out = trunc.i64 %sum
+        \\  ret %out
+        \\}
+        \\func @bounds_wide(%x: i64) -> i64 {
+        \\entry:
+        \\  %a = sext.i128 %x
+        \\  %len = const.i128 1000000000000
+        \\  check.bounds %a, %len, trap 9
+        \\  %x24 = trunc.i24 %x
+        \\  %len24 = const.i24 50
+        \\  check.bounds %x24, %len24, trap 11
+        \\  %r = trunc.i64 %a
+        \\  ret %r
+        \\}
+    ;
+    for ([_]i64{ 0, 1, 7, 40 }) |arg| {
+        try expectMatches(source, "trap_safe", arg);
+        try expectMatches(source, "bounds_wide", arg);
+    }
+    for ([_]i64{ -1000, -1 }) |arg| {
+        try expectMatches(source, "trap_safe", arg);
+    }
+
+    var ctx = try ir.Context.init(alloc);
+    defer ctx.deinit();
+    const module = try text.parseModule(alloc, &ctx, source);
+    try verifier.verifyModule(alloc, module);
+    _ = try legalize.legalizeModule(alloc, module, .{});
+    try verifier.verifyModule(alloc, module);
+    var saw_check = false;
+    for (module.findFunction("trap_safe").?.values.items) |value| {
+        if (value.op == .check_bounds and value.trap_code == 42) saw_check = true;
+    }
+    try std.testing.expect(saw_check);
+}
+
+test "legalization handles wide 256-bit float conversions" {
+    const source =
+        \\func @wide_float256(%x: i64) -> i64 {
+        \\entry:
+        \\  %a = sext.i256 %x
+        \\  %big = const.i256 123456789012345678901234567890
+        \\  %v = add.i256 %a, %big
+        \\  %f = sitofp.f64 %v
+        \\  %g = fadd.f64 %f, %f
+        \\  %back = fptosi.i256 %g
+        \\  %fb = sitofp.f32 %v
+        \\  %backf = fptosi.i256 %fb
+        \\  %sum = add.i256 %back, %backf
+        \\  %sh = const.i256 65
+        \\  %hi = lshr.i256 %sum, %sh
+        \\  %lo = trunc.i64 %sum
+        \\  %hi64 = trunc.i64 %hi
+        \\  %res = xor.i64 %lo, %hi64
+        \\  %uconst = const.i256 340282366920938463463374607431768211456
+        \\  %uf = uitofp.f64 %uconst
+        \\  %uback = fptoui.i256 %uf
+        \\  %ucmp = icmp.eq.i256 %uback, %uconst
+        \\  %ucmpi = zext.i64 %ucmp
+        \\  %out = add.i64 %res, %ucmpi
+        \\  ret %out
+        \\}
+    ;
+    for ([_]i64{ -1000, -1, 0, 77, 12345 }) |arg| {
+        try expectMatches(source, "wide_float256", arg);
+    }
+}
+
+test "legalization lowers mixed float tuple returns and compiles all targets" {
+    const source =
+        \\func @mixed_float(%x: i64) -> (i64, f64, i64) {
+        \\entry:
+        \\  %f = sitofp.f64 %x
+        \\  %one = const.i64 1
+        \\  %y = add.i64 %x, %one
+        \\  ret %x, %f, %y
+        \\}
+        \\func @call_mixed_float(%x: i64) -> i64 {
+        \\entry:
+        \\  %a, %f, %c = call @mixed_float(%x)
+        \\  %fi = fptosi.i64 %f
+        \\  %ab = add.i64 %a, %fi
+        \\  %res = add.i64 %ab, %c
+        \\  ret %res
+        \\}
+        \\func @ret256(%x: i64) -> i256 {
+        \\entry:
+        \\  %a = sext.i256 %x
+        \\  %big = const.i256 123456789012345678901234567890123456789
+        \\  %r = add.i256 %a, %big
+        \\  ret %r
+        \\}
+        \\func @call256(%x: i64) -> i64 {
+        \\entry:
+        \\  %v = call.i256 @ret256(%x)
+        \\  %lo = trunc.i64 %v
+        \\  ret %lo
+        \\}
+    ;
+    for ([_]i64{ -1000, -1, 0, 7, 123456789 }) |arg| {
+        try expectMatches(source, "call_mixed_float", arg);
+    }
+    for ([_]object.Arch{ .x86_64, .aarch64, .riscv64 }) |arch| {
+        var ctx = try ir.Context.init(alloc);
+        defer ctx.deinit();
+        const module = try text.parseModule(alloc, &ctx, source);
+        const bytes = try object.emitObjectBytesForArch(alloc, module, .{ .opt_level = 2 }, arch);
+        defer alloc.free(bytes);
+        try std.testing.expect(bytes.len > 0);
+    }
+}
+
+test "legalization handles odd wide widths with multi-limb returns checked ops and floats" {
+    const source =
+        \\func @odd129(%x: i64) -> i129 {
+        \\entry:
+        \\  %a = sext.i129 %x
+        \\  %big = const.i129 123456789012345678901234567890
+        \\  %r = add.i129 %a, %big
+        \\  ret %r
+        \\}
+        \\func @call_odd129(%x: i64) -> i64 {
+        \\entry:
+        \\  %v = call.i129 @odd129(%x)
+        \\  %lo = trunc.i64 %v
+        \\  %sh = const.i129 64
+        \\  %hi = lshr.i129 %v, %sh
+        \\  %hi64 = trunc.i64 %hi
+        \\  %res = xor.i64 %lo, %hi64
+        \\  ret %res
+        \\}
+        \\func @odd_float(%x: i64) -> i64 {
+        \\entry:
+        \\  %a = sext.i129 %x
+        \\  %big = const.i129 123456789012345678901234567890
+        \\  %v = add.i129 %a, %big
+        \\  %f = sitofp.f64 %v
+        \\  %back = fptosi.i129 %f
+        \\  %r = trunc.i64 %back
+        \\  ret %r
+        \\}
+        \\func @odd_ovf(%x: i64) -> i64 {
+        \\entry:
+        \\  %a = sext.i129 %x
+        \\  %big = const.i129 123456789012345678901234567890
+        \\  %t = mul.ovf.s.i129 %a, %big
+        \\  %r = extract.0 %t
+        \\  %f = extract.1 %t
+        \\  %lo = trunc.i64 %r
+        \\  %fz = zext.i64 %f
+        \\  %res = add.i64 %lo, %fz
+        \\  ret %res
+        \\}
+    ;
+    for ([_]i64{ -1000, -1, 0, 7, 12345 }) |arg| {
+        try expectMatches(source, "call_odd129", arg);
+        try expectMatches(source, "odd_float", arg);
+        try expectMatches(source, "odd_ovf", arg);
+    }
+}
+
+test "legalization handles checked arithmetic at legal 64-bit width" {
+    const source =
+        \\func @checked64(%x: i64) -> i64 {
+        \\entry:
+        \\  %c = const.i64 3
+        \\  %tm = mul.ovf.s.i64 %x, %c
+        \\  %rm = extract.0 %tm
+        \\  %fm = extract.1 %tm
+        \\  %ta = add.ovf.u.i64 %x, %c
+        \\  %ra = extract.0 %ta
+        \\  %fa = extract.1 %ta
+        \\  %ts = sub.ovf.s.i64 %x, %c
+        \\  %rs = extract.0 %ts
+        \\  %fs = extract.1 %ts
+        \\  %c1 = xor.i64 %rm, %ra
+        \\  %c2 = xor.i64 %rs, %c1
+        \\  %fmi = zext.i64 %fm
+        \\  %fai = zext.i64 %fa
+        \\  %fsi = zext.i64 %fs
+        \\  %s1 = add.i64 %fmi, %fai
+        \\  %s2 = add.i64 %s1, %fsi
+        \\  %res = add.i64 %c2, %s2
+        \\  ret %res
+        \\}
+    ;
+    for ([_]i64{
+        std.math.minInt(i64),
+        -1000,
+        -1,
+        0,
+        1,
+        7,
+        123456789012345,
+        std.math.maxInt(i64),
+    }) |arg| {
+        try expectMatches(source, "checked64", arg);
+    }
+}

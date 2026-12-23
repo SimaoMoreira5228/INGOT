@@ -118,6 +118,7 @@ pub const Op = enum {
     gc_load_ref,
     gc_store_ref,
     call_second,
+    check_bounds,
 
     br,
     brif,
@@ -199,6 +200,7 @@ pub const Inst = struct {
     addr_scale: u8 = 1,
     addr_disp: i32 = 0,
     extra: Extra = .none,
+    trap_code: u16 = 0,
     source_loc: ?ir.SourceLoc = null,
 };
 

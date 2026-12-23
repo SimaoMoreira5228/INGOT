@@ -274,7 +274,7 @@ fn emitTerminator(self: *Emitter, inst: mir.Inst) Error!void {
         },
         .brif => try emitSimpleBranch(self, inst),
         .ret => try emitRet(self, inst),
-        .unreachable_ => try self.emitTrap(0),
+        .unreachable_ => try self.emitTrap(inst.trap_code),
         else => return error.Unsupported,
     }
 }

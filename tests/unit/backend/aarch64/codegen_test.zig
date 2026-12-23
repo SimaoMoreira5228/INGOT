@@ -308,7 +308,11 @@ test "aarch64 compile rejects unsupported signatures and constructs" {
         _ = try fb.ovfBinary(.add_ovf_s, try fb.use(a), try fb.use(b));
         const zero = try fb.constInt(i64_ty, 0);
         _ = try fb.ret(zero);
-        try expectUnsupported(mod);
+
+        const compiled = try codegen.compileModule(std.testing.allocator, mod, .{});
+        const function_count = compiled.functions.len;
+        freeCompiled(compiled);
+        try std.testing.expect(function_count == 1);
     }
 }
 

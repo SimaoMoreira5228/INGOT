@@ -505,8 +505,21 @@ pub fn emitInst(ctx: anytype, inst: mir.Inst) !void {
         .global_addr => try mir_memory.emitGlobalAddr(ctx, inst),
         .call => try mir_call.emitCall(ctx, inst),
         .call_second => try mir_call.emitCallSecond(ctx, inst),
+        .check_bounds => try emitCheckBounds(ctx, inst),
         .gc_load_ref => try mir_gc.emitLoadRef(ctx, inst),
         .gc_store_ref => try mir_gc.emitStoreRef(ctx, inst),
         else => return error.Unsupported,
     }
+}
+
+fn emitCheckBounds(ctx: anytype, inst: mir.Inst) !void {
+    if (inst.operands.len != 2) return error.Unsupported;
+    const ok = try ctx.newLabel();
+    try ctx.loadRaw(inst.operands[0], R.x16);
+    try ctx.loadRaw(inst.operands[1], R.x17);
+    _ = try mir_isel.requireInst(.CMP64rr);
+    try encode.encode_CMP64rr(ctx.enc, R.x16, R.x17);
+    try ctx.emitBcc(.cc, ok);
+    try ctx.emitTrap(inst.trap_code);
+    try ctx.bindLabel(ok);
 }

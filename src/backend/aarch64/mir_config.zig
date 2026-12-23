@@ -183,6 +183,7 @@ fn schedLookup(inst: *const mir.Inst) sched_mod.InstSchedule {
         .global_addr => .ADRP,
         .call => .BL,
         .call_second => .BL,
+        .check_bounds => .CMP64rr,
         .br => .B,
         .brif => .BCC,
         .ret => .RET,
