@@ -99,7 +99,7 @@ pub fn optimizeFunctionWithOptions(
         const folded = try const_fold.foldConstants(temp, func);
         changed = changed or folded;
 
-        const deduped = try cse.localCse(temp, func);
+        const deduped = try cse.globalCse(temp, func);
         changed = changed or deduped;
 
         const rewritten = try rewrite.rewriteFunction(func);

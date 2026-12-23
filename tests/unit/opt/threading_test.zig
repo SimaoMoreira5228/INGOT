@@ -378,3 +378,66 @@ test "jit compiles threaded branches with matching results" {
         try std.testing.expectEqual(expected, jit_fn(args[0], args[1]));
     }
 }
+
+const phi_source =
+    \\func @choose(%c: i1, %x: i64) -> i64 {
+    \\entry:
+    \\  %zero = const.i64 0
+    \\  %one = const.i64 1
+    \\  brif %c, left, join(%zero)
+    \\left:
+    \\  br join(%x)
+    \\join(%v: i64):
+    \\  %cond = icmp.ne.i64 %v, %zero
+    \\  brif %cond, yes, no
+    \\yes:
+    \\  ret %one
+    \\no:
+    \\  ret %zero
+    \\}
+    \\
+;
+
+test "threading splits single-parameter branch joins into predecessors" {
+    var orig_ctx = try ir.Context.init(alloc);
+    defer orig_ctx.deinit();
+    var opt_ctx = try ir.Context.init(alloc);
+    defer opt_ctx.deinit();
+    const orig = try parseModule(&orig_ctx, phi_source);
+    const opt = try parseModule(&opt_ctx, phi_source);
+    try verifier.verifyModule(alloc, opt);
+
+    var arena_state = std.heap.ArenaAllocator.init(alloc);
+    defer arena_state.deinit();
+    const temp = arena_state.allocator();
+    const func = opt.findFunction("choose").?;
+    try std.testing.expect(try threading.threadJumps(temp, func));
+    try verifier.verifyModule(alloc, opt);
+    for (func.blocks.items) |block| {
+        try std.testing.expectEqual(@as(usize, 0), block.params.items.len);
+    }
+    try std.testing.expect(func.findBlock("join") == null);
+
+    const i64_ty = try orig_ctx.typeInt(64);
+    const i1_ty = try orig_ctx.typeInt(1);
+    const opt_i64_ty = try opt_ctx.typeInt(64);
+    const opt_i1_ty = try opt_ctx.typeInt(1);
+    for ([_]i64{ 0, 1, -1, 42 }) |x| {
+        for ([_]u8{ 0, 1 }) |c| {
+            const args_orig = [_]interp.Result{
+                .{ .ty = i1_ty, .bits = c },
+                .{ .ty = i64_ty, .bits = @as(u64, @bitCast(x)) },
+            };
+            const args_opt = [_]interp.Result{
+                .{ .ty = opt_i1_ty, .bits = c },
+                .{ .ty = opt_i64_ty, .bits = @as(u64, @bitCast(x)) },
+            };
+            const before = try interp.evalFunction(alloc, orig.findFunction("choose").?, &args_orig);
+            defer before.deinit(alloc);
+            const after = try interp.evalFunction(alloc, func, &args_opt);
+            defer after.deinit(alloc);
+            try std.testing.expectEqual(before.poison, after.poison);
+            try std.testing.expectEqual(before.bits, after.bits);
+        }
+    }
+}

@@ -1,7 +1,111 @@
 const std = @import("std");
 const ir = @import("../ir/ir.zig");
+const dominators = @import("../analysis/dominators.zig");
 
 const Value = ir.Value;
+
+const GlobalCse = struct {
+    temp: std.mem.Allocator,
+    func: *ir.Function,
+    buckets: std.AutoHashMap(u64, std.ArrayList(*Value)),
+    added: std.ArrayList(u64) = .empty,
+    children: []const std.ArrayList(u32),
+    blocks_by_id: []const ?*ir.Block,
+    changed: bool = false,
+
+    fn visit(self: *GlobalCse, block_id: u32) !void {
+        if (block_id >= self.blocks_by_id.len) return;
+        const block = self.blocks_by_id[block_id] orelse return;
+        const saved = self.added.items.len;
+
+        var cur = block.first;
+        while (cur) |v| : (cur = v.next) {
+            if (!eligible(v)) continue;
+            const hash = hashDefinition(v);
+            const gop = try self.buckets.getOrPut(hash);
+            if (!gop.found_existing) {
+                gop.value_ptr.* = .empty;
+            }
+
+            var duplicate: ?*Value = null;
+            for (gop.value_ptr.items) |candidate| {
+                if (sameDefinition(candidate, v)) {
+                    duplicate = candidate;
+                    break;
+                }
+            }
+            if (duplicate) |earlier| {
+                self.func.replaceAllUses(v, earlier);
+                self.changed = true;
+                continue;
+            }
+            try gop.value_ptr.append(self.temp, v);
+            try self.added.append(self.temp, hash);
+        }
+
+        if (block_id < self.children.len) {
+            for (self.children[block_id].items) |child| {
+                try self.visit(child);
+            }
+        }
+        while (self.added.items.len > saved) {
+            const hash = self.added.pop().?;
+            if (self.buckets.getPtr(hash)) |list| {
+                _ = list.pop();
+            }
+        }
+    }
+};
+
+pub fn globalCse(temp: std.mem.Allocator, func: *ir.Function) !bool {
+    if (func.entry == null) return false;
+    const count: usize = @intCast(func.next_block_id);
+    const blocks_by_id = try temp.alloc(?*ir.Block, count);
+    @memset(blocks_by_id, null);
+    for (func.blocks.items) |block| {
+        if (block.id < count) blocks_by_id[block.id] = block;
+    }
+
+    var dom = dominators.Dominators.compute(temp, func) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.MissingEntry => return false,
+    };
+    defer dom.deinit();
+
+    const children = try temp.alloc(std.ArrayList(u32), count);
+    for (children) |*list| list.* = .empty;
+    for (dom.order) |block_id| {
+        if (block_id == dom.entry_id) continue;
+        if (block_id >= dom.idom.len) continue;
+        const parent = dom.idom[block_id];
+        if (parent == dominators.Dominators.none or parent >= children.len) continue;
+        try children[parent].append(temp, block_id);
+    }
+    defer {
+        for (children) |*list| list.deinit(temp);
+        temp.free(children);
+        temp.free(blocks_by_id);
+    }
+
+    var state = GlobalCse{
+        .temp = temp,
+        .func = func,
+        .buckets = std.AutoHashMap(u64, std.ArrayList(*Value)).init(temp),
+        .children = children,
+        .blocks_by_id = blocks_by_id,
+    };
+    defer {
+        var iterator = state.buckets.iterator();
+        while (iterator.next()) |entry| {
+            entry.value_ptr.deinit(temp);
+        }
+        state.buckets.deinit();
+        state.added.deinit(temp);
+    }
+
+    try state.visit(dom.entry_id);
+    return state.changed;
+}
 
 pub fn localCse(temp: std.mem.Allocator, func: *ir.Function) !bool {
     var changed = false;
