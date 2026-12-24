@@ -130,8 +130,9 @@ test "aarch64 mir support gate rejects unsupported constructs" {
         try std.testing.expect(mir_codegen.supports(func));
     }
 
+    try expectSupported(sourceTail);
+
     try expectUnsupported(sourceCustom);
-    try expectUnsupported(sourceTail);
     try expectUnsupported(sourceTrap);
     try expectUnsupported(sourceChecked);
     try expectUnsupported(sourceDynamicAlloca);
@@ -266,6 +267,16 @@ const sourceCustomCall =
     \\  ret %r
     \\}
 ;
+
+fn expectSupported(source: []const u8) !void {
+    var ctx = try ir.Context.init(std.testing.allocator);
+    defer ctx.deinit();
+    const mod = try text.parseModule(std.testing.allocator, &ctx, source);
+    try std.testing.expect(mod.functions.items.len > 0);
+    for (mod.functions.items) |func| {
+        try std.testing.expect(mir_codegen.supports(func));
+    }
+}
 
 fn expectUnsupported(source: []const u8) !void {
     var ctx = try ir.Context.init(std.testing.allocator);

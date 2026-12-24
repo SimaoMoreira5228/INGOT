@@ -4,6 +4,7 @@ const encode = @import("x86_64_gen");
 const mir_config = @import("config.zig");
 const custom_calls = @import("../custom_calls.zig");
 const mir_isel = @import("isel.zig");
+const frame_emit = @import("frame_emit.zig");
 
 const int_arg_regs = [_]encode.Reg{ .rdi, .rsi, .rdx, .rcx, .r8, .r9 };
 
@@ -42,6 +43,10 @@ pub fn emitCall(ctx: anytype, inst: mir.Inst) !void {
         _ = try mir_isel.requireInst(.MOV32ri);
         try encode.encode_MOV32ri(ctx.enc, .rax, @intCast(float_count));
     }
+    if (inst.tail) {
+        try emitTailJump(ctx, target);
+        return;
+    }
     switch (target) {
         .symbol => |symbol| {
             _ = try mir_isel.requireOpName("call", 1, &.{.CALLrel32});
@@ -66,6 +71,20 @@ pub fn emitCall(ctx: anytype, inst: mir.Inst) !void {
         },
         .ptr, .ref => try ctx.storeRaw(dst, .rax),
         else => return error.Unsupported,
+    }
+}
+
+fn emitTailJump(ctx: anytype, target: mir.CallTarget) !void {
+    switch (target) {
+        .symbol => {},
+        .indirect => |callee| try ctx.loadRaw(callee, .r11),
+    }
+    if (!ctx.plan.isFast(ctx.current_block)) {
+        try frame_emit.emitEpilogue(ctx);
+    }
+    switch (target) {
+        .symbol => |symbol| try custom_calls.emitJumpSymbol(ctx, symbol),
+        .indirect => try encode.encode_JMP64r(ctx.enc, .r11),
     }
 }
 

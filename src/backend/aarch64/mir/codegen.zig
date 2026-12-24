@@ -158,6 +158,16 @@ fn emitFrameEpilogue(self: *Emitter) Error!void {
     try encode.encode_LDP64post(self.enc, R.x29, R.x30, R.sp, 16);
 }
 
+pub fn emitTailExit(self: *Emitter) Error!void {
+    if (!self.plan.isFast(self.current_block)) {
+        try emitFrameEpilogue(self);
+    }
+    if (self.hardening.pac) {
+        _ = try mir_isel.requireInst(.AUTIASP);
+        try encode.encode_AUTIASP(self.enc);
+    }
+}
+
 fn edgeHasCopies(self: *const Emitter, edge: mir.Edge) Error!bool {
     return mir_edges.edgeHasCopies(self, edge);
 }
@@ -345,6 +355,10 @@ fn emitBlock(self: *Emitter, block_index: u32) Error!void {
             self.stackmap.pending_derived = site.derived;
         }
         try mir_ops.emitInst(self, inst);
+        if (inst.tail) {
+            terminated = true;
+            break;
+        }
         index += 1;
     }
     if (!terminated) return error.MissingTerminator;
@@ -373,7 +387,7 @@ fn emitBlocks(self: *Emitter) Error!void {
 }
 
 pub fn supports(func: *const ir.Function) bool {
-    return mir_lower.supports(func, &mir_config.lower_config);
+    return mir_lower.supports(func, &mir_config.lower_config) and !mir_lower.mixesTailCallsAndAllocas(func);
 }
 
 fn alignUp(value: u64, alignment: u64) u64 {

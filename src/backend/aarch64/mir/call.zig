@@ -2,6 +2,7 @@ const mir = @import("../../../mir/mod.zig");
 const encode = @import("aarch64_gen");
 const custom_calls = @import("../custom_calls.zig");
 const mir_isel = @import("isel.zig");
+const codegen = @import("codegen.zig");
 
 const R = encode.Regs;
 const int_arg_regs = [_]encode.Reg{
@@ -36,6 +37,10 @@ pub fn emitCall(ctx: anytype, inst: mir.Inst) !void {
         }
     }
 
+    if (inst.tail) {
+        try emitTailJump(ctx, target);
+        return;
+    }
     switch (target) {
         .symbol => |symbol| {
             _ = try mir_isel.requireOpName("call", 1, &.{.BL});
@@ -60,6 +65,22 @@ pub fn emitCall(ctx: anytype, inst: mir.Inst) !void {
         },
         .ptr, .ref => try ctx.storeRaw(dst, R.x0),
         else => return error.Unsupported,
+    }
+}
+
+fn emitTailJump(ctx: anytype, target: mir.CallTarget) !void {
+    // NOTE: releasing a large frame uses x16 and x17, so the target waits in x15.
+    switch (target) {
+        .symbol => {},
+        .indirect => |callee| try ctx.loadGprWithScratch(callee, R.x15, R.x17),
+    }
+    try codegen.emitTailExit(ctx);
+    switch (target) {
+        .symbol => |symbol| try custom_calls.emitJumpSymbol(ctx, symbol),
+        .indirect => {
+            try encode.encode_ORR64rr(ctx.enc, R.x16, R.xzr, R.x15);
+            try encode.encode_BR(ctx.enc, R.x16);
+        },
     }
 }
 

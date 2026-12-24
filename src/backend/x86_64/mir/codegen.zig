@@ -387,30 +387,6 @@ pub const Emitter = struct {
         return mir_edges.edgeHasCopies(self, edge);
     }
 
-    fn emitRet(self: *Emitter, inst: mir.Inst) Error!void {
-        _ = try mir_isel.requireOpName("ret", 0, &.{.RET64});
-        if (self.func.ret_ty.kind != .void) {
-            if (self.func.ret_arity == 2) {
-                if (inst.operands.len != 2) return error.Unsupported;
-                try self.loadRaw(inst.operands[1], .rdx);
-                try self.loadRaw(inst.operands[0], .rax);
-            } else {
-                if (inst.operands.len != 1) return error.Unsupported;
-                const value = inst.operands[0];
-                switch (self.func.ret_ty.kind) {
-                    .float => try self.loadFloat(value, 0),
-                    .int, .ptr, .ref => try self.loadRaw(value, .rax),
-                    else => return error.Unsupported,
-                }
-            }
-        }
-        if (!self.plan.isFast(self.current_block)) {
-            try self.emitCanaryCheck();
-            try self.emitEpilogue();
-        }
-        try encode.encode_RET64(self.enc);
-    }
-
     fn emitTerminator(self: *Emitter, inst: mir.Inst) Error!void {
         switch (inst.op) {
             .br => {
@@ -566,11 +542,19 @@ pub const Emitter = struct {
             if (index + 1 < block.insts.len and self.func.gc_strategy == null) {
                 const next = block.insts[index + 1];
                 if (try self.emitFusedCallArg(inst, next)) {
+                    if (next.tail) {
+                        terminated = true;
+                        break;
+                    }
                     index += 2;
                     continue;
                 }
             }
             try mir_ops.emitInst(self, inst);
+            if (inst.tail) {
+                terminated = true;
+                break;
+            }
             index += 1;
         }
         if (!terminated) return error.MissingTerminator;
@@ -600,7 +584,7 @@ pub const Emitter = struct {
 };
 
 pub fn supports(func: *const ir.Function) bool {
-    return mir_lower.supports(func, &mir_config.lower_config);
+    return mir_lower.supports(func, &mir_config.lower_config) and !mir_lower.mixesTailCallsAndAllocas(func);
 }
 
 pub fn compileFunction(

@@ -45,7 +45,7 @@ test "mir supports scalar C functions and rejects fallback features" {
         const res = try fb.callWithTail(.{ .function = tail }, &.{try fb.use(x)}, i64_ty, .c, true);
         _ = try fb.ret(res);
     }
-    try std.testing.expect(!mir_codegen.supports(tail));
+    try std.testing.expect(mir_codegen.supports(tail));
 
     const trap_fn = try mod.createFunction("trap_fn", .c, &.{}, i64_ty);
     {
