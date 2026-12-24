@@ -132,7 +132,7 @@ test "aarch64 mir support gate rejects unsupported constructs" {
 
     try expectSupported(sourceTail);
 
-    try expectUnsupported(sourceCustom);
+    try expectSupported(sourceCustom);
     try expectUnsupported(sourceTrap);
     try expectUnsupported(sourceChecked);
     try expectUnsupported(sourceDynamicAlloca);
@@ -143,7 +143,7 @@ test "aarch64 mir support gate rejects unsupported constructs" {
     try expectUnsupported(sourceVector);
     try expectUnsupported(sourceSecret);
     try expectUnsupported(sourceFrameState);
-    try expectUnsupported(sourceCustomCall);
+    try expectSupported(sourceCustomCall);
 }
 
 const sourceCustom =

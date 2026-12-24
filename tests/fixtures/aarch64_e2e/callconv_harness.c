@@ -11,6 +11,8 @@ extern double call_observe_fp(void *probe, double value);
 extern int64_t vm_add(int64_t a, int64_t b);
 extern int64_t probe9_fn(int64_t v);
 extern double probev8_fn(double v);
+extern int64_t hop_step(void);
+extern int64_t hop_sum(int64_t n, void *fn);
 
 #define CHECK(cond, code) do { if (!(cond)) { printf("FAIL %d: %s\n", (code), #cond); return (code); } } while (0)
 
@@ -26,6 +28,8 @@ int main(void) {
     CHECK(call_observe((void *)&probe9_fn, 17) == 42, 7);
     CHECK(call_observe((void *)&probe9_fn, -5) == 42, 8);
     CHECK(call_observe_fp((void *)&probev8_fn, 0.5) == 2.5, 9);
+    int64_t hops = 1000000;
+    CHECK(hop_sum(hops, (void *)&hop_step) == hops * (hops + 1) / 2 + 2 * hops + hops * hops, 10);
     printf("ok\n");
     return 0;
 }

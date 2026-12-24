@@ -214,3 +214,36 @@ entry:
   %r = call.f64 callconv @observe_fp @observe_fp_fn(%probe, %value)
   ret %r
 }
+
+callconv @hop on aarch64 {
+  args: x19 x20 x21 x22
+  returns: x23
+  preserved: x24 x10
+  stack: align 16, no red zone
+}
+
+func callconv @hop @hop_step(%n: i64, %acc: i64, %next: ptr, %self: ptr) -> i64 {
+entry:
+  %zero = const.i64 0
+  %done = icmp.sle.i64 %n, %zero
+  brif %done, base, step
+base:
+  ret %acc
+step:
+  %one = const.i64 1
+  %n1 = sub.i64 %n, %one
+  %acc1 = add.i64 %acc, %n
+  %r = call.i64 callconv @hop tail %next(%n1, %acc1, %self, %next)
+  ret %r
+}
+
+func @hop_sum(%n: i64, %fn: ptr) -> i64 {
+entry:
+  %zero = const.i64 0
+  %x = add.i64 %n, %n
+  %y = mul.i64 %n, %n
+  %r = call.i64 callconv @hop %fn(%n, %zero, %fn, %fn)
+  %s = add.i64 %r, %x
+  %t = add.i64 %s, %y
+  ret %t
+}

@@ -2,7 +2,8 @@ const mir = @import("../../../mir/mod.zig");
 const encode = @import("aarch64_gen");
 const custom_calls = @import("../custom_calls.zig");
 const mir_isel = @import("isel.zig");
-const codegen = @import("codegen.zig");
+const conventions = @import("conventions.zig");
+const abi = @import("../abi.zig");
 
 const R = encode.Regs;
 const int_arg_regs = [_]encode.Reg{
@@ -14,6 +15,14 @@ pub fn emitCall(ctx: anytype, inst: mir.Inst) !void {
         .call => |t| t,
         else => return error.Unsupported,
     };
+
+    if (inst.call_cc == .custom) {
+        try conventions.emitCustomCall(ctx, inst);
+        return;
+    }
+    if (inst.tail) {
+        try conventions.restoreRegisters(ctx);
+    }
 
     var int_count: usize = 0;
     var float_count: usize = 0;
@@ -31,6 +40,7 @@ pub fn emitCall(ctx: anytype, inst: mir.Inst) !void {
                 if (int_count >= int_arg_regs.len) return error.Unsupported;
                 const reg = int_arg_regs[int_count];
                 int_count += 1;
+                if (inst.tail and abi.preservedHasGpr(ctx.conventions.saved, reg)) return error.Unsupported;
                 try ctx.loadRaw(arg, reg);
             },
             else => return error.Unsupported,
@@ -69,19 +79,12 @@ pub fn emitCall(ctx: anytype, inst: mir.Inst) !void {
 }
 
 fn emitTailJump(ctx: anytype, target: mir.CallTarget) !void {
-    // NOTE: releasing a large frame uses x16 and x17, so the target waits in x15.
-    switch (target) {
-        .symbol => {},
-        .indirect => |callee| try ctx.loadGprWithScratch(callee, R.x15, R.x17),
+    var register: ?conventions.TailTarget = null;
+    if (target == .indirect) {
+        register = try conventions.tailTarget(&int_arg_regs, ctx.conventions.saved);
+        try ctx.loadGprWithScratch(target.indirect, register.?.hold, register.?.branch);
     }
-    try codegen.emitTailExit(ctx);
-    switch (target) {
-        .symbol => |symbol| try custom_calls.emitJumpSymbol(ctx, symbol),
-        .indirect => {
-            try encode.encode_ORR64rr(ctx.enc, R.x16, R.xzr, R.x15);
-            try encode.encode_BR(ctx.enc, R.x16);
-        },
-    }
+    try conventions.branchToTail(ctx, target, register);
 }
 
 pub fn emitCallSecond(ctx: anytype, inst: mir.Inst) !void {

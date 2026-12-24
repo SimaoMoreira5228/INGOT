@@ -29,6 +29,8 @@ const FunctionInfo = ct.FunctionInfo;
 const no_disp = mir_frame.no_disp;
 const Emitter = mir_emit.Emitter;
 const R = encode.Regs;
+const conventions_emit = @import("conventions.zig");
+const mir_convention = @import("../../../mir/convention.zig");
 const int_arg_regs = [_]encode.Reg{
     R.x0, R.x1, R.x2, R.x3, R.x4, R.x5, R.x6, R.x7,
 };
@@ -137,9 +139,18 @@ fn emitFramePrologue(self: *Emitter) Error!void {
     }
 }
 
+fn emitParams(self: *Emitter) Error!void {
+    if (self.conventions.own) |own| {
+        try conventions_emit.storeParams(self, own);
+    } else {
+        try spillParams(self);
+    }
+}
+
 fn emitPrologue(self: *Emitter) Error!void {
     try emitFramePrologue(self);
-    try spillParams(self);
+    try conventions_emit.saveRegisters(self);
+    try emitParams(self);
     if (self.guard) |guard| try hardening_emit.emitMirCanaryInit(self, guard);
 }
 
@@ -178,6 +189,10 @@ fn emitEdgeCopies(self: *Emitter, edge: mir.Edge) Error!void {
 
 fn emitRet(self: *Emitter, inst: mir.Inst) Error!void {
     _ = try mir_isel.requireOpName("ret", 0, &.{.RET});
+    if (self.conventions.own) |own| {
+        try conventions_emit.emitCustomReturn(self, inst, own);
+        return;
+    }
     const ret_ty = self.func.ret_ty;
     var preserve_gpr: ?encode.Reg = null;
     var preserve_gpr2: ?encode.Reg = null;
@@ -214,13 +229,14 @@ fn emitRet(self: *Emitter, inst: mir.Inst) Error!void {
     }
     if (!self.plan.isFast(self.current_block)) {
         if (self.guard) |guard| try hardening_emit.emitMirCanaryCheck(self, guard);
+        try conventions_emit.restoreRegisters(self);
         try emitFrameEpilogue(self);
     }
     if (self.hardening.pac) {
         _ = try mir_isel.requireInst(.AUTIASP);
         try encode.encode_AUTIASP(self.enc);
     }
-    try hardening_emit.emitClearCallClobbered(self, preserve_gpr, preserve_gpr2, preserve_fpr, &.{});
+    try hardening_emit.emitClearCallClobbered(self, preserve_gpr, preserve_gpr2, preserve_fpr, self.conventions.saved);
     try encode.encode_RET(self.enc);
 }
 
@@ -387,6 +403,7 @@ fn emitBlocks(self: *Emitter) Error!void {
 }
 
 pub fn supports(func: *const ir.Function) bool {
+    if (!conventions_emit.supportsSignature(func)) return false;
     return mir_lower.supports(func, &mir_config.lower_config) and !mir_lower.mixesTailCallsAndAllocas(func);
 }
 
@@ -407,6 +424,7 @@ pub fn compileFunction(
     target_config: *const mir_target.Config,
     hardening: ct.HardeningOptions,
 ) Error!FunctionInfo {
+    const conventions = try conventions_emit.analyze(arena, func);
     const mir_func = try mir_lower.lower(arena, func, &mir_config.lower_config);
     try mir_opt.optimize(arena, mir_func, &mir_config.opt_config);
     if (opt_level >= 1) {
@@ -416,11 +434,27 @@ pub fn compileFunction(
         }
     }
     const stackmap_pre = try mir_stackmap.analyzeForAlloc(arena, mir_func);
-    const alloc = try regalloc.allocateWithOptions(
+    if (conventions.needsFullFrame()) {
+        const shape = mir_convention.Frame{
+            .custom_function = conventions.own != null,
+            .saves_registers = conventions.saved.len > 0,
+        };
+        try mir_convention.forceSlots(arena, mir_func, shape, stackmap_pre.forced);
+    }
+    var alloc = try regalloc.allocateWithOptions(
         arena,
         mir_func,
         target_config,
         .{ .opt_level = opt_level, .force_slots = stackmap_pre.forced },
+    );
+    try conventions_emit.releaseOutgoingRegisters(
+        arena,
+        conventions,
+        mir_func,
+        alloc.callee_used,
+        &mir_config.callee_gprs,
+        alloc.callee_fpr_used,
+        &mir_config.callee_fprs,
     );
 
     var max_params: usize = 0;
@@ -435,7 +469,7 @@ pub fn compileFunction(
         max_params,
         target_config,
         want_canary,
-        0,
+        @intCast(conventions.saved.len * conventions_emit.save_slot_size),
     );
     const guard: ?hardening_mod.Guard = if (want_canary)
         hardening_mod.platformGuard(.aarch64, hardening.runtime)
@@ -475,7 +509,12 @@ pub fn compileFunction(
     const total_frame = alignUp(cursor, 16);
     if (total_frame > ct.max_frame_size) return error.OutputTooLarge;
 
-    const plan = try shrink.analyze(arena, mir_func, &alloc, &frame, target_config);
+    try conventions_emit.validateFrame(conventions, total_frame);
+
+    const plan: shrink.Plan = if (conventions.needsFullFrame())
+        .{}
+    else
+        try shrink.analyze(arena, mir_func, &alloc, &frame, target_config);
 
     try encode.padTo(enc, 16);
     const start = enc.len();
@@ -508,6 +547,8 @@ pub fn compileFunction(
         .root_sites = root_sites,
         .hardening = hardening,
         .guard = guard,
+        .conventions = conventions,
+        .return_type = func.ret_type,
     };
     for (mir_func.blocks) |_| {
         try self.labels.append(arena, ct.no_label);
@@ -522,7 +563,7 @@ pub fn compileFunction(
         try encode.encode_PACIASP(enc);
     }
     if (plan.frameless or plan.prologue_block != null) {
-        try spillParams(&self);
+        try emitParams(&self);
     } else {
         try emitPrologue(&self);
     }
@@ -541,6 +582,15 @@ pub fn compileFunction(
         plan.frameless,
         self.prologue_end,
     );
+    for (conventions.saved, 0..) |item, index| {
+        const slot = frame.save_disp + @as(i32, @intCast(index * conventions_emit.save_slot_size));
+        const offset: i32 = @as(i32, @intCast(16 + total_frame)) - slot;
+        const register: u16 = switch (item) {
+            .gpr => |reg| reg,
+            .fpr => |fpr| 64 + @as(u16, fpr),
+        };
+        try unwind.addSavedReg(register, offset);
+    }
     if (hardening.pac) {
         unwind.ra_signed_from = hardening.signedPrologueBytes();
     }

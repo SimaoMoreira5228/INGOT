@@ -230,6 +230,7 @@ pub const lower_config = mir_lower.LowerConfig{
     .max_int_args = 8,
     .max_float_args = 8,
     .tail_calls = true,
+    .custom_conventions = true,
 };
 
 pub const opt_config = mir_opt.Config{

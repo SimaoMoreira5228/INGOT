@@ -1,4 +1,5 @@
 const std = @import("std");
+const ir = @import("../../../ir/mod.zig");
 const mir = @import("../../../mir/mod.zig");
 const ct = @import("../types.zig");
 const encode = @import("aarch64_gen");
@@ -7,6 +8,7 @@ const regalloc = @import("../../../regalloc/mod.zig");
 const mir_frame = @import("../../../mir/frame/layout.zig");
 const shrink = @import("../../../mir/frame/shrink.zig");
 const debug_info = @import("../../../emit/dwarf/debug_info.zig");
+const conventions_emit = @import("conventions.zig");
 const hardening_mod = @import("../../../mir/frame/hardening.zig");
 const runtime_stackmap = @import("../../../runtime/stackmap.zig");
 const mir_stackmap = @import("../../../mir/stackmap.zig");
@@ -56,6 +58,8 @@ pub const Emitter = struct {
     root_sites: []const mir_stackmap.RootSite,
     hardening: ct.HardeningOptions,
     guard: ?hardening_mod.Guard = null,
+    conventions: conventions_emit.Conventions,
+    return_type: *const ir.Type,
     current_block: u32 = 0,
     prologue_end: usize = 0,
     fallthrough_block: ?u32 = null,
@@ -154,7 +158,7 @@ pub const Emitter = struct {
         }
     }
 
-    fn emitSpOffset(self: *Emitter, scratch: encode.Reg, offset: i64) Error!void {
+    pub fn emitSpOffset(self: *Emitter, scratch: encode.Reg, offset: i64) Error!void {
         try encode.encode_ADD64ri(self.enc, scratch, R.sp, 0);
         if (offset >= 0) {
             const value: u64 = @intCast(offset);
