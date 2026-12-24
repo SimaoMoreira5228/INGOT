@@ -17,6 +17,7 @@ const cse = passes.cse;
 const dce = passes.dce;
 const gcm = passes.gcm;
 const inliner = passes.inliner;
+const overflow = passes.overflow;
 const reassociate = passes.reassociate;
 const rewrite = passes.rewrite;
 const safepoint_polls = passes.safepoint_polls;
@@ -145,6 +146,8 @@ pub fn optimizeFunctionWithOptions(
             changed = changed or pre_checked;
             const versioned = try check_version.versionLoops(temp, func);
             changed = changed or versioned;
+            const merged_overflow = try overflow.mergeOverflowChecks(temp, func);
+            changed = changed or merged_overflow;
         }
 
         if (opt_level >= 3) {
