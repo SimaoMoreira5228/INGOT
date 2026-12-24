@@ -22,6 +22,8 @@ const runtime_unroll = @import("loop/runtime_unroll.zig");
 const slp = @import("../vec/slp.zig");
 const loop_vec = @import("../vec/loop.zig");
 const unswitch = @import("loop/unswitch.zig");
+const canonicalize = @import("loop/canonicalize.zig");
+const rotate = @import("loop/rotate.zig");
 const vec_unit = @import("vec_unit");
 const loops_mod = @import("../analysis/loops.zig");
 const remarks = @import("../diagnostics/remarks.zig");
@@ -169,12 +171,19 @@ pub fn optimizeFunctionWithOptions(
             }
         }
 
+        if (opt_level >= 2) {
+            const canonicalized = try canonicalize.canonicalizeLoops(temp, func);
+            changed = changed or canonicalized;
+        }
+
         const unrolled = try unroll.unrollLoops(temp, func);
         changed = changed or unrolled;
 
         if (opt_level >= 2) {
             const runtime_unrolled = try runtime_unroll.runtimeUnrollLoops(temp, func);
             changed = changed or runtime_unrolled;
+            const rotated = try rotate.rotateLoops(temp, func);
+            changed = changed or rotated;
         }
 
         if (opt_level >= 3) {
