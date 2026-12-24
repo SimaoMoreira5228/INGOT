@@ -5,6 +5,7 @@ const loops_mod = @import("../../analysis/loops.zig");
 const dominators = @import("../../analysis/dominators.zig");
 const unroll = @import("unroll.zig");
 const loop_memory = @import("../../vec/loop_memory.zig");
+const unswitch = @import("unswitch.zig");
 
 const Value = ir.Value;
 const Block = ir.Block;
@@ -92,6 +93,7 @@ pub fn analyzeCanonical(
         if (block.name) |name| {
             if (std.mem.startsWith(u8, name, marker_prefix)) return null;
             if (std.mem.startsWith(u8, name, loop_memory.marker_prefix)) return null;
+            if (std.mem.startsWith(u8, name, unswitch.clone_prefix)) return null;
         }
         if (!dom.dominatesId(header.id, block.id)) return null;
     }
