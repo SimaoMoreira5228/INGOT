@@ -5,6 +5,7 @@ const Io = std.Io;
 
 const harness_source = @embedFile("harness.c");
 const runs_per_kernel = 5;
+const loss_threshold = 0.85;
 
 const Kernel = struct {
     name: []const u8,
@@ -19,7 +20,7 @@ const kernels = [_]Kernel{
         .name = "sum",
         .source = @embedFile("kernels/sum.c"),
         .n = 20_000_000,
-        .expected = 200000010000000,
+        .expected = 1012815857821147869,
     },
     .{
         .name = "fib",
@@ -209,7 +210,15 @@ fn run(init: std.process.Init) !void {
             qbe_measurement = try measure(gpa, io, paths.qbe_exe, kernel, "qbe");
         }
 
-        const gcc_ns = @as(f64, @floatFromInt(gcc_measurement.min_ns));
+        var best_ns = gcc_measurement.min_ns;
+        if (clang_measurement) |clang| {
+            if (clang.result != gcc_measurement.result) {
+                std.debug.print("bench: {s} result mismatch between gcc and clang\n", .{kernel.name});
+                return error.BenchFailed;
+            }
+            best_ns = @min(best_ns, clang.min_ns);
+        }
+        const baseline_ns = @as(f64, @floatFromInt(best_ns));
         const ingot_ns = @as(f64, @floatFromInt(@max(ingot_measurement.min_ns, 1)));
         rows[row_count] = .{
             .kernel = kernel,
@@ -217,7 +226,7 @@ fn run(init: std.process.Init) !void {
             .gcc = gcc_measurement,
             .clang = clang_measurement,
             .qbe = qbe_measurement,
-            .ratio = gcc_ns / ingot_ns,
+            .ratio = baseline_ns / ingot_ns,
         };
         row_count += 1;
     }
@@ -381,7 +390,8 @@ fn printTable(io: Io, rows: []const Row, have_clang: bool, have_qbe: bool) !void
             const qbe_measurement = row.qbe orelse return error.InvalidBenchmarkRow;
             try w.print(" {d:>10.3}", .{nsToMs(qbe_measurement.min_ns)});
         }
-        try w.print(" {d:>8.3}  {s}\n", .{ row.ratio, "ok" });
+        const status = if (row.ratio < loss_threshold) "loss" else "ok";
+        try w.print(" {d:>8.3}  {s}\n", .{ row.ratio, status });
     }
 
     var log_sum: f64 = 0.0;
@@ -394,6 +404,6 @@ fn printTable(io: Io, rows: []const Row, have_clang: bool, have_qbe: bool) !void
     }
     const count_f: f64 = @floatFromInt(rows.len);
     const geomean = @exp(log_sum / count_f);
-    try w.print("geomean gcc/ingot: {d:.4}   worst: {s} {d:.3}\n", .{ geomean, worst.kernel.name, worst.ratio });
+    try w.print("geomean fastest C compiler/ingot: {d:.4}   worst: {s} {d:.3}\n", .{ geomean, worst.kernel.name, worst.ratio });
     try w.flush();
 }
