@@ -131,7 +131,7 @@ pub fn emitObjectBytesForArchFormat(
     const compiled = try compileModuleForArch(gpa, module, effective, arch);
     defer freeCompiled(gpa, compiled);
 
-    // NOTE: COFF and RDI outputs do not carry .ingot_stackmaps yet.
+    // NOTE: COFF and RDI outputs do not carry stack maps yet.
     return switch (format) {
         .elf => elf.emitElf64ForArchDebugStackmaps(
             gpa,

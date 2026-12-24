@@ -63,7 +63,7 @@ test "aarch64 ELF object header and relocation types" {
     try std.testing.expectEqual(@as(u8, 1), bytes[5]);
     try std.testing.expectEqual(@as(u16, 183), readU16(bytes, 18));
     try std.testing.expectEqual(@as(u32, 0), readU32(bytes, 48));
-    try std.testing.expectEqual(@as(u16, 11), readU16(bytes, 60));
+    try std.testing.expectEqual(@as(u16, 12), readU16(bytes, 60));
     try std.testing.expectEqual(@as(u16, 8), readU16(bytes, 62));
 
     const rela = relaOffset(bytes);
@@ -188,7 +188,7 @@ test "aarch64 object emits trap table and absolute relocations" {
     defer std.testing.allocator.free(bytes);
 
     try std.testing.expectEqual(@as(u16, 183), readU16(bytes, 18));
-    try std.testing.expectEqual(@as(u16, 12), readU16(bytes, 60));
+    try std.testing.expectEqual(@as(u16, 13), readU16(bytes, 60));
     try std.testing.expectEqual(@as(u16, 8), readU16(bytes, 62));
     try std.testing.expect(std.mem.indexOf(u8, bytes, ".ingot_traps") != null);
     try std.testing.expect(std.mem.indexOf(u8, bytes, ".rela.ingot_traps") != null);

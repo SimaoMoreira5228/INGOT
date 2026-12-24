@@ -13,6 +13,7 @@ pub const section_index = struct {
     pub const shstrtab: u16 = 8;
     pub const eh_frame: u16 = 9;
     pub const rela_eh_frame: u16 = 10;
+    pub const gnu_stack: u16 = 11;
 };
 
 const symbol_size: u64 = 24;
@@ -40,6 +41,7 @@ pub const Layout = struct {
     shstrtab_name_off: u32,
     eh_frame_name_off: u32,
     rela_eh_frame_name_off: u32,
+    gnu_stack_name_off: u32,
     stackmaps_name_off: u32,
     debug_line_name_off: u32,
     rela_debug_line_name_off: u32,
@@ -72,6 +74,9 @@ pub const Layout = struct {
     stackmaps_section: u16,
     stackmaps_offset: usize,
     stackmaps_bytes: usize,
+    rela_stackmaps_name_off: u32,
+    rela_stackmaps_offset: usize,
+    rela_stackmaps_bytes: usize,
 
     property_section: u16,
     property_name_off: u32,
@@ -281,6 +286,20 @@ pub fn write(out: []u8, layout: Layout) void {
         rela_size,
     );
 
+    putSectionHeader(
+        out,
+        headerAt(layout, section_index.gnu_stack),
+        layout.gnu_stack_name_off,
+        1,
+        0,
+        layout.text_offset,
+        0,
+        0,
+        0,
+        1,
+        0,
+    );
+
     if (layout.has_stackmaps) {
         putSectionHeader(
             out,
@@ -294,6 +313,20 @@ pub fn write(out: []u8, layout: Layout) void {
             0,
             4,
             0,
+        );
+
+        putSectionHeader(
+            out,
+            headerAt(layout, layout.stackmaps_section + 1),
+            layout.rela_stackmaps_name_off,
+            4,
+            shf_info_link,
+            layout.rela_stackmaps_offset,
+            layout.rela_stackmaps_bytes,
+            section_index.symtab,
+            layout.stackmaps_section,
+            8,
+            rela_size,
         );
     }
 

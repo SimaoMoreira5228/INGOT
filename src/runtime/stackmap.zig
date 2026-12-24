@@ -1,7 +1,7 @@
 const std = @import("std");
 
 pub const magic = [_]u8{ 'I', 'G', 'S', 'M' };
-pub const version: u32 = 2;
+pub const version: u32 = 3;
 
 pub const EncodeError = error{
     OutputTooLarge,
@@ -49,8 +49,14 @@ pub const Builder = struct {
     }
 };
 
+// NOTE: compiled tables hold offsets from the start of the code, linked ones hold self-relative offsets.
+pub const Origin = union(enum) {
+    compiled,
+    linked: u64,
+};
+
 pub const Entry = struct {
-    text_offset: u32,
+    code_address: u64,
     frame_size: u32,
     roots: []i32,
     derived: []DerivedPair,
@@ -61,8 +67,7 @@ pub const Decoded = struct {
 
     pub fn deinit(self: Decoded, gpa: std.mem.Allocator) void {
         for (self.entries) |entry| {
-            if (entry.roots.len > 0) gpa.free(entry.roots);
-            if (entry.derived.len > 0) gpa.free(entry.derived);
+            freeEntry(gpa, entry);
         }
         if (self.entries.len > 0) gpa.free(self.entries);
     }
@@ -137,6 +142,20 @@ const Reader = struct {
         return self.bytes.len - self.pos;
     }
 
+    fn skip(self: *Reader, count: usize) DecodeError!void {
+        if (self.remaining() < count) return error.Truncated;
+        self.pos += count;
+    }
+
+    fn readHeader(self: *Reader) DecodeError!u32 {
+        const rest = self.bytes[self.pos..];
+        if (rest.len < magic.len) return error.Truncated;
+        if (!std.mem.startsWith(u8, rest, &magic)) return error.InvalidMagic;
+        self.pos += magic.len;
+        if (try self.readU32() != version) return error.UnsupportedVersion;
+        return self.readU32();
+    }
+
     fn readU32(self: *Reader) DecodeError!u32 {
         if (self.remaining() < 4) return error.Truncated;
         const value = std.mem.readInt(u32, self.bytes[self.pos..][0..4], .little);
@@ -152,75 +171,115 @@ const Reader = struct {
     }
 };
 
-pub fn decode(gpa: std.mem.Allocator, bytes: []const u8) DecodeError!Decoded {
-    if (bytes.len < header_size) {
-        if (bytes.len < magic.len) return error.Truncated;
-        if (!std.mem.eql(u8, bytes[0..4], &magic)) return error.InvalidMagic;
-        return error.Truncated;
+pub const CodeField = struct {
+    position: usize,
+    value: u32,
+};
+
+pub const CodeFields = struct {
+    reader: Reader,
+    entries_left: u32,
+
+    pub fn init(bytes: []const u8) DecodeError!CodeFields {
+        var reader = Reader{ .bytes = bytes };
+        const entry_count = try reader.readHeader();
+        return .{ .reader = reader, .entries_left = entry_count };
     }
-    if (!std.mem.eql(u8, bytes[0..4], &magic)) return error.InvalidMagic;
+
+    pub fn next(self: *CodeFields) DecodeError!?CodeField {
+        while (self.entries_left == 0) {
+            if (self.reader.remaining() == 0) return null;
+            self.entries_left = try self.reader.readHeader();
+        }
+        self.entries_left -= 1;
+
+        const position = self.reader.pos;
+        const value = try self.reader.readU32();
+        _ = try self.reader.readU32();
+        const root_count = try self.reader.readU32();
+        try self.reader.skip(try checkedMul(root_count, 4));
+        const derived_count = try self.reader.readU32();
+        try self.reader.skip(try checkedMul(derived_count, 8));
+
+        return .{ .position = position, .value = value };
+    }
+};
+
+pub fn decode(gpa: std.mem.Allocator, bytes: []const u8, origin: Origin) DecodeError!Decoded {
+    var entries: std.ArrayList(Entry) = .empty;
+    errdefer {
+        for (entries.items) |entry| {
+            freeEntry(gpa, entry);
+        }
+        entries.deinit(gpa);
+    }
 
     var reader = Reader{ .bytes = bytes };
-    reader.pos = 4;
-    const format_version = try reader.readU32();
-    if (format_version != version) return error.UnsupportedVersion;
-    const entry_count = try reader.readU32();
+    var entry_count = try reader.readHeader();
+    while (true) {
+        if (try checkedMul(entry_count, fixed_entry_size) > reader.remaining()) return error.Truncated;
+        try entries.ensureUnusedCapacity(gpa, entry_count);
 
-    const minimum_bytes = try checkedMul(@as(usize, entry_count), fixed_entry_size);
-    if (minimum_bytes > reader.remaining()) return error.Truncated;
-
-    const entries = try gpa.alloc(Entry, @as(usize, entry_count));
-    errdefer gpa.free(entries);
-    var built: usize = 0;
-    errdefer {
-        for (entries[0..built]) |entry| {
-            if (entry.roots.len > 0) gpa.free(entry.roots);
-            if (entry.derived.len > 0) gpa.free(entry.derived);
+        for (0..entry_count) |_| {
+            entries.appendAssumeCapacity(try readEntry(gpa, &reader, origin));
         }
+
+        // NOTE: a linker concatenates the tables of all its input objects.
+        if (reader.remaining() == 0) break;
+        if (!std.mem.startsWith(u8, reader.bytes[reader.pos..], &magic)) return error.TrailingData;
+        entry_count = try reader.readHeader();
     }
 
-    for (entries) |*entry| {
-        const text_offset = try reader.readU32();
-        const frame_size = try reader.readU32();
-        const root_count = try reader.readU32();
-        const root_bytes = try checkedMul(@as(usize, root_count), 4);
-        if (root_bytes > reader.remaining()) return error.Truncated;
-        if (reader.remaining() - root_bytes < 4) return error.Truncated;
+    return .{ .entries = try entries.toOwnedSlice(gpa) };
+}
 
-        var roots: []i32 = &.{};
-        if (root_count != 0) {
-            roots = try gpa.alloc(i32, @as(usize, root_count));
-        }
-        errdefer if (roots.len > 0) gpa.free(roots);
-        for (roots) |*slot| {
-            slot.* = try reader.readI32();
-        }
+fn freeEntry(gpa: std.mem.Allocator, entry: Entry) void {
+    if (entry.roots.len > 0) gpa.free(entry.roots);
+    if (entry.derived.len > 0) gpa.free(entry.derived);
+}
 
-        const derived_count = try reader.readU32();
-        const derived_bytes = try checkedMul(@as(usize, derived_count), 8);
-        if (derived_bytes > reader.remaining()) return error.Truncated;
+fn readEntry(gpa: std.mem.Allocator, reader: *Reader, origin: Origin) DecodeError!Entry {
+    const field_position = reader.pos;
+    const field = try reader.readU32();
+    const code_address = switch (origin) {
+        .compiled => field,
+        .linked => |address| address +% field_position +% @as(u64, @bitCast(@as(i64, @as(i32, @bitCast(field))))),
+    };
+    const frame_size = try reader.readU32();
+    const root_count = try reader.readU32();
+    const root_bytes = try checkedMul(@as(usize, root_count), 4);
+    if (root_bytes > reader.remaining()) return error.Truncated;
+    if (reader.remaining() - root_bytes < 4) return error.Truncated;
 
-        var derived: []DerivedPair = &.{};
-        if (derived_count != 0) {
-            derived = try gpa.alloc(DerivedPair, @as(usize, derived_count));
-        }
-        errdefer if (derived.len > 0) gpa.free(derived);
-        for (derived) |*pair| {
-            pair.* = .{
-                .derived_slot = try reader.readI32(),
-                .base_slot = try reader.readI32(),
-            };
-        }
+    var roots: []i32 = &.{};
+    if (root_count != 0) {
+        roots = try gpa.alloc(i32, @as(usize, root_count));
+    }
+    errdefer if (roots.len > 0) gpa.free(roots);
+    for (roots) |*slot| {
+        slot.* = try reader.readI32();
+    }
 
-        entry.* = .{
-            .text_offset = text_offset,
-            .frame_size = frame_size,
-            .roots = roots,
-            .derived = derived,
+    const derived_count = try reader.readU32();
+    const derived_bytes = try checkedMul(@as(usize, derived_count), 8);
+    if (derived_bytes > reader.remaining()) return error.Truncated;
+
+    var derived: []DerivedPair = &.{};
+    if (derived_count != 0) {
+        derived = try gpa.alloc(DerivedPair, @as(usize, derived_count));
+    }
+    errdefer if (derived.len > 0) gpa.free(derived);
+    for (derived) |*pair| {
+        pair.* = .{
+            .derived_slot = try reader.readI32(),
+            .base_slot = try reader.readI32(),
         };
-        built += 1;
     }
 
-    if (reader.remaining() != 0) return error.TrailingData;
-    return .{ .entries = entries };
+    return .{
+        .code_address = code_address,
+        .frame_size = frame_size,
+        .roots = roots,
+        .derived = derived,
+    };
 }

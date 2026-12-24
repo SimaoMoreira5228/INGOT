@@ -73,7 +73,7 @@ test "riscv64 ELF object header, flags, anchor symbols, and relocation types" {
     try std.testing.expectEqual(@as(u8, 1), bytes[5]);
     try std.testing.expectEqual(@as(u16, 243), readU16(bytes, 18));
     try std.testing.expectEqual(@as(u32, 4), readU32(bytes, 48));
-    try std.testing.expectEqual(@as(u16, 11), readU16(bytes, 60));
+    try std.testing.expectEqual(@as(u16, 12), readU16(bytes, 60));
     try std.testing.expectEqual(@as(u16, 8), readU16(bytes, 62));
 
     const rela = sectionOffset(bytes, 2);

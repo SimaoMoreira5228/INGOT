@@ -5,6 +5,8 @@ const debug_line_builder = @import("../dwarf/debug_line.zig");
 const debug_info_builder = @import("../dwarf/sections.zig");
 const elf_sections = @import("sections.zig");
 const gnu_property = @import("gnu_property.zig");
+const elf_stackmaps = @import("stackmaps.zig");
+const target = @import("target.zig");
 
 const Arch = object_types.Arch;
 const FunctionInfo = object_types.FunctionInfo;
@@ -15,6 +17,7 @@ const DebugLine = object_types.DebugLine;
 
 pub const Error = error{
     DuplicateSymbol,
+    InvalidStackMap,
     OutputTooLarge,
     RelocationArchMismatch,
 } || std.mem.Allocator.Error;
@@ -37,29 +40,6 @@ const text_section_symbol: u32 = 1;
 
 const section_index = elf_sections.section_index;
 
-const r_x86_64_64: u32 = 1;
-const r_x86_64_pc32: u32 = 2;
-const r_x86_64_plt32: u32 = 4;
-const r_x86_64_32: u32 = 10;
-const r_aarch64_abs64: u32 = 257;
-const r_aarch64_abs32: u32 = 258;
-const r_aarch64_prel32: u32 = 261;
-const r_aarch64_adr_prel_pg_hi21: u32 = 275;
-const r_aarch64_add_abs_lo12_nc: u32 = 277;
-const r_aarch64_jump26: u32 = 282;
-const r_aarch64_call26: u32 = 283;
-const r_riscv_32: u32 = 1;
-const r_riscv_64: u32 = 2;
-const r_riscv_branch: u32 = 16;
-const r_riscv_jal: u32 = 17;
-const r_riscv_call_plt: u32 = 19;
-const r_riscv_pcrel_hi20: u32 = 23;
-const r_riscv_pcrel_lo12_i: u32 = 24;
-const r_riscv_32_pcrel: u32 = 57;
-const em_x86_64: u16 = 62;
-const em_aarch64: u16 = 183;
-const em_riscv: u16 = 243;
-const ef_riscv_float_abi_double: u32 = 0x4;
 fn addSize(a: usize, b: usize) Error!usize {
     return std.math.add(usize, a, b) catch return error.OutputTooLarge;
 }
@@ -124,72 +104,6 @@ fn appendSectionSymbol(
         .size = 0,
     });
     return index;
-}
-
-fn relocType(arch: Arch, kind: object_types.RelocKind) Error!u32 {
-    return switch (arch) {
-        .x86_64 => switch (kind) {
-            .call32, .jump32 => r_x86_64_plt32,
-            .pc32 => r_x86_64_pc32,
-            else => error.RelocationArchMismatch,
-        },
-        .aarch64 => switch (kind) {
-            .call26 => r_aarch64_call26,
-            .jump26 => r_aarch64_jump26,
-            .adr_prel_pg_hi21 => r_aarch64_adr_prel_pg_hi21,
-            .add_abs_lo12_nc => r_aarch64_add_abs_lo12_nc,
-            else => error.RelocationArchMismatch,
-        },
-        .riscv64 => switch (kind) {
-            .riscv_64 => r_riscv_64,
-            .riscv_branch => r_riscv_branch,
-            .riscv_jal => r_riscv_jal,
-            .riscv_call_plt => r_riscv_call_plt,
-            .riscv_pcrel_hi20 => r_riscv_pcrel_hi20,
-            .riscv_pcrel_lo12_i => r_riscv_pcrel_lo12_i,
-            else => error.RelocationArchMismatch,
-        },
-    };
-}
-
-fn trapRelocType(arch: Arch) u32 {
-    return switch (arch) {
-        .x86_64 => r_x86_64_64,
-        .aarch64 => r_aarch64_abs64,
-        .riscv64 => r_riscv_64,
-    };
-}
-
-fn abs32RelocType(arch: Arch) u32 {
-    return switch (arch) {
-        .x86_64 => r_x86_64_32,
-        .aarch64 => r_aarch64_abs32,
-        .riscv64 => r_riscv_32,
-    };
-}
-
-fn ehFrameRelocType(arch: Arch) u32 {
-    return switch (arch) {
-        .x86_64 => r_x86_64_pc32,
-        .aarch64 => r_aarch64_prel32,
-        .riscv64 => r_riscv_32_pcrel,
-    };
-}
-
-fn machineFor(arch: Arch) u16 {
-    return switch (arch) {
-        .x86_64 => em_x86_64,
-        .aarch64 => em_aarch64,
-        .riscv64 => em_riscv,
-    };
-}
-
-fn flagsFor(arch: Arch) u32 {
-    return switch (arch) {
-        .x86_64 => 0,
-        .aarch64 => 0,
-        .riscv64 => ef_riscv_float_abi_double,
-    };
 }
 
 pub fn emitElf64(
@@ -263,7 +177,7 @@ pub fn emitElf64ForArchDebugStackmaps(
     property_note: ?gnu_property.Note,
 ) Error![]u8 {
     for (relocs) |reloc| {
-        _ = try relocType(arch, reloc.kind);
+        _ = try target.relocType(arch, reloc.kind);
     }
 
     var arena_state = std.heap.ArenaAllocator.init(gpa);
@@ -297,12 +211,12 @@ pub fn emitElf64ForArchDebugStackmaps(
     );
     const has_debug_info = debug_relocs != null;
 
-    var next_section: u16 = 11;
+    var next_section: u16 = section_index.gnu_stack + 1;
     var stackmaps_section: u16 = 0;
     const has_stackmaps = stackmaps.len > 0;
     if (has_stackmaps) {
         stackmaps_section = next_section;
-        next_section += 1;
+        next_section += 2;
     }
     var property_section: u16 = 0;
     if (property_note != null) {
@@ -337,6 +251,7 @@ pub fn emitElf64ForArchDebugStackmaps(
         .value = 0,
         .size = 0,
     });
+    const text_symbol: u32 = @intCast(symbols.items.len);
     try symbols.append(arena, .{
         .name = "",
         .info = 0x03,
@@ -446,8 +361,13 @@ pub fn emitElf64ForArchDebugStackmaps(
     const shstrtab_name_off = try appendName(&shstrtab, arena, ".shstrtab");
     const eh_frame_name_off = try appendName(&shstrtab, arena, ".eh_frame");
     const rela_eh_frame_name_off = try appendName(&shstrtab, arena, ".rela.eh_frame");
+    const gnu_stack_name_off = try appendName(&shstrtab, arena, ".note.GNU-stack");
     const stackmaps_name_off = if (has_stackmaps)
-        try appendName(&shstrtab, arena, ".ingot_stackmaps")
+        try appendName(&shstrtab, arena, elf_stackmaps.section_name)
+    else
+        0;
+    const rela_stackmaps_name_off = if (has_stackmaps)
+        try appendName(&shstrtab, arena, elf_stackmaps.rela_section_name)
     else
         0;
     const property_name_off = if (property_note != null)
@@ -492,12 +412,18 @@ pub fn emitElf64ForArchDebugStackmaps(
     const rela_eh_frame_offset = try alignUp(try addSize(eh_frame_offset, eh_frame_bytes), 8);
     const rela_eh_frame_bytes = try mulSize(eh_relocs.len, rela_size);
     var after_debug = try addSize(rela_eh_frame_offset, rela_eh_frame_bytes);
+    const stackmap_section = try elf_stackmaps.relocate(arena, stackmaps, text_symbol, target.ehFrameRelocType(arch));
     var stackmaps_offset: usize = 0;
     var stackmaps_bytes: usize = 0;
     if (has_stackmaps) {
         stackmaps_offset = try alignUp(after_debug, 8);
-        stackmaps_bytes = stackmaps.len;
+        stackmaps_bytes = stackmap_section.data.len;
         after_debug = try addSize(stackmaps_offset, stackmaps_bytes);
+    }
+    var rela_stackmaps_offset: usize = 0;
+    if (has_stackmaps) {
+        rela_stackmaps_offset = try alignUp(after_debug, 8);
+        after_debug = try addSize(rela_stackmaps_offset, stackmap_section.rela.len);
     }
     var property_offset: usize = 0;
     var property_bytes: usize = 0;
@@ -556,12 +482,12 @@ pub fn emitElf64ForArchDebugStackmaps(
     out[6] = 1;
 
     putU16(out, 16, 1);
-    putU16(out, 18, machineFor(arch));
+    putU16(out, 18, target.machineFor(arch));
     putU32(out, 20, 1);
     putU64(out, 24, 0);
     putU64(out, 32, 0);
     putU64(out, 40, @intCast(section_headers_offset));
-    putU32(out, 48, flagsFor(arch));
+    putU32(out, 48, target.flagsFor(arch));
     putU16(out, 52, @intCast(elf_header_size));
     putU16(out, 54, 0);
     putU16(out, 56, 0);
@@ -579,7 +505,8 @@ pub fn emitElf64ForArchDebugStackmaps(
         @memcpy(out[eh_frame_offset..][0..eh_frame_bytes], eh_frame_data.items);
     }
     if (stackmaps_bytes > 0) {
-        @memcpy(out[stackmaps_offset..][0..stackmaps_bytes], stackmaps);
+        @memcpy(out[stackmaps_offset..][0..stackmaps_bytes], stackmap_section.data);
+        @memcpy(out[rela_stackmaps_offset..][0..stackmap_section.rela.len], stackmap_section.rela);
     }
     if (property_note) |note| {
         @memcpy(out[property_offset..][0..note.len], &note);
@@ -610,13 +537,13 @@ pub fn emitElf64ForArchDebugStackmaps(
     for (relocs, 0..) |reloc, i| {
         const base = rela_text_offset + i * rela_size;
         putU64(out, base + 0, reloc.offset);
-        const rel_type = try relocType(arch, reloc.kind);
+        const rel_type = try target.relocType(arch, reloc.kind);
         const info = (@as(u64, reloc_symbol_indices[i]) << 32) | @as(u64, rel_type);
         putU64(out, base + 8, info);
         putI64(out, base + 16, reloc.addend);
     }
 
-    const trap_rel_type = trapRelocType(arch);
+    const trap_rel_type = target.trapRelocType(arch);
     for (traps, 0..) |trap, i| {
         const base = rela_traps_offset + i * rela_size;
         putU64(out, base + 0, i * trap_entry_size);
@@ -625,7 +552,7 @@ pub fn emitElf64ForArchDebugStackmaps(
         putI64(out, base + 16, @intCast(trap.offset));
     }
 
-    const eh_rel_type = ehFrameRelocType(arch);
+    const eh_rel_type = target.ehFrameRelocType(arch);
     for (eh_relocs, 0..) |reloc, i| {
         const base = rela_eh_frame_offset + i * rela_size;
         putU64(out, base + 0, reloc.offset);
@@ -651,7 +578,7 @@ pub fn emitElf64ForArchDebugStackmaps(
                 .debug_str => debug_str_symbol,
                 .debug_line => debug_line_symbol,
             };
-            const rel_type = if (reloc.address) trap_rel_type else abs32RelocType(arch);
+            const rel_type = if (reloc.address) trap_rel_type else target.abs32RelocType(arch);
             putU64(out, base + 0, reloc.offset);
             const info = (@as(u64, symbol_index) << 32) | @as(u64, rel_type);
             putU64(out, base + 8, info);
@@ -691,6 +618,7 @@ pub fn emitElf64ForArchDebugStackmaps(
         .shstrtab_name_off = shstrtab_name_off,
         .eh_frame_name_off = eh_frame_name_off,
         .rela_eh_frame_name_off = rela_eh_frame_name_off,
+        .gnu_stack_name_off = gnu_stack_name_off,
         .stackmaps_name_off = stackmaps_name_off,
         .has_stackmaps = has_stackmaps,
         .debug_line_name_off = debug_line_name_off,
@@ -716,6 +644,9 @@ pub fn emitElf64ForArchDebugStackmaps(
         .stackmaps_section = stackmaps_section,
         .stackmaps_offset = stackmaps_offset,
         .stackmaps_bytes = stackmaps_bytes,
+        .rela_stackmaps_name_off = rela_stackmaps_name_off,
+        .rela_stackmaps_offset = rela_stackmaps_offset,
+        .rela_stackmaps_bytes = stackmap_section.rela.len,
         .property_section = property_section,
         .property_name_off = property_name_off,
         .property_offset = property_offset,

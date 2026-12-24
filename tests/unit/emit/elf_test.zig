@@ -70,7 +70,7 @@ test "empty ELF object has expected header and sections" {
     try std.testing.expectEqual(@as(u16, 62), readU16(bytes, 18));
     try std.testing.expectEqual(@as(u16, 64), readU16(bytes, 52));
     try std.testing.expectEqual(@as(u16, 64), readU16(bytes, 58));
-    try std.testing.expectEqual(@as(u16, 11), readU16(bytes, 60));
+    try std.testing.expectEqual(@as(u16, 12), readU16(bytes, 60));
     try std.testing.expectEqual(@as(u16, 8), readU16(bytes, 62));
 
     const shoff: usize = @intCast(readU64(bytes, 40));
@@ -151,7 +151,7 @@ test "ELF object sections, symbols, strings, and relocations" {
     const shoff: usize = @intCast(readU64(bytes, 40));
     try std.testing.expectEqual(@as(u16, 64), readU16(bytes, 52));
     try std.testing.expectEqual(@as(u16, 64), readU16(bytes, 58));
-    try std.testing.expectEqual(@as(u16, 11), readU16(bytes, 60));
+    try std.testing.expectEqual(@as(u16, 12), readU16(bytes, 60));
     try std.testing.expectEqual(@as(u16, 8), readU16(bytes, 62));
     try std.testing.expect(shoff + 9 * 64 <= bytes.len);
 
@@ -297,7 +297,7 @@ test "ELF emits trap table entries and absolute relocations" {
     defer std.testing.allocator.free(bytes);
 
     const shoff: usize = @intCast(readU64(bytes, 40));
-    try std.testing.expectEqual(@as(u16, 11), readU16(bytes, 60));
+    try std.testing.expectEqual(@as(u16, 12), readU16(bytes, 60));
     try std.testing.expectEqual(@as(u16, 8), readU16(bytes, 62));
 
     const traps_section = parseSection(bytes, shoff, 4);

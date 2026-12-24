@@ -84,6 +84,29 @@ fn findSection(bytes: []const u8, name: []const u8) ?Section {
     return null;
 }
 
+const stackmap_address: u64 = 0x10000;
+
+const LinkedSection = struct {
+    bytes: []u8,
+};
+
+fn linkSection(object_bytes: []const u8, name: []const u8) !LinkedSection {
+    const section = findSection(object_bytes, name).?;
+    var rela_name_buffer: [64]u8 = undefined;
+    const rela_name = try std.fmt.bufPrint(&rela_name_buffer, ".rela{s}", .{name});
+    const rela = findSection(object_bytes, rela_name).?;
+
+    const image = try alloc.dupe(u8, section.bytes);
+    var offset: usize = 0;
+    while (offset < rela.bytes.len) : (offset += 24) {
+        const position = readU64(rela.bytes, offset);
+        const addend: i64 = @bitCast(readU64(rela.bytes, offset + 16));
+        const value = addend - @as(i64, @intCast(stackmap_address + position));
+        std.mem.writeInt(i32, image[@intCast(position)..][0..4], @intCast(value), .little);
+    }
+    return .{ .bytes = image };
+}
+
 fn readWord(bytes: []const u8, offset: usize) u32 {
     return std.mem.readInt(u32, bytes[offset..][0..4], .little);
 }
@@ -97,20 +120,22 @@ test "elf objects emit decodable stackmaps for all targets" {
         defer alloc.free(bytes);
 
         const text_section = findSection(bytes, ".text").?;
-        const stackmap_section = findSection(bytes, ".ingot_stackmaps").?;
+        const stackmap_section = findSection(bytes, "ingot_stackmaps").?;
         try std.testing.expectEqual(@as(u32, 1), stackmap_section.section_type);
         try std.testing.expectEqual(@as(u64, 0x2), stackmap_section.flags);
         try std.testing.expect(stackmap_section.addralign >= 4);
         try std.testing.expectEqual(@as(usize, 0), stackmap_section.offset % 8);
 
-        const decoded = try stackmap.decode(alloc, stackmap_section.bytes);
+        const image = try linkSection(bytes, "ingot_stackmaps");
+        defer alloc.free(image.bytes);
+        const decoded = try stackmap.decode(alloc, image.bytes, .{ .linked = stackmap_address });
         defer decoded.deinit(alloc);
         try std.testing.expectEqual(@as(usize, 4), decoded.entries.len);
 
         const expected_root_counts = [_]usize{ 2, 2, 1, 0 };
         for (decoded.entries, expected_root_counts, 0..) |entry, root_count, index| {
-            try std.testing.expect(entry.text_offset > 0);
-            try std.testing.expect(entry.text_offset <= text_section.bytes.len);
+            try std.testing.expect(entry.code_address > 0);
+            try std.testing.expect(entry.code_address <= text_section.bytes.len);
             try std.testing.expect(entry.frame_size > 0);
             try std.testing.expectEqual(root_count, entry.roots.len);
             for (entry.roots) |root| {
@@ -120,7 +145,7 @@ test "elf objects emit decodable stackmaps for all targets" {
             if (entry.roots.len > 1) {
                 try std.testing.expect(entry.roots[0] <= entry.roots[1]);
             }
-            const offset: usize = entry.text_offset;
+            const offset: usize = @intCast(entry.code_address);
             switch (arch) {
                 .x86_64 => {
                     try std.testing.expect(offset >= 5);
@@ -138,7 +163,7 @@ test "elf objects emit decodable stackmaps for all targets" {
                 },
             }
             if (index > 0) {
-                try std.testing.expect(decoded.entries[index - 1].text_offset < entry.text_offset);
+                try std.testing.expect(decoded.entries[index - 1].code_address < entry.code_address);
             }
         }
     }
@@ -151,7 +176,7 @@ test "non-gc objects omit the stackmap section" {
     const bytes = try object.emitObjectBytes(alloc, module, .{});
     defer alloc.free(bytes);
     try std.testing.expect(findSection(bytes, ".text") != null);
-    try std.testing.expect(findSection(bytes, ".ingot_stackmaps") == null);
+    try std.testing.expect(findSection(bytes, "ingot_stackmaps") == null);
 }
 
 test "compiled module exposes encoded stackmaps" {
@@ -169,7 +194,7 @@ test "compiled module exposes encoded stackmaps" {
         if (compiled.stackmaps.len > 0) alloc.free(compiled.stackmaps);
     }
     try std.testing.expect(compiled.stackmaps.len > 0);
-    const decoded = try stackmap.decode(alloc, compiled.stackmaps);
+    const decoded = try stackmap.decode(alloc, compiled.stackmaps, .compiled);
     defer decoded.deinit(alloc);
     try std.testing.expectEqual(@as(usize, 4), decoded.entries.len);
 }
@@ -206,8 +231,9 @@ test "elf stackmaps encode derived root slot pairs for all targets" {
         const bytes = try object.emitObjectBytesForArch(alloc, module, .{}, arch);
         defer alloc.free(bytes);
 
-        const stackmap_section = findSection(bytes, ".ingot_stackmaps").?;
-        const decoded = try stackmap.decode(alloc, stackmap_section.bytes);
+        const image = try linkSection(bytes, "ingot_stackmaps");
+        defer alloc.free(image.bytes);
+        const decoded = try stackmap.decode(alloc, image.bytes, .{ .linked = stackmap_address });
         defer decoded.deinit(alloc);
         try std.testing.expectEqual(@as(usize, 1), decoded.entries.len);
 
@@ -255,8 +281,9 @@ test "elf stackmaps include live roots at barrier slow paths" {
         const bytes = try object.emitObjectBytesForArch(alloc, module, .{}, arch);
         defer alloc.free(bytes);
 
-        const stackmap_section = findSection(bytes, ".ingot_stackmaps").?;
-        const decoded = try stackmap.decode(alloc, stackmap_section.bytes);
+        const image = try linkSection(bytes, "ingot_stackmaps");
+        defer alloc.free(image.bytes);
+        const decoded = try stackmap.decode(alloc, image.bytes, .{ .linked = stackmap_address });
         defer decoded.deinit(alloc);
         try std.testing.expectEqual(@as(usize, 3), decoded.entries.len);
         for (decoded.entries) |entry| {
@@ -310,15 +337,15 @@ test "gc barriers emit runtime symbol relocations for all targets" {
             try std.testing.expect(found);
         }
 
-        const decoded = try stackmap.decode(alloc, compiled.stackmaps);
+        const decoded = try stackmap.decode(alloc, compiled.stackmaps, .compiled);
         defer decoded.deinit(alloc);
         try std.testing.expectEqual(@as(usize, 3), decoded.entries.len);
         for (decoded.entries, 0..) |entry, index| {
-            try std.testing.expect(entry.text_offset > 0);
-            try std.testing.expect(entry.text_offset <= compiled.text.len);
+            try std.testing.expect(entry.code_address > 0);
+            try std.testing.expect(entry.code_address <= compiled.text.len);
             try std.testing.expect(entry.frame_size > 0);
             if (index > 0) {
-                try std.testing.expect(decoded.entries[index - 1].text_offset < entry.text_offset);
+                try std.testing.expect(decoded.entries[index - 1].code_address < entry.code_address);
             }
         }
         try std.testing.expectEqual(@as(usize, 0), decoded.entries[0].roots.len);

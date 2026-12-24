@@ -19,7 +19,7 @@ test "stackmap round-trip preserves sites and roots" {
     defer alloc.free(bytes);
 
     try std.testing.expectEqualSlices(u8, "IGSM", bytes[0..4]);
-    try std.testing.expectEqual(@as(u32, 2), std.mem.readInt(u32, bytes[4..][0..4], .little));
+    try std.testing.expectEqual(@as(u32, 3), std.mem.readInt(u32, bytes[4..][0..4], .little));
     try std.testing.expectEqual(@as(u32, 2), std.mem.readInt(u32, bytes[8..][0..4], .little));
     try std.testing.expectEqual(@as(u32, 0x20), std.mem.readInt(u32, bytes[12..][0..4], .little));
     try std.testing.expectEqual(@as(u32, 48), std.mem.readInt(u32, bytes[16..][0..4], .little));
@@ -29,13 +29,13 @@ test "stackmap round-trip preserves sites and roots" {
     try std.testing.expectEqual(@as(i32, 24), std.mem.readInt(i32, bytes[32..][0..4], .little));
     try std.testing.expectEqual(@as(u32, 0), std.mem.readInt(u32, bytes[36..][0..4], .little));
 
-    const decoded = try stackmap.decode(alloc, bytes);
+    const decoded = try stackmap.decode(alloc, bytes, .compiled);
     defer decoded.deinit(alloc);
     try std.testing.expectEqual(@as(usize, 2), decoded.entries.len);
-    try std.testing.expectEqual(@as(u32, 0x20), decoded.entries[0].text_offset);
+    try std.testing.expectEqual(@as(u64, 0x20), decoded.entries[0].code_address);
     try std.testing.expectEqual(@as(u32, 48), decoded.entries[0].frame_size);
     try std.testing.expectEqualSlices(i32, &roots_a, decoded.entries[0].roots);
-    try std.testing.expectEqual(@as(u32, 0x50), decoded.entries[1].text_offset);
+    try std.testing.expectEqual(@as(u64, 0x50), decoded.entries[1].code_address);
     try std.testing.expectEqual(@as(usize, 0), decoded.entries[1].roots.len);
     try std.testing.expectEqual(@as(usize, 0), decoded.entries[1].derived.len);
 
@@ -49,20 +49,20 @@ test "empty stackmap encodes a bare header" {
     defer alloc.free(bytes);
     try std.testing.expectEqual(@as(usize, 12), bytes.len);
 
-    const decoded = try stackmap.decode(alloc, bytes);
+    const decoded = try stackmap.decode(alloc, bytes, .compiled);
     defer decoded.deinit(alloc);
     try std.testing.expectEqual(@as(usize, 0), decoded.entries.len);
 }
 
 test "stackmap decode rejects corrupt or incompatible input" {
-    try std.testing.expectError(error.Truncated, stackmap.decode(alloc, ""));
-    try std.testing.expectError(error.Truncated, stackmap.decode(alloc, "IGS"));
-    try std.testing.expectError(error.InvalidMagic, stackmap.decode(alloc, "XXXX12345678"));
-    try std.testing.expectError(error.Truncated, stackmap.decode(alloc, "IGSM"));
+    try std.testing.expectError(error.Truncated, stackmap.decode(alloc, "", .compiled));
+    try std.testing.expectError(error.Truncated, stackmap.decode(alloc, "IGS", .compiled));
+    try std.testing.expectError(error.InvalidMagic, stackmap.decode(alloc, "XXXX12345678", .compiled));
+    try std.testing.expectError(error.Truncated, stackmap.decode(alloc, "IGSM", .compiled));
 
     const valid = [_]u8{
         'I', 'G', 'S', 'M',
-        2,   0,   0,   0,
+        3,   0,   0,   0,
         1,   0,   0,   0,
         16,  0,   0,   0,
         32,  0,   0,   0,
@@ -70,38 +70,38 @@ test "stackmap decode rejects corrupt or incompatible input" {
         8,   0,   0,   0,
         0,   0,   0,   0,
     };
-    const decoded = try stackmap.decode(alloc, &valid);
+    const decoded = try stackmap.decode(alloc, &valid, .compiled);
     defer decoded.deinit(alloc);
     try std.testing.expectEqual(@as(usize, 1), decoded.entries.len);
     try std.testing.expectEqualSlices(i32, &[_]i32{8}, decoded.entries[0].roots);
 
     var cut: usize = 0;
     while (cut < valid.len) : (cut += 1) {
-        try std.testing.expectError(error.Truncated, stackmap.decode(alloc, valid[0..cut]));
+        try std.testing.expectError(error.Truncated, stackmap.decode(alloc, valid[0..cut], .compiled));
     }
 
     var bad_version: [valid.len]u8 = valid;
-    putU32(&bad_version, 4, 1);
-    try std.testing.expectError(error.UnsupportedVersion, stackmap.decode(alloc, &bad_version));
-    putU32(&bad_version, 4, 3);
-    try std.testing.expectError(error.UnsupportedVersion, stackmap.decode(alloc, &bad_version));
+    putU32(&bad_version, 4, 2);
+    try std.testing.expectError(error.UnsupportedVersion, stackmap.decode(alloc, &bad_version, .compiled));
+    putU32(&bad_version, 4, 4);
+    try std.testing.expectError(error.UnsupportedVersion, stackmap.decode(alloc, &bad_version, .compiled));
 
     var trailing: [valid.len + 1]u8 = undefined;
     @memcpy(trailing[0..valid.len], &valid);
     trailing[valid.len] = 0;
-    try std.testing.expectError(error.TrailingData, stackmap.decode(alloc, &trailing));
+    try std.testing.expectError(error.TrailingData, stackmap.decode(alloc, &trailing, .compiled));
 
     var huge_root_count: [valid.len]u8 = valid;
     putU32(&huge_root_count, 20, std.math.maxInt(u32));
-    try std.testing.expectError(error.Truncated, stackmap.decode(alloc, &huge_root_count));
+    try std.testing.expectError(error.Truncated, stackmap.decode(alloc, &huge_root_count, .compiled));
 
     var huge_derived_count: [valid.len]u8 = valid;
     putU32(&huge_derived_count, 28, std.math.maxInt(u32));
-    try std.testing.expectError(error.Truncated, stackmap.decode(alloc, &huge_derived_count));
+    try std.testing.expectError(error.Truncated, stackmap.decode(alloc, &huge_derived_count, .compiled));
 
     var huge_entry_count: [valid.len]u8 = valid;
     putU32(&huge_entry_count, 8, std.math.maxInt(u32));
-    try std.testing.expectError(error.Truncated, stackmap.decode(alloc, &huge_entry_count));
+    try std.testing.expectError(error.Truncated, stackmap.decode(alloc, &huge_entry_count, .compiled));
 }
 
 test "stackmap round-trip preserves derived root pairs" {
@@ -117,14 +117,14 @@ test "stackmap round-trip preserves derived root pairs" {
     const bytes = try stackmap.encode(alloc, &sites);
     defer alloc.free(bytes);
     try std.testing.expectEqual(@as(usize, 12 + 16 + 12 + 16), bytes.len);
-    try std.testing.expectEqual(@as(u32, 2), std.mem.readInt(u32, bytes[4..][0..4], .little));
+    try std.testing.expectEqual(@as(u32, 3), std.mem.readInt(u32, bytes[4..][0..4], .little));
     try std.testing.expectEqual(@as(u32, 2), std.mem.readInt(u32, bytes[36..][0..4], .little));
     try std.testing.expectEqual(@as(i32, 24), std.mem.readInt(i32, bytes[40..][0..4], .little));
     try std.testing.expectEqual(@as(i32, 8), std.mem.readInt(i32, bytes[44..][0..4], .little));
     try std.testing.expectEqual(@as(i32, 32), std.mem.readInt(i32, bytes[48..][0..4], .little));
     try std.testing.expectEqual(@as(i32, 16), std.mem.readInt(i32, bytes[52..][0..4], .little));
 
-    const decoded = try stackmap.decode(alloc, bytes);
+    const decoded = try stackmap.decode(alloc, bytes, .compiled);
     defer decoded.deinit(alloc);
     try std.testing.expectEqual(@as(usize, 1), decoded.entries.len);
     try std.testing.expectEqualSlices(i32, &roots, decoded.entries[0].roots);
@@ -134,10 +134,34 @@ test "stackmap round-trip preserves derived root pairs" {
 
     var cut: usize = 1;
     while (cut < bytes.len) : (cut += 1) {
-        try std.testing.expectError(error.Truncated, stackmap.decode(alloc, bytes[0..cut]));
+        try std.testing.expectError(error.Truncated, stackmap.decode(alloc, bytes[0..cut], .compiled));
     }
 
     const again = try stackmap.encode(alloc, &sites);
     defer alloc.free(again);
     try std.testing.expectEqualSlices(u8, bytes, again);
+}
+
+test "stackmap decode reads the concatenated tables of a linked image" {
+    const sites = [_]stackmap.Site{
+        .{ .text_offset = 0, .frame_size = 16, .roots = &.{} },
+    };
+    const table = try stackmap.encode(alloc, &sites);
+    defer alloc.free(table);
+
+    const linked = try std.mem.concat(alloc, u8, &.{ table, table });
+    defer alloc.free(linked);
+
+    const section_address: u64 = 0x2000;
+    const first_field: usize = 12;
+    const second_field: usize = table.len + 12;
+    putU32(linked, first_field, @bitCast(@as(i32, 0x1000 - 0x2000 - 12)));
+    putU32(linked, second_field, @bitCast(@as(i32, @intCast(0x3000 - 0x2000 - second_field))));
+
+    const decoded = try stackmap.decode(alloc, linked, .{ .linked = section_address });
+    defer decoded.deinit(alloc);
+
+    try std.testing.expectEqual(@as(usize, 2), decoded.entries.len);
+    try std.testing.expectEqual(@as(u64, 0x1000), decoded.entries[0].code_address);
+    try std.testing.expectEqual(@as(u64, 0x3000), decoded.entries[1].code_address);
 }
