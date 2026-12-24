@@ -14,6 +14,7 @@ const regalloc = @import("../../../regalloc/mod.zig");
 const mir_frame = @import("../../../mir/frame/layout.zig");
 const mir_analysis = @import("../../../mir/analysis.zig");
 const mir_edges = @import("edges.zig");
+const shared_edges = @import("../../../mir/edges.zig");
 const shrink = @import("../../../mir/frame/shrink.zig");
 const mir_emit = @import("emit.zig");
 const hardening_mod = @import("../../../mir/frame/hardening.zig");
@@ -221,46 +222,40 @@ fn emitFusedBranch(
     _ = try mir_isel.requireOpName("brif", 2, &.{.BCC});
     if (info.then_edge.target >= self.func.blocks.len) return error.InvalidBlock;
     if (info.else_edge.target >= self.func.blocks.len) return error.InvalidBlock;
-    const then_label = info.then_edge.target;
-    const else_target = info.else_edge.target;
 
-    if (self.fallthrough_block != null and self.fallthrough_block.? == else_target) {
-        if (!try edgeHasCopies(self, info.then_edge)) {
-            try self.emitBcc(cond, then_label);
-            try emitEdgeCopies(self, info.else_edge);
-            return;
+    const shape = shared_edges.shapeBranch(
+        .{
+            .edge = info.then_edge,
+            .label = self.jump_targets[info.then_edge.target],
+            .has_copies = try edgeHasCopies(self, info.then_edge),
+        },
+        .{
+            .edge = info.else_edge,
+            .label = self.jump_targets[info.else_edge.target],
+            .has_copies = try edgeHasCopies(self, info.else_edge),
+        },
+        self.fallthrough_block,
+    );
+    const jump_cond = if (shape.inverted) encode.invertCondition(cond) else cond;
+
+    if (!shape.taken.has_copies) {
+        try self.emitBcc(jump_cond, shape.taken.label);
+        try emitEdgeCopies(self, shape.other.edge);
+        if (self.fallthrough_block == null or self.fallthrough_block.? != shape.other.label) {
+            try self.emitJmp(shape.other.label);
         }
-        const else_label = try self.newLabel();
-        try self.emitBcc(encode.invertCondition(cond), else_label);
-        try emitEdgeCopies(self, info.then_edge);
-        try self.emitJmp(then_label);
-        try self.bindLabel(else_label);
-        try emitEdgeCopies(self, info.else_edge);
         return;
     }
 
-    if (self.fallthrough_block != null and self.fallthrough_block.? == then_label) {
-        if (!try edgeHasCopies(self, info.else_edge)) {
-            try self.emitBcc(encode.invertCondition(cond), else_target);
-            try emitEdgeCopies(self, info.then_edge);
-            return;
-        }
-        const then_local = try self.newLabel();
-        try self.emitBcc(cond, then_local);
-        try emitEdgeCopies(self, info.else_edge);
-        try self.emitJmp(else_target);
-        try self.bindLabel(then_local);
-        try emitEdgeCopies(self, info.then_edge);
-        return;
+    const trampoline = try self.newLabel();
+    try self.emitBcc(jump_cond, trampoline);
+    try emitEdgeCopies(self, shape.other.edge);
+    try self.emitJmp(shape.other.label);
+    try self.bindLabel(trampoline);
+    try emitEdgeCopies(self, shape.taken.edge);
+    if (self.fallthrough_block == null or self.fallthrough_block.? != shape.taken.label) {
+        try self.emitJmp(shape.taken.label);
     }
-
-    const else_label = try self.newLabel();
-    try self.emitBcc(encode.invertCondition(cond), else_label);
-    try emitEdgeCopies(self, info.then_edge);
-    try self.emitJmp(then_label);
-    try self.bindLabel(else_label);
-    try emitEdgeCopies(self, info.else_edge);
-    try self.emitJmp(else_target);
 }
 
 fn emitSimpleBranch(self: *Emitter, inst: mir.Inst) Error!void {
@@ -286,9 +281,10 @@ fn emitTerminator(self: *Emitter, inst: mir.Inst) Error!void {
                 else => return error.Unsupported,
             };
             if (edge.target >= self.func.blocks.len) return error.InvalidBlock;
+            const label = self.jump_targets[edge.target];
             try emitEdgeCopies(self, edge);
-            if (self.fallthrough_block == null or self.fallthrough_block.? != edge.target) {
-                try self.emitJmp(edge.target);
+            if (self.fallthrough_block == null or self.fallthrough_block.? != label) {
+                try self.emitJmp(label);
             }
         },
         .brif => try emitSimpleBranch(self, inst),
@@ -355,10 +351,24 @@ fn emitBlock(self: *Emitter, block_index: u32) Error!void {
 }
 
 fn emitBlocks(self: *Emitter) Error!void {
-    const order = try shrink.blockOrder(self.arena, self.func, &self.plan);
+    const threading = try shared_edges.threadEmptyBlocks(
+        self.arena,
+        self.func,
+        self.alloc,
+        self.frame.value_disp,
+        try shrink.blockOrder(self.arena, self.func, &self.plan),
+        self.plan.prologue_block,
+    );
+    self.jump_targets = threading.targets;
+
+    const order = threading.order;
     for (order, 0..) |block_index, order_index| {
         self.fallthrough_block = if (order_index + 1 < order.len) order[order_index + 1] else null;
         try emitBlock(self, block_index);
+    }
+
+    for (threading.targets, 0..) |target_block, block_index| {
+        self.labels.items[block_index] = self.labels.items[target_block];
     }
 }
 

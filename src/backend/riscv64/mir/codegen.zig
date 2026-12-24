@@ -14,6 +14,7 @@ const regalloc = @import("../../../regalloc/mod.zig");
 const mir_frame = @import("../../../mir/frame/layout.zig");
 const mir_analysis = @import("../../../mir/analysis.zig");
 const mir_edges = @import("edges.zig");
+const shared_edges = @import("../../../mir/edges.zig");
 const shrink = @import("../../../mir/frame/shrink.zig");
 const mir_emit = @import("emit.zig");
 const hardening_mod = @import("../../../mir/frame/hardening.zig");
@@ -321,9 +322,10 @@ fn emitTerminator(self: *Emitter, inst: mir.Inst) Error!void {
                 else => return error.Unsupported,
             };
             if (edge.target >= self.func.blocks.len) return error.InvalidBlock;
+            const label = self.jump_targets[edge.target];
             try emitEdgeCopies(self, edge);
-            if (self.fallthrough_block == null or self.fallthrough_block.? != edge.target) {
-                try self.emitJmp(edge.target);
+            if (self.fallthrough_block == null or self.fallthrough_block.? != label) {
+                try self.emitJmp(label);
             }
         },
         .brif => try emitSimpleBranch(self, inst),
@@ -393,10 +395,24 @@ fn emitBlock(self: *Emitter, block_index: u32) Error!void {
 }
 
 fn emitBlocks(self: *Emitter) Error!void {
-    const order = try shrink.blockOrder(self.arena, self.func, &self.plan);
+    const threading = try shared_edges.threadEmptyBlocks(
+        self.arena,
+        self.func,
+        self.alloc,
+        self.frame.value_disp,
+        try shrink.blockOrder(self.arena, self.func, &self.plan),
+        self.plan.prologue_block,
+    );
+    self.jump_targets = threading.targets;
+
+    const order = threading.order;
     for (order, 0..) |block_index, order_index| {
         self.fallthrough_block = if (order_index + 1 < order.len) order[order_index + 1] else null;
         try emitBlock(self, block_index);
+    }
+
+    for (threading.targets, 0..) |target_block, block_index| {
+        self.labels.items[block_index] = self.labels.items[target_block];
     }
 }
 

@@ -7,6 +7,7 @@ const encode = @import("riscv64_gen");
 const mir_config = @import("config.zig");
 const mir_isel = @import("isel.zig");
 const mir_edges = @import("edges.zig");
+const shared_edges = @import("../../../mir/edges.zig");
 const regalloc = @import("../../../regalloc/mod.zig");
 const mir_frame = @import("../../../mir/frame/layout.zig");
 const shrink = @import("../../../mir/frame/shrink.zig");
@@ -84,6 +85,7 @@ pub const Emitter = struct {
     current_block: u32 = 0,
     prologue_end: usize = 0,
     fallthrough_block: ?u32 = null,
+    jump_targets: []const u32 = &.{},
     func_cc: ir.CallingConvention = .c,
     custom: ?abi.Convention = null,
     module: *ir.Module = undefined,
@@ -586,46 +588,40 @@ pub const Emitter = struct {
     ) Error!void {
         if (info.then_edge.target >= self.func.blocks.len) return error.InvalidBlock;
         if (info.else_edge.target >= self.func.blocks.len) return error.InvalidBlock;
-        const then_label = info.then_edge.target;
-        const else_target = info.else_edge.target;
 
-        if (self.fallthrough_block != null and self.fallthrough_block.? == else_target) {
-            if (!try self.edgeHasCopies(info.then_edge)) {
-                try self.emitBranch(cond, rs1, rs2, then_label);
-                try self.emitEdgeCopies(info.else_edge);
-                return;
+        const shape = shared_edges.shapeBranch(
+            .{
+                .edge = info.then_edge,
+                .label = self.jump_targets[info.then_edge.target],
+                .has_copies = try self.edgeHasCopies(info.then_edge),
+            },
+            .{
+                .edge = info.else_edge,
+                .label = self.jump_targets[info.else_edge.target],
+                .has_copies = try self.edgeHasCopies(info.else_edge),
+            },
+            self.fallthrough_block,
+        );
+        const jump_cond = if (shape.inverted) invertBranch(cond) else cond;
+
+        if (!shape.taken.has_copies) {
+            try self.emitBranch(jump_cond, rs1, rs2, shape.taken.label);
+            try self.emitEdgeCopies(shape.other.edge);
+            if (self.fallthrough_block == null or self.fallthrough_block.? != shape.other.label) {
+                try self.emitJmp(shape.other.label);
             }
-            const else_label = try self.newLabel();
-            try self.emitBranch(invertBranch(cond), rs1, rs2, else_label);
-            try self.emitEdgeCopies(info.then_edge);
-            try self.emitJmp(then_label);
-            try self.bindLabel(else_label);
-            try self.emitEdgeCopies(info.else_edge);
             return;
         }
 
-        if (self.fallthrough_block != null and self.fallthrough_block.? == then_label) {
-            if (!try self.edgeHasCopies(info.else_edge)) {
-                try self.emitBranch(invertBranch(cond), rs1, rs2, else_target);
-                try self.emitEdgeCopies(info.then_edge);
-                return;
-            }
-            const then_local = try self.newLabel();
-            try self.emitBranch(cond, rs1, rs2, then_local);
-            try self.emitEdgeCopies(info.else_edge);
-            try self.emitJmp(else_target);
-            try self.bindLabel(then_local);
-            try self.emitEdgeCopies(info.then_edge);
-            return;
+        const trampoline = try self.newLabel();
+        try self.emitBranch(jump_cond, rs1, rs2, trampoline);
+        try self.emitEdgeCopies(shape.other.edge);
+        try self.emitJmp(shape.other.label);
+        try self.bindLabel(trampoline);
+        try self.emitEdgeCopies(shape.taken.edge);
+        if (self.fallthrough_block == null or self.fallthrough_block.? != shape.taken.label) {
+            try self.emitJmp(shape.taken.label);
         }
-
-        const else_label = try self.newLabel();
-        try self.emitBranch(invertBranch(cond), rs1, rs2, else_label);
-        try self.emitEdgeCopies(info.then_edge);
-        try self.emitJmp(then_label);
-        try self.bindLabel(else_label);
-        try self.emitEdgeCopies(info.else_edge);
-        try self.emitJmp(else_target);
     }
 
     pub fn resolveFixups(self: *Emitter) Error!void {

@@ -58,6 +58,7 @@ pub const Emitter = struct {
     current_block: u32 = 0,
     prologue_end: usize = 0,
     fallthrough_block: ?u32 = null,
+    jump_targets: []const u32 = &.{},
 
     pub fn recordLine(self: *Emitter, loc: ?@import("../../../ir/mod.zig").SourceLoc) Error!void {
         try self.recorder.record(self.enc.len(), loc);

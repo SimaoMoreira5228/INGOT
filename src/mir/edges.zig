@@ -125,6 +125,88 @@ pub fn edgeHasCopies(
     return false;
 }
 
+pub const JumpThreading = struct {
+    order: []const u32,
+    targets: []const u32,
+};
+
+pub fn threadEmptyBlocks(
+    arena: std.mem.Allocator,
+    func: *const mir.Function,
+    alloc: *const regalloc.Alloc,
+    value_disp: []const i32,
+    order: []u32,
+    keep: ?u32,
+) !JumpThreading {
+    const next = try arena.alloc(u32, func.blocks.len);
+    for (func.blocks, next, 0..) |block, *slot, index| {
+        slot.* = @intCast(index);
+
+        const is_prologue = keep != null and keep.? == index;
+        if (index == func.entry or is_prologue) continue;
+        if (block.insts.len != 1) continue;
+
+        const term = block.insts[0];
+        if (term.op != .br or term.extra != .edge) continue;
+        if (try edgeHasCopies(func, alloc, value_disp, term.extra.edge)) continue;
+        slot.* = term.extra.edge.target;
+    }
+
+    const targets = try arena.alloc(u32, func.blocks.len);
+    for (targets, 0..) |*target_block, index| {
+        var current: u32 = @intCast(index);
+        var steps: usize = 0;
+        while (next[current] != current and steps < func.blocks.len) : (steps += 1) {
+            current = next[current];
+        }
+
+        // NOTE: a cycle of empty blocks is an infinite loop and has to keep its jumps.
+        const cyclic = next[current] != current;
+        target_block.* = if (cyclic) @intCast(index) else current;
+    }
+
+    var length: usize = 0;
+    for (order) |block_index| {
+        if (targets[block_index] != block_index) continue;
+        order[length] = block_index;
+        length += 1;
+    }
+
+    return .{
+        .order = order[0..length],
+        .targets = targets,
+    };
+}
+
+pub const BranchSide = struct {
+    edge: mir.Edge,
+    label: u32,
+    has_copies: bool,
+};
+
+pub const BranchShape = struct {
+    taken: BranchSide,
+    other: BranchSide,
+    inverted: bool,
+};
+
+pub fn shapeBranch(then_side: BranchSide, else_side: BranchSide, fallthrough: ?u32) BranchShape {
+    const then_is_next = fallthrough != null and fallthrough.? == then_side.label;
+    const else_is_next = fallthrough != null and fallthrough.? == else_side.label;
+
+    var take_else = else_is_next;
+    if (then_side.has_copies != else_side.has_copies) {
+        take_else = then_side.has_copies;
+    } else if (!then_side.has_copies) {
+        take_else = then_is_next;
+    }
+
+    if (take_else) {
+        return .{ .taken = else_side, .other = then_side, .inverted = true };
+    }
+    return .{ .taken = then_side, .other = else_side, .inverted = false };
+}
+
 pub fn plan(
     arena: std.mem.Allocator,
     func: *const mir.Function,

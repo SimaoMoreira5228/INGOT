@@ -15,6 +15,7 @@ const regalloc = @import("../../../regalloc/mod.zig");
 const mir_frame = @import("../../../mir/frame/layout.zig");
 const mir_analysis = @import("../../../mir/analysis.zig");
 const mir_edges = @import("edges.zig");
+const shared_edges = @import("../../../mir/edges.zig");
 const shrink = @import("../../../mir/frame/shrink.zig");
 const unwind_mod = @import("../unwind.zig");
 const mir_debug = @import("../../../mir/debug.zig");
@@ -58,6 +59,7 @@ pub const Emitter = struct {
     current_block: u32 = 0,
     prologue_end: usize = 0,
     fallthrough_block: ?u32 = null,
+    jump_targets: []const u32 = &.{},
     override_vreg: ?mir.VReg = null,
     override_location: regalloc.Location = .unused,
 
@@ -377,11 +379,6 @@ pub const Emitter = struct {
         }
     }
 
-    pub fn edgeTargetLabel(self: *Emitter, edge: mir.Edge) Error!u32 {
-        if (edge.target >= self.func.blocks.len) return error.InvalidBlock;
-        return edge.target;
-    }
-
     fn emitEdgeCopies(self: *Emitter, edge: mir.Edge) Error!void {
         return mir_edges.emitEdgeCopies(self, edge);
     }
@@ -421,7 +418,8 @@ pub const Emitter = struct {
                     .edge => |e| e,
                     else => return error.Unsupported,
                 };
-                const label = try self.edgeTargetLabel(edge);
+                if (edge.target >= self.func.blocks.len) return error.InvalidBlock;
+                const label = self.jump_targets[edge.target];
                 try self.emitEdgeCopies(edge);
                 if (self.fallthrough_block == null or self.fallthrough_block.? != label) {
                     try self.emitJmp(label);
@@ -579,10 +577,24 @@ pub const Emitter = struct {
     }
 
     fn emitBlocks(self: *Emitter) Error!void {
-        const order = try shrink.blockOrder(self.arena, self.func, &self.plan);
+        const threading = try shared_edges.threadEmptyBlocks(
+            self.arena,
+            self.func,
+            self.alloc,
+            self.frame.value_disp,
+            try shrink.blockOrder(self.arena, self.func, &self.plan),
+            self.plan.prologue_block,
+        );
+        self.jump_targets = threading.targets;
+
+        const order = threading.order;
         for (order, 0..) |block_index, order_index| {
             self.fallthrough_block = if (order_index + 1 < order.len) order[order_index + 1] else null;
             try self.emitBlock(block_index);
+        }
+
+        for (threading.targets, 0..) |target_block, block_index| {
+            self.labels.items[block_index] = self.labels.items[target_block];
         }
     }
 };
