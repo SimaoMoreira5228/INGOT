@@ -4,6 +4,7 @@ const x86_codegen = @import("../backend/x86_64/mod.zig");
 const aarch64_codegen = @import("../backend/aarch64/mod.zig");
 const riscv64_codegen = @import("../backend/riscv64/mod.zig");
 pub const elf = @import("elf/mod.zig");
+const gnu_property = @import("elf/gnu_property.zig");
 pub const coff = @import("coff/mod.zig");
 pub const rdi = @import("rdi/mod.zig");
 pub const types = @import("types.zig");
@@ -145,6 +146,7 @@ pub fn emitObjectBytesForArchFormat(
             compiled.source_files,
             compiled.debug,
             compiled.stackmaps,
+            gnu_property.build(arch, effective.hardening),
         ),
         .coff => coff.emitCoff64ForArch(
             gpa,

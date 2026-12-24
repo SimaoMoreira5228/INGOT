@@ -291,7 +291,10 @@ fn compileFunction(
     const end = enc.len();
     const size = end - start;
     if (size > std.math.maxInt(u32)) return error.OutputTooLarge;
-    const unwind = try buildFallbackUnwind(&self, frame, prologue_end);
+    var unwind = try buildFallbackUnwind(&self, frame, prologue_end);
+    if (hardening.pac) {
+        unwind.ra_signed_from = hardening.signedPrologueBytes();
+    }
     if (recorder.locations) |locations| {
         const stack_align: u32 = if (self.custom) |conv| @max(@as(u32, 16), conv.stack_align) else 16;
         if (stack_align <= 16) {

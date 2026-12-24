@@ -21,6 +21,10 @@ pub const HardeningOptions = struct {
     init_locals_zero: bool = false,
     clear_call_clobbered: bool = false,
 
+    pub fn signedPrologueBytes(self: HardeningOptions) u32 {
+        return if (self.bti) 8 else 4;
+    }
+
     pub fn applyFlag(self: *HardeningOptions, arg: []const u8) bool {
         if (std.mem.eql(u8, arg, "--no-hardening")) {
             self.* = .{
@@ -80,6 +84,7 @@ pub const SavedReg = struct {
 pub const max_saved_regs: usize = 32;
 
 pub const UnwindInfo = struct {
+    ra_signed_from: u32 = 0,
     prologue_end: u32 = 0,
     cfa_offset: u32 = 8,
     saved_regs: [max_saved_regs]SavedReg = std.mem.zeroes([max_saved_regs]SavedReg),

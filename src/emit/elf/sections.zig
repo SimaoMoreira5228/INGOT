@@ -73,6 +73,11 @@ pub const Layout = struct {
     stackmaps_offset: usize,
     stackmaps_bytes: usize,
 
+    property_section: u16,
+    property_name_off: u32,
+    property_offset: usize,
+    property_bytes: usize,
+
     debug_line_section: u16,
     rela_debug_line_section: u16,
     debug_line_offset: usize,
@@ -288,6 +293,22 @@ pub fn write(out: []u8, layout: Layout) void {
             0,
             0,
             4,
+            0,
+        );
+    }
+
+    if (layout.property_bytes > 0) {
+        putSectionHeader(
+            out,
+            headerAt(layout, layout.property_section),
+            layout.property_name_off,
+            7,
+            shf_alloc,
+            layout.property_offset,
+            layout.property_bytes,
+            0,
+            0,
+            8,
             0,
         );
     }

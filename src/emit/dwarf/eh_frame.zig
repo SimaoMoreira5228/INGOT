@@ -15,6 +15,7 @@ const offset_extended: u8 = 0x05;
 const advance_loc1: u8 = 0x02;
 const advance_loc2: u8 = 0x03;
 const advance_loc4: u8 = 0x04;
+const aarch64_negate_ra_state: u8 = 0x2d;
 const nop: u8 = 0x00;
 const pcrel_sdata4: u8 = 0x1b;
 
@@ -167,8 +168,13 @@ pub fn build(
         try appendU32(out, alloc, func.size);
         try appendUleb(out, alloc, 0);
 
-        if (func.unwind.prologue_end > 0) {
-            try emitAdvanceLoc(out, alloc, func.unwind.prologue_end);
+        const signed_from = func.unwind.ra_signed_from;
+        if (signed_from > 0) {
+            try emitAdvanceLoc(out, alloc, signed_from);
+            try appendU8(out, alloc, aarch64_negate_ra_state);
+        }
+        if (func.unwind.prologue_end > signed_from) {
+            try emitAdvanceLoc(out, alloc, func.unwind.prologue_end - signed_from);
         }
         if (func.unwind.cfa_offset != entry_offset) {
             try appendU8(out, alloc, cfa_offset);

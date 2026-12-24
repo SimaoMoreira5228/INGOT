@@ -33,6 +33,7 @@ test {
     _ = @import("tests/unit/cache/content_cache_test.zig");
     _ = @import("tests/unit/diagnostics/remarks_test.zig");
     _ = @import("tests/unit/emit/aarch64_test.zig");
+    _ = @import("tests/unit/emit/gnu_property_test.zig");
     _ = @import("tests/unit/emit/cache_test.zig");
     _ = @import("tests/unit/emit/coff/coff_test.zig");
     _ = @import("tests/unit/emit/coff/coff_toolchain_test.zig");

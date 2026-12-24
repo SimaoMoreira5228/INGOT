@@ -4,6 +4,7 @@ const eh_frame = @import("../dwarf/eh_frame.zig");
 const debug_line_builder = @import("../dwarf/debug_line.zig");
 const debug_info_builder = @import("../dwarf/sections.zig");
 const elf_sections = @import("sections.zig");
+const gnu_property = @import("gnu_property.zig");
 
 const Arch = object_types.Arch;
 const FunctionInfo = object_types.FunctionInfo;
@@ -242,6 +243,7 @@ pub fn emitElf64ForArchDebug(
         source_files,
         debug,
         &.{},
+        null,
     );
 }
 
@@ -258,6 +260,7 @@ pub fn emitElf64ForArchDebugStackmaps(
     source_files: []const []const u8,
     debug: object_types.DebugInfo,
     stackmaps: []const u8,
+    property_note: ?gnu_property.Note,
 ) Error![]u8 {
     for (relocs) |reloc| {
         _ = try relocType(arch, reloc.kind);
@@ -299,6 +302,11 @@ pub fn emitElf64ForArchDebugStackmaps(
     const has_stackmaps = stackmaps.len > 0;
     if (has_stackmaps) {
         stackmaps_section = next_section;
+        next_section += 1;
+    }
+    var property_section: u16 = 0;
+    if (property_note != null) {
+        property_section = next_section;
         next_section += 1;
     }
     var debug_line_section: u16 = 0;
@@ -442,6 +450,10 @@ pub fn emitElf64ForArchDebugStackmaps(
         try appendName(&shstrtab, arena, ".ingot_stackmaps")
     else
         0;
+    const property_name_off = if (property_note != null)
+        try appendName(&shstrtab, arena, gnu_property.section_name)
+    else
+        0;
     const debug_line_name_off = if (has_debug_line)
         try appendName(&shstrtab, arena, ".debug_line")
     else
@@ -486,6 +498,13 @@ pub fn emitElf64ForArchDebugStackmaps(
         stackmaps_offset = try alignUp(after_debug, 8);
         stackmaps_bytes = stackmaps.len;
         after_debug = try addSize(stackmaps_offset, stackmaps_bytes);
+    }
+    var property_offset: usize = 0;
+    var property_bytes: usize = 0;
+    if (property_note != null) {
+        property_offset = try alignUp(after_debug, 8);
+        property_bytes = gnu_property.note_size;
+        after_debug = try addSize(property_offset, property_bytes);
     }
     var debug_line_offset: usize = 0;
     var debug_line_bytes: usize = 0;
@@ -561,6 +580,9 @@ pub fn emitElf64ForArchDebugStackmaps(
     }
     if (stackmaps_bytes > 0) {
         @memcpy(out[stackmaps_offset..][0..stackmaps_bytes], stackmaps);
+    }
+    if (property_note) |note| {
+        @memcpy(out[property_offset..][0..note.len], &note);
     }
     if (debug_line_bytes > 0) {
         @memcpy(out[debug_line_offset..][0..debug_line_bytes], debug_line_data.items);
@@ -694,6 +716,10 @@ pub fn emitElf64ForArchDebugStackmaps(
         .stackmaps_section = stackmaps_section,
         .stackmaps_offset = stackmaps_offset,
         .stackmaps_bytes = stackmaps_bytes,
+        .property_section = property_section,
+        .property_name_off = property_name_off,
+        .property_offset = property_offset,
+        .property_bytes = property_bytes,
         .symtab_offset = symtab_offset,
         .symtab_bytes = symtab_bytes,
         .strtab_offset = strtab_offset,

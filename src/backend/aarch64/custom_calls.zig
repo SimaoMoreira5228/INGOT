@@ -61,6 +61,8 @@ pub fn selectIndirectReg(
     for (candidates) |candidate| {
         if (usesArgGpr(arg_regs, candidate)) continue;
         if (tail and abi.preservedHasGpr(preserved, candidate)) continue;
+        // NOTE: a `bti c` landing pad only accepts an indirect branch through x16 or x17.
+        if (tail and candidate != R.x16 and candidate != R.x17) continue;
         return candidate;
     }
     return error.Unsupported;

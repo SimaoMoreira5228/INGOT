@@ -518,7 +518,7 @@ pub fn compileFunction(
     const end = enc.len();
     const size = end - start;
     if (size > std.math.maxInt(u32)) return error.OutputTooLarge;
-    const unwind = try buildUnwind(
+    var unwind = try buildUnwind(
         &alloc,
         callee_gpr_disp,
         callee_fpr_disp,
@@ -526,6 +526,9 @@ pub fn compileFunction(
         plan.frameless,
         self.prologue_end,
     );
+    if (hardening.pac) {
+        unwind.ra_signed_from = hardening.signedPrologueBytes();
+    }
     if (recorder.locations) |locations| {
         locations.* = .{
             .values = try mir_debug.collectMirLocations(
