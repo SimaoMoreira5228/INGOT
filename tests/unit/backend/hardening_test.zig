@@ -4,7 +4,6 @@ const text = @import("../../../src/ir/text/mod.zig");
 const object = @import("../../../src/emit/mod.zig");
 const object_types = @import("../../../src/emit/types.zig");
 const jit_mod = @import("../../../src/jit/mod.zig");
-const hardening_mod = @import("../../../src/mir/frame/hardening.zig");
 const x86_codegen = @import("../../../src/backend/x86_64/mod.zig");
 
 const alloc = std.testing.allocator;
@@ -287,13 +286,10 @@ test "aarch64 bti and pac emit entry and return hardening for mir and legacy" {
     }
 }
 
-test "stack protector emits guard globals and canary checks only for alloca functions" {
+test "stack protector reads the platform guard only for alloca functions" {
     var ctx = try ir.Context.init(alloc);
     defer ctx.deinit();
     const module = try parse(&ctx, simple_source);
-    const guard = try hardening_mod.guardForModule(module);
-    try std.testing.expect(std.mem.startsWith(u8, guard.name, "__ingot_stack_guard_"));
-    try std.testing.expect(guard.name.len > "__ingot_stack_guard_".len);
 
     const archs = [_]object_types.Arch{ .x86_64, .aarch64, .riscv64 };
     for (archs) |arch| {
@@ -303,6 +299,7 @@ test "stack protector emits guard globals and canary checks only for alloca func
             .pac = false,
             .stack_protector = false,
             .stack_clash = false,
+            .runtime = .linux,
         } };
         const on_opts = CompileOptions{ .hardening = .{
             .cet = false,
@@ -310,6 +307,7 @@ test "stack protector emits guard globals and canary checks only for alloca func
             .pac = false,
             .stack_protector = true,
             .stack_clash = false,
+            .runtime = .linux,
         } };
         const off = try compile(module, arch, off_opts);
         defer freeCompiled(off);
@@ -320,25 +318,21 @@ test "stack protector emits guard globals and canary checks only for alloca func
 
         try std.testing.expectEqualSlices(u8, on.text, again.text);
         try std.testing.expectEqualSlices(u8, on.data, again.data);
-        try std.testing.expect(off.globals.len == 0);
-        try std.testing.expect(off.data.len == 0);
+        try std.testing.expect(on.globals.len == 0);
+        try std.testing.expect(on.data.len == 0);
         try std.testing.expectEqualSlices(u8, try functionBytes(&off, "leaf"), try functionBytes(&on, "leaf"));
-
-        try std.testing.expect(on.globals.len == 1);
-        const global = on.globals[0];
-        try std.testing.expectEqualStrings(guard.name, global.name);
-        try std.testing.expectEqual(@as(u32, 8), global.size);
-        try std.testing.expectEqual(@as(u32, 8), global.alignment);
-        try std.testing.expectEqual(@as(usize, 0), global.offset % 8);
-        try std.testing.expect(global.offset + 8 <= on.data.len);
-        const value = std.mem.readInt(u64, on.data[global.offset..][0..8], .little);
-        try std.testing.expectEqual(guard.value, value);
 
         var guard_relocs: usize = 0;
         for (on.relocs) |reloc| {
-            if (std.mem.eql(u8, reloc.symbol, guard.name)) guard_relocs += 1;
+            if (std.mem.eql(u8, reloc.symbol, "__stack_chk_guard")) guard_relocs += 1;
         }
-        try std.testing.expect(guard_relocs >= 2);
+        if (arch == .x86_64) {
+            const load_guard = [_]u8{ 0x64, 0x48, 0x8B, 0x80, 0x28, 0x00, 0x00, 0x00 };
+            try std.testing.expect(std.mem.indexOf(u8, try functionBytes(&on, "with_alloca"), &load_guard) != null);
+            try std.testing.expectEqual(@as(usize, 0), guard_relocs);
+        } else {
+            try std.testing.expect(guard_relocs >= 2);
+        }
 
         for ([_][]const u8{ "with_alloca", "shrunk" }) |name| {
             const off_bytes = try functionBytes(&off, name);
@@ -353,6 +347,21 @@ test "stack protector emits guard globals and canary checks only for alloca func
         };
         try std.testing.expect(std.mem.indexOf(u8, try functionBytes(&on, "with_alloca"), trap) != null);
     }
+}
+
+test "stack protector reads the security cookie on windows" {
+    var ctx = try ir.Context.init(alloc);
+    defer ctx.deinit();
+    const module = try parse(&ctx, simple_source);
+
+    const compiled = try compile(module, .x86_64, .{ .hardening = .{ .runtime = .windows } });
+    defer freeCompiled(compiled);
+
+    var cookie_relocs: usize = 0;
+    for (compiled.relocs) |reloc| {
+        if (std.mem.eql(u8, reloc.symbol, "__security_cookie")) cookie_relocs += 1;
+    }
+    try std.testing.expect(cookie_relocs >= 2);
 }
 
 test "stack protector x86 jit executes alloca functions with canary enabled and disabled" {

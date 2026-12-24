@@ -78,6 +78,10 @@ fn validateTarget(arch: Arch, format: ObjectFormat) !void {
 fn effectiveOptions(options: CompileOptions, format: ObjectFormat) CompileOptions {
     var effective = options;
     if (format == .rdi) effective.debug_info = true;
+    effective.hardening.runtime = switch (format) {
+        .coff, .rdi => .windows,
+        .elf => if (types.RuntimeAbi.native == .posix) .posix else .linux,
+    };
     return effective;
 }
 

@@ -71,6 +71,11 @@ target x86_64 {
     pattern: (load.i64 m) unverified
     asm: "movq {m}, {dst}"
   }
+  inst MOV64rm_fs(dst: gpr64, m: base_index_scale_disp) {
+    encode: prefix 64 REX.W 8B /r(dst, m)
+    sched: mem, lat 4
+    asm: "movq %fs:{m}, {dst}"
+  }
   inst MOV64mr(src: gpr64, m: base_index_scale_disp) {
     encode: REX.W 89 /r(src, m)
     sched: mem, lat 1

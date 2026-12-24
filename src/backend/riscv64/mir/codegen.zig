@@ -112,7 +112,12 @@ fn emitStackProbe(self: *Emitter, bytes: u32) Error!void {
     try encode.encode_SD(self.enc, R.zero, R.sp, 0);
 }
 
-fn emitLoadGuardAddress(self: *Emitter, reg: encode.Reg, symbol: []const u8) Error!void {
+fn emitLoadGuardAddress(self: *Emitter, reg: encode.Reg) Error!void {
+    const guard = self.guard orelse return error.MissingSlot;
+    const symbol = switch (guard) {
+        .symbol => |name| name,
+        .thread_pointer => return error.Unsupported,
+    };
     _ = try mir_isel.requireInst(.AUIPC);
     const auipc_offset = self.enc.len();
     if (auipc_offset > std.math.maxInt(u32)) return error.OutputTooLarge;
@@ -137,17 +142,15 @@ fn emitLoadGuardAddress(self: *Emitter, reg: encode.Reg, symbol: []const u8) Err
 
 fn emitCanaryInit(self: *Emitter) Error!void {
     if (self.frame.canary_disp == no_disp) return;
-    const symbol = self.guard_symbol orelse return error.MissingSlot;
-    try emitLoadGuardAddress(self, R.t0, symbol);
+    try emitLoadGuardAddress(self, R.t0);
     try encode.encode_LD(self.enc, R.t0, R.t0, 0);
     try self.storeSlotGpr(R.t0, self.frame.canary_disp);
 }
 
 fn emitCanaryCheck(self: *Emitter) Error!void {
     if (self.frame.canary_disp == no_disp) return;
-    const symbol = self.guard_symbol orelse return error.MissingSlot;
     try self.loadSlotGprUsing(R.t0, self.frame.canary_disp, R.t1);
-    try emitLoadGuardAddress(self, R.t1, symbol);
+    try emitLoadGuardAddress(self, R.t1);
     try encode.encode_LD(self.enc, R.t1, R.t1, 0);
     const ok = try self.newLabel();
     try self.emitBranch(.eq, R.t0, R.t1, ok);
@@ -521,8 +524,8 @@ pub fn compileFunction(
         target_config,
         want_canary,
     );
-    const guard_symbol: ?[]const u8 = if (want_canary)
-        (try hardening_mod.guardForModule(func.module)).name
+    const guard: ?hardening_mod.Guard = if (want_canary)
+        hardening_mod.platformGuard(.riscv64, hardening.runtime)
     else
         null;
     if (opt_level >= 1) {
@@ -608,7 +611,7 @@ pub fn compileFunction(
         },
         .root_sites = root_sites,
         .hardening = hardening,
-        .guard_symbol = guard_symbol,
+        .guard = guard,
         .func_cc = func.cc,
         .custom = custom_conv,
         .module = func.module,

@@ -472,7 +472,7 @@ pub fn emitDecoder(out: *Out, program: *const analyze.Program) EmitError!void {
         \\    var prefix_count: usize = 0;
         \\    while (pos < bytes.len) {{
         \\        const b = bytes[pos];
-        \\        if (b == 0x66 or b == 0x67 or b == 0xF0 or b == 0xF2 or b == 0xF3) {{
+        \\        if (b == 0x64 or b == 0x65 or b == 0x66 or b == 0x67 or b == 0xF0 or b == 0xF2 or b == 0xF3) {{
         \\            if (prefix_count >= prefixes.len) return null;
         \\            prefixes[prefix_count] = b;
         \\            prefix_count += 1;

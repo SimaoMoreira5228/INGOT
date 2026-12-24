@@ -140,7 +140,7 @@ fn emitFramePrologue(self: *Emitter) Error!void {
 fn emitPrologue(self: *Emitter) Error!void {
     try emitFramePrologue(self);
     try spillParams(self);
-    if (self.guard_symbol) |symbol| try hardening_emit.emitMirCanaryInit(self, symbol);
+    if (self.guard) |guard| try hardening_emit.emitMirCanaryInit(self, guard);
 }
 
 fn emitFrameEpilogue(self: *Emitter) Error!void {
@@ -203,7 +203,7 @@ fn emitRet(self: *Emitter, inst: mir.Inst) Error!void {
         }
     }
     if (!self.plan.isFast(self.current_block)) {
-        if (self.guard_symbol) |symbol| try hardening_emit.emitMirCanaryCheck(self, symbol);
+        if (self.guard) |guard| try hardening_emit.emitMirCanaryCheck(self, guard);
         try emitFrameEpilogue(self);
     }
     if (self.hardening.pac) {
@@ -303,7 +303,7 @@ fn emitBlock(self: *Emitter, block_index: u32) Error!void {
     if (self.plan.prologue_block) |prologue_block| {
         if (prologue_block == block_index) {
             try emitFramePrologue(self);
-            if (self.guard_symbol) |symbol| try hardening_emit.emitMirCanaryInit(self, symbol);
+            if (self.guard) |guard| try hardening_emit.emitMirCanaryInit(self, guard);
             self.prologue_end = self.enc.len() - self.start;
         }
     }
@@ -422,8 +422,8 @@ pub fn compileFunction(
         target_config,
         want_canary,
     );
-    const guard_symbol: ?[]const u8 = if (want_canary)
-        (try hardening_mod.guardForModule(func.module)).name
+    const guard: ?hardening_mod.Guard = if (want_canary)
+        hardening_mod.platformGuard(.aarch64, hardening.runtime)
     else
         null;
     if (opt_level >= 1) {
@@ -492,7 +492,7 @@ pub fn compileFunction(
         },
         .root_sites = root_sites,
         .hardening = hardening,
-        .guard_symbol = guard_symbol,
+        .guard = guard,
     };
     for (mir_func.blocks) |_| {
         try self.labels.append(arena, ct.no_label);

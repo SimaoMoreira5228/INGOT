@@ -10,14 +10,14 @@ const no_disp = @import("../../../mir/frame/layout.zig").no_disp;
 
 pub fn emitCanaryInit(ctx: anytype) !void {
     if (ctx.frame.canary_disp == no_disp) return;
-    const symbol = ctx.guard_symbol orelse return error.MissingSlot;
-    try hardening.emitCanaryInit(ctx, symbol, .rsp, ctx.frame.canary_disp);
+    const guard = ctx.guard orelse return error.MissingSlot;
+    try hardening.emitCanaryInit(ctx, guard, .rsp, ctx.frame.canary_disp);
 }
 
 pub fn emitCanaryCheck(ctx: anytype) !void {
     if (ctx.frame.canary_disp == no_disp) return;
-    const symbol = ctx.guard_symbol orelse return error.MissingSlot;
-    try hardening.emitCanaryCheck(ctx, symbol, .rsp, ctx.frame.canary_disp);
+    const guard = ctx.guard orelse return error.MissingSlot;
+    try hardening.emitCanaryCheck(ctx, guard, .rsp, ctx.frame.canary_disp);
 }
 
 pub fn emitFramePrologue(ctx: anytype) !void {

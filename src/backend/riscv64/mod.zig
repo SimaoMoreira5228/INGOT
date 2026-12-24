@@ -10,7 +10,6 @@ const mir_codegen = mir.codegen;
 const mir_config = mir.config;
 const debug_info = @import("../../emit/dwarf/debug_info.zig");
 const runtime_stackmap = @import("../../runtime/stackmap.zig");
-const hardening_mod = @import("../../mir/frame/hardening.zig");
 const vec_unit = @import("vec_unit");
 
 const Function = ir.Function;
@@ -95,7 +94,6 @@ pub fn compileModule(gpa: std.mem.Allocator, module: *ir.Module, options: Compil
     var globals: std.ArrayList(GlobalInfo) = .empty;
     errdefer globals.deinit(gpa);
     try compileGlobals(gpa, module, &data, &globals);
-    try hardening_mod.ensureGuardGlobal(gpa, module, relocs.items, &data, &globals);
 
     const text = try enc.code.toOwnedSlice(gpa);
     errdefer gpa.free(text);

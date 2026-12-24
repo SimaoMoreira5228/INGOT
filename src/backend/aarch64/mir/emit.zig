@@ -7,6 +7,7 @@ const regalloc = @import("../../../regalloc/mod.zig");
 const mir_frame = @import("../../../mir/frame/layout.zig");
 const shrink = @import("../../../mir/frame/shrink.zig");
 const debug_info = @import("../../../emit/dwarf/debug_info.zig");
+const hardening_mod = @import("../../../mir/frame/hardening.zig");
 const runtime_stackmap = @import("../../../runtime/stackmap.zig");
 const mir_stackmap = @import("../../../mir/stackmap.zig");
 
@@ -54,7 +55,7 @@ pub const Emitter = struct {
     stackmap: runtime_stackmap.Builder,
     root_sites: []const mir_stackmap.RootSite,
     hardening: ct.HardeningOptions,
-    guard_symbol: ?[]const u8 = null,
+    guard: ?hardening_mod.Guard = null,
     current_block: u32 = 0,
     prologue_end: usize = 0,
     fallthrough_block: ?u32 = null,

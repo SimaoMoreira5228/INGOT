@@ -315,7 +315,7 @@ fn analyzeX86(b: *Builder, operands: []const Operand, ops: []const ast.EncOp) An
         switch (op) {
             .prefix => |byte| {
                 if (build.stage > 0) return error.InvalidEncodingOrder;
-                if (byte != 0x66 and byte != 0x67 and byte != 0xF0 and byte != 0xF2 and byte != 0xF3) return error.InvalidEncoding;
+                if (byte != 0x64 and byte != 0x65 and byte != 0x66 and byte != 0x67 and byte != 0xF0 and byte != 0xF2 and byte != 0xF3) return error.InvalidEncoding;
                 if (build.prefix_count >= build.prefixes.len) return error.InvalidEncoding;
                 build.prefixes[build.prefix_count] = byte;
                 build.prefix_count += 1;

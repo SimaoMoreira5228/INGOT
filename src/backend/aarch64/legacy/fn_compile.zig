@@ -52,7 +52,7 @@ pub const FnCompiler = struct {
     preserve_slots: []u32,
     recorder: debug_info.Recorder,
     hardening: ct.HardeningOptions,
-    guard_symbol: ?[]const u8 = null,
+    guard: ?hardening_mod.Guard = null,
     canary_slot: u32 = no_slot,
 
     pub fn layout(self: *FnCompiler) Error!u32 {
@@ -143,7 +143,7 @@ pub const FnCompiler = struct {
             cursor += 8;
             if (cursor > max_frame_size) return error.OutputTooLarge;
             self.canary_slot = @intCast(cursor);
-            self.guard_symbol = (try hardening_mod.guardForModule(self.func.module)).name;
+            self.guard = hardening_mod.platformGuard(.aarch64, self.hardening.runtime);
         }
 
         const frame_align: u64 = if (self.custom) |conv|
@@ -713,9 +713,9 @@ pub const FnCompiler = struct {
         }
 
         if (self.canary_slot != no_slot) {
-            const symbol = self.guard_symbol orelse return error.MissingSlot;
+            const guard = self.guard orelse return error.MissingSlot;
             if (self.canary_slot > self.frame_size) return error.MissingSlot;
-            try hardening_emit.emitLegacyCanaryCheck(self, symbol, self.frame_size - self.canary_slot);
+            try hardening_emit.emitLegacyCanaryCheck(self, guard, self.frame_size - self.canary_slot);
         }
         const ret_ty = self.func.ret_type;
         var preserve_gpr: ?Reg = null;

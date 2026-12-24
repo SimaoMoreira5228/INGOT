@@ -40,9 +40,9 @@ pub fn emitPrologue(ctx: anytype, frame: u32) !void {
     try ctx.savePreserved();
     try ctx.spillParams();
     if (ctx.canary_slot != no_slot) {
-        const symbol = ctx.guard_symbol orelse return error.MissingSlot;
+        const guard = ctx.guard orelse return error.MissingSlot;
         if (ctx.canary_slot > ctx.frame_size) return error.MissingSlot;
-        try hardening_emit.emitLegacyCanaryInit(ctx, symbol, ctx.frame_size - ctx.canary_slot);
+        try hardening_emit.emitLegacyCanaryInit(ctx, guard, ctx.frame_size - ctx.canary_slot);
     }
 }
 

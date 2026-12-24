@@ -3,6 +3,7 @@ const encode = @import("aarch64_gen");
 const mir_isel = @import("mir/isel.zig");
 const move_imm = @import("move_imm.zig");
 const frame_layout = @import("../../mir/frame/layout.zig");
+const Guard = @import("../../mir/frame/hardening.zig").Guard;
 const abi = @import("abi.zig");
 
 const R = encode.Regs;
@@ -25,7 +26,11 @@ pub fn emitStackProbe(ctx: anytype, bytes: u32, counter: encode.Reg) !void {
     }
 }
 
-pub fn emitLoadGuardAddress(ctx: anytype, reg: encode.Reg, symbol: []const u8) !void {
+pub fn emitLoadGuardAddress(ctx: anytype, reg: encode.Reg, guard: Guard) !void {
+    const symbol = switch (guard) {
+        .symbol => |name| name,
+        .thread_pointer => return error.Unsupported,
+    };
     _ = try mir_isel.requireInst(.ADRP);
     const adrp_offset = ctx.enc.len();
     try encode.encode_ADRP(ctx.enc, reg, 0, 0);
@@ -47,8 +52,8 @@ pub fn emitLoadGuardAddress(ctx: anytype, reg: encode.Reg, symbol: []const u8) !
     });
 }
 
-fn emitCanaryCompare(ctx: anytype, symbol: []const u8) !void {
-    try emitLoadGuardAddress(ctx, R.x17, symbol);
+fn emitCanaryCompare(ctx: anytype, guard: Guard) !void {
+    try emitLoadGuardAddress(ctx, R.x17, guard);
     try encode.encode_LDR64rt(ctx.enc, R.x17, R.x17, 0);
     try encode.encode_CMP64rr(ctx.enc, R.x16, R.x17);
     const ok = try ctx.newLabel();
@@ -58,28 +63,28 @@ fn emitCanaryCompare(ctx: anytype, symbol: []const u8) !void {
     try ctx.bindLabel(ok);
 }
 
-pub fn emitMirCanaryInit(ctx: anytype, symbol: []const u8) !void {
+pub fn emitMirCanaryInit(ctx: anytype, guard: Guard) !void {
     if (ctx.frame.canary_disp == frame_layout.no_disp) return;
-    try emitLoadGuardAddress(ctx, R.x16, symbol);
+    try emitLoadGuardAddress(ctx, R.x16, guard);
     try encode.encode_LDR64rt(ctx.enc, R.x16, R.x16, 0);
     try ctx.storeSlotGprUsing(R.x16, ctx.frame.canary_disp, R.x17);
 }
 
-pub fn emitMirCanaryCheck(ctx: anytype, symbol: []const u8) !void {
+pub fn emitMirCanaryCheck(ctx: anytype, guard: Guard) !void {
     if (ctx.frame.canary_disp == frame_layout.no_disp) return;
     try ctx.loadSlotGprUsing(R.x16, ctx.frame.canary_disp, R.x17);
-    try emitCanaryCompare(ctx, symbol);
+    try emitCanaryCompare(ctx, guard);
 }
 
-pub fn emitLegacyCanaryInit(ctx: anytype, symbol: []const u8, offset: u32) !void {
-    try emitLoadGuardAddress(ctx, R.x16, symbol);
+pub fn emitLegacyCanaryInit(ctx: anytype, guard: Guard, offset: u32) !void {
+    try emitLoadGuardAddress(ctx, R.x16, guard);
     try encode.encode_LDR64rt(ctx.enc, R.x16, R.x16, 0);
     try ctx.storeSlotAtScratch(offset, R.x16, R.x30);
 }
 
-pub fn emitLegacyCanaryCheck(ctx: anytype, symbol: []const u8, offset: u32) !void {
+pub fn emitLegacyCanaryCheck(ctx: anytype, guard: Guard, offset: u32) !void {
     try ctx.loadSlotAtScratch(offset, R.x16, R.x30);
-    try emitCanaryCompare(ctx, symbol);
+    try emitCanaryCompare(ctx, guard);
 }
 
 pub fn emitZeroMemory(ctx: anytype, base: encode.Reg, bytes: u32) !void {

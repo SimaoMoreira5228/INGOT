@@ -370,7 +370,7 @@ test "mir global allocation handles narrow widths, conversions, selects, and flo
         const prod = try fb.binary(.fmul, av, bv, .{});
         const next_acc = try fb.binary(.fadd, acc, prod, .{});
         const next_index = try fb.binary(.add, index, one, .{});
-        _ = try fb.brifArgs(cond, loop, &.{ next_index, next_acc }, exit, &.{next_acc});
+        _ = try fb.brifArgs(cond, loop, &.{ next_index, next_acc }, exit, &.{acc});
         fb.at(exit);
         _ = try fb.ret(result);
         try fb.seal(loop);

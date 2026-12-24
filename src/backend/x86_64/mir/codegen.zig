@@ -55,7 +55,7 @@ pub const Emitter = struct {
     stackmap: runtime_stackmap.Builder,
     root_sites: []const mir_stackmap.RootSite,
     hardening: ct.HardeningOptions,
-    guard_symbol: ?[]const u8 = null,
+    guard: ?hardening_mod.Guard = null,
     current_block: u32 = 0,
     prologue_end: usize = 0,
     fallthrough_block: ?u32 = null,
@@ -645,8 +645,8 @@ pub fn compileFunction(
         target_config,
         want_canary,
     );
-    const guard_symbol: ?[]const u8 = if (want_canary)
-        (try hardening_mod.guardForModule(func.module)).name
+    const guard: ?hardening_mod.Guard = if (want_canary)
+        hardening_mod.platformGuard(.x86_64, hardening.runtime)
     else
         null;
     if (opt_level >= 1) {
@@ -691,7 +691,7 @@ pub fn compileFunction(
         },
         .root_sites = root_sites,
         .hardening = hardening,
-        .guard_symbol = guard_symbol,
+        .guard = guard,
     };
     for (mir_func.blocks) |_| {
         try self.labels.append(arena, ct.no_label);

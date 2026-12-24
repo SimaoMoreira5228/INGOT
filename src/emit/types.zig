@@ -1,4 +1,5 @@
 const std = @import("std");
+const builtin = @import("builtin");
 
 pub const Arch = enum {
     x86_64,
@@ -12,6 +13,18 @@ pub const ObjectFormat = enum {
     rdi,
 };
 
+pub const RuntimeAbi = enum {
+    linux,
+    posix,
+    windows,
+
+    pub const native: RuntimeAbi = switch (builtin.os.tag) {
+        .linux => .linux,
+        .windows => .windows,
+        else => .posix,
+    };
+};
+
 pub const HardeningOptions = struct {
     cet: bool = true,
     bti: bool = true,
@@ -20,6 +33,7 @@ pub const HardeningOptions = struct {
     stack_clash: bool = true,
     init_locals_zero: bool = false,
     clear_call_clobbered: bool = false,
+    runtime: RuntimeAbi = RuntimeAbi.native,
 
     pub fn signedPrologueBytes(self: HardeningOptions) u32 {
         return if (self.bti) 8 else 4;
