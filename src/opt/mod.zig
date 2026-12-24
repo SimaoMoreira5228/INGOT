@@ -25,6 +25,7 @@ const sccp = passes.sccp;
 const select_form = passes.select;
 const specialize = passes.specialize;
 const strength = passes.strength;
+const tail_recursion = passes.tail_recursion;
 const threading = passes.threading;
 
 const mem2reg = mem.mem2reg;
@@ -240,6 +241,11 @@ pub fn optimizeFunctionWithOptions(
 
         const checked = try checks.eliminateChecks(temp, func);
         changed = changed or checked;
+
+        if (opt_level >= 2) {
+            const looped = try tail_recursion.eliminateTailRecursion(temp, func);
+            changed = changed or looped;
+        }
 
         const pre_placement_dce = try dce.deadCodeElimination(temp, func);
         changed = changed or pre_placement_dce;

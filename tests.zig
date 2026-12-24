@@ -94,6 +94,7 @@ test {
     _ = @import("tests/unit/opt/passes/safepoint_polls_test.zig");
     _ = @import("tests/unit/opt/passes/sccp_test.zig");
     _ = @import("tests/unit/opt/passes/specialize_test.zig");
+    _ = @import("tests/unit/opt/passes/tail_recursion_test.zig");
     _ = @import("tests/unit/opt/passes/select_test.zig");
     _ = @import("tests/unit/opt/passes/strength_test.zig");
     _ = @import("tests/unit/opt/passes/threading_test.zig");

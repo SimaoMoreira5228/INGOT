@@ -158,10 +158,7 @@ pub fn riscv64Register(name: []const u8) ?RiscvRegister {
         return .{ .class = .gpr, .index = index };
     }
     if (name.len >= 2 and name[0] == 'f') {
-        if (std.mem.startsWith(u8, name, "ft") or std.mem.startsWith(u8, name, "fs") or std.mem.startsWith(u8, name, "fa")) {
-            // handled below
-        } else {
-            const index = parseRiscvNumber(name[1..]) orelse return null;
+        if (parseRiscvNumber(name[1..])) |index| {
             return .{ .class = .fpr, .index = index };
         }
     }

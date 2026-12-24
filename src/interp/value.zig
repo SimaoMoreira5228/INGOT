@@ -610,7 +610,6 @@ fn castFloatValue(value: anytype, to: *const Type) Error!u128 {
     };
 }
 
-// NOTE: select with a poison condition yields poison; only the selected arm propagates poison.
 pub fn evalSelect(results: []?Result, v: *ir.Value) Error!Result {
     const cond = try getResult(results, v.operands[0]);
     if (cond.poison) return poisonResult(v.ty);
