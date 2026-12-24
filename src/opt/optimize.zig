@@ -21,6 +21,7 @@ const unroll = @import("loop/unroll.zig");
 const runtime_unroll = @import("loop/runtime_unroll.zig");
 const slp = @import("../vec/slp.zig");
 const loop_vec = @import("../vec/loop.zig");
+const unswitch = @import("loop/unswitch.zig");
 const vec_unit = @import("vec_unit");
 const loops_mod = @import("../analysis/loops.zig");
 const remarks = @import("../diagnostics/remarks.zig");
@@ -125,6 +126,11 @@ pub fn optimizeFunctionWithOptions(
             changed = changed or idiom_changed;
             const bit_idiom_changed = try bit_idiom.recognizeIdioms(temp, func);
             changed = changed or bit_idiom_changed;
+
+            const hoisted_early = try licm.hoistLoopInvariants(temp, func);
+            changed = changed or hoisted_early;
+            const unswitched_early = try unswitch.unswitchLoops(temp, func);
+            changed = changed or unswitched_early;
         }
 
         if (opt_level >= 3) {
@@ -196,6 +202,11 @@ pub fn optimizeFunctionWithOptions(
 
         const hoisted = try licm.hoistLoopInvariants(temp, func);
         changed = changed or hoisted;
+
+        if (opt_level >= 2) {
+            const unswitched = try unswitch.unswitchLoops(temp, func);
+            changed = changed or unswitched;
+        }
 
         const reassociated = try reassociate.reassociate(temp, func);
         changed = changed or reassociated;
