@@ -83,7 +83,27 @@ pub fn build(b: *std.Build) void {
     aarch64_gen_mod.addImport("vec_unit", vec_unit_mod);
     riscv64_gen_mod.addImport("vec_unit", vec_unit_mod);
 
+    const buildid = b.addExecutable(.{
+        .name = "buildid",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("tools/buildid/main.zig"),
+            .target = b.graph.host,
+        }),
+    });
+    const buildid_run = b.addRunArtifact(buildid);
+    const buildid_file = buildid_run.addOutputFileArg("build_id.zig");
+    _ = buildid_run.addDepFileOutputArg2("build_id.d", .{});
+    buildid_run.addDirectoryArg(b.path("src"));
+    buildid_run.addDirectoryArg(b.path("targets"));
+    buildid_run.addDirectoryArg(b.path("tools"));
+    const buildid_mod = b.createModule(.{
+        .root_source_file = buildid_file,
+        .target = target,
+        .optimize = optimize,
+    });
+
     const rule_imports = [_]std.Build.Module.Import{
+        .{ .name = "build_id", .module = buildid_mod },
         .{ .name = "rules_generated", .module = generated_mod },
         .{ .name = "x86_64_gen", .module = x86_gen_mod },
         .{ .name = "aarch64_gen", .module = aarch64_gen_mod },

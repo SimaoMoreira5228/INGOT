@@ -1,4 +1,5 @@
 const std = @import("std");
+const build_id = @import("build_id");
 const ir = @import("../ir/mod.zig");
 const binary = @import("../ir/binary/mod.zig");
 const binary_format = @import("../ir/binary/format.zig");
@@ -10,7 +11,6 @@ pub const key_len: usize = 64;
 pub const Key = [key_len]u8;
 pub const schema_version: u32 = 1;
 pub const entry_version: u32 = 1;
-pub const ingot_version = "0.1.0";
 
 pub const entry_magic = [_]u8{ 'I', 'G', 'O', 'C' };
 const key_domain = "ingot.object-cache.v1";
@@ -212,7 +212,7 @@ pub fn computeObjectKey(
     var hasher = Sha256.init(.{});
     hasher.update(key_domain);
     hashU32(&hasher, schema_version);
-    hashString(&hasher, ingot_version);
+    hashString(&hasher, build_id.source_hash);
     hashU32(&hasher, binary_format.version);
     hashU8(&hasher, archTag(arch));
     hashU8(&hasher, formatTag(format));
@@ -225,6 +225,7 @@ pub fn computeObjectKey(
     hashBool(&hasher, options.hardening.stack_clash);
     hashBool(&hasher, options.hardening.init_locals_zero);
     hashBool(&hasher, options.hardening.clear_call_clobbered);
+    hashString(&hasher, @tagName(options.hardening.runtime));
     hashString(&hasher, cpu_model_tag);
     hashU64(&hasher, @intCast(ir_bytes.len));
     hasher.update(ir_bytes);
