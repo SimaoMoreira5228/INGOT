@@ -19,6 +19,7 @@ const gcm = passes.gcm;
 const inliner = passes.inliner;
 const overflow = passes.overflow;
 const reassociate = passes.reassociate;
+const recursive_inline = passes.recursive_inline;
 const rewrite = passes.rewrite;
 const safepoint_polls = passes.safepoint_polls;
 const sccp = passes.sccp;
@@ -73,6 +74,13 @@ pub fn optimizeModuleWithOptions(
     _ = try specialize.specializeModule(specialize_arena.allocator(), module, opt_level);
     for (module.functions.items) |func| {
         try optimizeFunctionWithOptions(gpa, func, opt_level, options);
+        if (opt_level < 2) continue;
+
+        var expansion_arena = std.heap.ArenaAllocator.init(gpa);
+        defer expansion_arena.deinit();
+        if (try recursive_inline.expandSelfRecursion(expansion_arena.allocator(), func)) {
+            try optimizeFunctionWithOptions(gpa, func, opt_level, options);
+        }
     }
 }
 

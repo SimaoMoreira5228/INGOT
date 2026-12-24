@@ -1,6 +1,7 @@
 const std = @import("std");
 const ir = @import("../../ir/mod.zig");
 const edit = @import("../../ir/edit.zig");
+const ir_clone = @import("../../ir/clone.zig");
 
 const Value = ir.Value;
 const Block = ir.Block;
@@ -104,139 +105,6 @@ fn collectConstants(temp: Allocator, callee: *const Function, call: *const Value
     return try args.toOwnedSlice(temp);
 }
 
-fn remapExtra(
-    alloc: Allocator,
-    extra: ir.Extra,
-    value_map: *std.AutoHashMap(*Value, *Value),
-    block_map: *std.AutoHashMap(*Block, *Block),
-) !ir.Extra {
-    return switch (extra) {
-        .none => .none,
-        .int_const => |bytes| .{ .int_const = try alloc.dupe(u8, bytes) },
-        .float_const => |bits| .{ .float_const = bits },
-        .cmp => |pred| .{ .cmp = pred },
-        .memory => |memory| .{ .memory = memory },
-        .alloca => |info| .{ .alloca = info },
-        .call => |info| .{ .call = info },
-        .global => |global| .{ .global = global },
-        .extract_index => |index| .{ .extract_index = index },
-        .insert_lane => |lane| .{ .insert_lane = lane },
-        .shuffle => |mask| .{ .shuffle = try alloc.dupe(u32, mask) },
-        .atomic => |info| .{ .atomic = info },
-        .fence => |ordering| .{ .fence = ordering },
-        .br => |edge| .{ .br = try remapEdge(alloc, edge, value_map, block_map) },
-        .brif => |info| .{ .brif = .{
-            .then_edge = try remapEdge(alloc, info.then_edge, value_map, block_map),
-            .else_edge = try remapEdge(alloc, info.else_edge, value_map, block_map),
-        } },
-    };
-}
-
-fn remapEdge(
-    alloc: Allocator,
-    edge: ir.Edge,
-    value_map: *std.AutoHashMap(*Value, *Value),
-    block_map: *std.AutoHashMap(*Block, *Block),
-) !ir.Edge {
-    const target = block_map.get(edge.block) orelse return error.InvalidBlock;
-    var args: []?*Value = &.{};
-    if (edge.args.len > 0) {
-        const mapped = try alloc.alloc(?*Value, edge.args.len);
-        for (edge.args, 0..) |maybe_arg, index| {
-            mapped[index] = if (maybe_arg) |arg| value_map.get(arg) orelse return error.InvalidOperand else null;
-        }
-        args = mapped;
-    }
-    return .{ .block = target, .args = args };
-}
-
-fn cloneFunction(
-    temp: Allocator,
-    module: *Module,
-    original: *Function,
-    name: []const u8,
-) !*Function {
-    _ = temp;
-    const alloc = module.ctx.alloc;
-    const clone = try module.createFunction(name, original.cc, &.{}, original.ret_type);
-    if (original.gc_strategy) |strategy| {
-        clone.gc_strategy = try alloc.dupe(u8, strategy);
-    }
-
-    var value_map = std.AutoHashMap(*Value, *Value).init(alloc);
-    defer value_map.deinit();
-    var block_map = std.AutoHashMap(*Block, *Block).init(alloc);
-    defer block_map.deinit();
-
-    for (original.params.items) |old_param| {
-        const new_param = try clone.newValue(.param, old_param.ty, &.{}, old_param.flags, .none);
-        new_param.name = old_param.name;
-        new_param.source_loc = old_param.source_loc;
-        new_param.secret = old_param.secret;
-        new_param.param_index = @intCast(clone.params.items.len);
-        try clone.params.append(alloc, new_param);
-        try value_map.put(old_param, new_param);
-    }
-
-    for (original.blocks.items) |old_block| {
-        const new_block = try clone.createBlock(old_block.name);
-        new_block.sealed = old_block.sealed;
-        try block_map.put(old_block, new_block);
-    }
-    if (original.entry) |entry| {
-        clone.entry = block_map.get(entry);
-    }
-
-    for (original.blocks.items) |old_block| {
-        const new_block = block_map.get(old_block).?;
-        for (old_block.params.items, 0..) |old_param, index| {
-            const new_param = try clone.newValue(.param, old_param.ty, &.{}, old_param.flags, .none);
-            new_param.block = new_block;
-            new_param.param_index = @intCast(index);
-            new_param.name = old_param.name;
-            new_param.source_loc = old_param.source_loc;
-            new_param.secret = old_param.secret;
-            try new_block.params.append(alloc, new_param);
-            try value_map.put(old_param, new_param);
-        }
-        var cur = old_block.first;
-        while (cur) |old_value| : (cur = old_value.next) {
-            const new_value = try clone.newValue(old_value.op, old_value.ty, &.{}, old_value.flags, .none);
-            new_value.name = old_value.name;
-            new_value.source_loc = old_value.source_loc;
-            new_value.trap_code = old_value.trap_code;
-            new_value.secret = old_value.secret;
-            try value_map.put(old_value, new_value);
-        }
-    }
-
-    for (original.blocks.items) |old_block| {
-        const new_block = block_map.get(old_block).?;
-        var cur = old_block.first;
-        while (cur) |old_value| : (cur = old_value.next) {
-            const new_value = value_map.get(old_value).?;
-            if (old_value.operands.len > 0) {
-                const operands = try alloc.alloc(*Value, old_value.operands.len);
-                for (old_value.operands, 0..) |operand, index| {
-                    operands[index] = value_map.get(operand) orelse return error.InvalidOperand;
-                }
-                new_value.operands = operands;
-            }
-            new_value.extra = try remapExtra(alloc, old_value.extra, &value_map, &block_map);
-            if (old_value.frame_state.len > 0) {
-                const frame_state = try alloc.alloc(*Value, old_value.frame_state.len);
-                for (old_value.frame_state, 0..) |operand, index| {
-                    frame_state[index] = value_map.get(operand) orelse return error.InvalidOperand;
-                }
-                new_value.frame_state = frame_state;
-            }
-            try clone.appendInst(new_block, new_value);
-        }
-    }
-    try edit.rebuildPreds(clone);
-    return clone;
-}
-
 fn emitConstantInClone(clone: *Function, arg: ConstArg) !*Value {
     const alloc = clone.module.ctx.alloc;
     const value = switch (arg.kind) {
@@ -331,7 +199,8 @@ pub fn specializeModule(temp: Allocator, module: *Module, opt_level: u8) !bool {
             }
 
             const clone_name = try uniqueCloneName(temp, module, callee.name);
-            const clone = try cloneFunction(temp, module, callee, clone_name);
+            const clone = try module.createFunction(clone_name, callee.cc, &.{}, callee.ret_type);
+            try ir_clone.cloneInto(clone, callee);
             try applyConstants(clone, constants);
             try specs.append(temp, .{
                 .callee = callee,

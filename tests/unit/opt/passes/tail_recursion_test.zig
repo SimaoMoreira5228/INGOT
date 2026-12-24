@@ -4,6 +4,7 @@ const text = @import("../../../../src/ir/text/mod.zig");
 const verifier = @import("../../../../src/ir/verifier.zig");
 const interp = @import("../../../../src/interp/mod.zig");
 const tail_recursion = @import("../../../../src/opt/passes/tail_recursion.zig");
+const recursive_inline = @import("../../../../src/opt/passes/recursive_inline.zig");
 
 const alloc = std.testing.allocator;
 
@@ -106,4 +107,21 @@ test "accumulates a product" {
 
 test "turns a plain self tail call into a loop" {
     try expectRewrite("gcd", 0, &.{ &.{ 0, 0 }, &.{ 12, 18 }, &.{ 1071, 462 } });
+}
+
+test "inlines a looped recursive function into itself without changing results" {
+    var ctx = try ir.Context.init(alloc);
+    defer ctx.deinit();
+    const module = try text.parseModule(alloc, &ctx, source);
+    const func = module.findFunction("fib").?;
+    const expected = try evaluate(func, &.{15});
+
+    var arena = std.heap.ArenaAllocator.init(alloc);
+    defer arena.deinit();
+    try std.testing.expect(try tail_recursion.eliminateTailRecursion(arena.allocator(), func));
+    try std.testing.expect(try recursive_inline.expandSelfRecursion(arena.allocator(), func));
+    try verifier.verifyModule(alloc, module);
+
+    try std.testing.expectEqual(3, module.functions.items.len);
+    try std.testing.expectEqual(expected, try evaluate(func, &.{15}));
 }

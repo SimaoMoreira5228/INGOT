@@ -17,3 +17,4 @@ pub const specialize = @import("specialize.zig");
 pub const strength = @import("strength.zig");
 pub const threading = @import("threading.zig");
 pub const tail_recursion = @import("tail_recursion.zig");
+pub const recursive_inline = @import("recursive_inline.zig");

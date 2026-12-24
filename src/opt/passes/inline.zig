@@ -1,6 +1,7 @@
 const std = @import("std");
 const ir = @import("../../ir/mod.zig");
 const edit = @import("../../ir/edit.zig");
+const ir_clone = @import("../../ir/clone.zig");
 const remarks = @import("../../diagnostics/mod.zig");
 const inline_remarks = @import("inline_remarks.zig");
 
@@ -19,7 +20,7 @@ const max_callee_blocks: usize = 128;
 const max_callee_values: usize = 1024;
 const single_site_multiplier: u64 = 2;
 
-const FunctionStats = struct {
+pub const FunctionStats = struct {
     cost: u64,
     blocks: usize,
     values: usize,
@@ -238,7 +239,7 @@ fn calleeRejectReason(func: *const Function) ?CalleeReject {
     return null;
 }
 
-fn calleeAllowed(func: *const Function) bool {
+pub fn calleeAllowed(func: *const Function) bool {
     if (func.gc_strategy != null) return false;
     if (!func.cc.isC()) return false;
     if (func.ret_type.isTuple()) return false;
@@ -455,7 +456,7 @@ fn calleeLabel(temp: Allocator, callee: ir.Callee) ![]const u8 {
     };
 }
 
-fn performInline(
+pub fn performInline(
     temp: Allocator,
     caller: *Function,
     call: *Value,
@@ -531,7 +532,7 @@ fn performInline(
                     }
                     new_v.operands = ops;
                 }
-                new_v.extra = try remapExtra(module_alloc, old_v.extra, &value_map, &block_map);
+                new_v.extra = try ir_clone.remapExtra(module_alloc, old_v.extra, &value_map, &block_map);
                 if (old_v.frame_state.len > 0) {
                     const frame_state = try module_alloc.alloc(*Value, old_v.frame_state.len);
                     for (old_v.frame_state, 0..) |operand, i| {
@@ -610,53 +611,7 @@ fn convertReturnToBranch(
     new_v.extra = .{ .br = .{ .block = cont, .args = args } };
 }
 
-fn remapExtra(
-    alloc: Allocator,
-    extra: ir.Extra,
-    value_map: *std.AutoHashMap(*Value, *Value),
-    block_map: *std.AutoHashMap(*Block, *Block),
-) !ir.Extra {
-    return switch (extra) {
-        .none => .none,
-        .int_const => |bytes| .{ .int_const = try alloc.dupe(u8, bytes) },
-        .float_const => |bits| .{ .float_const = bits },
-        .cmp => |pred| .{ .cmp = pred },
-        .memory => |memory| .{ .memory = memory },
-        .alloca => |info| .{ .alloca = info },
-        .call => |info| .{ .call = info },
-        .global => |global| .{ .global = global },
-        .extract_index => |index| .{ .extract_index = index },
-        .insert_lane => |lane| .{ .insert_lane = lane },
-        .shuffle => |mask| .{ .shuffle = try alloc.dupe(u32, mask) },
-        .atomic => |info| .{ .atomic = info },
-        .fence => |ordering| .{ .fence = ordering },
-        .br => |edge| .{ .br = try remapEdge(alloc, edge, value_map, block_map) },
-        .brif => |info| .{ .brif = .{
-            .then_edge = try remapEdge(alloc, info.then_edge, value_map, block_map),
-            .else_edge = try remapEdge(alloc, info.else_edge, value_map, block_map),
-        } },
-    };
-}
-
-fn remapEdge(
-    alloc: Allocator,
-    edge: ir.Edge,
-    value_map: *std.AutoHashMap(*Value, *Value),
-    block_map: *std.AutoHashMap(*Block, *Block),
-) !ir.Edge {
-    const target = block_map.get(edge.block).?;
-    var args: []?*Value = &.{};
-    if (edge.args.len > 0) {
-        const mapped_args = try alloc.alloc(?*Value, edge.args.len);
-        for (edge.args, 0..) |maybe_arg, i| {
-            mapped_args[i] = if (maybe_arg) |arg| value_map.get(arg).? else null;
-        }
-        args = mapped_args;
-    }
-    return .{ .block = target, .args = args };
-}
-
-fn analyzeFunction(func: *const Function) FunctionStats {
+pub fn analyzeFunction(func: *const Function) FunctionStats {
     var stats = FunctionStats{
         .cost = 0,
         .blocks = func.blocks.items.len,
