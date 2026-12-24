@@ -5,6 +5,7 @@ const mir_config = @import("config.zig");
 const custom_calls = @import("../custom_calls.zig");
 const mir_isel = @import("isel.zig");
 const frame_emit = @import("frame_emit.zig");
+const conventions = @import("conventions.zig");
 
 const int_arg_regs = [_]encode.Reg{ .rdi, .rsi, .rdx, .rcx, .r8, .r9 };
 
@@ -13,6 +14,14 @@ pub fn emitCall(ctx: anytype, inst: mir.Inst) !void {
         .call => |t| t,
         else => return error.Unsupported,
     };
+
+    if (inst.call_cc == .custom) {
+        try conventions.emitCustomCall(ctx, inst);
+        return;
+    }
+    if (inst.tail) {
+        try conventions.restoreRegisters(ctx);
+    }
 
     var int_count: usize = 0;
     var float_count: usize = 0;
@@ -30,6 +39,7 @@ pub fn emitCall(ctx: anytype, inst: mir.Inst) !void {
                 if (int_count >= 6) return error.Unsupported;
                 const reg = int_arg_regs[int_count];
                 int_count += 1;
+                if (inst.tail and custom_calls.preservedHasGpr(ctx.conventions.saved, reg)) return error.Unsupported;
                 try ctx.loadRaw(arg, reg);
             },
             else => return error.Unsupported,
@@ -75,16 +85,20 @@ pub fn emitCall(ctx: anytype, inst: mir.Inst) !void {
 }
 
 fn emitTailJump(ctx: anytype, target: mir.CallTarget) !void {
+    var indirect: encode.Reg = .r11;
     switch (target) {
         .symbol => {},
-        .indirect => |callee| try ctx.loadRaw(callee, .r11),
+        .indirect => |callee| {
+            indirect = try conventions.targetRegister(&int_arg_regs, ctx.conventions.saved);
+            try ctx.loadRaw(callee, indirect);
+        },
     }
     if (!ctx.plan.isFast(ctx.current_block)) {
         try frame_emit.emitEpilogue(ctx);
     }
     switch (target) {
         .symbol => |symbol| try custom_calls.emitJumpSymbol(ctx, symbol),
-        .indirect => try encode.encode_JMP64r(ctx.enc, .r11),
+        .indirect => try encode.encode_JMP64r(ctx.enc, indirect),
     }
 }
 

@@ -523,6 +523,7 @@ pub fn compileFunction(
         max_params,
         target_config,
         want_canary,
+        0,
     );
     const guard: ?hardening_mod.Guard = if (want_canary)
         hardening_mod.platformGuard(.riscv64, hardening.runtime)

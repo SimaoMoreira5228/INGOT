@@ -260,6 +260,7 @@ pub const lower_config = mir_lower.LowerConfig{
     .max_float_args = 8,
     .vector_gate = vector_meta.lowerGate(),
     .tail_calls = true,
+    .custom_conventions = true,
 };
 
 pub const opt_config = mir_opt.Config{

@@ -36,7 +36,7 @@ test "mir supports scalar C functions and rejects fallback features" {
         _ = try fb.ret(try fb.use(x));
     }
     custom.cc = .{ .custom = "vm" };
-    try std.testing.expect(!mir_codegen.supports(custom));
+    try std.testing.expect(mir_codegen.supports(custom));
 
     const tail = try mod.createFunction("tail", .c, &.{i64_ty}, i64_ty);
     {

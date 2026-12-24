@@ -24,6 +24,8 @@ const runtime_stackmap = @import("../../../runtime/stackmap.zig");
 const mir_stackmap = @import("../../../mir/stackmap.zig");
 const hardening_mod = @import("../../../mir/frame/hardening.zig");
 const frame_emit = @import("frame_emit.zig");
+const conventions_emit = @import("conventions.zig");
+const mir_convention = @import("../../../mir/convention.zig");
 const branch_emit = @import("branch.zig");
 
 const Error = ct.Error;
@@ -56,6 +58,8 @@ pub const Emitter = struct {
     root_sites: []const mir_stackmap.RootSite,
     hardening: ct.HardeningOptions,
     guard: ?hardening_mod.Guard = null,
+    conventions: conventions_emit.Conventions,
+    return_type: *const ir.Type,
     current_block: u32 = 0,
     prologue_end: usize = 0,
     fallthrough_block: ?u32 = null,
@@ -539,7 +543,8 @@ pub const Emitter = struct {
                 self.stackmap.pending = site.roots;
                 self.stackmap.pending_derived = site.derived;
             }
-            if (index + 1 < block.insts.len and self.func.gc_strategy == null) {
+            const plain = self.func.gc_strategy == null and !self.conventions.needsFullFrame();
+            if (index + 1 < block.insts.len and plain) {
                 const next = block.insts[index + 1];
                 if (try self.emitFusedCallArg(inst, next)) {
                     if (next.tail) {
@@ -584,6 +589,7 @@ pub const Emitter = struct {
 };
 
 pub fn supports(func: *const ir.Function) bool {
+    if (!conventions_emit.supportsSignature(func, mir_config.target_config.stack_alignment)) return false;
     return mir_lower.supports(func, &mir_config.lower_config) and !mir_lower.mixesTailCallsAndAllocas(func);
 }
 
@@ -600,6 +606,7 @@ pub fn compileFunction(
     target_config: *const mir_target.Config,
     hardening: ct.HardeningOptions,
 ) Error!FunctionInfo {
+    const conventions = try conventions_emit.analyze(arena, func);
     const mir_func = try mir_lower.lower(arena, func, &mir_config.lower_config);
     try mir_opt.optimize(arena, mir_func, &mir_config.opt_config);
     if (opt_level >= 1) {
@@ -609,11 +616,25 @@ pub fn compileFunction(
         }
     }
     const stackmap_pre = try mir_stackmap.analyzeForAlloc(arena, mir_func);
-    const alloc = try regalloc.allocateWithOptions(
+    if (conventions.needsFullFrame()) {
+        const shape = mir_convention.Frame{
+            .custom_function = conventions.own != null,
+            .saves_registers = conventions.saved.len > 0,
+        };
+        try mir_convention.forceSlots(arena, mir_func, shape, stackmap_pre.forced);
+    }
+    var alloc = try regalloc.allocateWithOptions(
         arena,
         mir_func,
         target_config,
         .{ .opt_level = opt_level, .force_slots = stackmap_pre.forced },
+    );
+    try conventions_emit.releaseOutgoingRegisters(
+        arena,
+        conventions,
+        mir_func,
+        alloc.callee_used,
+        &mir_config.callee_gprs,
     );
 
     var max_params: usize = 0;
@@ -628,6 +649,7 @@ pub fn compileFunction(
         max_params,
         target_config,
         want_canary,
+        @intCast(conventions.saved.len * conventions_emit.save_slot_size),
     );
     const guard: ?hardening_mod.Guard = if (want_canary)
         hardening_mod.platformGuard(.x86_64, hardening.runtime)
@@ -646,7 +668,10 @@ pub fn compileFunction(
         alloc.locations,
     );
     const use_counts = try mir_analysis.computeUseCounts(arena, mir_func);
-    const plan = try shrink.analyze(arena, mir_func, &alloc, &frame, target_config);
+    const plan: shrink.Plan = if (conventions.needsFullFrame())
+        .{}
+    else
+        try shrink.analyze(arena, mir_func, &alloc, &frame, target_config);
 
     try encode.padTo(enc, 16);
     const start = enc.len();
@@ -676,6 +701,8 @@ pub fn compileFunction(
         .root_sites = root_sites,
         .hardening = hardening,
         .guard = guard,
+        .conventions = conventions,
+        .return_type = func.ret_type,
     };
     for (mir_func.blocks) |_| {
         try self.labels.append(arena, ct.no_label);
@@ -689,7 +716,11 @@ pub fn compileFunction(
     const end = enc.len();
     const size = end - start;
     if (size > std.math.maxInt(u32)) return error.OutputTooLarge;
-    const unwind = try unwind_mod.buildMirUnwind(&alloc, frame.frame_size, self.prologue_end);
+    var unwind = try unwind_mod.buildMirUnwind(&alloc, frame.frame_size, self.prologue_end);
+    for (conventions.saved, 0..) |item, index| {
+        const slot: u32 = @intCast(frame.save_disp + @as(i32, @intCast(index * conventions_emit.save_slot_size)));
+        try unwind_mod.addPreserved(&unwind, item, @intCast(unwind.cfa_offset - slot));
+    }
     if (recorder.locations) |locations| {
         locations.* = .{
             .values = try mir_debug.collectMirLocations(

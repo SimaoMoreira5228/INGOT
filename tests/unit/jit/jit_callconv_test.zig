@@ -523,3 +523,56 @@ test "ELF custom convention calls link and run with a C harness" {
         return error.TestUnexpectedResult;
     }
 }
+
+const pressure_source =
+    \\callconv @hop on x86_64 {
+    \\  args: rbx r12 r11 r13
+    \\  returns: r14
+    \\  preserved: r15 rsi
+    \\  stack: align 16, no red zone
+    \\}
+    \\func callconv @hop @hop_even(%n: i64, %acc: i64, %next: ptr, %self: ptr) -> i64 {
+    \\  entry:
+    \\    %zero = const.i64 0
+    \\    %done = icmp.sle.i64 %n, %zero
+    \\    brif %done, base, step
+    \\  base:
+    \\    ret %acc
+    \\  step:
+    \\    %one = const.i64 1
+    \\    %n1 = sub.i64 %n, %one
+    \\    %acc1 = add.i64 %acc, %n
+    \\    %r = call.i64 callconv @hop tail %next(%n1, %acc1, %self, %next)
+    \\    ret %r
+    \\}
+    \\func @hop_sum(%n: i64, %a: ptr, %b: ptr) -> i64 {
+    \\  entry:
+    \\    %zero = const.i64 0
+    \\    %x = add.i64 %n, %n
+    \\    %y = mul.i64 %n, %n
+    \\    %r = call.i64 callconv @hop %a(%n, %zero, %b, %a)
+    \\    %s = add.i64 %r, %x
+    \\    %t = add.i64 %s, %y
+    \\    ret %t
+    \\}
+;
+
+test "jit mutual indirect custom tail calls keep live values" {
+    var ctx = try ir.Context.init(alloc);
+    defer ctx.deinit();
+    const module = try text.parseModule(alloc, &ctx, pressure_source);
+
+    var jit = Jit.init(alloc);
+    defer jit.deinit();
+    try jit.addModule(module, .{ .opt_level = 2 });
+
+    const even = jit.lookup("hop_even") orelse return error.TestUnexpectedResult;
+    const sum = try lookupFunction(
+        *const fn (i64, ?*anyopaque, ?*anyopaque) callconv(.c) i64,
+        &jit,
+        "hop_sum",
+    );
+
+    const n: i64 = 1_000_000;
+    try std.testing.expectEqual(@divExact(n * (n + 1), 2) + 2 * n + n * n, sum(n, even, even));
+}

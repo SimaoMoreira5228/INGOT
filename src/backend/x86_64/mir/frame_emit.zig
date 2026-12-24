@@ -4,6 +4,7 @@ const ct = @import("../types.zig");
 const mir_config = @import("config.zig");
 const mir_call = @import("call.zig");
 const mir_isel = @import("isel.zig");
+const conventions = @import("conventions.zig");
 const hardening = @import("../hardening.zig");
 
 const no_disp = @import("../../../mir/frame/layout.zig").no_disp;
@@ -27,7 +28,9 @@ pub fn emitFramePrologue(ctx: anytype) !void {
         try encode.encode_PUSH64r(ctx.enc, reg);
     }
     if (ctx.frame.frame_size > 0) {
-        if (ctx.hardening.stack_clash and ctx.frame.frame_size > 4096) {
+        if (ctx.hardening.stack_clash and ctx.frame.frame_size > 4096 and ctx.conventions.own != null) {
+            try emitUnrolledStackProbe(ctx, ctx.frame.frame_size);
+        } else if (ctx.hardening.stack_clash and ctx.frame.frame_size > 4096) {
             try hardening.emitStackProbe(ctx, ctx.frame.frame_size, .r11, .r10);
         } else if (ctx.frame.frame_size <= 127) {
             try encode.encode_SUB64ri8(ctx.enc, .rsp, @intCast(ctx.frame.frame_size));
@@ -37,17 +40,41 @@ pub fn emitFramePrologue(ctx: anytype) !void {
     }
 }
 
+// NOTE: a convention may pass arguments in any register, so this probe only reads registers.
+fn emitUnrolledStackProbe(ctx: anytype, bytes: u32) !void {
+    var probed: u32 = 4096;
+    while (probed < bytes) : (probed += 4096) {
+        const disp: i32 = -@as(i32, @intCast(probed));
+        try encode.encode_MOV64mr(ctx.enc, .rax, .{ .base = .rsp, .disp = disp });
+    }
+    try encode.encode_SUB64ri32(ctx.enc, .rsp, @bitCast(bytes));
+}
+
+fn storeParams(ctx: anytype) !void {
+    if (ctx.conventions.own) |own| {
+        try conventions.storeParams(ctx, own);
+    } else {
+        try mir_call.storeParams(ctx);
+    }
+}
+
+pub fn emitClearCallClobbered(ctx: anytype, preserve_gpr: ?encode.Reg, preserve_xmm: ?u8) !void {
+    const preserved = ctx.conventions.saved;
+    try hardening.emitClearCallClobbered(ctx, preserve_gpr, null, preserve_xmm, preserved);
+}
+
 pub fn emitPrologue(ctx: anytype) !void {
     if (ctx.hardening.cet) {
         _ = try mir_isel.requireInst(.ENDBR64);
         try encode.encode_ENDBR64(ctx.enc);
     }
     if (ctx.plan.frameless or ctx.plan.prologue_block != null) {
-        try mir_call.storeParams(ctx);
+        try storeParams(ctx);
         return;
     }
     try emitFramePrologue(ctx);
-    try mir_call.storeParams(ctx);
+    try conventions.saveRegisters(ctx);
+    try storeParams(ctx);
     try emitCanaryInit(ctx);
 }
 
@@ -70,6 +97,10 @@ pub fn emitEpilogue(ctx: anytype) !void {
 
 pub fn emitRet(ctx: anytype, inst: mir.Inst) !void {
     _ = try mir_isel.requireOpName("ret", 0, &.{.RET64});
+    if (ctx.conventions.own) |own| {
+        try conventions.emitCustomReturn(ctx, inst, own);
+        return;
+    }
     var preserve_gpr: ?encode.Reg = null;
     var preserve_gpr2: ?encode.Reg = null;
     var preserve_xmm: ?u8 = null;
@@ -98,8 +129,9 @@ pub fn emitRet(ctx: anytype, inst: mir.Inst) !void {
     }
     if (!ctx.plan.isFast(ctx.current_block)) {
         try emitCanaryCheck(ctx);
+        try conventions.restoreRegisters(ctx);
         try emitEpilogue(ctx);
     }
-    try hardening.emitClearCallClobbered(ctx, preserve_gpr, preserve_gpr2, preserve_xmm, &.{});
+    try hardening.emitClearCallClobbered(ctx, preserve_gpr, preserve_gpr2, preserve_xmm, ctx.conventions.saved);
     try encode.encode_RET64(ctx.enc);
 }

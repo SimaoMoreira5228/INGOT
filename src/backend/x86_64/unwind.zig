@@ -33,6 +33,13 @@ pub fn buildMirUnwind(
     return unwind;
 }
 
+pub fn addPreserved(unwind: *ct.UnwindInfo, item: abi.Preserved, offset: i32) !void {
+    switch (item) {
+        .gpr => |reg| try unwind.addSavedReg(dwarfReg(reg), offset),
+        .xmm => |xmm| try unwind.addSavedReg(17 + @as(u16, xmm), offset),
+    }
+}
+
 pub fn buildFallbackUnwind(
     preserved: []const abi.Preserved,
     preserve_slots: []const u32,
@@ -46,11 +53,7 @@ pub fn buildFallbackUnwind(
     try unwind.addSavedReg(6, 16);
     for (preserved, 0..) |item, i| {
         if (i >= preserve_slots.len) return error.MissingSlot;
-        const offset: i32 = @intCast(16 + preserve_slots[i]);
-        switch (item) {
-            .gpr => |reg| try unwind.addSavedReg(dwarfReg(reg), offset),
-            .xmm => |xmm| try unwind.addSavedReg(17 + @as(u16, xmm), offset),
-        }
+        try addPreserved(&unwind, item, @intCast(16 + preserve_slots[i]));
     }
     return unwind;
 }

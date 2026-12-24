@@ -80,6 +80,13 @@ pub fn vectorElemSupported(ty: *const Type, config: *const LowerConfig, expect_f
     return (mt.elem_kind == .float) == expect_float;
 }
 
+fn customArgsSupported(args: []const *Value, config: *const LowerConfig) bool {
+    for (args) |arg| {
+        if (!scalarTypeSupported(arg.ty, config)) return false;
+    }
+    return true;
+}
+
 pub fn callArgsSupported(args: []const *Value, config: *const LowerConfig) bool {
     var int_count: usize = 0;
     var float_count: usize = 0;
@@ -372,6 +379,7 @@ pub fn valueSupported(v: *const Value, config: *const LowerConfig) bool {
                     break :blk v.operands;
                 },
             };
+            if (info.cc == .custom) return customArgsSupported(args, config);
             return callArgsSupported(args, config);
         },
         .global_addr => {
@@ -493,6 +501,7 @@ pub fn supports(func: *const Function, config: *const LowerConfig) bool {
     if (func.entry == null) return false;
     if (func.next_block_id == 0) return false;
 
+    const custom = func.cc == .custom;
     var int_params: usize = 0;
     var float_params: usize = 0;
     for (func.params.items) |param| {
@@ -501,11 +510,11 @@ pub fn supports(func: *const Function, config: *const LowerConfig) bool {
         switch (param.ty.kind) {
             .float => {
                 float_params += 1;
-                if (float_params > config.max_float_args) return false;
+                if (!custom and float_params > config.max_float_args) return false;
             },
             .int, .ptr, .ref => {
                 int_params += 1;
-                if (int_params > config.max_int_args) return false;
+                if (!custom and int_params > config.max_int_args) return false;
             },
             else => return false,
         }

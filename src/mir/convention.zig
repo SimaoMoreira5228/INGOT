@@ -1,0 +1,68 @@
+const std = @import("std");
+const mir = @import("mod.zig");
+const liveness = @import("liveness.zig");
+
+pub const Frame = struct {
+    custom_function: bool,
+    saves_registers: bool,
+};
+
+fn force(forced: []bool, vreg: mir.VReg) error{Unsupported}!void {
+    if (vreg >= forced.len) return error.Unsupported;
+    forced[vreg] = true;
+}
+
+fn forceOperands(forced: []bool, inst: *const mir.Inst) error{Unsupported}!void {
+    for (inst.operands) |operand| {
+        try force(forced, operand);
+    }
+    switch (inst.extra) {
+        .call => |target| switch (target) {
+            .indirect => |callee| try force(forced, callee),
+            .symbol => {},
+        },
+        else => {},
+    }
+}
+
+// NOTE: convention registers overlap the allocatable ones, so anything crossing such a boundary stays in its slot.
+pub fn forceSlots(
+    arena: std.mem.Allocator,
+    func: *const mir.Function,
+    frame: Frame,
+    forced: []bool,
+) !void {
+    if (frame.custom_function) {
+        for (func.params) |param| {
+            try force(forced, param);
+        }
+    }
+
+    const live_out = try liveness.computeLiveOut(arena, func);
+    for (func.blocks, live_out) |block, block_live_out| {
+        const live = try arena.dupe(bool, block_live_out);
+
+        var index = block.insts.len;
+        while (index > 0) {
+            index -= 1;
+            const inst = &block.insts[index];
+            const custom_call = inst.op == .call and inst.call_cc == .custom;
+            if (custom_call) {
+                for (live, 0..) |is_live, vreg| {
+                    if (is_live) forced[vreg] = true;
+                }
+            }
+            if (custom_call or (inst.tail and frame.saves_registers)) {
+                try forceOperands(forced, inst);
+            }
+            if (inst.op == .ret and frame.custom_function) {
+                try forceOperands(forced, inst);
+            }
+            if (inst.dst) |dst| {
+                if (dst >= live.len) return error.Unsupported;
+                live[dst] = false;
+            }
+            try liveness.addInstUses(inst, func.vregs.len, null, live);
+        }
+    }
+}
