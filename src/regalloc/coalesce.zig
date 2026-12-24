@@ -398,6 +398,8 @@ fn instSafeAlias(inst: *const mir.Inst, vreg: mir.VReg) bool {
         .shl,
         .lshr,
         .ashr,
+        .popcount,
+        .byteswap,
         .rotl,
         => {
             return inst.operands.len >= 1 and inst.operands[0] == vreg;

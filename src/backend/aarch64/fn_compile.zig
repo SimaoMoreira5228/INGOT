@@ -626,6 +626,8 @@ pub const FnCompiler = struct {
             .ret => try self.lowerRet(v),
             .unreachable_ => try self.emitTrap(v.trap_code),
             .trap => try self.emitTrap(v.trap_code),
+            .popcount,
+            .byteswap,
             .safepoint_poll,
             .gc_load_ref,
             .gc_store_ref,

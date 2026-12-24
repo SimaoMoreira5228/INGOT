@@ -26,6 +26,7 @@ const loops_mod = @import("../analysis/loops.zig");
 const remarks = @import("../diagnostics/remarks.zig");
 const safepoint_polls = @import("safepoint_polls.zig");
 const idiom = @import("idiom.zig");
+const bit_idiom = @import("bit_idiom.zig");
 
 const max_iterations: usize = 16;
 
@@ -122,6 +123,8 @@ pub fn optimizeFunctionWithOptions(
         if (opt_level >= 2) {
             const idiom_changed = try idiom.recognizeIdioms(temp, func);
             changed = changed or idiom_changed;
+            const bit_idiom_changed = try bit_idiom.recognizeIdioms(temp, func);
+            changed = changed or bit_idiom_changed;
         }
 
         if (opt_level >= 3) {

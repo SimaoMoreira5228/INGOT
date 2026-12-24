@@ -184,7 +184,7 @@ pub fn aliasSafe(inst: *const mir.Inst, vreg: mir.VReg) bool {
             if (inst.operands.len >= 1 and inst.operands[0] == vreg) return true;
             return inst.operands.len >= 2 and inst.operands[1] == vreg;
         },
-        .sub, .shl, .lshr, .ashr, .rotl => {
+        .sub, .shl, .lshr, .ashr, .popcount, .byteswap, .rotl => {
             return inst.operands.len >= 1 and inst.operands[0] == vreg;
         },
         .udiv, .sdiv, .urem, .srem, .udiv_safe, .sdiv_safe, .urem_safe, .srem_safe => {

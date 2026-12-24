@@ -176,6 +176,32 @@ pub fn evalIntBinary(results: []?Result, v: *ir.Value) Error!Result {
     return makeResult(v.ty, res, false);
 }
 
+pub fn evalIntUnary(results: []?Result, v: *ir.Value) Error!Result {
+    if (!v.ty.isInt()) return error.TypeMismatch;
+    const width = v.ty.bits;
+    if (width != 8 and width != 16 and width != 32 and width != 64) return error.UnsupportedType;
+
+    const source = try getResult(results, v.operands[0]);
+    if (source.poison) return poisonResult(v.ty);
+    const raw: u64 = @truncate(maskToBits(source.bits, width));
+    const mask: u64 = if (width == 64) std.math.maxInt(u64) else (@as(u64, 1) << @intCast(width)) - 1;
+    var result: u64 = 0;
+    switch (v.op) {
+        .popcount => result = @popCount(raw),
+        .byteswap => {
+            const bytes: u16 = width / 8;
+            var index: u16 = 0;
+            while (index < bytes) : (index += 1) {
+                const shift: u6 = @intCast(index * 8);
+                const target_shift: u6 = @intCast((bytes - 1 - index) * 8);
+                result |= ((raw >> shift) & 0xFF) << target_shift;
+            }
+        },
+        else => return error.InvalidOperand,
+    }
+    return makeResult(v.ty, result & mask, false);
+}
+
 pub fn evalIntDiv(results: []?Result, v: *ir.Value) Error!Result {
     if (!v.ty.isInt()) return error.TypeMismatch;
     if (v.ty.bits == 0 or v.ty.bits > 128) return error.UnsupportedType;

@@ -332,6 +332,15 @@ fn verifyValue(func: *Function, v: *Value) Error!void {
         .shuffle => try vector_verify.shuffle(v),
         .fadd, .fsub, .fmul, .fdiv => try vector_verify.floatBinary(v),
         .fneg, .fabs => try vector_verify.floatUnary(v),
+        .popcount, .byteswap => {
+            try expectOperands(v, 1);
+            if (!v.ty.isInt() or !v.operands[0].ty.eql(v.ty)) return error.TypeMismatch;
+            switch (v.ty.bits) {
+                8, 16, 32, 64 => {},
+                else => return error.TypeMismatch,
+            }
+            if (v.extra != .none) return error.InvalidExtra;
+        },
         .icmp => {
             try expectOperands(v, 2);
             if (v.extra != .cmp) return error.InvalidExtra;

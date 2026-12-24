@@ -24,6 +24,8 @@ fn isPureSpeculatable(op: mir.Op) bool {
         .shl,
         .lshr,
         .ashr,
+        .popcount,
+        .byteswap,
         .rotl,
         .fadd,
         .fsub,
