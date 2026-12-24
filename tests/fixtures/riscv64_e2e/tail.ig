@@ -215,3 +215,22 @@ entry:
   %r = call.i64 callconv @vm_c @custom_tail_c(%x)
   ret %r
 }
+
+func @framed_leaf(%a: i64, %b: i64) -> i64 {
+entry:
+  %k = const.i64 1000
+  %hi = mul.i64 %a, %k
+  %r = add.i64 %hi, %b
+  ret %r
+}
+
+func @framed_tail(%n: i64) -> i64 {
+entry:
+  %buf = alloca.i64 4, align 8
+  store.i64 %buf, %n
+  %one = const.i64 1
+  %next = add.i64 %n, %one
+  %v = load.i64 %buf
+  %r = call.i64 tail @framed_leaf(%v, %next)
+  ret %r
+}

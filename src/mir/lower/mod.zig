@@ -17,20 +17,6 @@ pub const Error = error{
 const validate = @import("validate.zig");
 
 pub const LowerConfig = validate.LowerConfig;
-
-// NOTE: a tail call releases the frame before jumping, so allocas cannot outlive it here.
-pub fn mixesTailCallsAndAllocas(func: *const ir.Function) bool {
-    var has_tail = false;
-    var has_alloca = false;
-    for (func.values.items) |value| {
-        switch (value.extra) {
-            .call => |info| has_tail = has_tail or info.tail,
-            .alloca => has_alloca = true,
-            else => {},
-        }
-    }
-    return has_tail and has_alloca;
-}
 pub const supports = validate.supports;
 
 const mirTypeOf = validate.mirTypeOf;

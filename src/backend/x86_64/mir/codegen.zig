@@ -25,6 +25,7 @@ const mir_stackmap = @import("../../../mir/stackmap.zig");
 const hardening_mod = @import("../../../mir/frame/hardening.zig");
 const frame_emit = @import("frame_emit.zig");
 const conventions_emit = @import("conventions.zig");
+const ir_escape = @import("../../../ir/escape.zig");
 const mir_convention = @import("../../../mir/convention.zig");
 const branch_emit = @import("branch.zig");
 
@@ -590,7 +591,7 @@ pub const Emitter = struct {
 
 pub fn supports(func: *const ir.Function) bool {
     if (!conventions_emit.supportsSignature(func, mir_config.target_config.stack_alignment)) return false;
-    return mir_lower.supports(func, &mir_config.lower_config) and !mir_lower.mixesTailCallsAndAllocas(func);
+    return ir_escape.tailCallsKeepFrameUnreachable(func) and mir_lower.supports(func, &mir_config.lower_config);
 }
 
 pub fn compileFunction(
@@ -616,10 +617,11 @@ pub fn compileFunction(
         }
     }
     const stackmap_pre = try mir_stackmap.analyzeForAlloc(arena, mir_func);
-    if (conventions.needsFullFrame()) {
+    const want_canary = hardening.stack_protector and hardening_mod.mirNeedsCanary(mir_func);
+    if (conventions.needsFullFrame() or want_canary) {
         const shape = mir_convention.Frame{
             .custom_function = conventions.own != null,
-            .saves_registers = conventions.saved.len > 0,
+            .clobbers_before_tail = conventions.saved.len > 0 or want_canary,
         };
         try mir_convention.forceSlots(arena, mir_func, shape, stackmap_pre.forced);
     }
@@ -641,7 +643,6 @@ pub fn compileFunction(
     for (mir_func.blocks) |block| {
         max_params = @max(max_params, block.params.len);
     }
-    const want_canary = hardening.stack_protector and hardening_mod.mirNeedsCanary(mir_func);
     const frame = try mir_frame.layoutFrameWithCanary(
         arena,
         mir_func,

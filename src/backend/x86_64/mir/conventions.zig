@@ -212,7 +212,7 @@ pub fn emitCustomCall(ctx: anytype, inst: mir.Inst) !void {
 
     if (inst.tail) {
         if (!custom_calls.returnLocEql(try ownReturnLocation(ctx), result_location)) return error.Unsupported;
-        try restoreRegisters(ctx);
+        try frame_emit.prepareTailCall(ctx);
     }
     try loadArguments(ctx, inst, target);
 

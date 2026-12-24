@@ -21,6 +21,7 @@ const hardening_mod = @import("../../../mir/frame/hardening.zig");
 const mir_debug = @import("../../../mir/debug.zig");
 const debug_info = @import("../../../emit/dwarf/debug_info.zig");
 const runtime_stackmap = @import("../../../runtime/stackmap.zig");
+const ir_escape = @import("../../../ir/escape.zig");
 const mir_stackmap = @import("../../../mir/stackmap.zig");
 const hardening_emit = @import("../hardening.zig");
 const abi = @import("../abi.zig");
@@ -147,7 +148,7 @@ fn emitCanaryInit(self: *Emitter) Error!void {
     try self.storeSlotGpr(R.t0, self.frame.canary_disp);
 }
 
-fn emitCanaryCheck(self: *Emitter) Error!void {
+pub fn emitCanaryCheck(self: *Emitter) Error!void {
     if (self.frame.canary_disp == no_disp) return;
     try self.loadSlotGprUsing(R.t0, self.frame.canary_disp, R.t1);
     try emitLoadGuardAddress(self, R.t1);
@@ -421,7 +422,7 @@ fn emitBlocks(self: *Emitter) Error!void {
 
 pub fn supports(func: *const ir.Function) bool {
     if (!mir_lower.supports(func, &mir_config.lower_config)) return false;
-    if (abi.functionHasAlloca(func) and abi.functionHasTailCall(func)) return false;
+    if (!ir_escape.tailCallsKeepFrameUnreachable(func)) return false;
     return true;
 }
 
@@ -453,8 +454,6 @@ pub fn compileFunction(
     }
     const custom_ptr: ?*const abi.Convention = if (custom_conv) |*conv| conv else null;
     try abi.validateFunctionSignature(func, custom_ptr);
-    const has_tail = abi.functionHasTailCall(func);
-    if (has_tail and abi.functionHasAlloca(func)) return error.Unsupported;
     const slot_mode = abi.needsSlotMode(func);
     const obligations: []const abi.Preserved = if (custom_ptr) |conv|
         conv.preserved

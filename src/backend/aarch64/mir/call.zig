@@ -3,6 +3,7 @@ const encode = @import("aarch64_gen");
 const custom_calls = @import("../custom_calls.zig");
 const mir_isel = @import("isel.zig");
 const conventions = @import("conventions.zig");
+const codegen = @import("codegen.zig");
 const abi = @import("../abi.zig");
 
 const R = encode.Regs;
@@ -21,7 +22,7 @@ pub fn emitCall(ctx: anytype, inst: mir.Inst) !void {
         return;
     }
     if (inst.tail) {
-        try conventions.restoreRegisters(ctx);
+        try codegen.prepareTailCall(ctx);
     }
 
     var int_count: usize = 0;

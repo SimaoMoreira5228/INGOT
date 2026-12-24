@@ -21,6 +21,13 @@ pub fn emitCanaryCheck(ctx: anytype) !void {
     try hardening.emitCanaryCheck(ctx, guard, .rsp, ctx.frame.canary_disp);
 }
 
+pub fn prepareTailCall(ctx: anytype) !void {
+    if (!ctx.plan.isFast(ctx.current_block)) {
+        try emitCanaryCheck(ctx);
+        try conventions.restoreRegisters(ctx);
+    }
+}
+
 pub fn emitFramePrologue(ctx: anytype) !void {
     for (mir_config.callee_gprs, 0..) |id, i| {
         if (!ctx.alloc.callee_used[i]) continue;

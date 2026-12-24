@@ -1,10 +1,10 @@
 const std = @import("std");
 const ir = @import("../../../ir/mod.zig");
 const mir = @import("../../../mir/mod.zig");
-const mir_frame = @import("../../../mir/frame/layout.zig");
 const encode = @import("riscv64_gen");
 const mir_config = @import("config.zig");
 const mir_isel = @import("isel.zig");
+const codegen = @import("codegen.zig");
 const abi = @import("../abi.zig");
 
 const R = encode.Regs;
@@ -175,7 +175,6 @@ fn emitTailCall(ctx: anytype, inst: mir.Inst) !void {
     const target_fprs: []const encode.FReg = if (target_ptr) |conv| conv.fp_args else &abi.float_arg_regs;
 
     if (ctx.func.ret_arity != 1) return error.Unsupported;
-    if (ctx.frame.canary_disp != mir_frame.no_disp) return error.Unsupported;
     const current_loc = try abi.returnLocationForMir(ctx.customPtr(), ctx.func.ret_ty);
     const target_loc = try abi.returnLocationForMir(target_ptr, inst.ty);
     if (!abi.returnLocEql(current_loc, target_loc)) return error.Unsupported;
@@ -199,6 +198,10 @@ fn emitTailCall(ctx: anytype, inst: mir.Inst) !void {
             },
             else => return error.Unsupported,
         }
+    }
+
+    if (!ctx.plan.isFast(ctx.current_block)) {
+        try codegen.emitCanaryCheck(ctx);
     }
 
     var obligation_gprs = @as([32]bool, @splat(false));

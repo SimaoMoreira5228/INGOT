@@ -20,6 +20,8 @@ static int64_t twice(int64_t x) {
 
 #define CHECK(cond, code) do { if (!(cond)) { printf("FAIL %d: %s\n", (code), #cond); return (code); } } while (0)
 
+extern int64_t framed_tail(int64_t n);
+
 int main(void) {
     CHECK(call_tail_sum(0) == 0, 1);
     CHECK(call_tail_sum(5) == 15, 2);
@@ -41,6 +43,7 @@ int main(void) {
     CHECK(call_vm_sum_indirect((void *)&vm_sum_indirect, 1000000) == 500000500000, 16);
     CHECK(c_tail_custom(41) == 42, 17);
     CHECK(call_custom_tail_c(40) == 42, 18);
+    if (framed_tail(41) != 41042) return 100;
     printf("ok\n");
     return 0;
 }

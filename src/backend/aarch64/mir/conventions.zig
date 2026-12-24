@@ -255,7 +255,7 @@ pub fn emitCustomCall(self: *Emitter, inst: mir.Inst) Error!void {
     if (inst.tail) {
         const own = try returnLocationOf(self.conventions.own, self.return_type);
         if (!std.meta.eql(own, result)) return error.Unsupported;
-        try restoreRegisters(self);
+        try codegen.prepareTailCall(self);
     }
     try loadArguments(self, inst, target);
 

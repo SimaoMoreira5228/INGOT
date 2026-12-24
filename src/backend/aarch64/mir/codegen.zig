@@ -30,6 +30,7 @@ const no_disp = mir_frame.no_disp;
 const Emitter = mir_emit.Emitter;
 const R = encode.Regs;
 const conventions_emit = @import("conventions.zig");
+const ir_escape = @import("../../../ir/escape.zig");
 const mir_convention = @import("../../../mir/convention.zig");
 const int_arg_regs = [_]encode.Reg{
     R.x0, R.x1, R.x2, R.x3, R.x4, R.x5, R.x6, R.x7,
@@ -167,6 +168,12 @@ fn emitFrameEpilogue(self: *Emitter) Error!void {
     }
     try addSp(self, self.total_frame);
     try encode.encode_LDP64post(self.enc, R.x29, R.x30, R.sp, 16);
+}
+
+pub fn prepareTailCall(self: *Emitter) Error!void {
+    if (self.plan.isFast(self.current_block)) return;
+    if (self.guard) |guard| try hardening_emit.emitMirCanaryCheck(self, guard);
+    try conventions_emit.restoreRegisters(self);
 }
 
 pub fn emitTailExit(self: *Emitter) Error!void {
@@ -404,7 +411,7 @@ fn emitBlocks(self: *Emitter) Error!void {
 
 pub fn supports(func: *const ir.Function) bool {
     if (!conventions_emit.supportsSignature(func)) return false;
-    return mir_lower.supports(func, &mir_config.lower_config) and !mir_lower.mixesTailCallsAndAllocas(func);
+    return ir_escape.tailCallsKeepFrameUnreachable(func) and mir_lower.supports(func, &mir_config.lower_config);
 }
 
 fn alignUp(value: u64, alignment: u64) u64 {
@@ -434,10 +441,11 @@ pub fn compileFunction(
         }
     }
     const stackmap_pre = try mir_stackmap.analyzeForAlloc(arena, mir_func);
-    if (conventions.needsFullFrame()) {
+    const want_canary = hardening.stack_protector and hardening_mod.mirNeedsCanary(mir_func);
+    if (conventions.needsFullFrame() or want_canary) {
         const shape = mir_convention.Frame{
             .custom_function = conventions.own != null,
-            .saves_registers = conventions.saved.len > 0,
+            .clobbers_before_tail = conventions.saved.len > 0 or want_canary,
         };
         try mir_convention.forceSlots(arena, mir_func, shape, stackmap_pre.forced);
     }
@@ -461,7 +469,6 @@ pub fn compileFunction(
     for (mir_func.blocks) |block| {
         max_params = @max(max_params, block.params.len);
     }
-    const want_canary = hardening.stack_protector and hardening_mod.mirNeedsCanary(mir_func);
     const frame = try mir_frame.layoutFrameWithCanary(
         arena,
         mir_func,

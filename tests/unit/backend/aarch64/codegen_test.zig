@@ -514,14 +514,16 @@ test "aarch64 compile rejects invalid custom conventions and tail call cases" {
         \\}
     );
     try expectCompileUnsupported(
-        \\func @helper(%x: i64) -> i64 {
+        \\func @helper(%x: ptr) -> i64 {
         \\  entry:
-        \\    ret %x
+        \\    %v = load.i64 %x
+        \\    ret %v
         \\}
         \\func @alloca_tail(%x: i64) -> i64 {
         \\  entry:
         \\    %p = alloca.i64 1, align 8
-        \\    %r = call.i64 tail @helper(%x)
+        \\    store.i64 %p, %x
+        \\    %r = call.i64 tail @helper(%p)
         \\    ret %r
         \\}
     );

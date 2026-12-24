@@ -372,11 +372,11 @@ test "jit rejects tail calls in alloca functions and preserve_none tail calls" {
 
     {
         const mod = try ctx.createModule("tail_alloca");
-        const func = try mod.createFunction("alloca_tail", .c, &.{i64_ty}, i64_ty);
+        const ptr_ty = try ctx.typePtr(0);
+        const func = try mod.createFunction("alloca_tail", .c, &.{ptr_ty}, i64_ty);
         var fb = try FunctionBuilder.init(func);
-        const x = try fb.paramVar(0, "x");
-        _ = try fb.alloca(i64_ty, null, 8);
-        const result = try fb.callWithTail(.{ .function = func }, &.{try fb.use(x)}, i64_ty, .c, true);
+        const slot = try fb.alloca(i64_ty, null, 8);
+        const result = try fb.callWithTail(.{ .function = func }, &.{slot}, i64_ty, .c, true);
         _ = try fb.ret(result);
 
         try verifier.verifyModule(std.testing.allocator, mod);

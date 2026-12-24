@@ -20,7 +20,7 @@ pub fn emitCall(ctx: anytype, inst: mir.Inst) !void {
         return;
     }
     if (inst.tail) {
-        try conventions.restoreRegisters(ctx);
+        try frame_emit.prepareTailCall(ctx);
     }
 
     var int_count: usize = 0;

@@ -4,7 +4,7 @@ const liveness = @import("liveness.zig");
 
 pub const Frame = struct {
     custom_function: bool,
-    saves_registers: bool,
+    clobbers_before_tail: bool,
 };
 
 fn force(forced: []bool, vreg: mir.VReg) error{Unsupported}!void {
@@ -52,7 +52,7 @@ pub fn forceSlots(
                     if (is_live) forced[vreg] = true;
                 }
             }
-            if (custom_call or (inst.tail and frame.saves_registers)) {
+            if (custom_call or (inst.tail and frame.clobbers_before_tail)) {
                 try forceOperands(forced, inst);
             }
             if (inst.op == .ret and frame.custom_function) {
