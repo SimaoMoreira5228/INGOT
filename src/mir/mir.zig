@@ -213,6 +213,8 @@ pub const Inst = struct {
     addr_disp: i32 = 0,
     extra: Extra = .none,
     trap_code: u16 = 0,
+    tail: bool = false,
+    call_cc: ir.CallingConvention = .c,
     source_loc: ?ir.SourceLoc = null,
 };
 

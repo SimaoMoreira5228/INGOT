@@ -22,6 +22,7 @@ const debug_info = @import("../../emit/dwarf/debug_info.zig");
 const runtime_stackmap = @import("../../runtime/stackmap.zig");
 const mir_stackmap = @import("../../mir/stackmap.zig");
 const hardening_emit = @import("hardening.zig");
+const abi = @import("abi.zig");
 
 const Error = ct.Error;
 const FunctionInfo = ct.FunctionInfo;
@@ -30,6 +31,10 @@ const Emitter = mir_emit.Emitter;
 const R = encode.Regs;
 
 fn spillParams(self: *Emitter) Error!void {
+    const conv = self.customPtr();
+    const gpr_args: []const encode.Reg = if (conv) |custom| custom.args else &abi.int_arg_regs;
+    const fpr_args: []const encode.FReg = if (conv) |custom| custom.fp_args else &abi.float_arg_regs;
+
     var int_index: usize = 0;
     var float_index: usize = 0;
     for (self.func.params) |vreg| {
@@ -39,28 +44,28 @@ fn spillParams(self: *Emitter) Error!void {
         switch (ty.kind) {
             .float => {
                 if (ty.bits != 32 and ty.bits != 64) return error.Unsupported;
-                if (float_index >= 8) return error.Unsupported;
-                const src: encode.FReg = encode.FRegs.fa0 + @as(encode.FReg, @intCast(float_index));
+                if (float_index >= fpr_args.len) return error.Unsupported;
+                const src = fpr_args[float_index];
                 float_index += 1;
                 switch (location) {
                     .fpr => |id| {
                         const dst = try mir_config.fprFromId(id);
                         try self.moveFprBits(dst, src, ty.bits);
                     },
-                    .slot => try self.storeSlotFpr(src, try self.valueDisp(vreg), ty.bits),
+                    .slot => try self.storeSlotFprUsing(src, try self.valueDisp(vreg), ty.bits, self.spill_addr_scratch),
                     .gpr, .unused => return error.Unsupported,
                 }
             },
             .ptr, .ref => {
-                if (int_index >= 8) return error.Unsupported;
-                const src: encode.Reg = R.a0 + @as(encode.Reg, @intCast(int_index));
+                if (int_index >= gpr_args.len) return error.Unsupported;
+                const src = gpr_args[int_index];
                 int_index += 1;
                 switch (location) {
                     .gpr => |id| {
                         const dst = try mir_config.regFromId(id);
                         try self.emitMoveGpr(dst, src);
                     },
-                    .slot => try self.storeSlotGpr(src, try self.valueDisp(vreg)),
+                    .slot => try self.storeSlotGprUsing(src, try self.valueDisp(vreg), self.spill_addr_scratch),
                     .fpr, .unused => return error.Unsupported,
                 }
             },
@@ -68,8 +73,8 @@ fn spillParams(self: *Emitter) Error!void {
                 if (ty.bits != 1 and ty.bits != 8 and ty.bits != 16 and ty.bits != 32 and ty.bits != 64) {
                     return error.Unsupported;
                 }
-                if (int_index >= 8) return error.Unsupported;
-                const src: encode.Reg = R.a0 + @as(encode.Reg, @intCast(int_index));
+                if (int_index >= gpr_args.len) return error.Unsupported;
+                const src = gpr_args[int_index];
                 int_index += 1;
                 switch (location) {
                     .gpr => |id| {
@@ -78,9 +83,9 @@ fn spillParams(self: *Emitter) Error!void {
                         try self.canonicalizeReg(dst, ty.bits);
                     },
                     .slot => {
-                        try self.emitMoveGpr(R.t0, src);
-                        try self.canonicalizeReg(R.t0, ty.bits);
-                        try self.storeSlotGpr(R.t0, try self.valueDisp(vreg));
+                        try self.emitMoveGpr(self.spill_scratch, src);
+                        try self.canonicalizeReg(self.spill_scratch, ty.bits);
+                        try self.storeSlotGprUsing(self.spill_scratch, try self.valueDisp(vreg), self.spill_addr_scratch);
                     },
                     .fpr, .unused => return error.Unsupported,
                 }
@@ -154,22 +159,23 @@ fn emitFramePrologue(self: *Emitter) Error!void {
     if (self.hardening.stack_clash and self.total_frame > 4096) {
         try emitStackProbe(self, self.total_frame);
     } else {
-        try self.adjustSp(-@as(i64, self.total_frame));
+        try self.adjustSpWithScratch(-@as(i64, self.total_frame), self.prologue_scratch);
     }
-    try self.storeSlotGpr(R.ra, self.ra_disp);
-    try self.storeSlotGpr(R.s0, self.s0_disp);
+    try self.storeSlotGprUsing(R.ra, self.ra_disp, self.prologue_scratch);
+    try self.storeSlotGprUsing(R.s0, self.s0_disp, self.prologue_scratch);
     try self.emitMoveGpr(R.s0, R.sp);
 
     for (mir_config.callee_gprs, 0..) |id, i| {
         if (!self.alloc.callee_used[i]) continue;
         const reg = try mir_config.regFromId(id);
-        try self.storeSlotGpr(reg, self.callee_gpr_disp[i]);
+        try self.storeSlotGprUsing(reg, self.callee_gpr_disp[i], self.prologue_scratch);
     }
     for (mir_config.callee_fprs, 0..) |id, i| {
         if (!self.alloc.callee_fpr_used[i]) continue;
         const fpr = try mir_config.fprFromId(id);
-        try self.storeSlotFpr(fpr, self.callee_fpr_disp[i], 64);
+        try self.storeSlotFprUsing(fpr, self.callee_fpr_disp[i], 64, self.prologue_scratch);
     }
+    try self.storeSavedRegsWithScratch(self.prologue_scratch);
 }
 
 fn emitPrologue(self: *Emitter) Error!void {
@@ -182,20 +188,41 @@ fn emitFrameEpilogue(self: *Emitter) Error!void {
     for (mir_config.callee_gprs, 0..) |id, i| {
         if (!self.alloc.callee_used[i]) continue;
         const reg = try mir_config.regFromId(id);
-        try self.loadSlotGpr(reg, self.callee_gpr_disp[i]);
+        try self.loadSlotGprUsing(reg, self.callee_gpr_disp[i], self.epilogue_scratch);
     }
     for (mir_config.callee_fprs, 0..) |id, i| {
         if (!self.alloc.callee_fpr_used[i]) continue;
         const fpr = try mir_config.fprFromId(id);
-        try self.loadSlotFpr(fpr, self.callee_fpr_disp[i], 64);
+        try self.loadSlotFprUsing(fpr, self.callee_fpr_disp[i], 64, self.epilogue_scratch);
     }
-    try self.loadSlotGpr(R.ra, self.ra_disp);
-    try self.loadSlotGpr(R.s0, self.s0_disp);
-    try self.adjustSp(@intCast(self.total_frame));
+    try self.loadSavedRegsWithScratch(self.epilogue_scratch);
+    try self.loadSlotGprUsing(R.ra, self.ra_disp, self.epilogue_scratch);
+    try self.loadSlotGprUsing(R.s0, self.s0_disp, self.epilogue_scratch);
+    try self.adjustSpWithScratch(@intCast(self.total_frame), self.epilogue_scratch);
 }
 
 fn emitEdgeCopies(self: *Emitter, edge: mir.Edge) Error!void {
     return mir_edges.emitEdgeCopies(self, edge);
+}
+
+fn loadReturnGpr(self: *Emitter, vreg: mir.VReg, dst: encode.Reg) Error!void {
+    const location = try self.locationOf(vreg);
+    switch (location) {
+        .gpr => |id| try self.emitMoveGpr(dst, try mir_config.regFromId(id)),
+        .slot => try self.loadSlotGprUsing(dst, try self.valueDisp(vreg), self.epilogue_scratch),
+        .fpr, .unused => return error.Unsupported,
+    }
+}
+
+fn loadReturnFpr(self: *Emitter, vreg: mir.VReg, dst: encode.FReg) Error!void {
+    const ty = self.func.vregs[vreg].ty;
+    if (ty.bits != 32 and ty.bits != 64) return error.Unsupported;
+    const location = try self.locationOf(vreg);
+    switch (location) {
+        .fpr => |id| try self.moveFprBits(dst, try mir_config.fprFromId(id), ty.bits),
+        .slot => try self.loadSlotFprUsing(dst, try self.valueDisp(vreg), ty.bits, self.epilogue_scratch),
+        .gpr, .unused => return error.Unsupported,
+    }
 }
 
 fn emitRet(self: *Emitter, inst: mir.Inst) Error!void {
@@ -204,7 +231,32 @@ fn emitRet(self: *Emitter, inst: mir.Inst) Error!void {
     var preserve_gpr: ?encode.Reg = null;
     var preserve_gpr2: ?encode.Reg = null;
     var preserve_fpr: ?encode.FReg = null;
-    if (ret_ty.kind != .void) {
+    if (self.customPtr()) |custom| {
+        if (self.func.ret_arity != 1) return error.Unsupported;
+        if (ret_ty.kind == .void) {
+            if (inst.operands.len != 0) return error.Unsupported;
+        } else {
+            if (inst.operands.len != 1) return error.Unsupported;
+            const value = inst.operands[0];
+            const loc = try abi.returnLocationForMir(custom, ret_ty);
+            switch (loc) {
+                .void => return error.Unsupported,
+                .gpr => |reg| {
+                    try loadReturnGpr(self, value, reg);
+                    switch (ret_ty.kind) {
+                        .int => try self.canonicalizeReg(reg, ret_ty.bits),
+                        .ptr, .ref => {},
+                        else => return error.Unsupported,
+                    }
+                    preserve_gpr = reg;
+                },
+                .fpr => |fpr| {
+                    try loadReturnFpr(self, value, fpr);
+                    preserve_fpr = fpr;
+                },
+            }
+        }
+    } else if (ret_ty.kind != .void) {
         if (self.func.ret_arity == 2) {
             if (inst.operands.len != 2) return error.Unsupported;
             try self.loadRaw(inst.operands[1], R.a1);
@@ -237,6 +289,8 @@ fn emitRet(self: *Emitter, inst: mir.Inst) Error!void {
                 else => return error.Unsupported,
             }
         }
+    } else if (inst.operands.len != 0) {
+        return error.Unsupported;
     }
     if (!self.plan.isFast(self.current_block)) {
         try emitCanaryCheck(self);
@@ -329,6 +383,10 @@ fn emitBlock(self: *Emitter, block_index: u32) Error!void {
             self.stackmap.pending_derived = site.derived;
         }
         try mir_ops.emitInst(self, inst);
+        if (inst.op == .call and inst.tail) {
+            terminated = true;
+            break;
+        }
         index += 1;
     }
     if (!terminated) return error.MissingTerminator;
@@ -343,7 +401,9 @@ fn emitBlocks(self: *Emitter) Error!void {
 }
 
 pub fn supports(func: *const ir.Function) bool {
-    return mir_lower.supports(func, &mir_config.lower_config);
+    if (!mir_lower.supports(func, &mir_config.lower_config)) return false;
+    if (abi.functionHasAlloca(func) and abi.functionHasTailCall(func)) return false;
+    return true;
 }
 
 fn alignUp(value: u64, alignment: u64) u64 {
@@ -363,6 +423,54 @@ pub fn compileFunction(
     target_config: *const mir_target.Config,
     hardening: ct.HardeningOptions,
 ) Error!FunctionInfo {
+    var custom_conv: ?abi.Convention = null;
+    if (func.cc == .custom) {
+        custom_conv = abi.resolve(arena, func.module, func.cc) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => return error.Unsupported,
+        };
+    } else if (func.cc != .c) {
+        return error.Unsupported;
+    }
+    const custom_ptr: ?*const abi.Convention = if (custom_conv) |*conv| conv else null;
+    try abi.validateFunctionSignature(func, custom_ptr);
+    const has_tail = abi.functionHasTailCall(func);
+    if (has_tail and abi.functionHasAlloca(func)) return error.Unsupported;
+    const slot_mode = abi.needsSlotMode(func);
+    const obligations: []const abi.Preserved = if (custom_ptr) |conv|
+        conv.preserved
+    else
+        try abi.cPreserved(arena);
+    const saved_regs: []const abi.Preserved = if (custom_ptr != null)
+        obligations
+    else if (abi.functionHasCustomNonTailCall(func))
+        obligations
+    else
+        &.{};
+
+    var prologue_scratch: encode.Reg = R.t0;
+    var spill_scratch: encode.Reg = R.t0;
+    var spill_addr_scratch: encode.Reg = R.t1;
+    var epilogue_scratch: encode.Reg = R.t0;
+    if (slot_mode) {
+        var param_gprs = @as([32]bool, @splat(false));
+        abi.collectParamArgRegs(custom_ptr, func, &param_gprs);
+        var obligation_gprs = @as([32]bool, @splat(false));
+        abi.collectObligationGprs(obligations, &obligation_gprs);
+
+        var prologue_excluded = @as([32]bool, @splat(false));
+        for (0..32) |index| {
+            prologue_excluded[index] = param_gprs[index] or obligation_gprs[index];
+        }
+        prologue_scratch = abi.pickScratch(&prologue_excluded, obligations, null) orelse return error.Unsupported;
+        spill_scratch = abi.pickScratch(&param_gprs, &.{}, null) orelse return error.Unsupported;
+        spill_addr_scratch = abi.pickScratch(&param_gprs, &.{}, spill_scratch) orelse return error.Unsupported;
+
+        var epilogue_excluded = obligation_gprs;
+        abi.collectReturnGprs(custom_ptr, func, &epilogue_excluded);
+        epilogue_scratch = abi.pickScratch(&epilogue_excluded, obligations, null) orelse return error.Unsupported;
+    }
+
     const mir_func = try mir_lower.lower(arena, func, &mir_config.lower_config);
     try mir_opt.optimize(arena, mir_func, &mir_config.opt_config);
     if (opt_level >= 1) {
@@ -372,11 +480,16 @@ pub fn compileFunction(
         }
     }
     const stackmap_pre = try mir_stackmap.analyzeForAlloc(arena, mir_func);
+    const forced_slots: ?[]const bool = if (slot_mode) blk: {
+        const forced = try arena.alloc(bool, mir_func.vregs.len);
+        @memset(forced, true);
+        break :blk forced;
+    } else stackmap_pre.forced;
     const alloc = try regalloc.allocateWithOptions(
         arena,
         mir_func,
         target_config,
-        .{ .opt_level = opt_level, .force_slots = stackmap_pre.forced },
+        .{ .opt_level = opt_level, .force_slots = forced_slots },
     );
 
     var max_params: usize = 0;
@@ -432,7 +545,17 @@ pub fn compileFunction(
         callee_fpr_disp[i] = @intCast(cursor);
         cursor += 8;
     }
-    const total_frame = alignUp(cursor, 16);
+    const saved_disps = try arena.alloc(i32, saved_regs.len);
+    for (saved_disps) |*disp| {
+        cursor = alignUp(cursor, 8);
+        disp.* = @intCast(cursor);
+        cursor += 8;
+    }
+    const frame_align: u64 = if (custom_ptr) |conv|
+        @max(@as(u64, 16), @as(u64, conv.stack_align))
+    else
+        16;
+    const total_frame = alignUp(cursor, frame_align);
     if (total_frame > ct.max_frame_size) return error.OutputTooLarge;
 
     const plan = try shrink.analyze(arena, mir_func, &alloc, &frame, target_config);
@@ -470,6 +593,17 @@ pub fn compileFunction(
         .root_sites = root_sites,
         .hardening = hardening,
         .guard_symbol = guard_symbol,
+        .func_cc = func.cc,
+        .custom = custom_conv,
+        .module = func.module,
+        .slot_mode = slot_mode,
+        .saved_regs = saved_regs,
+        .saved_disps = saved_disps,
+        .obligations = obligations,
+        .prologue_scratch = prologue_scratch,
+        .spill_scratch = spill_scratch,
+        .spill_addr_scratch = spill_addr_scratch,
+        .epilogue_scratch = epilogue_scratch,
     };
     for (mir_func.blocks) |_| {
         try self.labels.append(arena, ct.no_label);
@@ -496,6 +630,8 @@ pub fn compileFunction(
         total_frame,
         plan.frameless,
         self.prologue_end,
+        saved_regs,
+        saved_disps,
     );
     if (recorder.locations) |locations| {
         locations.* = .{
@@ -527,6 +663,8 @@ fn buildUnwind(
     total_frame: u64,
     frameless: bool,
     prologue_end: usize,
+    saved_regs: []const abi.Preserved,
+    saved_disps: []const i32,
 ) Error!ct.UnwindInfo {
     var unwind: ct.UnwindInfo = .{};
     if (frameless) {
@@ -551,6 +689,13 @@ fn buildUnwind(
         if (!used) continue;
         if (callee_fpr_disp[i] < 0) return error.MissingSlot;
         try unwind.addSavedReg(32 + @as(u16, mir_config.callee_fprs[i]), frame_i32 - callee_fpr_disp[i]);
+    }
+    for (saved_regs, saved_disps) |item, disp| {
+        if (disp < 0) return error.MissingSlot;
+        switch (item) {
+            .gpr => |reg| try unwind.addSavedReg(@as(u16, reg), frame_i32 - disp),
+            .fpr => |fpr| try unwind.addSavedReg(32 + @as(u16, fpr), frame_i32 - disp),
+        }
     }
     return unwind;
 }

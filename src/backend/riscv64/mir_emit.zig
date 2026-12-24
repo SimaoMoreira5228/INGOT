@@ -1,5 +1,7 @@
 const std = @import("std");
+const ir = @import("../../ir/ir.zig");
 const mir = @import("../../mir/mir.zig");
+const abi = @import("abi.zig");
 const ct = @import("codegen_types.zig");
 const encode = @import("riscv64_gen");
 const mir_config = @import("mir_config.zig");
@@ -82,6 +84,22 @@ pub const Emitter = struct {
     current_block: u32 = 0,
     prologue_end: usize = 0,
     fallthrough_block: ?u32 = null,
+    func_cc: ir.CallingConvention = .c,
+    custom: ?abi.Convention = null,
+    module: *ir.Module = undefined,
+    slot_mode: bool = false,
+    saved_regs: []const abi.Preserved = &.{},
+    saved_disps: []const i32 = &.{},
+    obligations: []const abi.Preserved = &.{},
+    prologue_scratch: encode.Reg = R.t0,
+    spill_scratch: encode.Reg = R.t0,
+    spill_addr_scratch: encode.Reg = R.t1,
+    epilogue_scratch: encode.Reg = R.t0,
+
+    pub fn customPtr(self: *const Emitter) ?*const abi.Convention {
+        if (self.custom) |*conv| return conv;
+        return null;
+    }
 
     pub fn recordLine(self: *Emitter, loc: ?@import("../../ir/ir.zig").SourceLoc) Error!void {
         try self.recorder.record(self.enc.len(), loc);
@@ -182,13 +200,35 @@ pub const Emitter = struct {
     }
 
     pub fn adjustSp(self: *Emitter, delta: i64) Error!void {
+        try self.adjustSpWithScratch(delta, R.t0);
+    }
+
+    pub fn adjustSpWithScratch(self: *Emitter, delta: i64, scratch: encode.Reg) Error!void {
         if (delta == 0) return;
         if (fitsImm12(delta)) {
             try encode.encode_ADDI(self.enc, R.sp, R.sp, @intCast(delta));
             return;
         }
-        try self.loadImm(R.t0, @bitCast(delta));
-        try encode.encode_ADD(self.enc, R.sp, R.sp, R.t0);
+        try self.loadImm(scratch, @bitCast(delta));
+        try encode.encode_ADD(self.enc, R.sp, R.sp, scratch);
+    }
+
+    pub fn storeSavedRegsWithScratch(self: *Emitter, scratch: encode.Reg) Error!void {
+        for (self.saved_regs, self.saved_disps) |item, disp| {
+            switch (item) {
+                .gpr => |reg| try self.storeSlotGprUsing(reg, disp, scratch),
+                .fpr => |fpr| try self.storeSlotFprUsing(fpr, disp, 64, scratch),
+            }
+        }
+    }
+
+    pub fn loadSavedRegsWithScratch(self: *Emitter, scratch: encode.Reg) Error!void {
+        for (self.saved_regs, self.saved_disps) |item, disp| {
+            switch (item) {
+                .gpr => |reg| try self.loadSlotGprUsing(reg, disp, scratch),
+                .fpr => |fpr| try self.loadSlotFprUsing(fpr, disp, 64, scratch),
+            }
+        }
     }
 
     pub fn loadSlotGprUsing(

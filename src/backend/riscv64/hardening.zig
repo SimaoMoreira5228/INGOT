@@ -1,5 +1,6 @@
 const std = @import("std");
 const encode = @import("riscv64_gen");
+const abi = @import("abi.zig");
 
 const R = encode.Regs;
 const F = encode.FRegs;
@@ -47,6 +48,7 @@ pub fn emitClearCallClobbered(
     for (gprs) |reg| {
         if (preserve_gpr) |keep| if (keep == reg) continue;
         if (preserve_gpr2) |keep| if (keep == reg) continue;
+        if (abi.preservedHasGpr(ctx.obligations, reg)) continue;
         try encode.encode_ADDI(ctx.enc, reg, R.zero, 0);
     }
 
@@ -57,6 +59,7 @@ pub fn emitClearCallClobbered(
     };
     for (fprs) |fpr| {
         if (preserve_fpr) |keep| if (keep == fpr) continue;
+        if (abi.preservedHasFpr(ctx.obligations, fpr)) continue;
         try encode.encode_FMV_D_X(ctx.enc, fpr, R.zero);
     }
 }

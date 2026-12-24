@@ -20,6 +20,10 @@ const atomics_ir = @embedFile("../fixtures/atomics/atomics.ig");
 const atomics_harness = @embedFile("../fixtures/atomics/atomics_harness.c");
 const idiom_ir = @embedFile("../fixtures/idioms/idiom.ig");
 const idiom_harness = @embedFile("../fixtures/idioms/idiom_harness.c");
+const callconv_ir = @embedFile("../fixtures/riscv64_e2e/callconv.ig");
+const callconv_harness = @embedFile("../fixtures/riscv64_e2e/callconv_harness.c");
+const tail_ir = @embedFile("../fixtures/riscv64_e2e/tail.ig");
+const tail_harness = @embedFile("../fixtures/riscv64_e2e/tail_harness.c");
 
 fn toolAvailable(io: std.Io, argv: []const []const u8) !bool {
     const result = std.process.run(std.testing.allocator, io, .{ .argv = argv }) catch |err| switch (err) {
@@ -182,4 +186,11 @@ test "riscv64 atomic operations run under qemu" {
 
 test "riscv64 memory loop idioms lower to libc calls under qemu" {
     try runRiscv64Case(idiom_ir, idiom_harness, 2);
+}
+
+test "riscv64 custom conventions and tail calls run under qemu" {
+    try runRiscv64Case(callconv_ir, callconv_harness, 0);
+    try runRiscv64Case(callconv_ir, callconv_harness, 2);
+    try runRiscv64Case(tail_ir, tail_harness, 0);
+    try runRiscv64Case(tail_ir, tail_harness, 2);
 }
