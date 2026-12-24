@@ -183,15 +183,9 @@ pub fn emitCmpxchgInst(ctx: anytype, inst: mir.Inst) !void {
 pub fn emitFence(ctx: anytype, inst: mir.Inst) !void {
     const info = try atomicInfo(inst);
     switch (info.ordering) {
-        .acquire => {
-            _ = try mir_isel.requireInst(.LFENCE);
-            try encode.encode_LFENCE(ctx.enc);
-        },
-        .release => {
-            _ = try mir_isel.requireInst(.SFENCE);
-            try encode.encode_SFENCE(ctx.enc);
-        },
-        .acq_rel, .seq_cst => try emitMfence(ctx),
+        // NOTE: x86 only reorders a store with a later load, so weaker fences just bar compiler motion.
+        .acquire, .release, .acq_rel => {},
+        .seq_cst => try emitMfence(ctx),
         .relaxed => return error.Unsupported,
     }
 }
