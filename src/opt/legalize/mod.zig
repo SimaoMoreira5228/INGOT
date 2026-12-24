@@ -1,5 +1,6 @@
 const std = @import("std");
 const ir = @import("../../ir/mod.zig");
+const builtin_callconv = @import("builtin_callconv.zig");
 const types = @import("../../ir/types.zig");
 const edit = @import("../../ir/edit.zig");
 const promote = @import("promote.zig");
@@ -117,7 +118,7 @@ pub fn legalizeModule(
     module: *ir.Module,
     config: Config,
 ) Error!bool {
-    var changed = false;
+    var changed = try builtin_callconv.lowerBuiltinConventions(module);
     for (module.functions.items) |func| {
         if (try legalizeFunction(gpa, func, config)) changed = true;
     }

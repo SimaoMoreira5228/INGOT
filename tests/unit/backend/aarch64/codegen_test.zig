@@ -205,8 +205,8 @@ test "aarch64 compile rejects unsupported signatures and constructs" {
     const void_ty = try ctx.typeVoid();
 
     {
-        const mod = try ctx.createModule("fast_cc");
-        const func = try mod.createFunction("f", .fast, &.{}, void_ty);
+        const mod = try ctx.createModule("preserve_most_cc");
+        const func = try mod.createFunction("f", .preserve_most, &.{}, void_ty);
         var fb = try FunctionBuilder.init(func);
         _ = try fb.ret(null);
         try expectUnsupported(mod);
@@ -264,7 +264,7 @@ test "aarch64 compile rejects unsupported signatures and constructs" {
         const func = try mod.createFunction("f", .c, &.{i64_ty}, i64_ty);
         var fb = try FunctionBuilder.init(func);
         const x = try fb.paramVar(0, "x");
-        const call = try fb.call(.{ .function = helper }, &.{try fb.use(x)}, i64_ty, .fast);
+        const call = try fb.call(.{ .function = helper }, &.{try fb.use(x)}, i64_ty, .preserve_most);
         _ = try fb.ret(call);
         try expectUnsupported(mod);
     }

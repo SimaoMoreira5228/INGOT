@@ -365,7 +365,7 @@ test "jit void and f32 tail calls" {
     try std.testing.expectEqual(@as(f32, 1.5), f32_tail_fn(1.5));
 }
 
-test "jit rejects tail calls in alloca functions and non-C tail calls" {
+test "jit rejects tail calls in alloca functions and preserve_none tail calls" {
     var ctx = try ir.Context.init(std.testing.allocator);
     defer ctx.deinit();
     const i64_ty = try ctx.typeInt(64);
@@ -388,11 +388,11 @@ test "jit rejects tail calls in alloca functions and non-C tail calls" {
     }
 
     {
-        const mod = try ctx.createModule("tail_fast");
-        const func = try mod.createFunction("fast_tail", .c, &.{i64_ty}, i64_ty);
+        const mod = try ctx.createModule("tail_preserve_none");
+        const func = try mod.createFunction("preserve_none_tail", .c, &.{i64_ty}, i64_ty);
         var fb = try FunctionBuilder.init(func);
         const x = try fb.paramVar(0, "x");
-        const result = try fb.callWithTail(.{ .function = func }, &.{try fb.use(x)}, i64_ty, .fast, true);
+        const result = try fb.callWithTail(.{ .function = func }, &.{try fb.use(x)}, i64_ty, .preserve_none, true);
         _ = try fb.ret(result);
 
         try verifier.verifyModule(std.testing.allocator, mod);

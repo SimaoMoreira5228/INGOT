@@ -633,7 +633,7 @@ fn verifyTailCall(v: *Value) Error!void {
     if (ret.operands[0] != v) return error.InvalidCall;
 }
 
-fn verifyCTailSignature(func: *Function, v: *Value, info: ir.CallInfo) Error!void {
+pub fn verifyCTailSignature(func: *Function, v: *Value, info: ir.CallInfo) Error!void {
     if (func.ret_type.isTuple() or func.ret_type.isVector()) return error.InvalidCall;
     if (!v.ty.eql(func.ret_type)) return error.InvalidCall;
     if (!v.ty.isVoid() and !tailScalarSupported(v.ty)) return error.InvalidCall;
