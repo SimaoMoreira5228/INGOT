@@ -1,0 +1,217 @@
+const std = @import("std");
+const ir = @import("../../ir/mod.zig");
+const verifier = @import("../../ir/verifier.zig");
+const opt = @import("../../opt/mod.zig");
+const legalize = @import("../../opt/legalize/mod.zig");
+const encode = @import("riscv64_gen");
+const ct = @import("types.zig");
+const mir = @import("mir/mod.zig");
+const mir_codegen = mir.codegen;
+const mir_config = mir.config;
+const debug_info = @import("../../emit/dwarf/debug_info.zig");
+const runtime_stackmap = @import("../../runtime/stackmap.zig");
+const hardening_mod = @import("../../mir/frame/hardening.zig");
+const vec_unit = @import("vec_unit");
+
+const Function = ir.Function;
+const alignUpU64 = ct.alignUpU64;
+const typeSupported = ct.typeSupported;
+const typeSize = ct.typeSize;
+
+pub const CompileOptions = ct.CompileOptions;
+pub const FunctionInfo = ct.FunctionInfo;
+pub const RelocKind = ct.RelocKind;
+pub const Reloc = ct.Reloc;
+pub const GlobalInfo = ct.GlobalInfo;
+pub const TrapInfo = ct.TrapInfo;
+pub const CompiledModule = ct.CompiledModule;
+pub const Error = ct.Error;
+
+fn targetVecUnit() ?*const vec_unit.VecUnit {
+    if (comptime encode.vecunits.len == 0) return null;
+    return &encode.vecunits[0];
+}
+
+pub fn compileModule(gpa: std.mem.Allocator, module: *ir.Module, options: CompileOptions) Error!CompiledModule {
+    try verifier.verifyModule(gpa, module);
+    if (options.opt_level > 0) {
+        try opt.optimizeModuleWithVecUnit(gpa, module, options.opt_level, targetVecUnit());
+    }
+    _ = try legalize.legalizeModule(gpa, module, .{ .legal_widths = mir_config.lower_config.int_widths });
+    try verifier.verifyModule(gpa, module);
+
+    var arena_state = std.heap.ArenaAllocator.init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    var enc = encode.Encoder.init(gpa);
+    errdefer enc.deinit();
+
+    var functions: std.ArrayList(FunctionInfo) = .empty;
+    errdefer functions.deinit(gpa);
+
+    var relocs: std.ArrayList(Reloc) = .empty;
+    errdefer relocs.deinit(gpa);
+
+    var traps: std.ArrayList(TrapInfo) = .empty;
+    errdefer traps.deinit(gpa);
+
+    var stackmap_sites: std.ArrayList(runtime_stackmap.Site) = .empty;
+    defer stackmap_sites.deinit(gpa);
+
+    var debug_lines: std.ArrayList(ct.DebugLine) = .empty;
+    defer debug_lines.deinit(gpa);
+    var debug_locations: []debug_info.DebugFunctionLocations = &.{};
+    if (options.debug_info) {
+        debug_locations = try arena.alloc(debug_info.DebugFunctionLocations, module.functions.items.len);
+        for (debug_locations) |*entry| entry.* = .{};
+    }
+
+    for (module.functions.items, 0..) |func, func_index| {
+        if (!mir_codegen.supports(func)) return error.Unsupported;
+        const recorder = debug_info.Recorder{
+            .gpa = gpa,
+            .lines = if (options.debug_info) &debug_lines else null,
+            .locations = if (options.debug_info) &debug_locations[func_index] else null,
+        };
+        const info = try mir_codegen.compileFunction(
+            gpa,
+            arena,
+            func,
+            &enc,
+            &relocs,
+            &traps,
+            &stackmap_sites,
+            recorder,
+            options.opt_level,
+            &mir_config.target_config,
+            options.hardening,
+        );
+        try functions.append(gpa, info);
+    }
+
+    var data: std.ArrayList(u8) = .empty;
+    errdefer data.deinit(gpa);
+    var globals: std.ArrayList(GlobalInfo) = .empty;
+    errdefer globals.deinit(gpa);
+    try compileGlobals(gpa, module, &data, &globals);
+    try hardening_mod.ensureGuardGlobal(gpa, module, relocs.items, &data, &globals);
+
+    const text = try enc.code.toOwnedSlice(gpa);
+    errdefer gpa.free(text);
+    const func_slice = try functions.toOwnedSlice(gpa);
+    errdefer gpa.free(func_slice);
+    const reloc_slice = try relocs.toOwnedSlice(gpa);
+    errdefer gpa.free(reloc_slice);
+    const trap_slice = try traps.toOwnedSlice(gpa);
+    errdefer gpa.free(trap_slice);
+    const data_slice = try data.toOwnedSlice(gpa);
+    errdefer gpa.free(data_slice);
+    const global_slice = try globals.toOwnedSlice(gpa);
+    errdefer gpa.free(global_slice);
+    const line_slice: []ct.DebugLine = if (options.debug_info and debug_lines.items.len > 0)
+        try debug_lines.toOwnedSlice(gpa)
+    else
+        &.{};
+    errdefer if (line_slice.len > 0) gpa.free(line_slice);
+    const source_files: []const []const u8 = if (options.debug_info)
+        try debug_info.copySourceFiles(gpa, module)
+    else
+        &.{};
+    errdefer debug_info.freeSourceFiles(gpa, source_files);
+    const debug_data: debug_info.DebugInfo = if (options.debug_info)
+        try debug_info.collect(gpa, module, func_slice, debug_locations)
+    else
+        .{};
+    errdefer debug_info.freeDebug(gpa, &debug_data);
+    const stackmap_bytes: []u8 = if (stackmap_sites.items.len == 0)
+        &.{}
+    else
+        try runtime_stackmap.encode(gpa, stackmap_sites.items);
+    errdefer if (stackmap_bytes.len > 0) gpa.free(stackmap_bytes);
+
+    return .{
+        .text = text,
+        .functions = func_slice,
+        .relocs = reloc_slice,
+        .data = data_slice,
+        .globals = global_slice,
+        .traps = trap_slice,
+        .debug_lines = line_slice,
+        .source_files = source_files,
+        .debug = debug_data,
+        .stackmaps = stackmap_bytes,
+    };
+}
+
+fn compileGlobals(
+    gpa: std.mem.Allocator,
+    module: *ir.Module,
+    data: *std.ArrayList(u8),
+    globals: *std.ArrayList(GlobalInfo),
+) Error!void {
+    for (module.globals.items) |global| {
+        if (global.is_extern) continue;
+        if (global.ty.isVoid()) return error.Unsupported;
+        const is_vector = global.ty.isVector();
+        if (is_vector) {
+            if (global.ty.scalable) return error.Unsupported;
+        } else if (!global.ty.isInt() and !typeSupported(global.ty)) {
+            return error.Unsupported;
+        }
+        const size: u64 = if (is_vector)
+            global.ty.sizeBytes()
+        else if (global.ty.isInt())
+            global.ty.storageSizeBytes()
+        else
+            typeSize(global.ty);
+        if (size == 0) return error.Unsupported;
+        const alignment = global.alignment;
+        if (alignment == 0 or !std.math.isPowerOfTwo(alignment) or alignment > 4096) return error.Unsupported;
+
+        const offset = alignUpU64(data.items.len, alignment);
+        if (offset > std.math.maxInt(u32) or size > std.math.maxInt(u32)) return error.OutputTooLarge;
+        const new_len = std.math.add(usize, @intCast(offset), @intCast(size)) catch return error.OutputTooLarge;
+        const old_len = data.items.len;
+        try data.resize(gpa, new_len);
+        @memset(data.items[old_len..new_len], 0);
+        if (global.init) |init| {
+            const count = @min(@as(usize, @intCast(size)), init.len);
+            @memcpy(data.items[@intCast(offset)..][0..count], init[0..count]);
+        }
+        try globals.append(gpa, .{
+            .name = global.name,
+            .offset = @intCast(offset),
+            .size = @intCast(size),
+            .alignment = alignment,
+        });
+    }
+}
+
+pub fn compileFunction(
+    gpa: std.mem.Allocator,
+    arena: std.mem.Allocator,
+    func: *Function,
+    enc: *encode.Encoder,
+    relocs: *std.ArrayList(Reloc),
+    traps: *std.ArrayList(TrapInfo),
+    stackmap_sites: *std.ArrayList(runtime_stackmap.Site),
+    recorder: debug_info.Recorder,
+    opt_level: u8,
+    hardening: ct.HardeningOptions,
+) Error!FunctionInfo {
+    if (!mir_codegen.supports(func)) return error.Unsupported;
+    return mir_codegen.compileFunction(
+        gpa,
+        arena,
+        func,
+        enc,
+        relocs,
+        traps,
+        stackmap_sites,
+        recorder,
+        opt_level,
+        &mir_config.target_config,
+        hardening,
+    );
+}

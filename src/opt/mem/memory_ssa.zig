@@ -1,5 +1,5 @@
 const std = @import("std");
-const ir = @import("../../ir/ir.zig");
+const ir = @import("../../ir/mod.zig");
 const alias_mod = @import("../../analysis/alias.zig");
 
 const Value = ir.Value;

@@ -1,7 +1,7 @@
 const std = @import("std");
-const ir = @import("../../../../src/ir/ir.zig");
+const ir = @import("../../../../src/ir/mod.zig");
 const encode = @import("x86_64_gen");
-const vector_meta = @import("../../../../src/backend/x86_64/vector_meta.zig");
+const vector_meta = @import("../../../../src/backend/x86_64/mir/vector_meta.zig");
 
 const gpa = std.testing.allocator;
 

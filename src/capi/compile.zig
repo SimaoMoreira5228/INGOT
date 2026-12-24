@@ -1,9 +1,9 @@
 const std = @import("std");
-const ir = @import("../ir/ir.zig");
-const object = @import("../emit/object.zig");
-const jit_mod = @import("../jit/jit.zig");
-const cache_mod = @import("../cache/content.zig");
-const core = @import("ingot_c.zig");
+const ir = @import("../ir/mod.zig");
+const object = @import("../emit/mod.zig");
+const jit_mod = @import("../jit/mod.zig");
+const cache_mod = @import("../cache/mod.zig");
+const core = @import("mod.zig");
 
 const Module = ir.Module;
 const Context = ir.Context;

@@ -1,9 +1,9 @@
 const std = @import("std");
-const ir = @import("../../../src/ir/ir.zig");
-const text = @import("../../../src/ir/text.zig");
-const object = @import("../../../src/emit/object.zig");
+const ir = @import("../../../src/ir/mod.zig");
+const text = @import("../../../src/ir/text/mod.zig");
+const object = @import("../../../src/emit/mod.zig");
 const stackmap = @import("../../../src/runtime/stackmap.zig");
-const x86_codegen = @import("../../../src/backend/x86_64/codegen.zig");
+const x86_codegen = @import("../../../src/backend/x86_64/mod.zig");
 
 const alloc = std.testing.allocator;
 const Arch = object.Arch;

@@ -2,8 +2,8 @@ const std = @import("std");
 const x86 = @import("x86_64_gen");
 const aarch64 = @import("aarch64_gen");
 const riscv64 = @import("riscv64_gen");
-const elf = @import("../../../src/emit/elf/elf.zig");
-const object_types = @import("../../../src/emit/object_types.zig");
+const elf = @import("../../../src/emit/elf/mod.zig");
+const object_types = @import("../../../src/emit/types.zig");
 
 const Target = enum {
     x86_64,

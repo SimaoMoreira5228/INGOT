@@ -1,9 +1,9 @@
 const std = @import("std");
-const ir = @import("../../ir/ir.zig");
+const ir = @import("../../ir/mod.zig");
 const types = @import("../../ir/types.zig");
 const callconv_mod = @import("../../ir/callconv.zig");
 const encode = @import("aarch64_gen");
-const ct = @import("codegen_types.zig");
+const ct = @import("types.zig");
 
 const Reg = encode.Reg;
 const FReg = encode.FReg;

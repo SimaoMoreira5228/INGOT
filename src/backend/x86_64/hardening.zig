@@ -1,6 +1,6 @@
 const std = @import("std");
 const encode = @import("x86_64_gen");
-const mir_isel = @import("mir_isel.zig");
+const mir_isel = @import("mir/isel.zig");
 const abi = @import("abi.zig");
 
 pub fn emitStackProbe(ctx: anytype, bytes: u32, counter: encode.Reg, zero: encode.Reg) !void {

@@ -1,9 +1,9 @@
 const std = @import("std");
-const elf = @import("../../../src/emit/elf/elf.zig");
-const object = @import("../../../src/emit/object.zig");
-const object_types = @import("../../../src/emit/object_types.zig");
-const ir = @import("../../../src/ir/ir.zig");
-const text_mod = @import("../../../src/ir/text.zig");
+const elf = @import("../../../src/emit/elf/mod.zig");
+const object = @import("../../../src/emit/mod.zig");
+const object_types = @import("../../../src/emit/types.zig");
+const ir = @import("../../../src/ir/mod.zig");
+const text_mod = @import("../../../src/ir/text/mod.zig");
 
 const Arch = object.Arch;
 

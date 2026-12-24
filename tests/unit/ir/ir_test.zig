@@ -1,5 +1,5 @@
 const std = @import("std");
-const ir = @import("../../../src/ir/ir.zig");
+const ir = @import("../../../src/ir/mod.zig");
 const types = @import("../../../src/ir/types.zig");
 const builder_mod = @import("../../../src/ir/builder.zig");
 const verifier = @import("../../../src/ir/verifier.zig");

@@ -1,5 +1,5 @@
 const std = @import("std");
-const ir = @import("../ir/ir.zig");
+const ir = @import("../ir/mod.zig");
 const value = @import("value.zig");
 const memory_mod = @import("memory.zig");
 const wide = @import("wide.zig");

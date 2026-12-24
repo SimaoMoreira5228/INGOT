@@ -1,14 +1,14 @@
 const std = @import("std");
-const ir = @import("../../../src/ir/ir.zig");
-const text = @import("../../../src/ir/text.zig");
-const mir = @import("../../../src/mir/mir.zig");
-const mir_lower = @import("../../../src/mir/lower.zig");
-const mir_opt = @import("../../../src/mir/opt.zig");
+const ir = @import("../../../src/ir/mod.zig");
+const text = @import("../../../src/ir/text/mod.zig");
+const mir = @import("../../../src/mir/mod.zig");
+const mir_lower = @import("../../../src/mir/lower/mod.zig");
+const mir_opt = @import("../../../src/mir/opt/mod.zig");
 const mir_stackmap = @import("../../../src/mir/stackmap.zig");
 const runtime_stackmap = @import("../../../src/runtime/stackmap.zig");
 const mir_frame = @import("../../../src/mir/frame/layout.zig");
-const regalloc = @import("../../../src/regalloc/regalloc.zig");
-const mir_config = @import("../../../src/backend/x86_64/mir_config.zig");
+const regalloc = @import("../../../src/regalloc/mod.zig");
+const mir_config = @import("../../../src/backend/x86_64/mir/config.zig");
 
 const alloc = std.testing.allocator;
 

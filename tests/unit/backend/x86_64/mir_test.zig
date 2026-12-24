@@ -1,9 +1,9 @@
 const std = @import("std");
-const ir = @import("../../../../src/ir/ir.zig");
+const ir = @import("../../../../src/ir/mod.zig");
 const types = @import("../../../../src/ir/types.zig");
 const builder_mod = @import("../../../../src/ir/builder.zig");
-const jit_mod = @import("../../../../src/jit/jit.zig");
-const mir_codegen = @import("../../../../src/backend/x86_64/mir_codegen.zig");
+const jit_mod = @import("../../../../src/jit/mod.zig");
+const mir_codegen = @import("../../../../src/backend/x86_64/mir/codegen.zig");
 
 const Jit = jit_mod.Jit;
 const FunctionBuilder = builder_mod.FunctionBuilder;

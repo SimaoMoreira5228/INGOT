@@ -1,5 +1,5 @@
 const std = @import("std");
-const ir = @import("../../ir/ir.zig");
+const ir = @import("../../ir/mod.zig");
 const types = @import("../../ir/types.zig");
 const encode = @import("aarch64_gen");
 const abi = @import("abi.zig");

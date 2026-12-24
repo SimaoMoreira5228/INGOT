@@ -1,6 +1,6 @@
 const std = @import("std");
-const ir = @import("../../ir/ir.zig");
-const object_types = @import("../object_types.zig");
+const ir = @import("../../ir/mod.zig");
+const object_types = @import("../types.zig");
 
 pub const DebugLine = object_types.DebugLine;
 pub const DebugInfo = object_types.DebugInfo;

@@ -1,7 +1,7 @@
 const std = @import("std");
-const mir = @import("../../../src/mir/mir.zig");
+const mir = @import("../../../src/mir/mod.zig");
 const target = @import("../../../src/mir/target.zig");
-const regalloc = @import("../../../src/regalloc/regalloc.zig");
+const regalloc = @import("../../../src/regalloc/mod.zig");
 const ssa_flow = @import("../../../src/regalloc/ssa/flow.zig");
 const ssa_spill = @import("../../../src/regalloc/ssa/spill.zig");
 

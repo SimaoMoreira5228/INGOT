@@ -1,9 +1,9 @@
 const std = @import("std");
-const ir = @import("../../../src/ir/ir.zig");
-const text = @import("../../../src/ir/text.zig");
+const ir = @import("../../../src/ir/mod.zig");
+const text = @import("../../../src/ir/text/mod.zig");
 const debug_info = @import("../../../src/emit/dwarf/debug_info.zig");
-const aarch64_codegen = @import("../../../src/backend/aarch64/codegen.zig");
-const riscv64_codegen = @import("../../../src/backend/riscv64/codegen.zig");
+const aarch64_codegen = @import("../../../src/backend/aarch64/mod.zig");
+const riscv64_codegen = @import("../../../src/backend/riscv64/mod.zig");
 
 const Gpa = std.testing.allocator;
 

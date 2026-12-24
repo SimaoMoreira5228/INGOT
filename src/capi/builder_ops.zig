@@ -1,6 +1,6 @@
-const ir = @import("../ir/ir.zig");
+const ir = @import("../ir/mod.zig");
 const types = @import("../ir/types.zig");
-const capi = @import("ingot_c.zig");
+const capi = @import("mod.zig");
 const std = @import("std");
 
 const Type = types.Type;

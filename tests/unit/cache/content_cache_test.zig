@@ -1,10 +1,10 @@
 const std = @import("std");
-const ir = @import("../../../src/ir/ir.zig");
-const text = @import("../../../src/ir/text.zig");
-const binary = @import("../../../src/ir/binary.zig");
+const ir = @import("../../../src/ir/mod.zig");
+const text = @import("../../../src/ir/text/mod.zig");
+const binary = @import("../../../src/ir/binary/mod.zig");
 const verifier = @import("../../../src/ir/verifier.zig");
-const object = @import("../../../src/emit/object.zig");
-const cache_mod = @import("../../../src/cache/content.zig");
+const object = @import("../../../src/emit/mod.zig");
+const cache_mod = @import("../../../src/cache/mod.zig");
 
 const alloc = std.testing.allocator;
 const io = std.testing.io;

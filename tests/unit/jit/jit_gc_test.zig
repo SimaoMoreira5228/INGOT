@@ -1,7 +1,7 @@
 const std = @import("std");
-const ir = @import("../../../src/ir/ir.zig");
-const text = @import("../../../src/ir/text.zig");
-const jit_mod = @import("../../../src/jit/jit.zig");
+const ir = @import("../../../src/ir/mod.zig");
+const text = @import("../../../src/ir/text/mod.zig");
+const jit_mod = @import("../../../src/jit/mod.zig");
 const alloc = std.testing.allocator;
 const Jit = jit_mod.Jit;
 

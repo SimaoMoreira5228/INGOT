@@ -1,8 +1,8 @@
 const std = @import("std");
-const mir = @import("../../../src/mir/mir.zig");
+const mir = @import("../../../src/mir/mod.zig");
 const sched_model = @import("../../../src/sched/model.zig");
-const sched = @import("../../../src/sched/sched.zig");
-const regalloc = @import("../../../src/regalloc/regalloc.zig");
+const sched = @import("../../../src/sched/mod.zig");
+const regalloc = @import("../../../src/regalloc/mod.zig");
 const frame = @import("../../../src/mir/frame/layout.zig");
 
 const Alloc = regalloc.Alloc;

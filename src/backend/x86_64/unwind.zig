@@ -1,9 +1,9 @@
 const std = @import("std");
 const encode = @import("x86_64_gen");
 const abi = @import("abi.zig");
-const ct = @import("codegen_types.zig");
-const mir_config = @import("mir_config.zig");
-const regalloc = @import("../../regalloc/regalloc.zig");
+const ct = @import("types.zig");
+const mir_config = @import("mir/config.zig");
+const regalloc = @import("../../regalloc/mod.zig");
 
 pub fn dwarfReg(reg: encode.Reg) u16 {
     return mir_config.dwarfRegNumber(reg);

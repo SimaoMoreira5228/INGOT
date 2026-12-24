@@ -1,10 +1,10 @@
 const std = @import("std");
-const ir = @import("../../../../src/ir/ir.zig");
+const ir = @import("../../../../src/ir/mod.zig");
 const types = @import("../../../../src/ir/types.zig");
 const builder_mod = @import("../../../../src/ir/builder.zig");
-const jit_mod = @import("../../../../src/jit/jit.zig");
+const jit_mod = @import("../../../../src/jit/mod.zig");
 const encode = @import("x86_64_gen");
-const mir_isel = @import("../../../../src/backend/x86_64/mir_isel.zig");
+const mir_isel = @import("../../../../src/backend/x86_64/mir/isel.zig");
 
 const FunctionBuilder = builder_mod.FunctionBuilder;
 const Type = types.Type;

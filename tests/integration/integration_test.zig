@@ -1,7 +1,7 @@
 const std = @import("std");
-const ir = @import("../../src/ir/ir.zig");
-const text = @import("../../src/ir/text.zig");
-const interp = @import("../../src/interp/interp.zig");
+const ir = @import("../../src/ir/mod.zig");
+const text = @import("../../src/ir/text/mod.zig");
+const interp = @import("../../src/interp/mod.zig");
 
 const loop_source =
     \\func @sum(%n: i64) -> i64 {
@@ -97,7 +97,7 @@ test "global address round-trips and interprets" {
 }
 
 test "jit shares global data across functions" {
-    const jit_mod = @import("../../src/jit/jit.zig");
+    const jit_mod = @import("../../src/jit/mod.zig");
 
     var ctx = try ir.Context.init(std.testing.allocator);
     defer ctx.deinit();

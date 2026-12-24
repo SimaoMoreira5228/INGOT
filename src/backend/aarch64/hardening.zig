@@ -1,6 +1,6 @@
 const std = @import("std");
 const encode = @import("aarch64_gen");
-const mir_isel = @import("mir_isel.zig");
+const mir_isel = @import("mir/isel.zig");
 const move_imm = @import("move_imm.zig");
 const frame_layout = @import("../../mir/frame/layout.zig");
 const abi = @import("abi.zig");

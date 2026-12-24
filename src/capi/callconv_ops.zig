@@ -1,8 +1,8 @@
 const std = @import("std");
-const ir = @import("../ir/ir.zig");
+const ir = @import("../ir/mod.zig");
 const types = @import("../ir/types.zig");
 const verifier = @import("../ir/verifier.zig");
-const capi = @import("ingot_c.zig");
+const capi = @import("mod.zig");
 
 const Type = types.Type;
 const Value = ir.Value;

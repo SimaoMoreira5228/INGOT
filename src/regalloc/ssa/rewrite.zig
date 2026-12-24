@@ -1,6 +1,6 @@
 const std = @import("std");
-const ir = @import("../../ir/ir.zig");
-const mir = @import("../../mir/mir.zig");
+const ir = @import("../../ir/mod.zig");
+const mir = @import("../../mir/mod.zig");
 const ssa_flow = @import("flow.zig");
 
 fn appendVReg(

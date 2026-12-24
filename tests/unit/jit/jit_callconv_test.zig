@@ -1,12 +1,12 @@
 const std = @import("std");
 const builtin = @import("builtin");
-const ir = @import("../../../src/ir/ir.zig");
+const ir = @import("../../../src/ir/mod.zig");
 const types = @import("../../../src/ir/types.zig");
 const verifier = @import("../../../src/ir/verifier.zig");
-const text = @import("../../../src/ir/text.zig");
-const codegen = @import("../../../src/backend/x86_64/codegen.zig");
-const elf = @import("../../../src/emit/elf/elf.zig");
-const jit_mod = @import("../../../src/jit/jit.zig");
+const text = @import("../../../src/ir/text/mod.zig");
+const codegen = @import("../../../src/backend/x86_64/mod.zig");
+const elf = @import("../../../src/emit/elf/mod.zig");
+const jit_mod = @import("../../../src/jit/mod.zig");
 
 const Jit = jit_mod.Jit;
 const alloc = std.testing.allocator;

@@ -1,7 +1,7 @@
 const std = @import("std");
-const ir = @import("../../ir/ir.zig");
-const mir = @import("../mir.zig");
-const object_types = @import("../../emit/object_types.zig");
+const ir = @import("../../ir/mod.zig");
+const mir = @import("../mod.zig");
+const object_types = @import("../../emit/types.zig");
 
 const fnv_offset: u64 = 0xcbf29ce484222325;
 const fnv_prime: u64 = 0x100000001b3;

@@ -1,6 +1,6 @@
 const std = @import("std");
-const ir = @import("../ir/ir.zig");
-const edit = @import("../opt/edit.zig");
+const ir = @import("../ir/mod.zig");
+const edit = @import("../ir/edit.zig");
 
 const Value = ir.Value;
 const Type = ir.Type;

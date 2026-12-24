@@ -1,16 +1,16 @@
 const std = @import("std");
-const ir = @import("../../../../src/ir/ir.zig");
+const ir = @import("../../../../src/ir/mod.zig");
 const types = @import("../../../../src/ir/types.zig");
 const verifier = @import("../../../../src/ir/verifier.zig");
 const builder_mod = @import("../../../../src/ir/builder.zig");
 const FunctionBuilder = builder_mod.FunctionBuilder;
 const Type = types.Type;
 const RelocKind = codegen.RelocKind;
-const codegen = @import("../../../../src/backend/x86_64/codegen.zig");
+const codegen = @import("../../../../src/backend/x86_64/mod.zig");
 const encode = @import("x86_64_gen");
-const elf = @import("../../../../src/emit/elf/elf.zig");
-const object = @import("../../../../src/emit/object.zig");
-const text_mod = @import("../../../../src/ir/text.zig");
+const elf = @import("../../../../src/emit/elf/mod.zig");
+const object = @import("../../../../src/emit/mod.zig");
+const text_mod = @import("../../../../src/ir/text/mod.zig");
 const debug_info = @import("../../../../src/emit/dwarf/debug_info.zig");
 
 fn buildAdd(ctx: *ir.Context) !*ir.Function {

@@ -1,5 +1,5 @@
 const std = @import("std");
-const mir = @import("../../mir/mir.zig");
+const mir = @import("../../mir/mod.zig");
 
 const no_block: u32 = std.math.maxInt(u32);
 const max_u32: u32 = std.math.maxInt(u32);

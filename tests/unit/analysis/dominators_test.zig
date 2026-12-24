@@ -1,6 +1,6 @@
 const std = @import("std");
-const ir = @import("../../../src/ir/ir.zig");
-const text = @import("../../../src/ir/text.zig");
+const ir = @import("../../../src/ir/mod.zig");
+const text = @import("../../../src/ir/text/mod.zig");
 const dominators = @import("../../../src/analysis/dominators.zig");
 
 const alloc = std.testing.allocator;

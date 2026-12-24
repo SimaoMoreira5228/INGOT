@@ -1,15 +1,15 @@
 const std = @import("std");
-const ir = @import("../../../../src/ir/ir.zig");
-const text = @import("../../../../src/ir/text.zig");
-const mir = @import("../../../../src/mir/mir.zig");
-const mir_lower = @import("../../../../src/mir/lower.zig");
-const mir_opt = @import("../../../../src/mir/opt.zig");
-const mir_regalloc = @import("../../../../src/regalloc/regalloc.zig");
+const ir = @import("../../../../src/ir/mod.zig");
+const text = @import("../../../../src/ir/text/mod.zig");
+const mir = @import("../../../../src/mir/mod.zig");
+const mir_lower = @import("../../../../src/mir/lower/mod.zig");
+const mir_opt = @import("../../../../src/mir/opt/mod.zig");
+const mir_regalloc = @import("../../../../src/regalloc/mod.zig");
 const encode = @import("aarch64_gen");
-const mir_config = @import("../../../../src/backend/aarch64/mir_config.zig");
-const mir_isel = @import("../../../../src/backend/aarch64/mir_isel.zig");
-const mir_codegen = @import("../../../../src/backend/aarch64/mir_codegen.zig");
-const codegen = @import("../../../../src/backend/aarch64/codegen.zig");
+const mir_config = @import("../../../../src/backend/aarch64/mir/config.zig");
+const mir_isel = @import("../../../../src/backend/aarch64/mir/isel.zig");
+const mir_codegen = @import("../../../../src/backend/aarch64/mir/codegen.zig");
+const codegen = @import("../../../../src/backend/aarch64/mod.zig");
 
 const R = encode.Regs;
 
