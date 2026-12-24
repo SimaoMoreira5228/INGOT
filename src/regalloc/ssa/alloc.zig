@@ -1,5 +1,5 @@
 const std = @import("std");
-const mir = @import("../../mir/mir.zig");
+const mir = @import("../../mir/mod.zig");
 const target = @import("../../mir/target.zig");
 const ssa_flow = @import("flow.zig");
 const ssa_spill = @import("spill.zig");

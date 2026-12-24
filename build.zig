@@ -75,7 +75,7 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
     const vec_unit_mod = b.createModule(.{
-        .root_source_file = b.path("src/vec/vec_unit.zig"),
+        .root_source_file = b.path("src/vec/unit.zig"),
         .target = target,
         .optimize = optimize,
     });

@@ -1,0 +1,426 @@
+const std = @import("std");
+const ir = @import("../../ir/mod.zig");
+const int_arith = @import("../../ir/int_arith.zig");
+const loops_mod = @import("../../analysis/loops.zig");
+const dominators = @import("../../analysis/dominators.zig");
+const edit = @import("../../ir/edit.zig");
+
+const Value = ir.Value;
+const Block = ir.Block;
+const Type = ir.Type;
+const Edge = ir.Edge;
+
+const OutsideEdge = struct {
+    edge: *Edge,
+    pred: *Block,
+    initial: *Value,
+};
+
+pub fn reduceStrength(temp: std.mem.Allocator, func: *ir.Function) !bool {
+    if (func.entry == null) return false;
+
+    var changed = false;
+    for (func.blocks.items) |block| {
+        var cur = block.first;
+        while (cur) |value| {
+            const next = value.next;
+            if (try reduceConstantOp(func, block, value)) changed = true;
+            cur = next;
+        }
+    }
+
+    const derived = try reduceInductionMuls(temp, func);
+    changed = changed or derived;
+    return changed;
+}
+
+fn reduceConstantOp(func: *ir.Function, block: *Block, value: *Value) !bool {
+    if (!value.ty.isInt()) return false;
+    if (value.secret or value.frame_state.len != 0 or value.trap_code != 0) return false;
+    if (ir.flagsToBits(value.flags) != 0) return false;
+    if (value.operands.len != 2) return false;
+    if (!value.operands[0].ty.eql(value.ty) or !value.operands[1].ty.eql(value.ty)) return false;
+
+    switch (value.op) {
+        .mul => return try reduceMul(func, block, value),
+        .udiv => return try reduceUdiv(func, block, value),
+        .urem => return try reduceUrem(func, block, value),
+        else => return false,
+    }
+}
+
+fn reduceMul(func: *ir.Function, block: *Block, value: *Value) !bool {
+    var x: *Value = undefined;
+    var factor: *Value = undefined;
+    if (isConst(value.operands[1])) {
+        x = value.operands[0];
+        factor = value.operands[1];
+    } else if (isConst(value.operands[0])) {
+        x = value.operands[1];
+        factor = value.operands[0];
+    } else {
+        return false;
+    }
+    const bytes = constBytes(factor) orelse return false;
+    const shift = int_arith.pow2Log2(value.ty, bytes) orelse return false;
+    if (shift >= value.ty.bits) return false;
+
+    const shift_const = try emitShiftConst(func, block, value, value.ty, shift);
+    try rewriteBinary(func, value, .shl, x, shift_const);
+    return true;
+}
+
+fn reduceUdiv(func: *ir.Function, block: *Block, value: *Value) !bool {
+    if (!isConst(value.operands[1])) return false;
+    const divisor = value.operands[1];
+    const bytes = constBytes(divisor) orelse return false;
+    const shift = int_arith.pow2Log2(value.ty, bytes) orelse return false;
+    if (shift >= value.ty.bits) return false;
+
+    const shift_const = try emitShiftConst(func, block, value, value.ty, shift);
+    try rewriteBinary(func, value, .lshr, value.operands[0], shift_const);
+    return true;
+}
+
+fn reduceUrem(func: *ir.Function, block: *Block, value: *Value) !bool {
+    if (!isConst(value.operands[1])) return false;
+    const divisor = value.operands[1];
+    const bytes = constBytes(divisor) orelse return false;
+    const shift = int_arith.pow2Log2(value.ty, bytes) orelse return false;
+    if (shift >= value.ty.bits) return false;
+
+    const alloc = func.module.ctx.alloc;
+    const mask = try int_arith.subOne(alloc, value.ty, bytes);
+    const mask_const = try emitConst(func, block, value, value.ty, mask);
+    try rewriteBinary(func, value, .and_, value.operands[0], mask_const);
+    return true;
+}
+
+fn emitShiftConst(
+    func: *ir.Function,
+    block: *Block,
+    before: *Value,
+    ty: *const Type,
+    shift: u32,
+) !*Value {
+    const alloc = func.module.ctx.alloc;
+    const bytes = ir.intConstFromI128(alloc, ty, @intCast(shift)) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => unreachable,
+    };
+    return try emitConst(func, block, before, ty, bytes);
+}
+
+fn emitConst(
+    func: *ir.Function,
+    block: *Block,
+    before: *Value,
+    ty: *const Type,
+    bytes: []const u8,
+) !*Value {
+    const value = try func.newValue(.const_int, ty, &.{}, .{}, .{ .int_const = bytes });
+    value.source_loc = before.source_loc;
+    edit.insertBefore(block, before, value);
+    return value;
+}
+
+fn rewriteBinary(
+    func: *ir.Function,
+    value: *Value,
+    op: ir.Op,
+    lhs: *Value,
+    rhs: *Value,
+) !void {
+    const operands = try func.module.ctx.alloc.dupe(*Value, &.{ lhs, rhs });
+    value.op = op;
+    value.operands = operands;
+    value.flags = .{};
+    value.extra = .none;
+}
+
+fn reduceInductionMuls(temp: std.mem.Allocator, func: *ir.Function) !bool {
+    try edit.rebuildPreds(func);
+
+    var loops = loops_mod.Loops.compute(temp, func) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.MissingEntry => return false,
+    };
+    defer loops.deinit();
+    if (loops.loops.len == 0) return false;
+
+    var dom = dominators.Dominators.compute(temp, func) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.MissingEntry => return false,
+    };
+    defer dom.deinit();
+
+    const block_count: usize = @intCast(func.next_block_id);
+    const blocks_by_id = try temp.alloc(?*Block, block_count);
+    defer temp.free(blocks_by_id);
+    @memset(blocks_by_id, null);
+    for (func.blocks.items) |block| {
+        if (block.id < block_count) blocks_by_id[block.id] = block;
+    }
+
+    var changed = false;
+    for (loops.loops) |*loop| {
+        if (try reduceLoop(temp, func, loop, &dom, blocks_by_id)) changed = true;
+    }
+    return changed;
+}
+
+fn reduceLoop(
+    temp: std.mem.Allocator,
+    func: *ir.Function,
+    loop: *const loops_mod.Loop,
+    dom: *const dominators.Dominators,
+    blocks_by_id: []?*Block,
+) !bool {
+    if (loop.header_id >= blocks_by_id.len) return false;
+    const header = blocks_by_id[loop.header_id] orelse return false;
+    if (header.last == null) return false;
+    if (header == func.entry) return false;
+
+    const original_param_count = header.params.items.len;
+    if (original_param_count == 0) return false;
+
+    var changed = false;
+    var param_index: usize = 0;
+    while (param_index < original_param_count) : (param_index += 1) {
+        const iv = header.params.items[param_index];
+        if (iv.op != .param or !iv.ty.isInt()) continue;
+        if (iv.secret or iv.frame_state.len != 0 or iv.trap_code != 0) continue;
+
+        var analysis = try analyzeInduction(temp, func, loop, dom, blocks_by_id, header, iv, param_index) orelse continue;
+        defer {
+            for (analysis.groups.items) |*group| group.muls.deinit(temp);
+            analysis.groups.deinit(temp);
+            analysis.outside.deinit(temp);
+        }
+
+        const update_op = analysis.update_op;
+        const step_bytes = analysis.step_bytes;
+
+        for (analysis.groups.items) |group| {
+            const factor_bytes = group.factor_bytes;
+            if (int_arith.isOne(factor_bytes)) {
+                for (group.muls.items) |mul_value| {
+                    func.replaceAllUses(mul_value, iv);
+                    if (mul_value.block) |mul_block| {
+                        edit.removeInstruction(mul_block, mul_value);
+                        edit.removeValue(func, mul_value);
+                    }
+                }
+                changed = true;
+                continue;
+            }
+            const derived = try header.addParam(iv.ty, null);
+            const new_index: usize = derived.param_index;
+
+            for (analysis.outside.items) |entry| {
+                const initial_bytes = constBytes(entry.initial) orelse unreachable;
+                const initial = try int_arith.mulMod(
+                    func.module.ctx.alloc,
+                    iv.ty,
+                    factor_bytes,
+                    initial_bytes,
+                );
+                const term = entry.pred.last orelse return error.InvalidEdge;
+                const initial_const = try emitConst(func, entry.pred, term, iv.ty, initial);
+                if (new_index >= entry.edge.args.len) return error.InvalidEdge;
+                entry.edge.args[new_index] = initial_const;
+            }
+
+            const backedge_term = analysis.backedge_pred.last orelse return error.InvalidEdge;
+            const increment = try int_arith.mulMod(
+                func.module.ctx.alloc,
+                iv.ty,
+                factor_bytes,
+                step_bytes,
+            );
+            var backedge_value: *Value = derived;
+            if (!int_arith.allZero(increment)) {
+                const inc_const = try emitConst(func, analysis.backedge_pred, backedge_term, iv.ty, increment);
+                const update = try func.newValue(update_op, iv.ty, &.{ derived, inc_const }, .{}, .none);
+                update.source_loc = backedge_term.source_loc;
+                edit.insertBefore(analysis.backedge_pred, backedge_term, update);
+                backedge_value = update;
+            }
+            if (new_index >= analysis.backedge_edge.args.len) return error.InvalidEdge;
+            analysis.backedge_edge.args[new_index] = backedge_value;
+
+            for (group.muls.items) |mul_value| {
+                func.replaceAllUses(mul_value, derived);
+                if (mul_value.block) |mul_block| {
+                    edit.removeInstruction(mul_block, mul_value);
+                    edit.removeValue(func, mul_value);
+                }
+            }
+            changed = true;
+        }
+    }
+    return changed;
+}
+
+const FactorGroup = struct {
+    factor_bytes: []const u8,
+    muls: std.ArrayList(*Value),
+};
+
+const InductionAnalysis = struct {
+    outside: std.ArrayList(OutsideEdge),
+    groups: std.ArrayList(FactorGroup),
+    backedge_edge: *Edge,
+    backedge_pred: *Block,
+    update_op: ir.Op,
+    step_bytes: []const u8,
+};
+
+fn analyzeInduction(
+    temp: std.mem.Allocator,
+    func: *ir.Function,
+    loop: *const loops_mod.Loop,
+    dom: *const dominators.Dominators,
+    blocks_by_id: []?*Block,
+    header: *Block,
+    iv: *Value,
+    param_index: usize,
+) !?InductionAnalysis {
+    var outside: std.ArrayList(OutsideEdge) = .empty;
+    errdefer outside.deinit(temp);
+    var backedge_edge: ?*Edge = null;
+    var backedge_pred: ?*Block = null;
+
+    for (header.preds.items) |pred| {
+        const term = pred.block.last orelse return cleanupOutside(&outside, temp);
+        const edge = func.edgePtr(term, pred.edge) orelse return cleanupOutside(&outside, temp);
+        if (edge.block != header) return cleanupOutside(&outside, temp);
+        if (param_index >= edge.args.len) return cleanupOutside(&outside, temp);
+        if (loops_mod.contains(loop, pred.block.id)) {
+            if (backedge_edge != null) return cleanupOutside(&outside, temp);
+            if (!dom.dominatesId(header.id, pred.block.id)) return cleanupOutside(&outside, temp);
+            backedge_edge = edge;
+            backedge_pred = pred.block;
+        } else {
+            const arg = edge.args[param_index] orelse return cleanupOutside(&outside, temp);
+            if (!isConst(arg)) return cleanupOutside(&outside, temp);
+            if (!arg.ty.eql(iv.ty)) return cleanupOutside(&outside, temp);
+            try outside.append(temp, .{ .edge = edge, .pred = pred.block, .initial = arg });
+        }
+    }
+
+    if (outside.items.len == 0) return cleanupOutside(&outside, temp);
+    const back_edge = backedge_edge orelse return cleanupOutside(&outside, temp);
+    const back_pred = backedge_pred orelse return cleanupOutside(&outside, temp);
+    const back_arg = back_edge.args[param_index] orelse return cleanupOutside(&outside, temp);
+
+    const update = matchInductionUpdate(back_arg, iv) orelse return cleanupOutside(&outside, temp);
+    const step_bytes = constBytes(update.step) orelse return cleanupOutside(&outside, temp);
+    if (!update.step.ty.eql(iv.ty)) return cleanupOutside(&outside, temp);
+    if (int_arith.allZero(step_bytes)) return cleanupOutside(&outside, temp);
+
+    var groups: std.ArrayList(FactorGroup) = .empty;
+    errdefer {
+        for (groups.items) |*group| group.muls.deinit(temp);
+        groups.deinit(temp);
+    }
+
+    for (loop.blocks) |block_id| {
+        if (block_id >= blocks_by_id.len) continue;
+        const block = blocks_by_id[block_id] orelse continue;
+        var cur = block.first;
+        while (cur) |value| : (cur = value.next) {
+            const factor = matchInductionMul(value, iv) orelse continue;
+            const factor_bytes = constBytes(factor) orelse continue;
+            if (int_arith.allZero(factor_bytes)) continue;
+
+            var found: ?usize = null;
+            for (groups.items, 0..) |group, index| {
+                if (std.mem.eql(u8, group.factor_bytes, factor_bytes)) {
+                    found = index;
+                    break;
+                }
+            }
+            if (found) |index| {
+                try groups.items[index].muls.append(temp, value);
+            } else {
+                var muls: std.ArrayList(*Value) = .empty;
+                try muls.append(temp, value);
+                try groups.append(temp, .{ .factor_bytes = factor_bytes, .muls = muls });
+            }
+        }
+    }
+
+    if (groups.items.len == 0) {
+        for (groups.items) |*group| group.muls.deinit(temp);
+        groups.deinit(temp);
+        return cleanupOutside(&outside, temp);
+    }
+
+    return .{
+        .outside = outside,
+        .groups = groups,
+        .backedge_edge = back_edge,
+        .backedge_pred = back_pred,
+        .update_op = update.op,
+        .step_bytes = step_bytes,
+    };
+}
+
+fn cleanupOutside(outside: *std.ArrayList(OutsideEdge), temp: std.mem.Allocator) ?InductionAnalysis {
+    outside.deinit(temp);
+    return null;
+}
+
+const InductionUpdate = struct {
+    op: ir.Op,
+    step: *Value,
+};
+
+fn matchInductionUpdate(value: *Value, iv: *Value) ?InductionUpdate {
+    if (value.op != .add and value.op != .sub) return null;
+    if (!value.ty.isInt() or !value.ty.eql(iv.ty)) return null;
+    if (value.secret or value.frame_state.len != 0 or value.trap_code != 0) return null;
+    if (ir.flagsToBits(value.flags) != 0) return null;
+    if (value.operands.len != 2) return null;
+
+    if (value.op == .sub) {
+        if (value.operands[0] != iv) return null;
+        if (!isConst(value.operands[1])) return null;
+        return .{ .op = .sub, .step = value.operands[1] };
+    }
+
+    if (value.operands[0] == iv and isConst(value.operands[1])) {
+        return .{ .op = .add, .step = value.operands[1] };
+    }
+    if (value.operands[1] == iv and isConst(value.operands[0])) {
+        return .{ .op = .add, .step = value.operands[0] };
+    }
+    return null;
+}
+
+fn matchInductionMul(value: *Value, iv: *Value) ?*Value {
+    if (value.op != .mul) return null;
+    if (value.block == null) return null;
+    if (!value.ty.isInt() or !value.ty.eql(iv.ty)) return null;
+    if (value.secret or value.frame_state.len != 0 or value.trap_code != 0) return null;
+    if (ir.flagsToBits(value.flags) != 0) return null;
+    if (value.operands.len != 2) return null;
+
+    if (value.operands[0] == iv and isConst(value.operands[1])) return value.operands[1];
+    if (value.operands[1] == iv and isConst(value.operands[0])) return value.operands[0];
+    return null;
+}
+
+fn isConst(value: *const Value) bool {
+    if (value.op != .const_int) return false;
+    if (value.secret or value.frame_state.len != 0 or value.trap_code != 0) return false;
+    return constBytes(value) != null;
+}
+
+fn constBytes(value: *const Value) ?[]const u8 {
+    return switch (value.extra) {
+        .int_const => |bytes| bytes,
+        else => null,
+    };
+}

@@ -1,5 +1,5 @@
 const std = @import("std");
-const object_types = @import("../object_types.zig");
+const object_types = @import("../types.zig");
 
 const DebugLine = object_types.DebugLine;
 

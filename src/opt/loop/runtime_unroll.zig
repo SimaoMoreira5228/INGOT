@@ -1,9 +1,9 @@
 const std = @import("std");
-const ir = @import("../../ir/ir.zig");
+const ir = @import("../../ir/mod.zig");
 const int_arith = @import("../../ir/int_arith.zig");
 const loops_mod = @import("../../analysis/loops.zig");
 const dominators = @import("../../analysis/dominators.zig");
-const edit = @import("../edit.zig");
+const edit = @import("../../ir/edit.zig");
 const unroll = @import("unroll.zig");
 const plan = @import("runtime_unroll_plan.zig");
 

@@ -1,5 +1,5 @@
 const std = @import("std");
-const ir = @import("ir.zig");
+const ir = @import("mod.zig");
 const callconv_mod = @import("callconv.zig");
 const types = @import("types.zig");
 const vector_verify = @import("vector_verify.zig");

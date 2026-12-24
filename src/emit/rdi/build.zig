@@ -1,5 +1,5 @@
 const std = @import("std");
-const object_types = @import("../object_types.zig");
+const object_types = @import("../types.zig");
 const rdi_format = @import("format.zig");
 const rdi_names = @import("names.zig");
 

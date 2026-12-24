@@ -1,9 +1,9 @@
 const std = @import("std");
-const ir = @import("../../../src/ir/ir.zig");
+const ir = @import("../../../src/ir/mod.zig");
 const verifier = @import("../../../src/ir/verifier.zig");
-const text = @import("../../../src/ir/text.zig");
-const binary = @import("../../../src/ir/binary.zig");
-const format = @import("../../../src/ir/binary_format.zig");
+const text = @import("../../../src/ir/text/mod.zig");
+const binary = @import("../../../src/ir/binary/mod.zig");
+const format = @import("../../../src/ir/binary/format.zig");
 
 const alloc = std.testing.allocator;
 

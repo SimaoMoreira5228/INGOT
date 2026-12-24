@@ -1,7 +1,7 @@
 const std = @import("std");
-const ir = @import("../../src/ir/ir.zig");
-const text = @import("../../src/ir/text.zig");
-const object = @import("../../src/emit/object.zig");
+const ir = @import("../../src/ir/mod.zig");
+const text = @import("../../src/ir/text/mod.zig");
+const object = @import("../../src/emit/mod.zig");
 
 const int_ir = @embedFile("../fixtures/aarch64_e2e/int.ig");
 const int_harness = @embedFile("../fixtures/aarch64_e2e/int_harness.c");

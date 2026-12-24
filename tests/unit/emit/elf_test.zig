@@ -1,6 +1,6 @@
 const std = @import("std");
-const elf = @import("../../../src/emit/elf/elf.zig");
-const codegen = @import("../../../src/backend/x86_64/codegen.zig");
+const elf = @import("../../../src/emit/elf/mod.zig");
+const codegen = @import("../../../src/backend/x86_64/mod.zig");
 
 const ParsedSection = struct {
     name_off: u32,

@@ -1,11 +1,11 @@
 const std = @import("std");
-const ir = @import("../../../../src/ir/ir.zig");
-const text = @import("../../../../src/ir/text.zig");
+const ir = @import("../../../../src/ir/mod.zig");
+const text = @import("../../../../src/ir/text/mod.zig");
 const encode = @import("riscv64_gen");
-const mir_config = @import("../../../../src/backend/riscv64/mir_config.zig");
-const mir_isel = @import("../../../../src/backend/riscv64/mir_isel.zig");
-const mir_codegen = @import("../../../../src/backend/riscv64/mir_codegen.zig");
-const codegen = @import("../../../../src/backend/riscv64/codegen.zig");
+const mir_config = @import("../../../../src/backend/riscv64/mir/config.zig");
+const mir_isel = @import("../../../../src/backend/riscv64/mir/isel.zig");
+const mir_codegen = @import("../../../../src/backend/riscv64/mir/codegen.zig");
+const codegen = @import("../../../../src/backend/riscv64/mod.zig");
 
 const R = encode.Regs;
 const F = encode.FRegs;

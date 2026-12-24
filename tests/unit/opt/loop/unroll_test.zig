@@ -1,11 +1,11 @@
 const std = @import("std");
-const ir = @import("../../../../src/ir/ir.zig");
-const text = @import("../../../../src/ir/text.zig");
+const ir = @import("../../../../src/ir/mod.zig");
+const text = @import("../../../../src/ir/text/mod.zig");
 const verifier = @import("../../../../src/ir/verifier.zig");
-const interp = @import("../../../../src/interp/interp.zig");
-const jit_mod = @import("../../../../src/jit/jit.zig");
+const interp = @import("../../../../src/interp/mod.zig");
+const jit_mod = @import("../../../../src/jit/mod.zig");
 const loops_mod = @import("../../../../src/analysis/loops.zig");
-const optimize = @import("../../../../src/opt/optimize.zig");
+const optimize = @import("../../../../src/opt/mod.zig");
 const unroll = @import("../../../../src/opt/loop/unroll.zig");
 
 const alloc = std.testing.allocator;

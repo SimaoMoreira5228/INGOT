@@ -1,10 +1,10 @@
 const std = @import("std");
-const ir = @import("../../../src/ir/ir.zig");
-const text = @import("../../../src/ir/text.zig");
+const ir = @import("../../../src/ir/mod.zig");
+const text = @import("../../../src/ir/text/mod.zig");
 const verifier = @import("../../../src/ir/verifier.zig");
-const optimize = @import("../../../src/opt/optimize.zig");
-const remarks = @import("../../../src/diagnostics/remarks.zig");
-const interp = @import("../../../src/interp/interp.zig");
+const optimize = @import("../../../src/opt/mod.zig");
+const remarks = @import("../../../src/diagnostics/mod.zig");
+const interp = @import("../../../src/interp/mod.zig");
 const vec_unit = @import("vec_unit");
 const x86 = @import("x86_64_gen");
 

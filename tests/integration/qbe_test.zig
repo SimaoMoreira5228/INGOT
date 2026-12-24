@@ -1,8 +1,8 @@
 const std = @import("std");
-const ir = @import("../../src/ir/ir.zig");
+const ir = @import("../../src/ir/mod.zig");
 const types = @import("../../src/ir/types.zig");
-const interp = @import("../../src/interp/interp.zig");
-const qbe = @import("../../src/frontend/qbe/qbe.zig");
+const interp = @import("../../src/interp/mod.zig");
+const qbe = @import("../../src/frontend/qbe/mod.zig");
 
 const Result = interp.Result;
 const gpa = std.testing.allocator;

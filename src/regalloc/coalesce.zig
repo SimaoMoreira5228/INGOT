@@ -1,5 +1,5 @@
 const std = @import("std");
-const mir = @import("../mir/mir.zig");
+const mir = @import("../mir/mod.zig");
 const mir_analysis = @import("../mir/analysis.zig");
 
 const Flow = struct {

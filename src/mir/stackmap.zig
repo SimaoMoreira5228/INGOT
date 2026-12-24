@@ -1,7 +1,7 @@
 const std = @import("std");
-const mir = @import("mir.zig");
+const mir = @import("mod.zig");
 const mir_target = @import("target.zig");
-const regalloc = @import("../regalloc/regalloc.zig");
+const regalloc = @import("../regalloc/mod.zig");
 const runtime_stackmap = @import("../runtime/stackmap.zig");
 
 const no_disp = mir_target.no_disp;

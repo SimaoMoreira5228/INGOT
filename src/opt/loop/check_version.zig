@@ -1,10 +1,10 @@
 const std = @import("std");
-const ir = @import("../../ir/ir.zig");
+const ir = @import("../../ir/mod.zig");
 const loops_mod = @import("../../analysis/loops.zig");
 const dominators = @import("../../analysis/dominators.zig");
-const edit = @import("../edit.zig");
+const edit = @import("../../ir/edit.zig");
 const unroll = @import("unroll.zig");
-const loop_legality = @import("../../vec/loop_legality.zig");
+const loop_legality = @import("../../vec/loop/legality.zig");
 
 const Value = ir.Value;
 const Block = ir.Block;

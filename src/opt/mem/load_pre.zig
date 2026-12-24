@@ -1,7 +1,7 @@
 const std = @import("std");
-const ir = @import("../../ir/ir.zig");
+const ir = @import("../../ir/mod.zig");
 const dominators_mod = @import("../../analysis/dominators.zig");
-const edit = @import("../edit.zig");
+const edit = @import("../../ir/edit.zig");
 const memory_ssa = @import("memory_ssa.zig");
 
 const Value = ir.Value;

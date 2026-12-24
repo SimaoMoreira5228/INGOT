@@ -1,5 +1,5 @@
 const std = @import("std");
-const remarks = @import("../../../src/diagnostics/remarks.zig");
+const remarks = @import("../../../src/diagnostics/mod.zig");
 
 const alloc = std.testing.allocator;
 

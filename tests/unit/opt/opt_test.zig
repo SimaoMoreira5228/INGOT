@@ -1,15 +1,15 @@
 const std = @import("std");
-const ir = @import("../../../src/ir/ir.zig");
+const ir = @import("../../../src/ir/mod.zig");
 const types = @import("../../../src/ir/types.zig");
-const text = @import("../../../src/ir/text.zig");
-const binary = @import("../../../src/ir/binary.zig");
+const text = @import("../../../src/ir/text/mod.zig");
+const binary = @import("../../../src/ir/binary/mod.zig");
 const verifier = @import("../../../src/ir/verifier.zig");
-const interp = @import("../../../src/interp/interp.zig");
-const optimize = @import("../../../src/opt/optimize.zig");
-const const_fold = @import("../../../src/opt/const_fold.zig");
-const cse = @import("../../../src/opt/cse.zig");
-const dce = @import("../../../src/opt/dce.zig");
-const cfg = @import("../../../src/opt/cfg.zig");
+const interp = @import("../../../src/interp/mod.zig");
+const optimize = @import("../../../src/opt/mod.zig");
+const const_fold = @import("../../../src/opt/passes/const_fold.zig");
+const cse = @import("../../../src/opt/passes/cse.zig");
+const dce = @import("../../../src/opt/passes/dce.zig");
+const cfg = @import("../../../src/opt/passes/cfg.zig");
 
 const alloc = std.testing.allocator;
 

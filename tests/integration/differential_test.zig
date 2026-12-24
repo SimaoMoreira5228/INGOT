@@ -1,8 +1,8 @@
 const std = @import("std");
-const ir = @import("../../src/ir/ir.zig");
-const text = @import("../../src/ir/text.zig");
-const interp = @import("../../src/interp/interp.zig");
-const jit_mod = @import("../../src/jit/jit.zig");
+const ir = @import("../../src/ir/mod.zig");
+const text = @import("../../src/ir/text/mod.zig");
+const interp = @import("../../src/interp/mod.zig");
+const jit_mod = @import("../../src/jit/mod.zig");
 const atomics_ir = @embedFile("../fixtures/atomics/atomics.ig");
 
 fn expectedAtomicAll(x: u64, bits: u7) u64 {

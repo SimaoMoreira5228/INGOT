@@ -1,5 +1,5 @@
 const std = @import("std");
-const mir = @import("../mir/mir.zig");
+const mir = @import("../mir/mod.zig");
 const ssa_flow = @import("../regalloc/ssa/flow.zig");
 
 pub const Bits = ssa_flow.Bits;

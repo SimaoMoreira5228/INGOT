@@ -1,8 +1,8 @@
 const std = @import("std");
-const ir = @import("../../ir/ir.zig");
+const ir = @import("../../ir/mod.zig");
 const dominators = @import("../../analysis/dominators.zig");
 const loops_mod = @import("../../analysis/loops.zig");
-const edit = @import("../edit.zig");
+const edit = @import("../../ir/edit.zig");
 
 const Value = ir.Value;
 const Block = ir.Block;

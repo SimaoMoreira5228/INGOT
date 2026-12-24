@@ -1,5 +1,5 @@
 const std = @import("std");
-const ir = @import("../ir/ir.zig");
+const ir = @import("../ir/mod.zig");
 const dominators = @import("dominators.zig");
 
 const Block = ir.Block;

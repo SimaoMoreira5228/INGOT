@@ -1,5 +1,5 @@
 const std = @import("std");
-const mir = @import("mir.zig");
+const mir = @import("mod.zig");
 
 pub fn computeUseCounts(arena: std.mem.Allocator, func: *const mir.Function) ![]u32 {
     const counts = try arena.alloc(u32, func.vregs.len);
