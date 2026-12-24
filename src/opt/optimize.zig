@@ -7,6 +7,7 @@ const dce = @import("dce.zig");
 const cfg = @import("cfg.zig");
 const mem2reg = @import("mem/mem2reg.zig");
 const memory = @import("mem/memory.zig");
+const scalar_replace = @import("mem/scalar_replace.zig");
 const sccp = @import("sccp.zig");
 const licm = @import("loop/licm.zig");
 const threading = @import("threading.zig");
@@ -180,6 +181,9 @@ pub fn optimizeFunctionWithOptions(
         if (opt_level >= 2) {
             const canonicalized = try canonicalize.canonicalizeLoops(temp, func);
             changed = changed or canonicalized;
+
+            const scalar_replaced = try scalar_replace.replaceLoopScalars(temp, func);
+            changed = changed or scalar_replaced;
         }
 
         const unrolled = try unroll.unrollLoops(temp, func);
