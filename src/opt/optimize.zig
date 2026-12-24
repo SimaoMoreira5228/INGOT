@@ -24,6 +24,7 @@ const loop_vec = @import("../vec/loop.zig");
 const unswitch = @import("loop/unswitch.zig");
 const canonicalize = @import("loop/canonicalize.zig");
 const rotate = @import("loop/rotate.zig");
+const check_version = @import("loop/check_version.zig");
 const vec_unit = @import("vec_unit");
 const loops_mod = @import("../analysis/loops.zig");
 const remarks = @import("../diagnostics/remarks.zig");
@@ -133,6 +134,11 @@ pub fn optimizeFunctionWithOptions(
             changed = changed or hoisted_early;
             const unswitched_early = try unswitch.unswitchLoops(temp, func);
             changed = changed or unswitched_early;
+
+            const pre_checked = try checks.eliminateChecks(temp, func);
+            changed = changed or pre_checked;
+            const versioned = try check_version.versionLoops(temp, func);
+            changed = changed or versioned;
         }
 
         if (opt_level >= 3) {
