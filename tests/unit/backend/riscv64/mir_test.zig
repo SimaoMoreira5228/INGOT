@@ -23,8 +23,10 @@ test "riscv64 mir config exposes generated register pools and isel forms" {
     try std.testing.expectEqual(@as(u64, 8), target.word_size);
     try std.testing.expectEqual(@as(u64, 8), target.frame_alignment);
     try std.testing.expectEqual(@as(u64, 16), target.entry_stack_offset);
-    try std.testing.expectEqual(@as(usize, 8), mir_config.lower_config.max_int_args);
-    try std.testing.expectEqual(@as(usize, 8), mir_config.lower_config.max_float_args);
+    try std.testing.expectEqual(@as(usize, 32), mir_config.lower_config.max_int_args);
+    try std.testing.expectEqual(@as(usize, 32), mir_config.lower_config.max_float_args);
+    try std.testing.expect(mir_config.lower_config.custom_conventions);
+    try std.testing.expect(mir_config.lower_config.tail_calls);
     try std.testing.expectEqual(@as(u32, 16), mir_config.lower_config.max_alloca_alignment);
     try std.testing.expectEqual(@as(u16, 12), mir_config.opt_config.immediate_bits);
 
@@ -144,8 +146,6 @@ test "riscv64 mir support gate rejects unsupported constructs" {
         try std.testing.expect(mir_codegen.supports(func));
     }
 
-    try expectUnsupported(sourceCustom);
-    try expectUnsupported(sourceTail);
     try expectUnsupported(sourceTrap);
     try expectUnsupported(sourceChecked);
     try expectUnsupported(sourceDynamicAlloca);
@@ -156,7 +156,20 @@ test "riscv64 mir support gate rejects unsupported constructs" {
     try expectUnsupported(sourceVector);
     try expectUnsupported(sourceSecret);
     try expectUnsupported(sourceFrameState);
-    try expectUnsupported(sourceCustomCall);
+}
+
+test "riscv64 mir support gate accepts custom conventions and tail calls" {
+    var ctx = try ir.Context.init(std.testing.allocator);
+    defer ctx.deinit();
+    const sources = [_][]const u8{ sourceCustom, sourceTail, sourceCustomCall };
+    for (sources) |source| {
+        const mod = try text.parseModule(std.testing.allocator, &ctx, source);
+        for (mod.functions.items) |func| {
+            try std.testing.expect(mir_codegen.supports(func));
+            const compiled = try codegen.compileModule(std.testing.allocator, mod, .{});
+            freeCompiled(compiled);
+        }
+    }
 }
 
 const sourceCustom =

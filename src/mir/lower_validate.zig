@@ -18,6 +18,8 @@ pub const LowerConfig = struct {
     float_widths: []const u16 = &.{ 32, 64 },
     max_alloca_alignment: u32 = 16,
     vector_gate: ?VectorGate = null,
+    custom_conventions: bool = false,
+    tail_calls: bool = false,
 };
 
 const no_vreg = mir.no_vreg;
@@ -340,9 +342,10 @@ pub fn valueSupported(v: *const Value, config: *const LowerConfig) bool {
             const info = v.extra.call;
             switch (info.cc) {
                 .c => {},
+                .custom => if (!config.custom_conventions) return false,
                 else => return false,
             }
-            if (info.tail) return false;
+            if (info.tail and !config.tail_calls) return false;
             if (v.ty.isTuple()) {
                 if (v.ty.elems.len < 1 or v.ty.elems.len > 2) return false;
                 for (v.ty.elems) |elem| {
@@ -470,6 +473,7 @@ pub fn edgeSupported(edge: ir.Edge) bool {
 pub fn supports(func: *const Function, config: *const LowerConfig) bool {
     switch (func.cc) {
         .c => {},
+        .custom => if (!config.custom_conventions) return false,
         else => return false,
     }
     if (func.ret_type.isTuple()) {

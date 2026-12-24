@@ -439,9 +439,10 @@ fn lowerInst(
             };
             switch (info.cc) {
                 .c => {},
+                .custom => if (!config.custom_conventions) return error.Unsupported,
                 else => return error.Unsupported,
             }
-            if (info.tail) return error.Unsupported;
+            if (info.tail and !config.tail_calls) return error.Unsupported;
             const arg_values: []const *Value = switch (info.callee) {
                 .indirect => blk: {
                     if (v.operands.len == 0) return error.Unsupported;
@@ -465,6 +466,8 @@ fn lowerInst(
                 .ty = ty,
                 .operands = operands,
                 .extra = .{ .call = target },
+                .tail = info.tail,
+                .call_cc = info.cc,
                 .source_loc = v.source_loc,
             };
         },

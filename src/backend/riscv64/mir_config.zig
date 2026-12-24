@@ -231,8 +231,10 @@ pub const target_config = mir_target.Config{
 };
 
 pub const lower_config = mir_lower.LowerConfig{
-    .max_int_args = 8,
-    .max_float_args = 8,
+    .max_int_args = 32,
+    .max_float_args = 32,
+    .custom_conventions = true,
+    .tail_calls = true,
 };
 
 pub const opt_config = mir_opt.Config{

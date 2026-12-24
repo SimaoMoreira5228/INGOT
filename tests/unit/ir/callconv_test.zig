@@ -314,3 +314,69 @@ fn expectInvalidAarch64Conv(clause: []const u8) !void {
     defer ctx.deinit();
     try std.testing.expectError(error.InvalidCallConv, text.parseModule(alloc, &ctx, source));
 }
+test "riscv64 callconv registers canonicalize and validate" {
+    const source =
+        \\callconv @rv on riscv64 {
+        \\  args: a0 s1 t0
+        \\  fp_args: fa0 ft1
+        \\  returns: a1 f10
+        \\  preserved: t3 fs0
+        \\  stack: align 32, no red zone
+        \\}
+    ;
+    var ctx = try ir.Context.init(alloc);
+    defer ctx.deinit();
+    const module = try text.parseModule(alloc, &ctx, source);
+    try verifier.verifyModule(alloc, module);
+    const desc = module.findCallConv("rv", .riscv64).?;
+    try std.testing.expectEqualStrings("x10", desc.args[0]);
+    try std.testing.expectEqualStrings("x9", desc.args[1]);
+    try std.testing.expectEqualStrings("x5", desc.args[2]);
+    try std.testing.expectEqualStrings("f10", desc.fp_args[0]);
+    try std.testing.expectEqualStrings("f1", desc.fp_args[1]);
+    try std.testing.expectEqualStrings("x11", desc.returns[0]);
+    try std.testing.expectEqualStrings("f10", desc.returns[1]);
+    try std.testing.expectEqualStrings("x28", desc.preserved[0]);
+    try std.testing.expectEqualStrings("f8", desc.preserved[1]);
+    try std.testing.expectEqual(@as(u32, 32), desc.stack_align);
+    try std.testing.expect(!desc.red_zone);
+
+    const printed = try text.printModule(alloc, module);
+    defer alloc.free(printed);
+    try std.testing.expect(std.mem.indexOf(u8, printed, "args: x10 x9 x5") != null);
+    try std.testing.expect(std.mem.indexOf(u8, printed, "fp_args: f10 f1") != null);
+    try std.testing.expect(std.mem.indexOf(u8, printed, "returns: x11 f10") != null);
+    try std.testing.expect(std.mem.indexOf(u8, printed, "preserved: x28 f8") != null);
+
+    try expectInvalidRiscv64Conv("args: zero");
+    try expectInvalidRiscv64Conv("args: ra");
+    try expectInvalidRiscv64Conv("args: sp");
+    try expectInvalidRiscv64Conv("args: gp");
+    try expectInvalidRiscv64Conv("args: tp");
+    try expectInvalidRiscv64Conv("args: s0");
+    try expectInvalidRiscv64Conv("args: fp");
+    try expectInvalidRiscv64Conv("args: x32");
+    try expectInvalidRiscv64Conv("args: x01");
+    try expectInvalidRiscv64Conv("args: f0");
+    try expectInvalidRiscv64Conv("args: t0 t0");
+    try expectInvalidRiscv64Conv("fp_args: t0");
+    try expectInvalidRiscv64Conv("fp_args: f32");
+    try expectInvalidRiscv64Conv("returns: sp");
+    try expectInvalidRiscv64Conv("returns: a0 a0");
+    try expectInvalidRiscv64Conv("preserved: sp");
+    try expectInvalidRiscv64Conv("args: t0\n  preserved: t0");
+    try expectInvalidRiscv64Conv("returns: t0\n  preserved: t0");
+    try expectInvalidRiscv64Conv("stack: align 3");
+}
+
+fn expectInvalidRiscv64Conv(clause_raw: []const u8) !void {
+    const source = try std.fmt.allocPrint(alloc,
+        \\callconv @bad on riscv64 {{
+        \\  {s}
+        \\}}
+    , .{clause_raw});
+    defer alloc.free(source);
+    var ctx = try ir.Context.init(alloc);
+    defer ctx.deinit();
+    try std.testing.expectError(error.InvalidCallConv, text.parseModule(alloc, &ctx, source));
+}
