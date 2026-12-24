@@ -152,8 +152,18 @@ fn compileGlobals(
     for (module.globals.items) |global| {
         if (global.is_extern) continue;
         if (global.ty.isVoid()) return error.Unsupported;
-        if (!global.ty.isInt() and !typeSupported(global.ty)) return error.Unsupported;
-        const size: u64 = if (global.ty.isInt()) global.ty.storageSizeBytes() else typeSize(global.ty);
+        const is_vector = global.ty.isVector();
+        if (is_vector) {
+            if (global.ty.scalable) return error.Unsupported;
+        } else if (!global.ty.isInt() and !typeSupported(global.ty)) {
+            return error.Unsupported;
+        }
+        const size: u64 = if (is_vector)
+            global.ty.sizeBytes()
+        else if (global.ty.isInt())
+            global.ty.storageSizeBytes()
+        else
+            typeSize(global.ty);
         if (size == 0) return error.Unsupported;
         const alignment = global.alignment;
         if (alignment == 0 or !std.math.isPowerOfTwo(alignment) or alignment > 4096) return error.Unsupported;

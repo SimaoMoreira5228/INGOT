@@ -157,6 +157,7 @@ fn schedLookup(inst: *const mir.Inst) sched_mod.InstSchedule {
         .const_int, .const_null, .const_float => .LUI,
         .add, .sub, .mul, .and_, .or_, .xor, .shl, .lshr, .ashr => intBinaryId(inst.op, is32),
         .rotl => .SLLI,
+        .popcount, .byteswap => .ADD,
         .udiv, .urem, .udiv_safe, .urem_safe => if (is32) .DIVUW else .DIVU,
         .sdiv, .srem, .sdiv_safe, .srem_safe => if (is32) .DIVW else .DIV,
         .fadd => if (is32) .FADD32 else .FADD64,

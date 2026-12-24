@@ -8,6 +8,7 @@ const mir_isel = @import("mir_isel.zig");
 const mir_vector = @import("mir_vector.zig");
 const mir_gc = @import("mir_gc.zig");
 const mir_atomic = @import("mir_atomic.zig");
+const mir_bit = @import("mir_bit.zig");
 
 fn loadImmToReg(ctx: anytype, reg: encode.Reg, value: u64) !void {
     if (value == 0) {
@@ -123,6 +124,7 @@ pub fn emitInst(ctx: anytype, inst: mir.Inst) !void {
         .const_int, .const_null => try emitConstInt(ctx, inst),
         .const_float => try emitConstFloat(ctx, inst),
         .rotl => try emitRotate(ctx, inst),
+        .popcount, .byteswap => try mir_bit.emitInst(ctx, inst),
         .add,
         .sub,
         .mul,

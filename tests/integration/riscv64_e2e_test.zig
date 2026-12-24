@@ -184,7 +184,7 @@ test "riscv64 atomic operations run under qemu" {
     try runRiscv64Case(atomics_ir, atomics_harness, 2);
 }
 
-test "riscv64 memory loop idioms lower to libc calls under qemu" {
+test "riscv64 memory and bit idioms run under qemu" {
     try runRiscv64Case(idiom_ir, idiom_harness, 2);
 }
 

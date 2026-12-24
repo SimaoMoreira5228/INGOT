@@ -332,6 +332,26 @@ target x86_64 {
     pattern: (icmp.ne.i8 dst cc) unverified
     asm: "set{cc} {dst}"
   }
+  inst POPCNT32rr(dst: gpr32, src: gpr32) {
+    encode: prefix F3 REX 0F B8 /r(dst, src)
+    sched: alu, lat 3
+    asm: "popcntl {src}, {dst}"
+  }
+  inst POPCNT64rr(dst: gpr64, src: gpr64) {
+    encode: prefix F3 REX.W 0F B8 /r(dst, src)
+    sched: alu, lat 3
+    asm: "popcntq {src}, {dst}"
+  }
+  inst BSWAP32r(reg: gpr32) {
+    encode: REX 0F C8+r(reg)
+    sched: alu, lat 1
+    asm: "bswapl {reg}"
+  }
+  inst BSWAP64r(reg: gpr64) {
+    encode: REX.W 0F C8+r(reg)
+    sched: alu, lat 1
+    asm: "bswapq {reg}"
+  }
   inst ROL64ri8(reg: gpr64 = src1, amount: u8) {
     encode: REX.W C1 /0(reg) imm8(amount)
     flags: writes [CF OF]

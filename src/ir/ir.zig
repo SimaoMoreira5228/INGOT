@@ -42,6 +42,8 @@ pub const Op = enum {
     shl,
     lshr,
     ashr,
+    popcount,
+    byteswap,
 
     fadd,
     fsub,

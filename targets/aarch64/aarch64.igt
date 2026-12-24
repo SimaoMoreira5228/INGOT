@@ -254,6 +254,21 @@ target aarch64 {
     sched: alu, lat 1
     asm: "extr {rd:zreg}, {rn:zreg}, {rm:zreg}, {lsb}"
   }
+  inst REV16W(rd: gpr32, rn: gpr32) {
+    encode: 0x5AC00400 | rd@0:5 | rn@5:5
+    sched: alu, lat 1
+    asm: "rev16 {rd:zreg}, {rn:zreg}"
+  }
+  inst REV32W(rd: gpr32, rn: gpr32) {
+    encode: 0x5AC00800 | rd@0:5 | rn@5:5
+    sched: alu, lat 1
+    asm: "rev {rd:zreg}, {rn:zreg}"
+  }
+  inst REV64X(rd: gpr, rn: gpr) {
+    encode: 0xDAC00C00 | rd@0:5 | rn@5:5
+    sched: alu, lat 1
+    asm: "rev {rd:zreg}, {rn:zreg}"
+  }
   inst ASR64rr(rd: gpr, rn: gpr, rm: gpr) {
     encode: 0x9AC02800 | rd@0:5 | rn@5:5 | rm@16:5
     sched: alu, lat 1

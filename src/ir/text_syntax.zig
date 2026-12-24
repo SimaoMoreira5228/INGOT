@@ -124,6 +124,12 @@ pub fn binaryIntOp(text: []const u8) ?ir.Op {
     return null;
 }
 
+pub fn unaryIntOp(text: []const u8) ?ir.Op {
+    if (eq(text, "popcount")) return .popcount;
+    if (eq(text, "byteswap")) return .byteswap;
+    return null;
+}
+
 pub fn binaryFloatOp(text: []const u8) ?ir.Op {
     if (eq(text, "fadd")) return .fadd;
     if (eq(text, "fsub")) return .fsub;

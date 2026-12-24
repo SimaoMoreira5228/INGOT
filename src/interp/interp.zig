@@ -200,6 +200,8 @@ fn evalScalarOrVectorOp(alloc: std.mem.Allocator, results: []?Result, v: *ir.Val
         .shl,
         .lshr,
         .ashr,
+        .popcount,
+        .byteswap,
         .udiv_safe,
         .sdiv_safe,
         .urem_safe,
@@ -285,6 +287,7 @@ fn evalScalarOp(alloc: std.mem.Allocator, results: []?Result, v: *ir.Value) Erro
             }
             break :blk try val.evalIntShift(results, v);
         },
+        .popcount, .byteswap => val.evalIntUnary(results, v),
         .fadd, .fsub, .fmul, .fdiv => val.evalFloatBinary(results, v),
         .fneg, .fabs => val.evalFloatUnary(results, v),
         .icmp => blk: {

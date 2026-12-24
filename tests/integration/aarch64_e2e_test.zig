@@ -187,6 +187,6 @@ test "aarch64 atomic operations run under qemu" {
     try runAarch64CaseOptions(atomics_ir, atomics_harness, .{ .opt_level = 2 });
 }
 
-test "aarch64 memory loop idioms lower to libc calls under qemu" {
+test "aarch64 memory and bit idioms run under qemu" {
     try runAarch64CaseOptions(idiom_ir, idiom_harness, .{ .opt_level = 2 });
 }

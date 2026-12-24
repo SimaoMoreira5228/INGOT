@@ -17,6 +17,7 @@ const parsePredicate = syntax.parsePredicate;
 const parseCallingConvention = syntax.parseCallingConvention;
 const binaryIntOp = syntax.binaryIntOp;
 const binaryFloatOp = syntax.binaryFloatOp;
+const unaryIntOp = syntax.unaryIntOp;
 const unaryFloatOp = syntax.unaryFloatOp;
 const conversionOp = syntax.conversionOp;
 
@@ -171,6 +172,14 @@ fn parseInstructionBody(
         const b = try p.parseTypedOperand(func, block, ty);
         const flags = try p.parseFlags();
         const ops = [_]*ir.Value{ a, b };
+        return p.finishValue(func, block, lhs, op, ty, &ops, flags, .none);
+    }
+    if (unaryIntOp(root)) |op| {
+        if (rest.len == 0) return error.InvalidType;
+        const ty = try p.resolveType(rest);
+        const x = try p.parseTypedOperand(func, block, ty);
+        const flags = try p.parseFlags();
+        const ops = [_]*ir.Value{x};
         return p.finishValue(func, block, lhs, op, ty, &ops, flags, .none);
     }
     if (unaryFloatOp(root)) |op| {

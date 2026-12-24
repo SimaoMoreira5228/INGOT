@@ -9,6 +9,7 @@ const Value = ir.Value;
 
 const ScalarOp = enum {
     int_binary,
+    int_unary,
     int_div,
     int_shift,
     safe_div,
@@ -67,6 +68,7 @@ fn classify(op: ir.Op) ?ScalarOp {
         .add, .sub, .mul, .and_, .or_, .xor => .int_binary,
         .udiv, .sdiv, .urem, .srem => .int_div,
         .shl, .lshr, .ashr => .int_shift,
+        .popcount, .byteswap => .int_unary,
         .udiv_safe, .sdiv_safe, .urem_safe, .srem_safe => .safe_div,
         .fadd, .fsub, .fmul, .fdiv => .float_binary,
         .fneg, .fabs => .float_unary,
@@ -89,6 +91,7 @@ fn evaluate(
 ) val.Error!val.Result {
     return switch (group) {
         .int_binary => val.evalIntBinary(results, v),
+        .int_unary => val.evalIntUnary(results, v),
         .int_div => val.evalIntDiv(results, v),
         .int_shift => val.evalIntShift(results, v),
         .safe_div => checked.evalSafeDiv(temp, results, v),
