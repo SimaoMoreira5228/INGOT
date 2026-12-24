@@ -74,6 +74,7 @@ test {
     _ = @import("tests/unit/opt/jit_opt_test.zig");
     _ = @import("tests/unit/opt/legalize_test.zig");
     _ = @import("tests/unit/opt/loop/canonicalize_rotate_test.zig");
+    _ = @import("tests/unit/opt/loop/check_version_test.zig");
     _ = @import("tests/unit/opt/loop/licm_test.zig");
     _ = @import("tests/unit/opt/loop/runtime_unroll_pipeline_test.zig");
     _ = @import("tests/unit/opt/loop/runtime_unroll_test.zig");

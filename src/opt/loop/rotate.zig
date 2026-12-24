@@ -5,6 +5,7 @@ const dominators = @import("../../analysis/dominators.zig");
 const edit = @import("../edit.zig");
 const unroll = @import("unroll.zig");
 const loop_memory = @import("../../vec/loop_memory.zig");
+const check_version = @import("check_version.zig");
 
 const Value = ir.Value;
 const Block = ir.Block;
@@ -99,6 +100,7 @@ fn matchRotation(
             if (std.mem.startsWith(u8, name, "__ingot_runtime_unroll")) return null;
             if (std.mem.startsWith(u8, name, loop_memory.marker_prefix)) return null;
             if (std.mem.startsWith(u8, name, "__ingot_bit_idiom")) return null;
+            if (std.mem.startsWith(u8, name, check_version.fast_prefix)) return null;
         }
         if (!dom.dominatesId(header.id, block.id)) return null;
         if (block != header) {
