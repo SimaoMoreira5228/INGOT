@@ -7,6 +7,7 @@ pub const gcm = @import("gcm.zig");
 pub const gcm_schedule = @import("gcm_schedule.zig");
 pub const inliner = @import("inline.zig");
 pub const inline_remarks = @import("inline_remarks.zig");
+pub const overflow = @import("overflow.zig");
 pub const reassociate = @import("reassociate.zig");
 pub const rewrite = @import("rewrite.zig");
 pub const safepoint_polls = @import("safepoint_polls.zig");

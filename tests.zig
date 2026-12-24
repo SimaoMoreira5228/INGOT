@@ -71,6 +71,7 @@ test {
     _ = @import("tests/unit/opt/idiom/bit_test.zig");
     _ = @import("tests/unit/opt/idiom/idiom_test.zig");
     _ = @import("tests/unit/opt/passes/inline_test.zig");
+    _ = @import("tests/unit/opt/passes/overflow_test.zig");
     _ = @import("tests/unit/opt/jit_opt_test.zig");
     _ = @import("tests/unit/opt/legalize/legalize_test.zig");
     _ = @import("tests/unit/opt/loop/canonicalize_rotate_test.zig");
