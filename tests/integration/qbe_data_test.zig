@@ -48,3 +48,23 @@ test "data references to symbols become global relocations" {
     try std.testing.expectEqual(@as(i64, 1), table.relocs[1].addend);
     try std.testing.expectEqualStrings("text", table.relocs[1].symbol);
 }
+
+test "a variadic call keeps the position of its ellipsis" {
+    var ctx = try ir.Context.init(std.testing.allocator);
+    defer ctx.deinit();
+    const module = try qbe.importModule(std.testing.allocator, &ctx,
+        \\export function w $main() {
+        \\@start
+        \\  %r =w call $printf(l 0, ..., d d_1.5)
+        \\  ret %r
+        \\}
+    );
+    const entry = module.findFunction("main").?.entry.?;
+    var current = entry.first;
+    while (current) |value| : (current = value.next) {
+        if (value.op != .call) continue;
+        try std.testing.expectEqual(@as(?u32, 1), value.extra.call.named_args);
+        return;
+    }
+    return error.TestUnexpectedResult;
+}

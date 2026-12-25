@@ -145,6 +145,9 @@ fn verifyCallStructs(module: *const ir.Module, call: *const Value) !void {
     const args = call.operands[first_arg..];
     if (info.args_abi.len != 0 and info.args_abi.len != args.len) return error.InvalidCall;
     if (info.result_layout != null and !call.ty.isPtr()) return error.TypeMismatch;
+    if (info.named_args) |named| {
+        if (named > args.len or info.tail or info.cc != .c) return error.InvalidCall;
+    }
     for (info.args_abi, 0..) |abi, i| {
         if (abi.layout != null and !args[i].ty.isPtr()) return error.TypeMismatch;
     }

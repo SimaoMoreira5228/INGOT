@@ -43,6 +43,7 @@ pub const Inst = struct {
     operands: []const Operand = &.{},
     phi: []const PhiIncoming = &.{},
     call_args: []const CallArg = &.{},
+    named_args: ?u32 = null,
     targets: []const []const u8 = &.{},
 };
 
@@ -334,6 +335,7 @@ fn parseInst(p: *Parser, alloc: std.mem.Allocator) Error!Inst {
             .op = op,
             .operands = try oneOperand(alloc, call.callee),
             .call_args = call.args,
+            .named_args = call.named_args,
         };
     }
 
@@ -420,6 +422,7 @@ fn parseAssignment(p: *Parser, alloc: std.mem.Allocator) Error!Inst {
             .op = op,
             .operands = try oneOperand(alloc, call.callee),
             .call_args = call.args,
+            .named_args = call.named_args,
         };
     }
 
@@ -450,6 +453,7 @@ fn parseAssignment(p: *Parser, alloc: std.mem.Allocator) Error!Inst {
 const ParsedCall = struct {
     callee: Operand,
     args: []CallArg,
+    named_args: ?u32,
 };
 
 fn parseCall(p: *Parser, alloc: std.mem.Allocator) Error!ParsedCall {
@@ -457,6 +461,7 @@ fn parseCall(p: *Parser, alloc: std.mem.Allocator) Error!ParsedCall {
     _ = try p.expect(.lparen);
 
     var args: std.ArrayList(CallArg) = .empty;
+    var named_args: ?u32 = null;
     while (true) {
         const tok = p.peek();
         if (tok.kind == .eof) return error.UnexpectedEof;
@@ -466,6 +471,7 @@ fn parseCall(p: *Parser, alloc: std.mem.Allocator) Error!ParsedCall {
         }
         if (tok.kind == .ellipsis) {
             _ = p.next();
+            named_args = @intCast(args.items.len);
             if (p.peek().kind == .comma) _ = p.next();
             continue;
         }
@@ -499,6 +505,7 @@ fn parseCall(p: *Parser, alloc: std.mem.Allocator) Error!ParsedCall {
     return .{
         .callee = callee,
         .args = try args.toOwnedSlice(alloc),
+        .named_args = named_args,
     };
 }
 

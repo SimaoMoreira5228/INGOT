@@ -63,6 +63,6 @@ pub fn writeArgAbi(writer: *format.Writer, abi: ir.ArgAbi, indices: *const Layou
 pub fn readArgAbi(reader: *format.Reader, module: *const ir.Module) !ir.ArgAbi {
     const layout = try readReference(reader, module);
     const place = try reader.readU8();
-    if (place > @backingInt(ir.ArgPlace.result_register)) return error.InvalidArgPlace;
+    if (place > @backingInt(ir.ArgPlace.integer)) return error.InvalidArgPlace;
     return .{ .layout = layout, .place = @fromBackingInt(@intCast(place)) };
 }

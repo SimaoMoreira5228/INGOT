@@ -67,6 +67,8 @@ pub const CallInfo = struct {
     nogc: bool = false,
     // NOTE: either empty or one entry per argument, not counting an indirect callee.
     args_abi: []const ArgAbi = &.{},
+    // NOTE: set on a variadic call, to the number of arguments the callee names.
+    named_args: ?u32 = null,
     result_layout: ?*const StructLayout = null,
 };
 

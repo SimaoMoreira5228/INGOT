@@ -400,6 +400,8 @@ pub const Parser = struct {
             abi.place = .stack;
         } else if (self.matchIdent("inresult")) {
             abi.place = .result_register;
+        } else if (self.matchIdent("asinteger")) {
+            abi.place = .integer;
         }
         return abi;
     }

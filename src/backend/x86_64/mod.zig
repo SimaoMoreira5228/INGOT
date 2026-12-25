@@ -1,5 +1,5 @@
 const std = @import("std");
-const struct_args = @import("../../opt/legalize/struct_args.zig");
+const abi_args = @import("../../opt/legalize/abi_args.zig");
 const ir = @import("../../ir/mod.zig");
 const types = @import("../../ir/types.zig");
 const verifier = @import("../../ir/verifier.zig");
@@ -44,7 +44,7 @@ fn targetVecUnit() ?*const vec_unit.VecUnit {
 
 pub fn compileModule(gpa: std.mem.Allocator, module: *ir.Module, options: CompileOptions) Error!CompiledModule {
     try verifier.verifyModule(gpa, module);
-    try struct_args.lowerModule(module, .x86_64);
+    try abi_args.lowerModule(module, .x86_64);
     if (options.opt_level > 0) {
         try opt.optimizeModuleWithVecUnit(gpa, module, options.opt_level, targetVecUnit());
     }
@@ -230,7 +230,7 @@ fn compileFunction(
             hardening,
         );
     }
-    if (struct_args.needsMirBackend(func)) return error.Unsupported;
+    if (abi_args.needsMirBackend(func)) return error.Unsupported;
 
     var custom: ?abi.Convention = null;
     switch (func.cc) {

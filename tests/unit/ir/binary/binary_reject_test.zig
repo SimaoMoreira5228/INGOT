@@ -68,7 +68,7 @@ test "binary rejects unknown tags and invalid types" {
     const bad_pred = [_]u8{200};
     try expectRawError(error.InvalidCmpPred, .{ .values = &.{.{ .extra_tag = 3, .extra_payload = &bad_pred }} });
 
-    const bad_callee = [_]u8{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 200 };
+    const bad_callee = [_]u8{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 200 };
     try expectRawError(error.InvalidCalleeTag, .{ .values = &.{.{ .op_tag = @backingInt(ir.Op.call), .extra_tag = 6, .extra_payload = &bad_callee }} });
 
     var type_writer = format.Writer.init(alloc);

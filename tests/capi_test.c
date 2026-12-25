@@ -287,6 +287,7 @@ int main(void) {
     assert(ig_call_set_arg_struct(forward_builder, kept, 0, layout) == IG_OK);
     assert(ig_call_set_arg_struct(forward_builder, kept, 1, layout) != IG_OK);
     assert(ig_call_set_result_struct(forward_builder, kept, layout) == IG_OK);
+    assert(ig_call_set_variadic(forward_builder, kept, 2) != IG_OK);
     assert(ig_builder_ret(forward_builder, kept) == IG_OK);
     assert(ig_module_verify(struct_mod) == IG_OK);
 

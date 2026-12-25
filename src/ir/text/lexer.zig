@@ -15,6 +15,7 @@ pub const Kind = enum {
     rbracket,
     equal,
     arrow,
+    ellipsis,
     string,
     eof,
 };
@@ -107,6 +108,11 @@ pub fn tokenize(gpa: std.mem.Allocator, source: []const u8) Error![]Token {
             ',' => {
                 try appendToken(&tokens, gpa, .comma, source[i..i], token_line, token_column);
                 i += 1;
+            },
+            '.' => {
+                if (i + 2 >= source.len or source[i + 1] != '.' or source[i + 2] != '.') return error.InvalidToken;
+                try appendToken(&tokens, gpa, .ellipsis, source[i .. i + 3], token_line, token_column);
+                i += 3;
             },
             '(' => {
                 try appendToken(&tokens, gpa, .lparen, source[i..i], token_line, token_column);

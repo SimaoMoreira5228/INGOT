@@ -7,6 +7,7 @@ pub fn writeArgAbi(printer: *Printer, abi: ir.ArgAbi) !void {
         .assigned => {},
         .stack => try printer.write(" onstack"),
         .result_register => try printer.write(" inresult"),
+        .integer => try printer.write(" asinteger"),
     }
 }
 

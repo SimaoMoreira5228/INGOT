@@ -28,7 +28,8 @@ pub const Assigner = struct {
         };
     }
 
-    pub fn next(self: *Assigner, is_float: bool, mark: ir.ArgPlace) Place {
+    pub fn next(self: *Assigner, floating: bool, mark: ir.ArgPlace) Place {
+        const is_float = floating and mark != .integer;
         if (mark == .result_register) return .result_register;
         if (mark == .stack) {
             self.stack_used += 1;

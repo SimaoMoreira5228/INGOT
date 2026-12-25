@@ -616,9 +616,11 @@ pub const Printer = struct {
         const args = if (first_arg <= value.operands.len) value.operands[first_arg..] else value.operands[0..0];
         for (args, 0..) |arg, i| {
             if (i > 0) try self.write(", ");
+            if (info.named_args != null and info.named_args.? == i) try self.write("..., ");
             try self.writeOperand(arg);
             if (i < info.args_abi.len) try struct_text.writeArgAbi(self, info.args_abi[i]);
         }
+        if (info.named_args != null and info.named_args.? == args.len) try self.write(if (args.len == 0) "..." else ", ...");
         try self.write(")");
     }
 

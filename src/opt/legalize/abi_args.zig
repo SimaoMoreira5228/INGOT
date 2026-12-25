@@ -169,7 +169,7 @@ fn lowerParams(func: *ir.Function, arch: ir.TargetArch, hidden: *?*Value) Error!
             continue;
         };
 
-        const passing = registers.take(struct_layout);
+        const passing = registers.take(struct_layout, true);
         if (passing == .reference) {
             try params.keep(func, param, registers.scalar(param.ty));
             continue;
@@ -251,7 +251,8 @@ fn returnType(ctx: *ir.Context, parts: Parts) Error!*const Type {
     return ctx.typeTuple(elems[0..parts.len]) catch return error.OutOfMemory;
 }
 
-fn usesStructs(info: ir.CallInfo) bool {
+fn needsLowering(info: ir.CallInfo, arch: ir.TargetArch) bool {
+    if (arch == .riscv64 and info.named_args != null) return true;
     if (info.result_layout != null) return true;
     for (info.args_abi) |abi| {
         if (abi.layout != null) return true;
@@ -276,8 +277,9 @@ fn lowerArgument(
     registers: *Registers,
     argument: *Value,
     layout: *const Layout,
+    named: bool,
 ) Error!void {
-    switch (registers.take(layout)) {
+    switch (registers.take(layout, named)) {
         .parts => |parts| {
             if (parts.skips_register) try arguments.add(try cursor.constant(try cursor.intType(8), 0), .assigned);
             for (parts.slice()) |part| {
@@ -331,10 +333,12 @@ fn lowerCall(func: *ir.Function, arch: ir.TargetArch, call: *Value) Error!void {
 
     for (call.operands[first_arg..], 0..) |argument, i| {
         const layout = if (i < info.args_abi.len) info.args_abi[i].layout else null;
+        const named = if (info.named_args) |count| i < count else true;
         if (layout) |struct_layout| {
-            try lowerArgument(&cursor, &arguments, &registers, argument, struct_layout);
+            try lowerArgument(&cursor, &arguments, &registers, argument, struct_layout, named);
         } else {
-            try arguments.add(argument, registers.scalar(argument.ty));
+            const place = if (named) registers.scalar(argument.ty) else registers.unnamed(argument.ty);
+            try arguments.add(argument, place);
         }
     }
 
@@ -395,7 +399,7 @@ pub fn lowerModule(module: *ir.Module, arch: ir.TargetArch) Error!void {
         for (func.blocks.items) |block| {
             var current = block.first;
             while (current) |value| : (current = value.next) {
-                if (value.op == .call and usesStructs(value.extra.call)) try calls.append(gpa, value);
+                if (value.op == .call and needsLowering(value.extra.call, arch)) try calls.append(gpa, value);
             }
         }
 

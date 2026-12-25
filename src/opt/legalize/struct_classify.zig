@@ -137,11 +137,22 @@ pub const Registers = struct {
         return .stack;
     }
 
-    pub fn take(self: *Registers, layout: *const Layout) Passing {
+    // NOTE: LP64D passes every unnamed argument by the integer rules.
+    pub fn unnamed(self: *Registers, ty: *const Type) ir.ArgPlace {
+        if (self.arch != .riscv64 or !ty.isFloat()) return self.scalar(ty);
+        if (self.ints < self.intRegisters()) {
+            self.ints += 1;
+            return .integer;
+        }
+        self.stack += 1;
+        return .stack;
+    }
+
+    pub fn take(self: *Registers, layout: *const Layout, named: bool) Passing {
         return switch (self.arch) {
             .x86_64 => self.takeSystemV(layout),
             .aarch64 => self.takeAapcs64(layout),
-            .riscv64 => self.takeLp64d(layout),
+            .riscv64 => self.takeLp64d(layout, named),
         };
     }
 
@@ -189,14 +200,16 @@ pub const Registers = struct {
         return self.claim(parts);
     }
 
-    fn takeLp64d(self: *Registers, layout: *const Layout) Passing {
+    fn takeLp64d(self: *Registers, layout: *const Layout, named: bool) Passing {
         if (riscvFloatParts(layout)) |parts| {
-            if (self.fits(parts)) return self.claim(parts);
+            if (named and self.fits(parts)) return self.claim(parts);
         }
         if (layout.size > 16) return .reference;
         if (self.ints == self.intRegisters()) return .memory;
 
-        var parts = Parts{};
+        // NOTE: an unnamed argument aligned to 16 bytes starts in an even register.
+        var parts = Parts{ .skips_register = !named and layout.alignment >= 16 and self.ints % 2 != 0 };
+        if (parts.skips_register) self.ints += 1;
         for (0..wordCount(layout)) |word| {
             var part = wordPart(layout, @intCast(word));
             if (self.ints < self.intRegisters()) {
@@ -214,7 +227,7 @@ pub const Registers = struct {
 // NOTE: null means the result is written through a pointer the caller provides.
 pub fn resultParts(arch: ir.TargetArch, layout: *const Layout) ?Parts {
     var registers = Registers{ .arch = arch };
-    return switch (registers.take(layout)) {
+    return switch (registers.take(layout, true)) {
         .parts => |parts| parts,
         .memory, .reference => null,
     };

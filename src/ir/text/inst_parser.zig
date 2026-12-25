@@ -647,10 +647,19 @@ fn parseCall(p: *Parser, func: *ir.Function, block: *ir.Block, lhs: ?[]const u8,
     var args_abi: std.ArrayList(ir.ArgAbi) = .empty;
     defer args_abi.deinit(p.gpa);
     var marked = false;
+    var named_args: ?u32 = null;
+    var passed: u32 = 0;
     _ = try p.expect(.lparen);
     if (!p.check(.rparen)) {
         while (true) {
+            if (p.match(.ellipsis)) {
+                if (named_args != null) return error.UnexpectedToken;
+                named_args = passed;
+                if (!p.match(.comma)) break;
+                continue;
+            }
             const arg = try p.parseOperand();
+            passed += 1;
             try operands.append(p.gpa, arg);
             const abi = try p.parseArgAbi();
             marked = marked or abi.layout != null or abi.place != .assigned;
@@ -684,6 +693,7 @@ fn parseCall(p: *Parser, func: *ir.Function, block: *ir.Block, lhs: ?[]const u8,
         .nogc = nogc,
         .args_abi = if (marked) try p.ctx.alloc.dupe(ir.ArgAbi, args_abi.items) else &.{},
         .result_layout = result_abi.layout,
+        .named_args = named_args,
     } };
     return p.finishValue(func, block, lhs, .call, ret_ty.?, operands.items, .{}, extra);
 }

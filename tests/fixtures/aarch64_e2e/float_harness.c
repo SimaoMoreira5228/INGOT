@@ -1,3 +1,4 @@
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
@@ -50,6 +51,18 @@ extern struct triple keep_triple(struct triple);
 extern struct wide keep_wide(int64_t, struct wide);
 extern struct pair late_pair(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, struct pair, int64_t);
 extern struct wide through_structs(struct wide, struct pair);
+
+extern double call_variadic(double, int64_t, double);
+
+double sum_variadic(int count, ...) {
+    va_list args;
+    va_start(args, count);
+    double first = va_arg(args, double);
+    int64_t second = va_arg(args, int64_t);
+    double third = va_arg(args, double);
+    va_end(args);
+    return count + first * 100 + (double)second * 10 + third;
+}
 
 int main(void) {
     CHECK(f64ops(3.0, 2.0) == 2.0, 1);
@@ -139,6 +152,7 @@ int main(void) {
     if (split.a != 40 || split.b != 41) return 94;
     struct wide twice = through_structs((struct wide){ 7, 8, 9 }, (struct pair){ 1, 2 });
     if (twice.a != 7 || twice.b != 8 || twice.c != 9) return 95;
+    if (call_variadic(1.5, 7, 0.25) != 3 + 150.0 + 70.0 + 0.25) return 96;
     printf("ok\n");
     return 0;
 }

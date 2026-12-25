@@ -339,6 +339,8 @@ IG_API ig_value *ig_call_indirect_custom(
 );
 
 IG_API ig_status ig_call_set_nogc(ig_builder *b, ig_value *call);
+/* Marks a call to a variadic function. named_count is how many parameters the callee names. */
+IG_API ig_status ig_call_set_variadic(ig_builder *b, ig_value *call, uint32_t named_count);
 
 /* A struct passed by value is declared once per module. The values that carry it stay pointers. */
 typedef struct ig_field {

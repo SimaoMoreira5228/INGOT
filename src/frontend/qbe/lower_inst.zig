@@ -517,10 +517,12 @@ fn lowerCall(env: *Env, block: *Block, inst: parser.Inst) Error!*Value {
         if (args.items.len != target.params.items.len) return error.ArgumentCountMismatch;
     }
 
-    if (indirect_target) |fn_ptr| {
-        return try env.b.callIndirect(fn_ptr, args.items, ret_ty, .c);
-    }
-    return try env.b.call(callee, args.items, ret_ty, .c);
+    const call = if (indirect_target) |fn_ptr|
+        try env.b.callIndirect(fn_ptr, args.items, ret_ty, .c)
+    else
+        try env.b.call(callee, args.items, ret_ty, .c);
+    call.extra.call.named_args = inst.named_args;
+    return call;
 }
 
 fn inferArgType(env: *Env, operand: parser.Operand) Error!*const Type {

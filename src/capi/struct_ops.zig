@@ -101,3 +101,14 @@ pub export fn ig_call_set_result_struct(
     value.extra.call.result_layout = carried;
     return .ok;
 }
+
+pub export fn ig_call_set_variadic(builder: ?*capi.Builder, call: ?*ir.Value, named_count: u32) Status {
+    if (builder == null) return .invalid_argument;
+    const value = call orelse return .invalid_argument;
+    if (value.op != .call) return .invalid_argument;
+
+    const first: usize = if (value.extra.call.callee == .indirect) 1 else 0;
+    if (named_count > value.operands.len - first) return .invalid_argument;
+    value.extra.call.named_args = named_count;
+    return .ok;
+}

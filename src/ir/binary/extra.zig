@@ -52,6 +52,7 @@ pub fn encodeExtra(
             try writer.writeBool(info.tail);
             try writer.writeBool(info.nogc);
             try struct_codec.writeReference(writer, info.result_layout, &tables.layouts);
+            try writer.writeU32(if (info.named_args) |named| named + 1 else 0);
             try writer.writeCount(info.args_abi.len);
             for (info.args_abi) |abi| {
                 try struct_codec.writeArgAbi(writer, abi, &tables.layouts);
@@ -193,6 +194,7 @@ pub fn readExtra(
             const tail = try reader.readBool();
             const nogc = try reader.readBool();
             const result_layout = try struct_codec.readReference(reader, module);
+            const named = try reader.readU32();
             const args_abi = try ctx.alloc.alloc(ir.ArgAbi, try reader.readCount(5));
             for (args_abi) |*abi| {
                 abi.* = try struct_codec.readArgAbi(reader, module);
@@ -221,6 +223,7 @@ pub fn readExtra(
                 .nogc = nogc,
                 .args_abi = args_abi,
                 .result_layout = result_layout,
+                .named_args = if (named == 0) null else named - 1,
             } } };
         },
         15 => return .{ .resolved = .{ .param_abi = try struct_codec.readArgAbi(reader, module) } },

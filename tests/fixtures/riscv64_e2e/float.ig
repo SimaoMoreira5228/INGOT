@@ -315,3 +315,10 @@ entry:
   %r = call.ptr byval @wide @keep_wide(%z, %s byval @wide)
   ret %r
 }
+
+func @call_variadic(%a: f64, %b: i64, %c: f64) -> f64 {
+entry:
+  %n = const.i32 3
+  %r = call.f64 @sum_variadic(%n, ..., %a, %b, %c)
+  ret %r
+}
