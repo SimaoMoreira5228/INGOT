@@ -181,6 +181,45 @@ const crc_source =
     \\}
 ;
 
+const crc_boolean_source =
+    \\func @crc_byte(%state: i32, %byte: i32) -> i32 {
+    \\entry:
+    \\  %zero = const.i32 0
+    \\  %one = const.i32 1
+    \\  %eight = const.i32 8
+    \\  %poly = const.i32 -306674912
+    \\  %start = xor.i32 %state, %byte
+    \\  br loop(%zero, %start)
+    \\loop(%k: i32, %s: i32):
+    \\  %less = icmp.ult.i32 %k, %eight
+    \\  %wide = zext.i32 %less
+    \\  %cond = icmp.ne.i32 %wide, %zero
+    \\  brif %cond, body, exit(%s)
+    \\body:
+    \\  %masked = and.i32 %s, %one
+    \\  %is_set = icmp.ne.i32 %masked, %zero
+    \\  %shifted = lshr.i32 %s, %one
+    \\  %xored = xor.i32 %shifted, %poly
+    \\  %next = select %is_set, %xored, %shifted
+    \\  br latch
+    \\latch:
+    \\  %nextk = add.i32 %k, %one
+    \\  br loop(%nextk, %next)
+    \\exit(%r: i32):
+    \\  ret %r
+    \\}
+;
+
+test "recognizes a CRC loop with a widened condition and keeps its table local" {
+    var ctx = try ir.Context.init(alloc);
+    defer ctx.deinit();
+    const module = try parseValid(&ctx, crc_boolean_source);
+    try optimizeChecked(module, 2);
+
+    const table = module.global_map.get("__ingot_crc_32_edb88320_r") orelse return error.MissingTable;
+    try std.testing.expectEqual(ir.Linkage.local, table.linkage);
+}
+
 fn referenceCrcByte(state: u32, byte: u32) u32 {
     var crc = state ^ byte;
     var round: usize = 0;

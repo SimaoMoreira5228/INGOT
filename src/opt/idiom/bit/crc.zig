@@ -373,7 +373,7 @@ fn globalForCrcTable(
     defer temp.free(name);
 
     if (func.module.global_map.get(name)) |existing| {
-        if (!existing.is_const or existing.is_extern) return null;
+        if (!existing.is_const or existing.is_extern or existing.linkage != .local) return null;
         if (existing.alignment != bytes_per or !existing.ty.eql(table_ty)) return null;
         const init = existing.init orelse return null;
         if (init.len != table.len or !std.mem.eql(u8, init, table)) return null;
@@ -382,6 +382,7 @@ fn globalForCrcTable(
 
     const global = func.module.createGlobal(name, table_ty, false) catch return error.OutOfMemory;
     global.is_const = true;
+    global.linkage = .local;
     global.alignment = @intCast(bytes_per);
     global.init = ctx.alloc.dupe(u8, table) catch return error.OutOfMemory;
     return global;

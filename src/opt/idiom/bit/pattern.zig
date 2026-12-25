@@ -123,6 +123,8 @@ pub fn allowedPureOp(value: *const Value) bool {
         .ashr,
         .popcount,
         .byteswap,
+        .zext,
+        .trunc,
         => true,
         else => false,
     };
