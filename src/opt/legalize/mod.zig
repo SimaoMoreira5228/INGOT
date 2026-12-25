@@ -1,4 +1,5 @@
 const std = @import("std");
+const checked = @import("checked.zig");
 const ir = @import("../../ir/mod.zig");
 const redundant_masks = @import("../passes/redundant_masks.zig");
 const switch_lowering = @import("switch.zig");
@@ -145,6 +146,7 @@ pub fn legalizeModule(
     var changed = try builtin_callconv.lowerBuiltinConventions(module, config.arch);
     for (module.functions.items) |func| {
         if (try switch_lowering.lowerSwitches(func)) changed = true;
+        if (try checked.lowerNullChecks(func)) changed = true;
         // NOTE: register allocation assumes every block can be reached, also at -O0.
         if (try dropUnreachableBlocks(gpa, func)) changed = true;
         if (try legalizeFunction(gpa, func, config)) changed = true;

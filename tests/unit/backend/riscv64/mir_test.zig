@@ -144,7 +144,6 @@ test "riscv64 mir support gate rejects unsupported constructs" {
         try std.testing.expect(mir_codegen.supports(func));
     }
 
-    try expectUnsupported(sourceTrap);
     try expectUnsupported(sourceChecked);
     try expectUnsupported(sourceDynamicAlloca);
     try expectUnsupported(sourceOveralignedAlloca);
@@ -186,15 +185,6 @@ const sourceTail =
     \\entry:
     \\  %r = call.i64 tail @callee(%x)
     \\  ret %r
-    \\}
-;
-
-const sourceTrap =
-    \\func @trap_fn(%p: ptr, %i: i64, %n: i64) -> void {
-    \\entry:
-    \\  check.null %p
-    \\  check.bounds %i, %n
-    \\  trap 7
     \\}
 ;
 
@@ -402,7 +392,7 @@ test "riscv64 mir emits prologue, relocations, and records unreachable traps" {
 test "riscv64 codegen rejects unsupported functions instead of falling back" {
     var ctx = try ir.Context.init(std.testing.allocator);
     defer ctx.deinit();
-    const mod = try text.parseModule(std.testing.allocator, &ctx, sourceTrap);
+    const mod = try text.parseModule(std.testing.allocator, &ctx, sourceSecret);
     try std.testing.expectError(
         error.Unsupported,
         codegen.compileModule(std.testing.allocator, mod, .{}),
