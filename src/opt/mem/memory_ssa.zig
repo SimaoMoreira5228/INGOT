@@ -262,13 +262,9 @@ fn scanBlock(block: *Block, stop: ?*Value, func: *const ir.Function, access: Acc
 
 fn appendSuccessors(block: *const Block, list: *std.ArrayList(*Block), temp: std.mem.Allocator) !void {
     const term = block.last orelse return;
-    switch (term.extra) {
-        .br => |edge| try list.append(temp, edge.block),
-        .brif => |info| {
-            try list.append(temp, info.then_edge.block);
-            try list.append(temp, info.else_edge.block);
-        },
-        else => {},
+    var term_edges = term.edges();
+    while (term_edges.next()) |edge| {
+        try list.append(temp, edge.block);
     }
 }
 

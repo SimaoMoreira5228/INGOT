@@ -41,16 +41,12 @@ fn isRemovableCandidate(v: *const Value) bool {
     return true;
 }
 
-fn addAllUses(counts: []u32, v: *const Value) void {
+fn addAllUses(counts: []u32, v: *Value) void {
     for (v.operands) |operand| increment(counts, operand);
     for (v.frame_state) |operand| increment(counts, operand);
-    switch (v.extra) {
-        .br => |edge| incrementEdge(counts, edge),
-        .brif => |info| {
-            incrementEdge(counts, info.then_edge);
-            incrementEdge(counts, info.else_edge);
-        },
-        else => {},
+    var v_edges = v.edges();
+    while (v_edges.next()) |edge| {
+        incrementEdge(counts, edge.*);
     }
 }
 
@@ -67,20 +63,16 @@ fn increment(counts: []u32, value: *const Value) void {
     counts[id] += 1;
 }
 
-fn releaseAllUses(counts: []u32, v: *const Value, temp: std.mem.Allocator, work: *std.ArrayList(*Value)) !void {
+fn releaseAllUses(counts: []u32, v: *Value, temp: std.mem.Allocator, work: *std.ArrayList(*Value)) !void {
     for (v.operands) |operand| {
         try decrement(counts, operand, temp, work);
     }
     for (v.frame_state) |operand| {
         try decrement(counts, operand, temp, work);
     }
-    switch (v.extra) {
-        .br => |edge| try releaseEdge(counts, edge, temp, work),
-        .brif => |info| {
-            try releaseEdge(counts, info.then_edge, temp, work);
-            try releaseEdge(counts, info.else_edge, temp, work);
-        },
-        else => {},
+    var v_edges = v.edges();
+    while (v_edges.next()) |edge| {
+        try releaseEdge(counts, edge.*, temp, work);
     }
 }
 

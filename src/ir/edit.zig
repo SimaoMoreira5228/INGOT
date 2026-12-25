@@ -67,13 +67,10 @@ pub fn rebuildPreds(func: *ir.Function) !void {
     }
     for (func.blocks.items) |block| {
         const term = block.last orelse continue;
-        switch (term.extra) {
-            .br => |edge| try edge.block.preds.append(alloc, .{ .block = block, .edge = .br }),
-            .brif => |info| {
-                try info.then_edge.block.preds.append(alloc, .{ .block = block, .edge = .then_ });
-                try info.else_edge.block.preds.append(alloc, .{ .block = block, .edge = .else_ });
-            },
-            else => {},
+        var term_edges = term.edges();
+        while (term_edges.next()) |edge| {
+            const index = term_edges.index - 1;
+            try edge.block.preds.append(alloc, .{ .block = block, .edge = term.edgeKind(index) });
         }
     }
 }

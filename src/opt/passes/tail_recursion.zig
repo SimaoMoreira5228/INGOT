@@ -126,13 +126,9 @@ fn useCount(func: *Function, needle: *Value) usize {
             if (operand == needle) count += 1;
         }
 
-        switch (value.extra) {
-            .br => |edge| count += countArgs(edge.args, needle),
-            .brif => |branch| {
-                count += countArgs(branch.then_edge.args, needle);
-                count += countArgs(branch.else_edge.args, needle);
-            },
-            else => {},
+        var value_edges = value.edges();
+        while (value_edges.next()) |edge| {
+            count += countArgs(edge.args, needle);
         }
     }
     return count;

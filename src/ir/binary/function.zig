@@ -457,13 +457,10 @@ fn linkParamsAndBlocks(
 fn rebuildControlFlow(func: *ir.Function) !void {
     for (func.blocks.items) |block| {
         const last = block.last orelse continue;
-        switch (last.extra) {
-            .br => |edge| try func.addPred(edge.block, block, .br),
-            .brif => |info| {
-                try func.addPred(info.then_edge.block, block, .then_);
-                try func.addPred(info.else_edge.block, block, .else_);
-            },
-            else => {},
+        var last_edges = last.edges();
+        while (last_edges.next()) |edge| {
+            const index = last_edges.index - 1;
+            try func.addPred(edge.block, block, last.edgeKind(index));
         }
     }
 }

@@ -129,13 +129,10 @@ pub fn propagate(temp: std.mem.Allocator, func: *ir.Function) error{OutOfMemory}
     for (func.blocks.items) |block| {
         if (block.id >= block_count) continue;
         const term = block.last orelse continue;
-        switch (term.extra) {
-            .br => |edge| try addEdge(temp, value_count, block_count, users, incoming, block.id, 0, edge),
-            .brif => |info| {
-                try addEdge(temp, value_count, block_count, users, incoming, block.id, 0, info.then_edge);
-                try addEdge(temp, value_count, block_count, users, incoming, block.id, 1, info.else_edge);
-            },
-            else => {},
+        var term_edges = term.edges();
+        var slot: u8 = 0;
+        while (term_edges.next()) |edge| : (slot += 1) {
+            try addEdge(temp, value_count, block_count, users, incoming, block.id, slot, edge.*);
         }
     }
 
@@ -604,13 +601,9 @@ const Solver = struct {
         }
         for (self.func.blocks.items) |block| {
             const term = block.last orelse continue;
-            switch (term.extra) {
-                .br => |edge| self.markEdgeUsed(edge),
-                .brif => |info| {
-                    self.markEdgeUsed(info.then_edge);
-                    self.markEdgeUsed(info.else_edge);
-                },
-                else => {},
+            var term_edges = term.edges();
+            while (term_edges.next()) |edge| {
+                self.markEdgeUsed(edge.*);
             }
         }
     }

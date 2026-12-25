@@ -95,13 +95,9 @@ pub fn verifyDominance(gpa: std.mem.Allocator, func: *Function, entry: *Block) E
                 try checkDominated(operand, b, use_order, blocks, dom, n, &defs, reachable);
             }
             if (v.isTerminator()) {
-                switch (v.extra) {
-                    .br => |e| try checkEdgeArgs(e, b, blocks, dom, n, &defs, reachable),
-                    .brif => |info| {
-                        try checkEdgeArgs(info.then_edge, b, blocks, dom, n, &defs, reachable);
-                        try checkEdgeArgs(info.else_edge, b, blocks, dom, n, &defs, reachable);
-                    },
-                    else => {},
+                var v_edges = v.edges();
+                while (v_edges.next()) |edge| {
+                    try checkEdgeArgs(edge.*, b, blocks, dom, n, &defs, reachable);
                 }
             }
             use_order += 1;

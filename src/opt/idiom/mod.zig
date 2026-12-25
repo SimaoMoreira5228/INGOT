@@ -488,13 +488,9 @@ fn hasOutsideLoopUse(func: *Function, loop: *const Loop) bool {
                     if (loops_mod.contains(loop, def_block.id)) return true;
                 }
             }
-            switch (value.extra) {
-                .br => |edge| if (edgeUsesLoopValue(edge, loop)) return true,
-                .brif => |info| {
-                    if (edgeUsesLoopValue(info.then_edge, loop)) return true;
-                    if (edgeUsesLoopValue(info.else_edge, loop)) return true;
-                },
-                else => {},
+            var value_edges = value.edges();
+            while (value_edges.next()) |edge| {
+                if (edgeUsesLoopValue(edge.*, loop)) return true;
             }
         }
     }

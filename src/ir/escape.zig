@@ -23,18 +23,18 @@ fn keepsAddressLocal(user: *const Value, operand: usize) bool {
     };
 }
 
-fn escapes(derived: []const bool, user: *const Value) bool {
+fn escapes(derived: []const bool, user: *Value) bool {
     for (user.operands, 0..) |operand, index| {
         if (derivesFrom(derived, operand) and !keepsAddressLocal(user, index)) return true;
     }
     for (user.frame_state) |operand| {
         if (derivesFrom(derived, operand)) return true;
     }
-    return switch (user.extra) {
-        .br => |edge| anyDerived(derived, edge.args),
-        .brif => |branch| anyDerived(derived, branch.then_edge.args) or anyDerived(derived, branch.else_edge.args),
-        else => false,
-    };
+    var user_edges = user.edges();
+    while (user_edges.next()) |edge| {
+        if (anyDerived(derived, edge.args)) return true;
+    }
+    return false;
 }
 
 // NOTE: a tail call releases the frame first, so no address of it may be reachable by the callee.

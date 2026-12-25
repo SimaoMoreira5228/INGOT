@@ -62,13 +62,9 @@ fn removeUnreachable(temp: std.mem.Allocator, func: *ir.Function) !bool {
 
     while (stack.pop()) |block| {
         const term = block.last orelse continue;
-        switch (term.extra) {
-            .br => |edge| try markReachable(edge.block, reachable, &stack, temp),
-            .brif => |info| {
-                try markReachable(info.then_edge.block, reachable, &stack, temp);
-                try markReachable(info.else_edge.block, reachable, &stack, temp);
-            },
-            else => {},
+        var term_edges = term.edges();
+        while (term_edges.next()) |edge| {
+            try markReachable(edge.block, reachable, &stack, temp);
         }
     }
 

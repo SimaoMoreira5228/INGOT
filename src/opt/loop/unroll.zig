@@ -505,13 +505,9 @@ pub fn hasOutsideUses(func: *Function, loop: *const Loop) bool {
             for (value.frame_state) |operand| {
                 if (definedInLoop(operand, loop)) return true;
             }
-            switch (value.extra) {
-                .br => |edge| if (edgeUsesLoop(edge, loop)) return true,
-                .brif => |info| {
-                    if (edgeUsesLoop(info.then_edge, loop)) return true;
-                    if (edgeUsesLoop(info.else_edge, loop)) return true;
-                },
-                else => {},
+            var value_edges = value.edges();
+            while (value_edges.next()) |edge| {
+                if (edgeUsesLoop(edge.*, loop)) return true;
             }
         }
     }

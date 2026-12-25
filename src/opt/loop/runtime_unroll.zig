@@ -446,13 +446,9 @@ fn replaceOutsideValue(func: *Function, loop: *const Loop, old: *Value, new: *Va
             for (frame_state) |*operand| {
                 if (operand.* == old) operand.* = new;
             }
-            switch (value.extra) {
-                .br => |*edge| replaceInEdgeArgs(edge.args, old, new),
-                .brif => |*info| {
-                    replaceInEdgeArgs(info.then_edge.args, old, new);
-                    replaceInEdgeArgs(info.else_edge.args, old, new);
-                },
-                else => {},
+            var value_edges = value.edges();
+            while (value_edges.next()) |edge| {
+                replaceInEdgeArgs(edge.args, old, new);
             }
         }
     }

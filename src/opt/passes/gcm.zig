@@ -366,13 +366,9 @@ pub fn placeFloatingValues(temp: std.mem.Allocator, func: *ir.Function) !bool {
             for (user.frame_state) |operand| {
                 countUse(operand, block_reachable, candidate, use_count, unreachable_use);
             }
-            switch (user.extra) {
-                .br => |edge| countEdgeUses(edge, block_reachable, candidate, use_count, unreachable_use),
-                .brif => |info| {
-                    countEdgeUses(info.then_edge, block_reachable, candidate, use_count, unreachable_use);
-                    countEdgeUses(info.else_edge, block_reachable, candidate, use_count, unreachable_use);
-                },
-                else => {},
+            var user_edges = user.edges();
+            while (user_edges.next()) |edge| {
+                countEdgeUses(edge.*, block_reachable, candidate, use_count, unreachable_use);
             }
         }
     }
@@ -418,13 +414,9 @@ pub fn placeFloatingValues(temp: std.mem.Allocator, func: *ir.Function) !bool {
             for (user.frame_state) |operand| {
                 fillUse(uses, fill_cursor, movable, operand, user, block);
             }
-            switch (user.extra) {
-                .br => |edge| fillEdgeUses(uses, fill_cursor, movable, edge, user, block),
-                .brif => |info| {
-                    fillEdgeUses(uses, fill_cursor, movable, info.then_edge, user, block);
-                    fillEdgeUses(uses, fill_cursor, movable, info.else_edge, user, block);
-                },
-                else => {},
+            var user_edges = user.edges();
+            while (user_edges.next()) |edge| {
+                fillEdgeUses(uses, fill_cursor, movable, edge.*, user, block);
             }
         }
     }

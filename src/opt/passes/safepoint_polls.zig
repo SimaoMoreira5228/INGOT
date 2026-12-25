@@ -46,15 +46,11 @@ fn containsPoll(block: *const ir.Block) bool {
 
 fn hasBackEdge(func: *const ir.Function, block: *const ir.Block, dom: *const Dominators) bool {
     const term = block.last orelse return false;
-    switch (term.extra) {
-        .br => |edge| return isBackEdgeTarget(func, block, edge.block, dom),
-        .brif => |info| {
-            if (isBackEdgeTarget(func, block, info.then_edge.block, dom)) return true;
-            if (isBackEdgeTarget(func, block, info.else_edge.block, dom)) return true;
-            return false;
-        },
-        else => return false,
+    var term_edges = term.edges();
+    while (term_edges.next()) |edge| {
+        if (isBackEdgeTarget(func, block, edge.block, dom)) return true;
     }
+    return false;
 }
 
 fn isBackEdgeTarget(

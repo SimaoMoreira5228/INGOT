@@ -167,13 +167,9 @@ pub fn outsideUsesReplaceable(func: *Function, loop: *const Loop, replaceable: [
                     if (!isInReplaceable(operand, replaceable)) return false;
                 }
             }
-            switch (value.extra) {
-                .br => |edge| if (!edgeUsesReplaceable(edge, loop, replaceable)) return false,
-                .brif => |info| {
-                    if (!edgeUsesReplaceable(info.then_edge, loop, replaceable)) return false;
-                    if (!edgeUsesReplaceable(info.else_edge, loop, replaceable)) return false;
-                },
-                else => {},
+            var value_edges = value.edges();
+            while (value_edges.next()) |edge| {
+                if (!edgeUsesReplaceable(edge.*, loop, replaceable)) return false;
             }
         }
     }
@@ -203,13 +199,9 @@ pub fn replaceOutsideUses(func: *Function, loop: *const Loop, old: *Value, new: 
             for (frame_state) |*operand| {
                 if (operand.* == old) operand.* = new;
             }
-            switch (value.extra) {
-                .br => |*edge| replaceEdgeArg(edge, old, new),
-                .brif => |*info| {
-                    replaceEdgeArg(&info.then_edge, old, new);
-                    replaceEdgeArg(&info.else_edge, old, new);
-                },
-                else => {},
+            var value_edges = value.edges();
+            while (value_edges.next()) |edge| {
+                replaceEdgeArg(edge, old, new);
             }
         }
     }

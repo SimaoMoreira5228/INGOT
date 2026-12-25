@@ -63,13 +63,9 @@ pub fn removeRedundantMasks(temp: std.mem.Allocator, func: *Function) !bool {
         for (@constCast(value.frame_state)) |*operand| {
             operand.* = resolve(&replacements, operand.*);
         }
-        switch (value.extra) {
-            .br => |*edge| resolveArgs(&replacements, edge.args),
-            .brif => |*branch| {
-                resolveArgs(&replacements, branch.then_edge.args);
-                resolveArgs(&replacements, branch.else_edge.args);
-            },
-            else => {},
+        var value_edges = value.edges();
+        while (value_edges.next()) |edge| {
+            resolveArgs(&replacements, edge.args);
         }
     }
 

@@ -119,6 +119,39 @@ pub const Value = struct {
     pub fn isPure(self: *const Value) bool {
         return self.op.isPure();
     }
+
+    pub fn edgeKind(self: *const Value, index: usize) EdgeKind {
+        if (self.extra == .br) return .br;
+        return if (index == 0) .then_ else .else_;
+    }
+
+    // NOTE: walk control flow through these, so that a new terminator is seen everywhere.
+    pub fn edges(self: *Value) EdgeIterator {
+        return .{ .terminator = self };
+    }
+
+    pub fn edgeAt(self: *Value, index: usize) ?*Edge {
+        return switch (self.extra) {
+            .br => |*edge| if (index == 0) edge else null,
+            .brif => |*branch| switch (index) {
+                0 => &branch.then_edge,
+                1 => &branch.else_edge,
+                else => null,
+            },
+            else => null,
+        };
+    }
+};
+
+pub const EdgeIterator = struct {
+    terminator: *Value,
+    index: usize = 0,
+
+    pub fn next(self: *EdgeIterator) ?*Edge {
+        const edge = self.terminator.edgeAt(self.index) orelse return null;
+        self.index += 1;
+        return edge;
+    }
 };
 
 pub const Block = struct {
@@ -260,13 +293,9 @@ pub const Function = struct {
             for (frame_state) |*fs| {
                 if (fs.* == old) fs.* = new;
             }
-            switch (v.extra) {
-                .br => |*e| replaceInArgs(e.args, old, new),
-                .brif => |*b| {
-                    replaceInArgs(b.then_edge.args, old, new);
-                    replaceInArgs(b.else_edge.args, old, new);
-                },
-                else => {},
+            var v_edges = v.edges();
+            while (v_edges.next()) |edge| {
+                replaceInArgs(edge.args, old, new);
             }
         }
     }

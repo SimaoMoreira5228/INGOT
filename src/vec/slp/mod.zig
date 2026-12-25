@@ -106,16 +106,12 @@ fn blockHasSafepoint(block: *const Block) bool {
     return false;
 }
 
-fn countUses(uses: []u32, value: *const Value) void {
+fn countUses(uses: []u32, value: *Value) void {
     for (value.operands) |operand| incrementUse(uses, operand);
     for (value.frame_state) |operand| incrementUse(uses, operand);
-    switch (value.extra) {
-        .br => |edge| countEdgeUses(uses, edge),
-        .brif => |info| {
-            countEdgeUses(uses, info.then_edge);
-            countEdgeUses(uses, info.else_edge);
-        },
-        else => {},
+    var value_edges = value.edges();
+    while (value_edges.next()) |edge| {
+        countEdgeUses(uses, edge.*);
     }
 }
 

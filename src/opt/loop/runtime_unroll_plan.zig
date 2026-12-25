@@ -48,13 +48,9 @@ pub fn hasUnsupportedOutsideUses(func: *Function, loop: *const Loop, header: *Bl
             for (value.frame_state) |operand| {
                 if (isLoopNonHeaderValue(operand, loop, header)) return true;
             }
-            switch (value.extra) {
-                .br => |edge| if (edgeUsesNonHeader(edge, loop, header)) return true,
-                .brif => |info| {
-                    if (edgeUsesNonHeader(info.then_edge, loop, header)) return true;
-                    if (edgeUsesNonHeader(info.else_edge, loop, header)) return true;
-                },
-                else => {},
+            var value_edges = value.edges();
+            while (value_edges.next()) |edge| {
+                if (edgeUsesNonHeader(edge.*, loop, header)) return true;
             }
         }
     }

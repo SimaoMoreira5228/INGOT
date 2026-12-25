@@ -177,13 +177,9 @@ pub fn countUsesInLoop(func: *Function, loop: *const Loop, header: *Block, targe
                 if (operand == target) count += 1;
             }
             if (block == header) continue;
-            switch (value.extra) {
-                .br => |edge| count += edgeUseCount(edge, target),
-                .brif => |info| {
-                    count += edgeUseCount(info.then_edge, target);
-                    count += edgeUseCount(info.else_edge, target);
-                },
-                else => {},
+            var value_edges = value.edges();
+            while (value_edges.next()) |edge| {
+                count += edgeUseCount(edge.*, target);
             }
         }
     }
@@ -224,13 +220,9 @@ pub fn hasOutsideUseOfBodyValue(func: *Function, loop: *const Loop, header: *Blo
             for (value.frame_state) |operand| {
                 if (isNonHeaderLoopValue(operand, loop, header)) return true;
             }
-            switch (value.extra) {
-                .br => |edge| if (edgeUsesNonHeader(edge, loop, header)) return true,
-                .brif => |info| {
-                    if (edgeUsesNonHeader(info.then_edge, loop, header)) return true;
-                    if (edgeUsesNonHeader(info.else_edge, loop, header)) return true;
-                },
-                else => {},
+            var value_edges = value.edges();
+            while (value_edges.next()) |edge| {
+                if (edgeUsesNonHeader(edge.*, loop, header)) return true;
             }
         }
     }
@@ -269,13 +261,9 @@ pub fn collectLive(
                 for (value.operands) |operand| {
                     try markLiveValue(loop, operand, &live);
                 }
-                switch (value.extra) {
-                    .br => |edge| try markLiveEdge(loop, edge, &live),
-                    .brif => |info| {
-                        try markLiveEdge(loop, info.then_edge, &live);
-                        try markLiveEdge(loop, info.else_edge, &live);
-                    },
-                    else => {},
+                var value_edges = value.edges();
+                while (value_edges.next()) |edge| {
+                    try markLiveEdge(loop, edge.*, &live);
                 }
                 continue;
             }
@@ -315,13 +303,9 @@ pub fn markLiveValue(
     for (value.frame_state) |operand| {
         try markLiveValue(loop, operand, live);
     }
-    switch (value.extra) {
-        .br => |edge| try markLiveEdge(loop, edge, live),
-        .brif => |info| {
-            try markLiveEdge(loop, info.then_edge, live);
-            try markLiveEdge(loop, info.else_edge, live);
-        },
-        else => {},
+    var value_edges = value.edges();
+    while (value_edges.next()) |edge| {
+        try markLiveEdge(loop, edge.*, live);
     }
 }
 
@@ -361,13 +345,9 @@ pub fn addressValueOnlyUsedForAddresses(
         for (user.frame_state) |operand| {
             if (operand == target) return false;
         }
-        switch (user.extra) {
-            .br => |edge| if (edgeUsesValue(edge, target)) return false,
-            .brif => |info| {
-                if (edgeUsesValue(info.then_edge, target)) return false;
-                if (edgeUsesValue(info.else_edge, target)) return false;
-            },
-            else => {},
+        var user_edges = user.edges();
+        while (user_edges.next()) |edge| {
+            if (edgeUsesValue(edge.*, target)) return false;
         }
     }
     return true;

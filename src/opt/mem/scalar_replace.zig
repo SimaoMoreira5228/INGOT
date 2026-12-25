@@ -485,13 +485,10 @@ fn performVersion(
         const block = blocks_by_id[block_id] orelse continue;
         const final = end_value[block_id] orelse return error.InvalidEdge;
         const term = block.last orelse return error.InvalidEdge;
-        switch (term.extra) {
-            .br => |*edge| try fillLoopEdge(edge, loop, param_of_block, final),
-            .brif => |*info| {
-                try fillLoopEdge(&info.then_edge, loop, param_of_block, final);
-                try fillLoopEdge(&info.else_edge, loop, param_of_block, final);
-            },
-            else => return error.InvalidEdge,
+        if (term.edgeAt(0) == null) return error.InvalidEdge;
+        var term_edges = term.edges();
+        while (term_edges.next()) |edge| {
+            try fillLoopEdge(edge, loop, param_of_block, final);
         }
     }
 

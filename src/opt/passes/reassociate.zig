@@ -85,16 +85,12 @@ fn isAssocNode(v: *const Value) bool {
     return true;
 }
 
-fn countUses(uses: []u32, v: *const Value) void {
+fn countUses(uses: []u32, v: *Value) void {
     for (v.operands) |operand| incrementUse(uses, operand);
     for (v.frame_state) |operand| incrementUse(uses, operand);
-    switch (v.extra) {
-        .br => |edge| countEdgeUses(uses, edge),
-        .brif => |info| {
-            countEdgeUses(uses, info.then_edge);
-            countEdgeUses(uses, info.else_edge);
-        },
-        else => {},
+    var v_edges = v.edges();
+    while (v_edges.next()) |edge| {
+        countEdgeUses(uses, edge.*);
     }
 }
 

@@ -344,13 +344,9 @@ const State = struct {
 
             for (self.func.blocks.items) |block| {
                 const term = block.last orelse continue;
-                switch (term.extra) {
-                    .br => |edge| if (edgeUses(edge, tracked_value)) return null,
-                    .brif => |branch| {
-                        if (edgeUses(branch.then_edge, tracked_value)) return null;
-                        if (edgeUses(branch.else_edge, tracked_value)) return null;
-                    },
-                    else => {},
+                var term_edges = term.edges();
+                while (term_edges.next()) |edge| {
+                    if (edgeUses(edge.*, tracked_value)) return null;
                 }
             }
         }
@@ -463,13 +459,9 @@ const RenameContext = struct {
     }
 
     fn fillEdges(self: *RenameContext, term: *Value, current: *Value) void {
-        switch (term.extra) {
-            .br => |*edge| self.fillEdge(edge, current),
-            .brif => |*branch| {
-                self.fillEdge(&branch.then_edge, current);
-                self.fillEdge(&branch.else_edge, current);
-            },
-            else => {},
+        var term_edges = term.edges();
+        while (term_edges.next()) |edge| {
+            self.fillEdge(edge, current);
         }
     }
 
