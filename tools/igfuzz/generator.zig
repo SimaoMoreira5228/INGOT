@@ -1,6 +1,7 @@
 const std = @import("std");
 const floats = @import("floats.zig");
 const conventions = @import("conventions.zig");
+const switches = @import("switches.zig");
 
 const Allocator = std.mem.Allocator;
 
@@ -68,7 +69,7 @@ const Helper = struct {
 };
 
 pub const arithmetic_kinds = [_]Kind{ .i7, .i8, .i16, .i24, .i32, .i64 };
-const arithmetic_ops = [_][]const u8{ "add", "sub", "mul", "and", "or", "xor" };
+pub const arithmetic_ops = [_][]const u8{ "add", "sub", "mul", "and", "or", "xor" };
 const shift_ops = [_][]const u8{ "shl", "lshr", "ashr" };
 const division_roots = [_][]const u8{ "udiv", "sdiv", "urem", "srem" };
 const compare_predicates = [_][]const u8{ "eq", "ne", "slt", "sle", "sgt", "sge", "ult", "ule", "ugt", "uge" };
@@ -115,7 +116,7 @@ fn boundaryValue(rng: *Rng, bits: u7) i64 {
     };
 }
 
-fn randomScalarValue(rng: *Rng, kind: Kind) i64 {
+pub fn randomScalarValue(rng: *Rng, kind: Kind) i64 {
     if (kind != .i1 and rng.chance(1, 3)) return boundaryValue(rng, @intCast(kindBits(kind)));
     return switch (kind) {
         .i1 => @intFromBool(rng.chance(1, 2)),
@@ -145,7 +146,7 @@ pub fn chooseVal(values: []const Val, kind: Kind, rng: *Rng) ?Val {
     return null;
 }
 
-fn cloneValues(alloc: Allocator, values: []const Val) !std.ArrayList(Val) {
+pub fn cloneValues(alloc: Allocator, values: []const Val) !std.ArrayList(Val) {
     var copy: std.ArrayList(Val) = .empty;
     try copy.appendSlice(alloc, values);
     return copy;
@@ -172,13 +173,13 @@ pub const Fn = struct {
         return name;
     }
 
-    fn newLabel(self: *Fn) ![]const u8 {
+    pub fn newLabel(self: *Fn) ![]const u8 {
         const label = try std.fmt.allocPrint(self.alloc, "b{d}", .{self.next_label});
         self.next_label += 1;
         return label;
     }
 
-    fn emitConst(self: *Fn, kind: Kind, value: i64, values: ?*std.ArrayList(Val)) !Val {
+    pub fn emitConst(self: *Fn, kind: Kind, value: i64, values: ?*std.ArrayList(Val)) !Val {
         const name = try self.newName();
         try self.print("    {s} = const.{s} {d}\n", .{ name, kindName(kind), value });
         const value_ref = Val{ .name = name, .kind = kind };
@@ -209,7 +210,7 @@ pub const Fn = struct {
         }
     }
 
-    fn emitScalarOps(self: *Fn, values: *std.ArrayList(Val), count: usize) !void {
+    pub fn emitScalarOps(self: *Fn, values: *std.ArrayList(Val), count: usize) !void {
         var index: usize = 0;
         while (index < count) : (index += 1) {
             try self.emitScalarOp(values);
@@ -338,7 +339,7 @@ pub const Fn = struct {
         try values.append(self.alloc, .{ .name = name, .kind = to_kind });
     }
 
-    fn emitI64Binary(self: *Fn, values: *std.ArrayList(Val), op: []const u8) !Val {
+    pub fn emitI64Binary(self: *Fn, values: *std.ArrayList(Val), op: []const u8) !Val {
         const lhs = try self.pickVal(values, .i64);
         const rhs = try self.pickVal(values, .i64);
         const name = try self.newName();
@@ -433,42 +434,7 @@ pub const Fn = struct {
     }
 };
 
-const max_switch_cases = 12;
-
 // NOTE: arms join in a block parameter, so each path feeds the result.
-fn emitSwitch(f: *Fn, values: *std.ArrayList(Val)) !void {
-    const kind = arithmetic_kinds[f.rng.below(arithmetic_kinds.len)];
-    const selector = try f.pickVal(values, kind);
-    const arm_count = 1 + f.rng.below(4);
-    var labels: std.ArrayList([]const u8) = .empty;
-    for (0..arm_count + 1) |_| {
-        try labels.append(f.alloc, try f.newLabel());
-    }
-    const join_label = try f.newLabel();
-
-    try f.print("    switch {s}, {s}", .{ selector.name, labels.items[arm_count] });
-    var used: std.ArrayList(i64) = .empty;
-    for (0..f.rng.below(max_switch_cases)) |_| {
-        const number = if (f.rng.chance(1, 2)) f.rng.signed(-4, 8) else randomScalarValue(f.rng, kind);
-        if (std.mem.findScalar(i64, used.items, number) != null) continue;
-        try used.append(f.alloc, number);
-        try f.print(", {d} {s}", .{ number, labels.items[f.rng.below(arm_count)] });
-    }
-    try f.write("\n");
-
-    for (labels.items) |label| {
-        try f.print("  {s}:\n", .{label});
-        var arm_values = try cloneValues(f.alloc, values.items);
-        try f.emitScalarOps(&arm_values, f.rng.between(1, 3));
-        const result = try f.emitI64Binary(&arm_values, arithmetic_ops[f.rng.below(arithmetic_ops.len)]);
-        try f.print("    br {s}({s})\n", .{ join_label, result.name });
-    }
-
-    const joined = try f.newName();
-    try f.print("  {s}({s}: i64):\n", .{ join_label, joined });
-    try values.append(f.alloc, .{ .name = joined, .kind = .i64 });
-}
-
 // NOTE: a value that never reaches the result hides whatever was wrong with it. Observing every value also
 // demands every bit, which hides bugs that need unread bits, so only half of the functions do it.
 fn mixAll(f: *Fn, values: []const Val, start: []const u8) ![]const u8 {
@@ -546,7 +512,7 @@ fn generateHelper(alloc: Allocator, out: *std.ArrayList(u8), rng: *Rng, index: u
     const join_param = try f.newName();
     try f.print("  {s}({s}: i64):\n", .{ join_label, join_param });
     try values.append(alloc, .{ .name = join_param, .kind = .i64 });
-    if (rng.chance(1, 2)) try emitSwitch(&f, &values);
+    if (rng.chance(1, 2)) try switches.emitSwitch(&f, &values);
     try f.emitScalarOps(&values, rng.between(1, 3));
     const tail = try f.pickVal(&values, .i64);
     const result = try f.newName();
@@ -606,7 +572,7 @@ fn generateMain(
     }
 
     try f.emitScalarOps(&values, rng.between(4, 8));
-    if (rng.chance(1, 2)) try emitSwitch(&f, &values);
+    if (rng.chance(1, 2)) try switches.emitSwitch(&f, &values);
 
     for (helpers) |helper| {
         const name = try f.newName();

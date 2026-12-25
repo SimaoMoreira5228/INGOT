@@ -11,6 +11,7 @@ const remarks = @import("../diagnostics/mod.zig");
 const idiom = @import("idiom/mod.zig");
 const redundant_masks = @import("passes/redundant_masks.zig");
 const switch_lowering = @import("legalize/switch.zig");
+const switch_table = @import("legalize/switch_table.zig");
 
 const checks = passes.checks;
 const cfg = passes.cfg;
@@ -50,6 +51,14 @@ pub const Options = struct {
     remarks: ?*remarks.Recorder = null,
 };
 
+fn tabulateSwitches(gpa: std.mem.Allocator, func: *ir.Function) !void {
+    var arena_state = std.heap.ArenaAllocator.init(gpa);
+    defer arena_state.deinit();
+    if (try switch_table.buildSwitchTables(arena_state.allocator(), func)) {
+        _ = try cfg.removeUnreachable(arena_state.allocator(), func);
+    }
+}
+
 pub fn optimizeModule(gpa: std.mem.Allocator, module: *ir.Module, opt_level: u8) !void {
     return optimizeModuleWithOptions(gpa, module, opt_level, .{});
 }
@@ -70,6 +79,7 @@ pub fn optimizeModuleWithOptions(
     options: Options,
 ) !void {
     for (module.functions.items) |func| {
+        if (opt_level > 0) try tabulateSwitches(gpa, func);
         _ = try switch_lowering.lowerSwitches(func);
     }
     if (opt_level == 0) return;
@@ -109,6 +119,7 @@ pub fn optimizeFunctionWithOptions(
     opt_level: u8,
     options: Options,
 ) !void {
+    if (opt_level > 0) try tabulateSwitches(gpa, func);
     _ = try switch_lowering.lowerSwitches(func);
     if (opt_level == 0) return;
 
