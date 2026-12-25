@@ -349,3 +349,47 @@ test "overflow merging is gated to O2 and preserves executed behavior" {
         try std.testing.expectEqual(bits, chain_mixed(args[0], args[1], args[2]));
     }
 }
+
+test "merged overflow checks report the location of the operation that failed" {
+    var arena_state = std.heap.ArenaAllocator.init(alloc);
+    defer arena_state.deinit();
+    const temp = arena_state.allocator();
+
+    const located =
+        \\file @0 "lines.src"
+        \\func @lines(%a: i64, %b: i64, %c: i64) -> i64 {
+        \\entry:
+        \\  %r1 = add.trap.s.i64 %a, %b, trap 5, loc 0:10:1
+        \\  %r2 = add.trap.s.i64 %r1, %c, trap 5, loc 0:11:1
+        \\  %r3 = add.trap.s.i64 %r2, %r1, trap 5, loc 0:12:1
+        \\  ret %r3
+        \\}
+    ;
+    var orig_ctx = try ir.Context.init(alloc);
+    defer orig_ctx.deinit();
+    const orig = try parseModule(&orig_ctx, located);
+    var opt_ctx = try ir.Context.init(alloc);
+    defer opt_ctx.deinit();
+    const opt = try parseModule(&opt_ctx, located);
+
+    const func = opt.findFunction("lines").?;
+    try std.testing.expect(try overflow.mergeOverflowChecks(temp, func));
+    try verifier.verifyModule(alloc, opt);
+    try std.testing.expectEqual(@as(usize, 3), func.blocks.items.len);
+
+    var lines: [3]u32 = undefined;
+    var count: usize = 0;
+    for (func.blocks.items) |block| {
+        var current = block.first;
+        while (current) |value| : (current = value.next) {
+            if (value.op != .check_bounds) continue;
+            lines[count] = value.source_loc.?.line;
+            count += 1;
+        }
+    }
+    try std.testing.expectEqualSlices(u32, &.{ 10, 11, 12 }, lines[0..count]);
+
+    const max = std.math.maxInt(i64);
+    const args = [_][]const i64{ &.{ 1, 2, 3 }, &.{ max, 1, 0 }, &.{ 0, max, 1 }, &.{ max - 1, 0, 1 } };
+    try expectSameOutcome(&orig_ctx, orig, &opt_ctx, opt, "lines", &args);
+}

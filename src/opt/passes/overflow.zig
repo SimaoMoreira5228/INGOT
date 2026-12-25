@@ -12,6 +12,11 @@ const Chain = struct {
     loc: ?ir.SourceLoc,
 };
 
+const Overflow = struct {
+    flag: *Value,
+    loc: ?ir.SourceLoc,
+};
+
 pub fn mergeOverflowChecks(temp: std.mem.Allocator, func: *Function) !bool {
     if (func.entry == null) return false;
 
@@ -22,13 +27,17 @@ pub fn mergeOverflowChecks(temp: std.mem.Allocator, func: *Function) !bool {
 
         try collectChains(temp, block, &chains);
         for (chains.items) |chain| {
-            if (try rewriteChain(temp, func, block, chain)) {
+            const owner = chain.ops[0].block orelse continue;
+            if (try rewriteChain(temp, func, owner, chain)) {
                 changed = true;
             }
         }
     }
 
-    if (changed) edit.compactValues(func);
+    if (changed) {
+        try edit.rebuildPreds(func);
+        edit.compactValues(func);
+    }
     return changed;
 }
 
@@ -236,12 +245,12 @@ fn rewriteChain(
 ) !bool {
     const last = chain.ops[chain.ops.len - 1];
     const anchor = last.next orelse return false;
-    const ctx_alloc = func.module.ctx.alloc;
     const i1_ty = func.module.ctx.typeInt(1) catch return error.OutOfMemory;
     const void_ty = func.module.ctx.typeVoid() catch return error.OutOfMemory;
 
-    const flags = try temp.alloc(*Value, chain.ops.len);
-    defer temp.free(flags);
+    const overflows = try temp.alloc(Overflow, chain.ops.len);
+    defer temp.free(overflows);
+    var single_location = true;
 
     for (chain.ops, 0..) |value, index| {
         const ovf_op = ovfOp(value.op) orelse return error.InvalidOperand;
@@ -260,26 +269,81 @@ fn rewriteChain(
         edit.insertBefore(block, value, flag);
 
         func.replaceAllUses(value, result);
-        flags[index] = flag;
+        overflows[index] = .{ .flag = flag, .loc = value.source_loc };
+        single_location = single_location and std.meta.eql(value.source_loc, chain.loc);
         edit.removeInstruction(block, value);
     }
 
-    var combined = flags[0];
-    for (flags[1..]) |flag| {
-        const combined_value = try func.newValue(.or_, i1_ty, &.{ combined, flag }, .{}, .none);
+    var combined = overflows[0].flag;
+    for (overflows[1..]) |overflow| {
+        const combined_value = try func.newValue(.or_, i1_ty, &.{ combined, overflow.flag }, .{}, .none);
         combined_value.source_loc = chain.loc;
         edit.insertBefore(block, anchor, combined_value);
         combined = combined_value;
     }
 
-    const one_bytes = ir.intConstFromI128(ctx_alloc, i1_ty, 1) catch return error.OutOfMemory;
-    const one = try func.newValue(.const_int, i1_ty, &.{}, .{}, .{ .int_const = one_bytes });
-    one.source_loc = chain.loc;
-    edit.insertBefore(block, anchor, one);
+    if (single_location) {
+        const check = try newCheck(func, combined, chain.trap_code, chain.loc);
+        edit.insertBefore(block, anchor, check.one);
+        edit.insertBefore(block, anchor, check.check);
+        return true;
+    }
 
-    const check = try func.newValue(.check_bounds, void_ty, &.{ combined, one }, .{}, .none);
-    check.source_loc = chain.loc;
-    check.trap_code = chain.trap_code;
-    edit.insertBefore(block, anchor, check);
+    const rest = try splitBlockBefore(func, block, anchor);
+    const cold = try splitOffReports(func, overflows, chain.trap_code);
+    const branch = try func.newValue(.brif, void_ty, &.{combined}, .{}, .{ .brif = .{
+        .then_edge = .{ .block = cold },
+        .else_edge = .{ .block = rest },
+    } });
+    branch.source_loc = chain.loc;
+    try func.appendInst(block, branch);
     return true;
+}
+
+const Check = struct {
+    one: *Value,
+    check: *Value,
+};
+
+fn newCheck(func: *Function, flag: *Value, trap_code: u16, loc: ?ir.SourceLoc) !Check {
+    const ctx = func.module.ctx;
+    const i1_ty = ctx.typeInt(1) catch return error.OutOfMemory;
+    const void_ty = ctx.typeVoid() catch return error.OutOfMemory;
+
+    const one_bytes = ir.intConstFromI128(ctx.alloc, i1_ty, 1) catch return error.OutOfMemory;
+    const one = try func.newValue(.const_int, i1_ty, &.{}, .{}, .{ .int_const = one_bytes });
+    one.source_loc = loc;
+
+    const check = try func.newValue(.check_bounds, void_ty, &.{ flag, one }, .{}, .none);
+    check.source_loc = loc;
+    check.trap_code = trap_code;
+    return .{ .one = one, .check = check };
+}
+
+// NOTE: only reached when some flag is set, so re-testing them in order reports the operation that overflowed.
+fn splitOffReports(func: *Function, overflows: []const Overflow, trap_code: u16) !*Block {
+    const void_ty = func.module.ctx.typeVoid() catch return error.OutOfMemory;
+    const cold = try func.createBlock(null);
+    for (overflows) |overflow| {
+        const check = try newCheck(func, overflow.flag, trap_code, overflow.loc);
+        try func.appendInst(cold, check.one);
+        try func.appendInst(cold, check.check);
+    }
+
+    const end = try func.newValue(.unreachable_, void_ty, &.{}, .{}, .none);
+    try func.appendInst(cold, end);
+    cold.sealed = true;
+    return cold;
+}
+
+fn splitBlockBefore(func: *Function, block: *Block, first_moved: *Value) !*Block {
+    const rest = try func.createBlock(null);
+    var current: ?*Value = first_moved;
+    while (current) |value| {
+        current = value.next;
+        edit.unlinkInstruction(block, value);
+        try func.appendInst(rest, value);
+    }
+    rest.sealed = true;
+    return rest;
 }
