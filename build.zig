@@ -178,6 +178,21 @@ pub fn build(b: *std.Build) void {
     const test_step = b.step("test", "Run unit tests");
     test_step.dependOn(&run_unit_tests.step);
 
+    // NOTE: the module root keeps Crucible from importing anything under `src/`.
+    const crucible_mod = b.createModule(.{
+        .root_source_file = b.path("crucible/src/root.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    const crucible_test_mod = b.createModule(.{
+        .root_source_file = b.path("crucible/tests/lex_test.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    crucible_test_mod.addImport("crucible", crucible_mod);
+    const crucible_tests = b.addTest(.{ .root_module = crucible_test_mod });
+    test_step.dependOn(&b.addRunArtifact(crucible_tests).step);
+
     const verify_run = b.addRunArtifact(igrc);
     verify_run.addArg("--smt");
     verify_run.addDirectoryArg(b.path("src/opt/rules"));
