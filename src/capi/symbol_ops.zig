@@ -1,4 +1,6 @@
 const std = @import("std");
+const Value = @import("../ir/mod.zig").Value;
+const Function = @import("../ir/mod.zig").Function;
 const capi = @import("mod.zig");
 const ir = @import("../ir/mod.zig");
 
@@ -60,4 +62,18 @@ pub export fn ig_global_add_reloc(global: ?*ir.Global, offset: u32, symbol: ?[*:
     if (g.is_extern or name.len == 0) return .invalid_argument;
     g.addReloc(.{ .offset = offset, .symbol = name, .addend = addend }) catch return .out_of_memory;
     return .ok;
+}
+
+// NOTE: an address names a symbol, so a function's is taken through an external global of the same name.
+pub export fn ig_func_addr(builder: ?*capi.Builder, func: ?*Function) ?*Value {
+    const b = builder orelse return null;
+    const target = func orelse return null;
+    const module = b.fb.func.module;
+    if (target.module != module) return null;
+
+    const symbol = module.global_map.get(target.name) orelse blk: {
+        const byte = module.ctx.typeInt(8) catch return null;
+        break :blk module.createGlobal(target.name, byte, true) catch return null;
+    };
+    return b.fb.globalAddr(symbol) catch null;
 }

@@ -267,6 +267,7 @@ typedef struct ig_gc_strategy_desc {
 IG_API ig_status ig_module_add_gc_strategy(ig_module *module, const ig_gc_strategy_desc *desc);
 IG_API ig_status ig_func_set_gc_strategy(ig_func *func, const char *strategy);
 IG_API ig_value *ig_global_addr(ig_builder *b, ig_global *global);
+IG_API ig_value *ig_func_addr(ig_builder *b, ig_func *func);
 
 IG_API ig_value *ig_alloca(ig_builder *b, ig_type *elem_ty, ig_value *count, uint32_t alignment);
 IG_API ig_value *ig_load(

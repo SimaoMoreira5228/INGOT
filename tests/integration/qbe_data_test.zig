@@ -83,3 +83,24 @@ test "variadic definitions import with their va instructions" {
     );
     try std.testing.expect(module.findFunction("first").?.variadic);
 }
+
+test "symbols without export are local" {
+    var ctx = try ir.Context.init(std.testing.allocator);
+    defer ctx.deinit();
+    const module = try qbe.importModule(std.testing.allocator, &ctx,
+        \\data $hidden = { w 1 }
+        \\export data $shown = { w 2 }
+        \\function $helper() {
+        \\@start
+        \\  ret
+        \\}
+        \\export function $entry() {
+        \\@start
+        \\  ret
+        \\}
+    );
+    try std.testing.expectEqual(ir.Linkage.local, module.global_map.get("hidden").?.linkage);
+    try std.testing.expectEqual(ir.Linkage.exported, module.global_map.get("shown").?.linkage);
+    try std.testing.expectEqual(ir.Linkage.local, module.findFunction("helper").?.linkage);
+    try std.testing.expectEqual(ir.Linkage.exported, module.findFunction("entry").?.linkage);
+}

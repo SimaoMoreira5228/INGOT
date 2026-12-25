@@ -88,6 +88,7 @@ fn lowerData(module: *Module, data_list: []const parser.Data, temp: std.mem.Allo
         const global = try module.createGlobal(def.name, global_ty, false);
         global.is_const = false;
         global.is_extern = false;
+        global.linkage = if (def.exported) .exported else .local;
         global.alignment = alignment;
         global.init = try ctx.alloc.dupe(u8, bytes.items);
         for (relocs.items) |reloc| {
@@ -239,6 +240,7 @@ fn createFunctions(
 
         const created = try module.createFunction(func.name, .c, param_types, ret_ty);
         created.variadic = func.variadic;
+        created.linkage = if (func.exported) .exported else .local;
     }
 }
 
