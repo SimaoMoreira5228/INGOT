@@ -484,39 +484,22 @@ fn emitBitcast(ctx: anytype, inst: mir.Inst) !void {
     try ctx.storeRaw(dst, R.t0);
 }
 
+// NOTE: never branches, since the condition may be secret. The result is `false ^ ((true ^ false) & mask)`.
 fn emitSelect(ctx: anytype, inst: mir.Inst) !void {
     const dst = inst.dst orelse return error.MissingSlot;
-    const cond = inst.operands[0];
-    const if_true = inst.operands[1];
-    const if_false = inst.operands[2];
-    const cond_reg: encode.Reg = if (try ctx.gprLocation(cond)) |r| r else blk: {
-        try ctx.loadRaw(cond, R.t0);
-        break :blk R.t0;
-    };
-    const false_label = try ctx.newLabel();
-    const done_label = try ctx.newLabel();
-    try ctx.emitBranch(.eq, cond_reg, R.zero, false_label);
+    try ctx.loadRawWithScratch(inst.operands[1], R.t1, R.t0);
+    try ctx.loadRawWithScratch(inst.operands[2], R.t2, R.t0);
+    try encode.encode_XOR(ctx.enc, R.t1, R.t1, R.t2);
 
-    if (inst.ty.isFloat()) {
-        const out_fpr: encode.FReg = (try ctx.fprLocation(dst)) orelse 0;
-        try ctx.loadFloat(if_true, out_fpr);
-        try ctx.emitJmp(done_label);
-        try ctx.bindLabel(false_label);
-        try ctx.loadFloat(if_false, out_fpr);
-        try ctx.bindLabel(done_label);
-        if (try ctx.fprLocation(dst) == null) {
-            try ctx.storeFloat(dst, out_fpr);
-        }
-        return;
-    }
+    try ctx.loadRawWithScratch(inst.operands[0], R.t0, R.t0);
+    try encode.encode_SLTU(ctx.enc, R.t0, R.zero, R.t0);
+    try encode.encode_SUB(ctx.enc, R.t0, R.zero, R.t0);
 
-    const out_reg: encode.Reg = (try ctx.gprLocation(dst)) orelse R.t0;
-    try ctx.loadRaw(if_true, out_reg);
-    try ctx.emitJmp(done_label);
-    try ctx.bindLabel(false_label);
-    try ctx.loadRaw(if_false, out_reg);
-    try ctx.bindLabel(done_label);
-    if (try ctx.gprLocation(dst) == null) {
+    try encode.encode_AND(ctx.enc, R.t1, R.t1, R.t0);
+    const in_register = if (inst.ty.isFloat()) null else try ctx.gprLocation(dst);
+    const out_reg: encode.Reg = in_register orelse R.t0;
+    try encode.encode_XOR(ctx.enc, out_reg, R.t1, R.t2);
+    if (in_register == null) {
         try ctx.storeRaw(dst, out_reg);
     }
 }

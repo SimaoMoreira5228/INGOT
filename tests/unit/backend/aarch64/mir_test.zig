@@ -139,7 +139,7 @@ test "aarch64 mir support gate rejects unsupported constructs" {
     try expectUnsupported(sourceHalf);
     try expectUnsupported(sourceBf16);
     try expectUnsupported(sourceVector);
-    try expectUnsupported(sourceSecret);
+    try expectSupported(sourceSecret);
     try expectUnsupported(sourceFrameState);
     try expectSupported(sourceCustomCall);
 }

@@ -150,7 +150,6 @@ test "riscv64 mir support gate rejects unsupported constructs" {
     try expectUnsupported(sourceHalf);
     try expectUnsupported(sourceBf16);
     try expectUnsupported(sourceVector);
-    try expectUnsupported(sourceSecret);
     try expectUnsupported(sourceFrameState);
 }
 
@@ -237,14 +236,6 @@ const sourceVector =
     \\func @vec(%a: v4xf32) -> v4xf32 {
     \\entry:
     \\  ret %a
-    \\}
-;
-
-const sourceSecret =
-    \\func @secret_fn(%a: i64, %b: i64) -> i64 {
-    \\entry:
-    \\  %sum = secret add.i64 %a, %b
-    \\  ret %sum
     \\}
 ;
 
@@ -382,7 +373,7 @@ test "riscv64 mir emits prologue, relocations, and records unreachable traps" {
 test "riscv64 codegen rejects unsupported functions instead of falling back" {
     var ctx = try ir.Context.init(std.testing.allocator);
     defer ctx.deinit();
-    const mod = try text.parseModule(std.testing.allocator, &ctx, sourceSecret);
+    const mod = try text.parseModule(std.testing.allocator, &ctx, sourceFrameState);
     try std.testing.expectError(
         error.Unsupported,
         codegen.compileModule(std.testing.allocator, mod, .{}),
@@ -430,4 +421,31 @@ test "riscv64 codegen reaches far conditional branch targets" {
         if (first & 0x7f == 0x63 and first & 0xf00 == 0x400 and second & 0x7f == 0x6f) skipped_jumps += 1;
     }
     try std.testing.expect(skipped_jumps > 0);
+}
+
+test "riscv64 selects a secret value without branching" {
+    var ctx = try ir.Context.init(std.testing.allocator);
+    defer ctx.deinit();
+    const source =
+        \\func @pick(%a: i64, %b: i64) -> i64 {
+        \\entry:
+        \\  %c = icmp.slt.i64 %a, %b
+        \\  %r = secret select %c, %a, %b
+        \\  ret %r
+        \\}
+    ;
+    const mod = try text.parseModule(std.testing.allocator, &ctx, source);
+    for (mod.functions.items) |func| {
+        try std.testing.expect(mir_codegen.supports(func));
+    }
+    const compiled = try codegen.compileModule(std.testing.allocator, mod, .{});
+    defer freeCompiled(compiled);
+
+    const branch_opcode = 0x63;
+    const jal_opcode = 0x6F;
+    var offset: usize = 0;
+    while (offset < compiled.text.len) : (offset += 4) {
+        const opcode = std.mem.readInt(u32, compiled.text[offset..][0..4], .little) & 0x7F;
+        try std.testing.expect(opcode != branch_opcode and opcode != jal_opcode);
+    }
 }

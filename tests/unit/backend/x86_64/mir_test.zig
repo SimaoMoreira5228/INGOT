@@ -72,7 +72,7 @@ test "mir supports scalar C functions and rejects fallback features" {
         fb.markSecret(value);
         _ = try fb.ret(value);
     }
-    try std.testing.expect(!mir_codegen.supports(secret));
+    try std.testing.expect(mir_codegen.supports(secret));
 
     const dynamic = try mod.createFunction("dynamic", .c, &.{i64_ty}, i64_ty);
     {

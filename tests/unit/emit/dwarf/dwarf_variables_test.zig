@@ -59,7 +59,7 @@ const fallback_source =
     \\file @0 "src/fallback.c"
     \\func @fallback(%fp: ptr, %fx: i64) -> i64 {
     \\entry:
-    \\  %fr = secret add.i64 %fx, %fx, loc 0:5:3
+    \\  %fr = add.i64 %fx, %fx, frame_state(%fx), loc 0:5:3
     \\  ret %fr, loc 0:6:3
     \\}
     \\
