@@ -6,6 +6,8 @@ const vector_verify = @import("vector_verify.zig");
 const dominance_verify_mod = @import("dominance_verify.zig");
 const call_verify_mod = @import("call_verify.zig");
 const verifyStructArgs = call_verify_mod.verifyStructArgs;
+const verifyWin64Function = call_verify_mod.verifyWin64Function;
+const verifyWin64Call = call_verify_mod.verifyWin64Call;
 const verifyDominance = dominance_verify_mod.verifyDominance;
 
 const Value = ir.Value;
@@ -143,6 +145,7 @@ pub fn verifyFunction(gpa: std.mem.Allocator, func: *Function) Error!void {
     if (func.linkage == .local and func.visibility != .default) return error.InvalidLinkage;
     try verifyStructArgs(func);
     try verifyCallingConvention(func.module, func.cc);
+    try verifyWin64Function(func);
     if (func.gc_strategy) |name| {
         if (func.module.findGcStrategy(name) == null) return error.UndefinedGcStrategy;
     }
@@ -591,6 +594,7 @@ fn verifyValue(func: *Function, v: *Value) Error!void {
             }
             if (v.ty.isTuple()) try validateTupleType(v.ty);
             try verifyCallingConvention(func.module, info.cc);
+            try verifyWin64Call(func, v);
             if (info.tail) {
                 try verifyTailCall(v);
                 switch (info.cc) {

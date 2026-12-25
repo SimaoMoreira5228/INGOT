@@ -365,6 +365,7 @@ pub fn encodeCallingConvention(writer: *format.Writer, cc: ir.CallingConvention)
         .cold => try writer.writeU8(2),
         .preserve_most => try writer.writeU8(3),
         .preserve_none => try writer.writeU8(4),
+        .win64 => try writer.writeU8(6),
         .custom => |name| {
             try writer.writeU8(5);
             try writer.writeString(name);
@@ -380,6 +381,7 @@ pub fn decodeCallingConvention(reader: *format.Reader, ctx: *ir.Context) !ir.Cal
         2 => .cold,
         3 => .preserve_most,
         4 => .preserve_none,
+        6 => .win64,
         5 => blk: {
             const name = try reader.readString();
             if (name.len == 0) return error.InvalidCallingConvention;

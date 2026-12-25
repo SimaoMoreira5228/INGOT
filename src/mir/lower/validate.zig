@@ -19,6 +19,7 @@ pub const LowerConfig = struct {
     max_alloca_alignment: u32 = 16,
     vector_gate: ?VectorGate = null,
     custom_conventions: bool = false,
+    win64_convention: bool = false,
     tail_calls: bool = false,
 };
 
@@ -359,6 +360,7 @@ pub fn valueSupported(v: *const Value, config: *const LowerConfig) bool {
             switch (info.cc) {
                 .c => {},
                 .custom => if (!config.custom_conventions) return false,
+                .win64 => if (!config.win64_convention) return false,
                 else => return false,
             }
             if (info.tail and !config.tail_calls) return false;
@@ -383,7 +385,7 @@ pub fn valueSupported(v: *const Value, config: *const LowerConfig) bool {
                     break :blk v.operands;
                 },
             };
-            if (info.cc == .custom) return customArgsSupported(args, config);
+            if (info.cc.hasRegisterAssignment()) return customArgsSupported(args, config);
             return callArgsSupported(args, config);
         },
         .global_addr => {
@@ -491,6 +493,7 @@ pub fn supports(func: *const Function, config: *const LowerConfig) bool {
     switch (func.cc) {
         .c => {},
         .custom => if (!config.custom_conventions) return false,
+        .win64 => if (!config.win64_convention) return false,
         else => return false,
     }
     if (func.ret_type.isTuple()) {

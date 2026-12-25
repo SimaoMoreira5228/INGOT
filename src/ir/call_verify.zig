@@ -46,3 +46,42 @@ pub fn verifyCallStructs(module: *const ir.Module, call: *const Value) !void {
         if (expected.layout != actual.layout or expected.place != actual.place) return error.InvalidCall;
     }
 }
+
+fn isWin64Scalar(ty: *const ir.Type) bool {
+    return switch (ty.kind) {
+        .int => ty.bits <= 64,
+        .ptr, .ref => true,
+        .float => ty.bits == 32 or ty.bits == 64,
+        else => false,
+    };
+}
+
+// TODO: aggregates, variadic functions and wider integers need their Windows x64 passing rules.
+pub fn verifyWin64Function(func: *const Function) !void {
+    if (func.cc != .win64) return;
+    if (func.variadic or func.ret_layout != null) return error.InvalidCallConv;
+    if (!func.ret_type.isVoid() and !isWin64Scalar(func.ret_type)) return error.InvalidCallConv;
+    for (func.params.items) |param| {
+        if (!isWin64Scalar(param.ty)) return error.InvalidCallConv;
+        if (param.extra != .param_abi) continue;
+        if (param.extra.param_abi.layout != null or param.extra.param_abi.place != .assigned) return error.InvalidCallConv;
+    }
+}
+
+pub fn verifyWin64Call(func: *const Function, call: *const Value) !void {
+    const info = call.extra.call;
+    // NOTE: a tail call reuses the caller's own shadow space, and only a `win64` caller has one.
+    if (info.tail and (func.cc == .win64) != (info.cc == .win64)) return error.InvalidCall;
+    if (info.cc != .win64) return;
+
+    if (info.result_layout != null or info.named_args != null) return error.InvalidCallConv;
+    if (!call.ty.isVoid() and !isWin64Scalar(call.ty)) return error.InvalidCallConv;
+    const args = call.operands[if (info.callee == .indirect) 1 else 0..];
+    if (info.tail and args.len > 4) return error.InvalidCall;
+    for (args) |arg| {
+        if (!isWin64Scalar(arg.ty)) return error.InvalidCallConv;
+    }
+    for (info.args_abi) |abi| {
+        if (abi.layout != null or abi.place != .assigned) return error.InvalidCallConv;
+    }
+}

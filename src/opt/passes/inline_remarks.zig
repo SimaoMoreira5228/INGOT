@@ -12,6 +12,7 @@ pub fn callingConventionName(cc: ir.CallingConvention) []const u8 {
         .cold => "cold",
         .preserve_most => "preserve_most",
         .preserve_none => "preserve_none",
+        .win64 => "win64",
         .custom => |name| name,
     };
 }

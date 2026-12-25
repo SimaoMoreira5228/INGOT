@@ -23,7 +23,13 @@ pub const CallingConvention = union(enum) {
     cold,
     preserve_most,
     preserve_none,
+    win64,
     custom: []const u8,
+
+    // NOTE: these name their own registers, unlike the conventions that follow the target's C ABI.
+    pub fn hasRegisterAssignment(self: CallingConvention) bool {
+        return self == .custom or self == .win64;
+    }
 
     pub fn eql(a: CallingConvention, b: CallingConvention) bool {
         return switch (a) {
@@ -45,6 +51,10 @@ pub const CallingConvention = union(enum) {
             },
             .preserve_none => switch (b) {
                 .preserve_none => true,
+                else => false,
+            },
+            .win64 => switch (b) {
+                .win64 => true,
                 else => false,
             },
             .custom => |an| switch (b) {

@@ -104,6 +104,7 @@ pub fn parseCallingConvention(text: []const u8) ?ir.CallingConvention {
     if (eq(text, "cold")) return .cold;
     if (eq(text, "preserve_most")) return .preserve_most;
     if (eq(text, "preserve_none")) return .preserve_none;
+    if (eq(text, "win64")) return .win64;
     return null;
 }
 

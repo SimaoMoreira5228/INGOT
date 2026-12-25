@@ -1,4 +1,5 @@
 const std = @import("std");
+const arg_places = @import("../../../mir/arg_places.zig");
 const ir = @import("../../../ir/mod.zig");
 const mir = @import("../../../mir/mod.zig");
 const encode = @import("x86_64_gen");
@@ -49,7 +50,7 @@ fn resolve(arena: std.mem.Allocator, module: *const ir.Module, cc: ir.CallingCon
 
 pub fn analyze(arena: std.mem.Allocator, func: *const ir.Function) !Conventions {
     var result = Conventions{ .module = func.module };
-    if (func.cc == .custom) {
+    if (func.cc.hasRegisterAssignment()) {
         const own = try resolve(arena, func.module, func.cc);
         result.own = own;
         result.saved = own.preserved;
@@ -60,7 +61,7 @@ pub fn analyze(arena: std.mem.Allocator, func: *const ir.Function) !Conventions 
             .call => |call| call,
             else => continue,
         };
-        if (info.cc == .custom) {
+        if (info.cc.hasRegisterAssignment()) {
             result.saved = &c_saved;
             break;
         }
@@ -82,7 +83,7 @@ pub fn releaseOutgoingRegisters(
     }
     for (func.blocks) |block| {
         for (block.insts) |inst| {
-            if (inst.op != .call or !inst.tail or inst.call_cc != .custom) continue;
+            if (inst.op != .call or !inst.tail or !inst.call_cc.hasRegisterAssignment()) continue;
             const target = try resolve(arena, conventions.module, inst.call_cc);
             for (target.args) |reg| {
                 releaseRegister(reg, callee_used, callee_ids);
@@ -122,10 +123,30 @@ pub fn restoreRegisters(ctx: anytype) !void {
     }
 }
 
+// NOTE: register parameters are stored first, since copying a stack one goes through `rax`.
+fn storeStackParams(ctx: anytype, first: usize) !void {
+    var pushed: usize = 0;
+    for (ctx.alloc.callee_used) |used| {
+        if (used) pushed += 1;
+    }
+    if (ctx.func.params.len <= first) return;
+    for (ctx.func.params[first..], first..) |vreg, index| {
+        const above_frame = (pushed + 1 + index) * arg_places.stack_slot_size;
+        const incoming = encode.AddrMode{ .base = .rsp, .disp = @intCast(ctx.frame.frame_size + above_frame) };
+        try encode.encode_MOV64rm(ctx.enc, .rax, incoming);
+        try encode.encode_MOV64mr(ctx.enc, .rax, .{ .base = .rsp, .disp = try ctx.valueDisp(vreg) });
+    }
+}
+
 pub fn storeParams(ctx: anytype, own: abi.Convention) !void {
     var int_index: usize = 0;
     var float_index: usize = 0;
-    for (ctx.func.params) |vreg| {
+    for (ctx.func.params, 0..) |vreg, position| {
+        if (own.positional) {
+            if (position >= own.args.len) break;
+            int_index = position;
+            float_index = position;
+        }
         const ty = ctx.func.vregs[vreg].ty;
         const disp = try ctx.valueDisp(vreg);
         const slot = encode.AddrMode{ .base = .rsp, .disp = disp };
@@ -144,6 +165,7 @@ pub fn storeParams(ctx: anytype, own: abi.Convention) !void {
             int_index += 1;
         }
     }
+    if (own.positional) try storeStackParams(ctx, own.args.len);
 
     for (ctx.func.params) |vreg| {
         const ty = ctx.func.vregs[vreg].ty;
@@ -177,7 +199,22 @@ fn ownReturnLocation(ctx: anytype) !abi.ReturnLoc {
 fn loadArguments(ctx: anytype, inst: mir.Inst, target: abi.Convention) !void {
     var int_index: usize = 0;
     var float_index: usize = 0;
-    for (inst.operands) |arg| {
+    // NOTE: stack arguments go first, since copying one may overwrite an argument register.
+    if (target.positional and inst.operands.len > target.args.len) {
+        if (inst.tail) return error.Unsupported;
+        for (inst.operands[target.args.len..], target.args.len..) |arg, position| {
+            const outgoing = encode.AddrMode{ .base = .rsp, .disp = @intCast(position * arg_places.stack_slot_size) };
+            try ctx.loadRaw(arg, .rax);
+            try encode.encode_MOV64mr(ctx.enc, .rax, outgoing);
+        }
+    }
+
+    for (inst.operands, 0..) |arg, position| {
+        if (target.positional) {
+            if (position >= target.args.len) break;
+            int_index = position;
+            float_index = position;
+        }
         if (ctx.func.vregs[arg].ty.kind == .float) {
             if (float_index >= target.fp_args.len) return error.Unsupported;
             const xmm = target.fp_args[float_index];

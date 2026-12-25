@@ -35,7 +35,10 @@ pub fn emitFramePrologue(ctx: anytype) !void {
         try encode.encode_PUSH64r(ctx.enc, reg);
     }
     if (ctx.frame.frame_size > 0) {
-        if (ctx.hardening.stack_clash and ctx.frame.frame_size > 4096 and ctx.conventions.own != null) {
+        // NOTE: Windows grows the stack one guard page at a time, so its functions always probe.
+        const windows = if (ctx.conventions.own) |own| own.positional else false;
+        const probes = ctx.hardening.stack_clash or windows;
+        if (probes and ctx.frame.frame_size > 4096 and ctx.conventions.own != null) {
             try emitUnrolledStackProbe(ctx, ctx.frame.frame_size);
         } else if (ctx.hardening.stack_clash and ctx.frame.frame_size > 4096) {
             try hardening.emitStackProbe(ctx, ctx.frame.frame_size, .r11, .r10);

@@ -489,6 +489,7 @@ fn lowerInst(
             switch (info.cc) {
                 .c => {},
                 .custom => if (!config.custom_conventions) return error.Unsupported,
+                .win64 => if (!config.win64_convention) return error.Unsupported,
                 else => return error.Unsupported,
             }
             if (info.tail and !config.tail_calls) return error.Unsupported;

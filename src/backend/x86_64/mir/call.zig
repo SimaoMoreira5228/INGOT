@@ -16,7 +16,7 @@ pub fn emitCall(ctx: anytype, inst: mir.Inst) !void {
         else => return error.Unsupported,
     };
 
-    if (inst.call_cc == .custom) {
+    if (inst.call_cc.hasRegisterAssignment()) {
         try conventions.emitCustomCall(ctx, inst);
         return;
     }

@@ -48,7 +48,8 @@ typedef enum ig_cc {
     IG_CC_COLD = 2,
     IG_CC_PRESERVE_MOST = 3,
     IG_CC_PRESERVE_NONE = 4,
-    IG_CC_CUSTOM = 5
+    IG_CC_CUSTOM = 5,
+    IG_CC_WIN64 = 6
 } ig_cc;
 
 typedef enum ig_target_arch {

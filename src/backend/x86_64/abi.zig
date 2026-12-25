@@ -28,6 +28,8 @@ pub const Convention = struct {
     preserved: []Preserved,
     stack_align: u32,
     red_zone: bool,
+    // NOTE: an argument's position picks its register, and later ones follow the shadow space on the stack.
+    positional: bool = false,
 
     pub fn firstReturnGpr(self: *const Convention) ?Reg {
         if (self.returns_gpr.len == 0) return null;
@@ -83,6 +85,38 @@ pub const Convention = struct {
     }
 };
 
+const win64_desc = ir.CallConvDesc{
+    .name = "win64",
+    .target = .x86_64,
+    .args = &.{},
+    .fp_args = &.{},
+    .returns = &.{},
+    .preserved = &.{},
+};
+
+var win64_args = [_]Reg{ .rcx, .rdx, .r8, .r9 };
+var win64_fp_args = [_]Xmm{ 0, 1, 2, 3 };
+var win64_returns = [_]Reg{.rax};
+var win64_fp_returns = [_]Xmm{0};
+var win64_preserved = [_]Preserved{
+    .{ .gpr = .rbx }, .{ .gpr = .rbp }, .{ .gpr = .rsi }, .{ .gpr = .rdi }, .{ .gpr = .r12 },
+    .{ .gpr = .r13 }, .{ .gpr = .r14 }, .{ .gpr = .r15 }, .{ .xmm = 6 },    .{ .xmm = 7 },
+    .{ .xmm = 8 },    .{ .xmm = 9 },    .{ .xmm = 10 },   .{ .xmm = 11 },   .{ .xmm = 12 },
+    .{ .xmm = 13 },   .{ .xmm = 14 },   .{ .xmm = 15 },
+};
+
+const win64 = Convention{
+    .desc = &win64_desc,
+    .args = &win64_args,
+    .fp_args = &win64_fp_args,
+    .returns_gpr = &win64_returns,
+    .returns_xmm = &win64_fp_returns,
+    .preserved = &win64_preserved,
+    .stack_align = 16,
+    .red_zone = false,
+    .positional = true,
+};
+
 fn parseGpr(name: []const u8) ?Reg {
     const pairs = [_]struct { []const u8, Reg }{
         .{ "rax", .rax }, .{ "rcx", .rcx }, .{ "rdx", .rdx }, .{ "rbx", .rbx },
@@ -117,6 +151,7 @@ pub fn resolve(
 ) !Convention {
     const name = switch (cc) {
         .custom => |n| n,
+        .win64 => return win64,
         else => return error.Unsupported,
     };
     if (name.len == 0) return error.Unsupported;

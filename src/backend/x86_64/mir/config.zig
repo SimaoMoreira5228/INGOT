@@ -262,6 +262,7 @@ pub const lower_config = mir_lower.LowerConfig{
     .vector_gate = vector_meta.lowerGate(),
     .tail_calls = true,
     .custom_conventions = true,
+    .win64_convention = true,
 };
 
 pub const opt_config = mir_opt.Config{

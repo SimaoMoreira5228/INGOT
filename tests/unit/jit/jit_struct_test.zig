@@ -484,3 +484,50 @@ test "preserve_none tail calls run in constant stack space" {
         try std.testing.expectEqual(@as(i64, 10_000_000), f(10_000_000));
     }
 }
+
+test "win64 functions take positional and stack arguments" {
+    if (builtin.cpu.arch != .x86_64 or builtin.os.tag == .windows) return error.SkipZigTest;
+
+    for ([_]u2{ 0, 2 }) |level| {
+        var ctx = try ir.Context.init(gpa);
+        defer ctx.deinit();
+        const module = try text.parseModule(gpa, &ctx,
+            \\func win64 @digits(%a: i64, %b: f64, %c: i64, %d: i64, %e: i64, %f: f64) -> i64 {
+            \\entry:
+            \\  %ten = const.i64 10
+            \\  %bi = fptosi.i64 %b
+            \\  %fi = fptosi.i64 %f
+            \\  %s1 = mul.i64 %a, %ten
+            \\  %s2 = add.i64 %s1, %bi
+            \\  %s3 = mul.i64 %s2, %ten
+            \\  %s4 = add.i64 %s3, %c
+            \\  %s5 = mul.i64 %s4, %ten
+            \\  %s6 = add.i64 %s5, %d
+            \\  %s7 = mul.i64 %s6, %ten
+            \\  %s8 = add.i64 %s7, %e
+            \\  %s9 = mul.i64 %s8, %ten
+            \\  %s10 = add.i64 %s9, %fi
+            \\  ret %s10
+            \\}
+        );
+        var jit = Jit.init(gpa);
+        defer jit.deinit();
+        try jit.addModule(module, .{ .opt_level = level });
+        const Digits = *const fn (i64, f64, i64, i64, i64, f64) callconv(.{ .x86_64_win = .{} }) i64;
+        const digits: Digits = @ptrCast(@alignCast(jit.lookup("digits").?));
+        try std.testing.expectEqual(@as(i64, 123456), digits(1, 2.0, 3, 4, 5, 6.0));
+    }
+}
+
+test "win64 rejects what has no passing rule yet" {
+    var ctx = try ir.Context.init(gpa);
+    defer ctx.deinit();
+    const parsed = text.parseModule(gpa, &ctx,
+        \\func win64 @wide(%a: i128) -> i64 {
+        \\entry:
+        \\  %r = const.i64 1
+        \\  ret %r
+        \\}
+    );
+    try std.testing.expectError(error.InvalidCallConv, parsed);
+}

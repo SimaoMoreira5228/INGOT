@@ -4,6 +4,8 @@ const ir = @import("../ir/mod.zig");
 const target = @import("target.zig");
 
 pub const stack_slot_size = 8;
+// NOTE: Windows x64 reserves a slot for each register argument below the ones passed in memory.
+pub const shadow_slots = 4;
 
 pub const Place = union(enum) {
     gpr: usize,
@@ -69,8 +71,12 @@ pub fn outgoingBytes(func: *const mir.Function, config: *const target.Config) u6
     var slots: usize = 0;
     for (func.blocks) |block| {
         for (block.insts) |inst| {
-            if (inst.op != .call or inst.call_cc != .c) continue;
-            slots = @max(slots, stackCount(func, inst.operands, inst.arg_places, config));
+            if (inst.op != .call) continue;
+            switch (inst.call_cc) {
+                .c => slots = @max(slots, stackCount(func, inst.operands, inst.arg_places, config)),
+                .win64 => slots = @max(slots, @max(shadow_slots, inst.operands.len)),
+                else => {},
+            }
         }
     }
     return std.mem.alignForward(u64, slots * stack_slot_size, 16);

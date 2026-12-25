@@ -47,6 +47,7 @@ pub const CallingConvention = enum(c_int) {
     preserve_most = 3,
     preserve_none = 4,
     custom = 5,
+    win64 = 6,
 };
 
 pub const TargetArch = enum(c_int) {
@@ -163,6 +164,7 @@ pub fn mapCC(cc: CallingConvention) !ir.CallingConvention {
         .cold => .cold,
         .preserve_most => .preserve_most,
         .preserve_none => .preserve_none,
+        .win64 => .win64,
         .custom => error.InvalidArgument,
     };
 }

@@ -46,7 +46,7 @@ pub fn forceSlots(
         while (index > 0) {
             index -= 1;
             const inst = &block.insts[index];
-            const custom_call = inst.op == .call and inst.call_cc == .custom;
+            const custom_call = inst.op == .call and inst.call_cc.hasRegisterAssignment();
             if (custom_call) {
                 for (live, 0..) |is_live, vreg| {
                     if (is_live) forced[vreg] = true;
