@@ -32,7 +32,11 @@ const RunContext = struct {
     temp_dir: Io.Dir,
     case_path: []const u8,
     opt_level: u8 = 0,
+    defined_mismatch: bool = false,
 };
+
+// NOTE: a reduction that reads uninitialized memory makes the interpreter result poison.
+const defined_result = "mismatch: interp poison=false";
 
 pub fn main(init: std.process.Init) !void {
     run(init) catch |err| {
@@ -154,6 +158,7 @@ fn stillFails(alloc: Allocator, text: []const u8, ctx: *RunContext) anyerror!boo
     if (!try verifyText(ctx, text)) return false;
     const result = try runDiffCommand(ctx, ctx.opt_level);
     defer result.deinit(ctx.gpa);
+    if (ctx.defined_mismatch) return std.mem.indexOf(u8, result.stderr, defined_result) != null;
     return !result.success;
 }
 
@@ -172,6 +177,8 @@ fn failSeed(
         .{ seed, level, result.stderr },
     );
     ctx.opt_level = level;
+    ctx.defined_mismatch = std.mem.indexOf(u8, result.stderr, defined_result) != null;
+    try ctx.temp_dir.writeFile(ctx.io, .{ .sub_path = "original.ig", .data = text });
     const reduced = try reducer.reduce(alloc, text, ctx, stillFails);
     try ctx.temp_dir.writeFile(ctx.io, .{ .sub_path = "reduced.ig", .data = reduced });
     std.debug.print("igfuzz: reduced {d} bytes to {d} bytes\n", .{ text.len, reduced.len });

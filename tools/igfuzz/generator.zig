@@ -39,8 +39,10 @@ pub const Rng = struct {
 
 pub const Kind = enum {
     i1,
+    i7,
     i8,
     i16,
+    i24,
     i32,
     i64,
     v4i32,
@@ -59,7 +61,7 @@ const Helper = struct {
     param_count: usize,
 };
 
-pub const arithmetic_kinds = [_]Kind{ .i8, .i16, .i32, .i64 };
+pub const arithmetic_kinds = [_]Kind{ .i7, .i8, .i16, .i24, .i32, .i64 };
 const arithmetic_ops = [_][]const u8{ "add", "sub", "mul", "and", "or", "xor" };
 const shift_ops = [_][]const u8{ "shl", "lshr", "ashr" };
 const division_roots = [_][]const u8{ "udiv", "sdiv", "urem", "srem" };
@@ -68,8 +70,10 @@ const compare_predicates = [_][]const u8{ "eq", "ne", "slt", "sle", "sgt", "sge"
 pub fn kindName(kind: Kind) []const u8 {
     return switch (kind) {
         .i1 => "i1",
+        .i7 => "i7",
         .i8 => "i8",
         .i16 => "i16",
+        .i24 => "i24",
         .i32 => "i32",
         .i64 => "i64",
         .v4i32 => "v4xi32",
@@ -82,8 +86,10 @@ pub fn kindName(kind: Kind) []const u8 {
 fn kindBits(kind: Kind) usize {
     return switch (kind) {
         .i1 => 1,
+        .i7 => 7,
         .i8 => 8,
         .i16 => 16,
+        .i24 => 24,
         .i32, .v4i32, .f32 => 32,
         .i64, .v2i64, .f64 => 64,
     };
@@ -92,8 +98,10 @@ fn kindBits(kind: Kind) usize {
 fn randomScalarValue(rng: *Rng, kind: Kind) i64 {
     return switch (kind) {
         .i1 => @intFromBool(rng.chance(1, 2)),
+        .i7 => rng.signed(-64, 63),
         .i8 => rng.signed(-100, 100),
         .i16 => rng.signed(-2000, 2000),
+        .i24 => rng.signed(-100000, 100000),
         .i32 => rng.signed(-100000, 100000),
         .i64 => rng.signed(-1000000000, 1000000000),
         else => 0,
@@ -360,6 +368,42 @@ pub const Fn = struct {
     }
 };
 
+const max_switch_cases = 12;
+
+// NOTE: arms join in a block parameter, so each path feeds the result.
+fn emitSwitch(f: *Fn, values: *std.ArrayList(Val)) !void {
+    const kind = arithmetic_kinds[f.rng.below(arithmetic_kinds.len)];
+    const selector = try f.pickVal(values, kind);
+    const arm_count = 1 + f.rng.below(4);
+    var labels: std.ArrayList([]const u8) = .empty;
+    for (0..arm_count + 1) |_| {
+        try labels.append(f.alloc, try f.newLabel());
+    }
+    const join_label = try f.newLabel();
+
+    try f.print("    switch {s}, {s}", .{ selector.name, labels.items[arm_count] });
+    var used: std.ArrayList(i64) = .empty;
+    for (0..f.rng.below(max_switch_cases)) |_| {
+        const number = if (f.rng.chance(1, 2)) f.rng.signed(-4, 8) else randomScalarValue(f.rng, kind);
+        if (std.mem.findScalar(i64, used.items, number) != null) continue;
+        try used.append(f.alloc, number);
+        try f.print(", {d} {s}", .{ number, labels.items[f.rng.below(arm_count)] });
+    }
+    try f.write("\n");
+
+    for (labels.items) |label| {
+        try f.print("  {s}:\n", .{label});
+        var arm_values = try cloneValues(f.alloc, values.items);
+        try f.emitScalarOps(&arm_values, f.rng.between(1, 3));
+        const result = try f.emitI64Binary(&arm_values, arithmetic_ops[f.rng.below(arithmetic_ops.len)]);
+        try f.print("    br {s}({s})\n", .{ join_label, result.name });
+    }
+
+    const joined = try f.newName();
+    try f.print("  {s}({s}: i64):\n", .{ join_label, joined });
+    try values.append(f.alloc, .{ .name = joined, .kind = .i64 });
+}
+
 fn generateHelper(alloc: Allocator, out: *std.ArrayList(u8), rng: *Rng, index: usize) !Helper {
     var f = Fn{ .alloc = alloc, .out = out, .rng = rng };
     const param_count = 1 + rng.below(3);
@@ -400,6 +444,7 @@ fn generateHelper(alloc: Allocator, out: *std.ArrayList(u8), rng: *Rng, index: u
     const join_param = try f.newName();
     try f.print("  {s}({s}: i64):\n", .{ join_label, join_param });
     try values.append(alloc, .{ .name = join_param, .kind = .i64 });
+    if (rng.chance(1, 2)) try emitSwitch(&f, &values);
     try f.emitScalarOps(&values, rng.between(1, 3));
     const tail = try f.pickVal(&values, .i64);
     const result = try f.newName();
@@ -450,6 +495,7 @@ fn generateMain(alloc: Allocator, out: *std.ArrayList(u8), rng: *Rng, helpers: [
     }
 
     try f.emitScalarOps(&values, rng.between(4, 8));
+    if (rng.chance(1, 2)) try emitSwitch(&f, &values);
 
     for (helpers) |helper| {
         const name = try f.newName();
