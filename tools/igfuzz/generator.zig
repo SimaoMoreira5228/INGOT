@@ -1,4 +1,5 @@
 const std = @import("std");
+const floats = @import("floats.zig");
 
 const Allocator = std.mem.Allocator;
 
@@ -36,7 +37,7 @@ pub const Rng = struct {
     }
 };
 
-const Kind = enum {
+pub const Kind = enum {
     i1,
     i8,
     i16,
@@ -44,9 +45,11 @@ const Kind = enum {
     i64,
     v4i32,
     v2i64,
+    f32,
+    f64,
 };
 
-const Val = struct {
+pub const Val = struct {
     name: []const u8,
     kind: Kind,
 };
@@ -56,13 +59,13 @@ const Helper = struct {
     param_count: usize,
 };
 
-const arithmetic_kinds = [_]Kind{ .i8, .i16, .i32, .i64 };
+pub const arithmetic_kinds = [_]Kind{ .i8, .i16, .i32, .i64 };
 const arithmetic_ops = [_][]const u8{ "add", "sub", "mul", "and", "or", "xor" };
 const shift_ops = [_][]const u8{ "shl", "lshr", "ashr" };
 const division_roots = [_][]const u8{ "udiv", "sdiv", "urem", "srem" };
 const compare_predicates = [_][]const u8{ "eq", "ne", "slt", "sle", "sgt", "sge", "ult", "ule", "ugt", "uge" };
 
-fn kindName(kind: Kind) []const u8 {
+pub fn kindName(kind: Kind) []const u8 {
     return switch (kind) {
         .i1 => "i1",
         .i8 => "i8",
@@ -71,6 +74,8 @@ fn kindName(kind: Kind) []const u8 {
         .i64 => "i64",
         .v4i32 => "v4xi32",
         .v2i64 => "v2xi64",
+        .f32 => "f32",
+        .f64 => "f64",
     };
 }
 
@@ -79,8 +84,8 @@ fn kindBits(kind: Kind) usize {
         .i1 => 1,
         .i8 => 8,
         .i16 => 16,
-        .i32, .v4i32 => 32,
-        .i64, .v2i64 => 64,
+        .i32, .v4i32, .f32 => 32,
+        .i64, .v2i64, .f64 => 64,
     };
 }
 
@@ -95,7 +100,7 @@ fn randomScalarValue(rng: *Rng, kind: Kind) i64 {
     };
 }
 
-fn chooseVal(values: []const Val, kind: Kind, rng: *Rng) ?Val {
+pub fn chooseVal(values: []const Val, kind: Kind, rng: *Rng) ?Val {
     var count: usize = 0;
     for (values) |value| {
         if (value.kind == kind) count += 1;
@@ -117,22 +122,22 @@ fn cloneValues(alloc: Allocator, values: []const Val) !std.ArrayList(Val) {
     return copy;
 }
 
-const Fn = struct {
+pub const Fn = struct {
     alloc: Allocator,
     out: *std.ArrayList(u8),
     rng: *Rng,
     next_id: u32 = 0,
     next_label: u32 = 0,
 
-    fn write(self: *Fn, text: []const u8) !void {
+    pub fn write(self: *Fn, text: []const u8) !void {
         try self.out.appendSlice(self.alloc, text);
     }
 
-    fn print(self: *Fn, comptime fmt: []const u8, args: anytype) !void {
+    pub fn print(self: *Fn, comptime fmt: []const u8, args: anytype) !void {
         try self.out.print(self.alloc, fmt, args);
     }
 
-    fn newName(self: *Fn) ![]const u8 {
+    pub fn newName(self: *Fn) ![]const u8 {
         const name = try std.fmt.allocPrint(self.alloc, "%v{d}", .{self.next_id});
         self.next_id += 1;
         return name;
@@ -152,7 +157,7 @@ const Fn = struct {
         return value_ref;
     }
 
-    fn pickVal(self: *Fn, values: *std.ArrayList(Val), kind: Kind) !Val {
+    pub fn pickVal(self: *Fn, values: *std.ArrayList(Val), kind: Kind) !Val {
         if (chooseVal(values.items, kind, self.rng)) |value| return value;
         return try self.emitConst(kind, randomScalarValue(self.rng, kind), values);
     }
@@ -172,7 +177,7 @@ const Fn = struct {
     }
 
     fn emitScalarOp(self: *Fn, values: *std.ArrayList(Val)) !void {
-        switch (self.rng.below(8)) {
+        switch (self.rng.below(12)) {
             0, 1, 2 => try self.emitArithmetic(values),
             3 => try self.emitShift(values),
             4 => try self.emitSafeDivision(values),
@@ -180,7 +185,8 @@ const Fn = struct {
                 _ = try self.emitCompareValue(values);
             },
             6 => try self.emitSelect(values),
-            else => try self.emitConversion(values),
+            7 => try self.emitConversion(values),
+            else => try floats.emitOp(self, values),
         }
     }
 
@@ -226,7 +232,7 @@ const Fn = struct {
         return result;
     }
 
-    fn ensureCondition(self: *Fn, values: *std.ArrayList(Val)) !Val {
+    pub fn ensureCondition(self: *Fn, values: *std.ArrayList(Val)) !Val {
         if (chooseVal(values.items, .i1, self.rng)) |value| return value;
         return try self.emitCompareValue(values);
     }
@@ -457,6 +463,8 @@ fn generateMain(alloc: Allocator, out: *std.ArrayList(u8), rng: *Rng, helpers: [
         try values.append(alloc, .{ .name = name, .kind = .i64 });
     }
 
+    try floats.emitHelperCall(&f, &values);
+    try floats.emitObserve(&f, &values);
     try f.emitScalarOps(&values, rng.between(2, 4));
     try f.emitVectorV4I32(&values);
     try f.emitVectorV2I64(&values);
@@ -519,6 +527,13 @@ fn generateMain(alloc: Allocator, out: *std.ArrayList(u8), rng: *Rng, helpers: [
     try values.append(alloc, .{ .name = exit_value, .kind = .i64 });
     try f.emitScalarOps(&values, rng.between(2, 4));
 
+    for (0..3) |_| {
+        try floats.emitObserve(&f, &values);
+    }
+    const observed = try f.pickVal(&values, .i64);
+    const mixed = try f.newName();
+    try f.print("    {s} = xor.i64 {s}, {s}\n", .{ mixed, exit_value, observed.name });
+
     const post_index = rng.below(8);
     const post_offset = post_index * 8;
     const post_pointer = try f.newName();
@@ -526,7 +541,7 @@ fn generateMain(alloc: Allocator, out: *std.ArrayList(u8), rng: *Rng, helpers: [
     const post_value = try f.newName();
     try f.print("    {s} = load.i64 {s}, align 8\n", .{ post_value, post_pointer });
     const result = try f.newName();
-    try f.print("    {s} = add.i64 {s}, {s}\n", .{ result, exit_value, post_value });
+    try f.print("    {s} = add.i64 {s}, {s}\n", .{ result, mixed, post_value });
     try f.print("    ret {s}\n", .{result});
     try f.write("}\n");
 }
@@ -535,6 +550,8 @@ fn generateText(alloc: Allocator, seed: u64) ![]u8 {
     var rng = Rng.init(seed);
     var out: std.ArrayList(u8) = .empty;
     var helpers: std.ArrayList(Helper) = .empty;
+    var float_helper = Fn{ .alloc = alloc, .out = &out, .rng = &rng };
+    try floats.writeHelper(&float_helper);
     const helper_count = 1 + rng.below(3);
     for (0..helper_count) |index| {
         const helper = try generateHelper(alloc, &out, &rng, index);
