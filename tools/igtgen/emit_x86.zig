@@ -103,6 +103,23 @@ pub fn emitTypes(out: *Out, program: *const analyze.Program) EmitError!void {
         \\    std.mem.writeInt(i32, enc.code.items[field..][0..4], displacement, .little);
         \\}}
         \\
+        \\// NOTE: mod 00 with an rbp or r13 base means no base at all, so those keep a displacement byte.
+        \\fn dispMode(disp: i32, base: u32) u8 {{
+        \\    if (disp == 0 and (base & 7) != 5) return 0x00;
+        \\    if (disp >= -128 and disp <= 127) return 0x40;
+        \\    return 0x80;
+        \\}}
+        \\
+        \\fn emitDisp(enc: *Encoder, mode: u8, disp: i32) Error!void {{
+        \\    const bytes = std.mem.toBytes(std.mem.nativeToLittle(i32, disp));
+        \\    const width: usize = switch (mode) {{
+        \\        0x00 => 0,
+        \\        0x40 => 1,
+        \\        else => 4,
+        \\    }};
+        \\    try enc.code.appendSlice(enc.gpa, bytes[0..width]);
+        \\}}
+        \\
         \\pub fn padTo(enc: *Encoder, alignment: usize) Error!void {{
         \\    if (alignment == 0) return;
         \\    while (enc.len() % alignment != 0) {{
@@ -186,6 +203,8 @@ fn emitSizedImm(out: *Out, width: u8, operand: []const u8, signed: bool) EmitErr
 
 fn emitModrmMem(out: *Out, addr: []const u8, reg_low_expr: []const u8) EmitError!void {
     try out.print("const __mem_base: u32 = @intFromEnum({s}.base);\n", .{addr});
+    try out.print("const __mem_mod: u8 = dispMode({s}.disp, __mem_base);\n", .{addr});
+    try out.print("const __mem_reg: u8 = @as(u8, @intCast(({s}) & 7)) << 3;\n", .{reg_low_expr});
     try out.print("if ({s}.index) |__mem_index| {{\n", .{addr});
     try out.print("    const __mem_idx_value: u32 = @intFromEnum(__mem_index);\n", .{});
     try out.print(
@@ -196,27 +215,18 @@ fn emitModrmMem(out: *Out, addr: []const u8, reg_low_expr: []const u8) EmitError
         \\        8 => 3,
         \\        else => return error.UnsupportedScale,
         \\    }};
+        \\    try enc.byte(__mem_mod | __mem_reg | 4);
         \\
     , .{addr});
-    try out.print("    try enc.byte(0x80 | (@as(u8, @intCast(({s}) & 7)) << 3) | 4);\n", .{reg_low_expr});
     try out.print("    try enc.byte((__mem_scale_bits << 6) | (@as(u8, @intCast(__mem_idx_value & 7)) << 3) | @as(u8, @intCast(__mem_base & 7)));\n", .{});
-    try out.print("    const __mem_disp_if: u32 = @bitCast({s}.disp);\n", .{addr});
     try out.print(
-        \\    try enc.byte(@truncate(__mem_disp_if));
-        \\    try enc.byte(@truncate(__mem_disp_if >> 8));
-        \\    try enc.byte(@truncate(__mem_disp_if >> 16));
-        \\    try enc.byte(@truncate(__mem_disp_if >> 24));
         \\}} else {{
-        \\    try enc.byte(0x80 | (@as(u8, @intCast(({s}) & 7)) << 3) | @as(u8, @intCast(__mem_base & 7)));
+        \\    try enc.byte(__mem_mod | __mem_reg | @as(u8, @intCast(__mem_base & 7)));
         \\    if ((__mem_base & 7) == 4) try enc.byte(0x24);
-        \\    const __mem_disp_else: u32 = @bitCast({s}.disp);
-        \\    try enc.byte(@truncate(__mem_disp_else));
-        \\    try enc.byte(@truncate(__mem_disp_else >> 8));
-        \\    try enc.byte(@truncate(__mem_disp_else >> 16));
-        \\    try enc.byte(@truncate(__mem_disp_else >> 24));
         \\}}
+        \\try emitDisp(enc, __mem_mod, {s}.disp);
         \\
-    , .{ reg_low_expr, addr });
+    , .{addr});
 }
 
 pub fn emitEncoders(out: *Out, program: *const analyze.Program) EmitError!void {
@@ -541,7 +551,7 @@ pub fn emitDecoder(out: *Out, program: *const analyze.Program) EmitError!void {
         \\            const rm_bits = modrm & 7;
         \\            switch (insn.modrm_kind) {{
         \\                1 => if (mod_bits != 3) return null,
-        \\                2 => if (mod_bits != 2) return null,
+        \\                2 => if (mod_bits == 3 or (mod_bits == 0 and rm_bits == 5)) return null,
         \\                3 => if (mod_bits != 0 or rm_bits != 5) return null,
         \\                else => {{}},
         \\            }}
@@ -565,9 +575,21 @@ pub fn emitDecoder(out: *Out, program: *const analyze.Program) EmitError!void {
         \\                }} else if (rex_b) {{
         \\                    base_bits |= 8;
         \\                }}
-        \\                const disp_raw = readLE(bytes, cursor, 4) orelse return null;
-        \\                cursor += 4;
-        \\                const disp: i32 = @bitCast(@as(u32, @truncate(disp_raw)));
+        \\                if (mod_bits == 0 and (base_bits & 7) == 5) return null;
+        \\                const disp_width: u8 = switch (mod_bits) {{
+        \\                    0 => 0,
+        \\                    1 => 1,
+        \\                    else => 4,
+        \\                }};
+        \\                var disp: i32 = 0;
+        \\                if (disp_width != 0) {{
+        \\                    const disp_raw = readLE(bytes, cursor, disp_width) orelse return null;
+        \\                    cursor += disp_width;
+        \\                    disp = if (disp_width == 1)
+        \\                        @as(i8, @bitCast(@as(u8, @truncate(disp_raw))))
+        \\                    else
+        \\                        @bitCast(@as(u32, @truncate(disp_raw)));
+        \\                }}
         \\                mem_operand = .{{
         \\                    .base = @enumFromInt(@as(u8, @intCast(base_bits))),
         \\                    .index = if (index_reg) |ir| @enumFromInt(ir) else null,

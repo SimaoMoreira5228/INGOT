@@ -27,13 +27,13 @@ test "x86 generated encoder golden bytes" {
     try encode.encode_SUB64ri8(&enc, .rsp, 16);
     try expectCode(&enc, &.{ 0x48, 0x83, 0xEC, 0x10 });
     try encode.encode_MOV64rm(&enc, .rax, .{ .base = .rbx, .disp = 8 });
-    try expectCode(&enc, &.{ 0x48, 0x8B, 0x83, 0x08, 0x00, 0x00, 0x00 });
+    try expectCode(&enc, &.{ 0x48, 0x8B, 0x43, 0x08 });
     try encode.encode_MOV64rm(&enc, .r10, .{ .base = .r12, .index = .r13, .scale = 8, .disp = 32 });
-    try expectCode(&enc, &.{ 0x4F, 0x8B, 0x94, 0xEC, 0x20, 0x00, 0x00, 0x00 });
+    try expectCode(&enc, &.{ 0x4F, 0x8B, 0x54, 0xEC, 0x20 });
     try encode.encode_MOV64mr(&enc, .rcx, .{ .base = .rbp, .disp = -8 });
-    try expectCode(&enc, &.{ 0x48, 0x89, 0x8D, 0xF8, 0xFF, 0xFF, 0xFF });
+    try expectCode(&enc, &.{ 0x48, 0x89, 0x4D, 0xF8 });
     try encode.encode_MOV8mr(&enc, .r11, .{ .base = .r10, .disp = 3 });
-    try expectCode(&enc, &.{ 0x45, 0x88, 0x9A, 0x03, 0x00, 0x00, 0x00 });
+    try expectCode(&enc, &.{ 0x45, 0x88, 0x5A, 0x03 });
     try encode.encode_MOVZX32r8(&enc, .rax, .rcx);
     try expectCode(&enc, &.{ 0x0F, 0xB6, 0xC1 });
     try encode.encode_SETccReg(&enc, .e, .rax);
@@ -47,7 +47,7 @@ test "x86 generated encoder golden bytes" {
     try encode.encode_LEA64rip(&enc, .rax, 0);
     try expectCode(&enc, &.{ 0x48, 0x8D, 0x05, 0x00, 0x00, 0x00, 0x00 });
     try encode.encode_MOVSSrm(&enc, 9, .{ .base = .r10, .disp = 4 });
-    try expectCode(&enc, &.{ 0xF3, 0x45, 0x0F, 0x10, 0x8A, 0x04, 0x00, 0x00, 0x00 });
+    try expectCode(&enc, &.{ 0xF3, 0x45, 0x0F, 0x10, 0x4A, 0x04 });
     try encode.encode_UCOMISDrr(&enc, 9, 10);
     try expectCode(&enc, &.{ 0x66, 0x45, 0x0F, 0x2E, 0xCA });
     try encode.encode_CVTSI2SS64(&enc, 9, .r10);
@@ -66,6 +66,31 @@ test "x86 generated encoder golden bytes" {
     try expectCode(&enc, &.{ 0xF3, 0x0F, 0x1E, 0xFA });
     try encode.encode_CQO(&enc);
     try expectCode(&enc, &.{ 0x48, 0x99 });
+}
+
+test "x86 memory operands use the shortest displacement the base allows" {
+    var enc = encode.Encoder.init(std.testing.allocator);
+    defer enc.deinit();
+
+    const cases = [_]struct { address: encode.AddrMode, bytes: []const u8 }{
+        .{ .address = .{ .base = .rax }, .bytes = &.{ 0x48, 0x8B, 0x00 } },
+        .{ .address = .{ .base = .rsp }, .bytes = &.{ 0x48, 0x8B, 0x04, 0x24 } },
+        .{ .address = .{ .base = .r12 }, .bytes = &.{ 0x49, 0x8B, 0x04, 0x24 } },
+        .{ .address = .{ .base = .rbp }, .bytes = &.{ 0x48, 0x8B, 0x45, 0x00 } },
+        .{ .address = .{ .base = .r13 }, .bytes = &.{ 0x49, 0x8B, 0x45, 0x00 } },
+        .{ .address = .{ .base = .r13, .index = .rcx }, .bytes = &.{ 0x49, 0x8B, 0x44, 0x0D, 0x00 } },
+        .{ .address = .{ .base = .rax, .disp = 127 }, .bytes = &.{ 0x48, 0x8B, 0x40, 0x7F } },
+        .{ .address = .{ .base = .rax, .disp = -128 }, .bytes = &.{ 0x48, 0x8B, 0x40, 0x80 } },
+        .{ .address = .{ .base = .rax, .disp = 128 }, .bytes = &.{ 0x48, 0x8B, 0x80, 0x80, 0x00, 0x00, 0x00 } },
+        .{ .address = .{ .base = .rax, .disp = -129 }, .bytes = &.{ 0x48, 0x8B, 0x80, 0x7F, 0xFF, 0xFF, 0xFF } },
+    };
+    for (cases) |case| {
+        try encode.encode_MOV64rm(&enc, .rax, case.address);
+        const decoded = encode.decode(enc.code.items) orelse return error.TestUnexpectedResult;
+        try std.testing.expectEqual(case.bytes.len, decoded.length);
+        try std.testing.expectEqual(case.address.disp, decoded.operands[1].mem.disp);
+        try expectCode(&enc, case.bytes);
+    }
 }
 
 test "x86 generated decoder round-trips every spec form" {

@@ -327,7 +327,7 @@ test "stack protector reads the platform guard only for alloca functions" {
             if (std.mem.eql(u8, reloc.symbol, "__stack_chk_guard")) guard_relocs += 1;
         }
         if (arch == .x86_64) {
-            const load_guard = [_]u8{ 0x64, 0x48, 0x8B, 0x80, 0x28, 0x00, 0x00, 0x00 };
+            const load_guard = [_]u8{ 0x64, 0x48, 0x8B, 0x40, 0x28 };
             try std.testing.expect(std.mem.indexOf(u8, try functionBytes(&on, "with_alloca"), &load_guard) != null);
             try std.testing.expectEqual(@as(usize, 0), guard_relocs);
         } else {
