@@ -78,17 +78,6 @@ pub fn emitMirCanaryCheck(ctx: anytype, guard: Guard) !void {
     try emitCanaryCompare(ctx, guard);
 }
 
-pub fn emitLegacyCanaryInit(ctx: anytype, guard: Guard, offset: u32) !void {
-    try emitLoadGuardAddress(ctx, R.x16, guard);
-    try encode.encode_LDR64rt(ctx.enc, R.x16, R.x16, 0);
-    try ctx.storeSlotAtScratch(offset, R.x16, R.x30);
-}
-
-pub fn emitLegacyCanaryCheck(ctx: anytype, guard: Guard, offset: u32) !void {
-    try ctx.loadSlotAtScratch(offset, R.x16, R.x30);
-    try emitCanaryCompare(ctx, guard);
-}
-
 pub fn emitZeroMemory(ctx: anytype, base: encode.Reg, bytes: u32) !void {
     if (bytes == 0) return;
     try encode.encode_ORR64rr(ctx.enc, R.x8, base, base);

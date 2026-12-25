@@ -7,7 +7,6 @@ const Type = types.Type;
 const Value = ir.Value;
 const Layout = ir.StructLayout;
 const classify = @import("struct_classify.zig");
-const Part = classify.Part;
 const Parts = classify.Parts;
 const Registers = classify.Registers;
 
@@ -300,26 +299,6 @@ fn functionUsesStructs(func: *const ir.Function) bool {
     if (func.ret_layout != null) return true;
     for (func.params.items) |param| {
         if (param.extra == .param_abi and param.extra.param_abi.layout != null) return true;
-    }
-    return false;
-}
-
-// NOTE: the slot-backed emitters know nothing about argument marks or mixed result registers.
-pub fn needsMirBackend(func: *const ir.Function) bool {
-    if (func.ret_type.isTuple()) {
-        for (func.ret_type.elems) |elem| {
-            if (elem.isFloat()) return true;
-        }
-    }
-    if (func.variadic) return true;
-    for (func.params.items) |param| {
-        if (param.extra == .param_abi) return true;
-    }
-    for (func.blocks.items) |block| {
-        var current = block.first;
-        while (current) |value| : (current = value.next) {
-            if (value.op == .call and value.extra.call.args_abi.len != 0) return true;
-        }
     }
     return false;
 }

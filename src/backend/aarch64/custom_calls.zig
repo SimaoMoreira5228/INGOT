@@ -114,19 +114,6 @@ fn storeCustomResult(ctx: anytype, v: *ir.Value, conv: abi.Convention) !void {
     }
 }
 
-pub fn storeCResult(ctx: anytype, v: *ir.Value) !void {
-    if (v.ty.isVoid()) return;
-    switch (v.ty.kind) {
-        .float => try ctx.storeFloatFromReg(v, 0),
-        .int => {
-            try ctx.zeroExtendReg(R.x0, v.ty.bits);
-            try ctx.storeRegToScratch(v, R.x0, R.x30);
-        },
-        .ptr, .ref => try ctx.storeRegToScratch(v, R.x0, R.x30),
-        else => return error.Unsupported,
-    }
-}
-
 pub fn cReturnLocation(ty: *const types.Type) !abi.ReturnLoc {
     if (ty.kind == .void) return .void;
     return switch (ty.kind) {
@@ -246,18 +233,6 @@ fn lowerTailCallGeneric(
             try encode.encode_BR(ctx.enc, indirect_reg);
         },
     }
-}
-
-pub fn lowerCTailCall(ctx: anytype, v: *ir.Value, info: ir.CallInfo) !void {
-    const callee_loc = try cReturnLocation(v.ty);
-    try lowerTailCallGeneric(
-        ctx,
-        v,
-        info,
-        &abi.int_arg_regs,
-        &abi.float_arg_regs,
-        callee_loc,
-    );
 }
 
 pub fn lowerCustomCall(

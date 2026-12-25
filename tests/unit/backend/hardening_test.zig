@@ -124,7 +124,7 @@ test "hardening options default on and parse CLI flags" {
     try std.testing.expect(!cleared.init_locals_zero and !cleared.clear_call_clobbered);
 }
 
-test "x86 cet emits endbr64 at every entry including shrink and legacy paths" {
+test "x86 cet emits endbr64 at every entry including shrink-wrapped and custom convention paths" {
     var ctx = try ir.Context.init(alloc);
     defer ctx.deinit();
     const source =
@@ -153,7 +153,7 @@ test "x86 cet emits endbr64 at every entry including shrink and legacy paths" {
         \\  %v = load.i64 %p, align 8
         \\  ret %v
         \\}
-        \\func callconv @vm @legacy(%x: i64, %y: i64) -> i64 {
+        \\func callconv @vm @custom_fn(%x: i64, %y: i64) -> i64 {
         \\entry:
         \\  %r = add.i64 %x, %y
         \\  ret %r
@@ -186,7 +186,7 @@ test "x86 cet emits endbr64 at every entry including shrink and legacy paths" {
     }
 }
 
-test "aarch64 bti and pac emit entry and return hardening for mir and legacy" {
+test "aarch64 bti and pac emit entry and return hardening with and without custom conventions" {
     var ctx = try ir.Context.init(alloc);
     defer ctx.deinit();
     const source =
@@ -215,7 +215,7 @@ test "aarch64 bti and pac emit entry and return hardening for mir and legacy" {
         \\  %v = load.i64 %p, align 8
         \\  ret %v
         \\}
-        \\func callconv @vm @legacy(%x: i64, %y: i64) -> i64 {
+        \\func callconv @vm @custom_fn(%x: i64, %y: i64) -> i64 {
         \\entry:
         \\  %r = add.i64 %x, %y
         \\  ret %r
@@ -484,14 +484,14 @@ test "stack clash x86 jit runs a large alloca frame with probes enabled" {
     }
 }
 
-const x86_legacy_source =
+const x86_custom_source =
     \\callconv @vm on x86_64 {
     \\  args: rdi rsi
     \\  returns: rax
     \\  preserved: none
     \\  stack: align 16, no red zone
     \\}
-    \\func callconv @vm @xlegacy(%x: i64, %y: i64) -> i64 {
+    \\func callconv @vm @xcustom(%x: i64, %y: i64) -> i64 {
     \\entry:
     \\  %buf = alloca.i8 20000, align 16
     \\  %p = ptradd %buf, 19999
@@ -505,14 +505,14 @@ const x86_legacy_source =
     \\
 ;
 
-const aarch64_legacy_source =
+const aarch64_custom_source =
     \\callconv @avm on aarch64 {
     \\  args: x0 x1
     \\  returns: x0
     \\  preserved: none
     \\  stack: align 16, no red zone
     \\}
-    \\func callconv @avm @alegacy(%x: i64, %y: i64) -> i64 {
+    \\func callconv @avm @acustom(%x: i64, %y: i64) -> i64 {
     \\entry:
     \\  %buf = alloca.i8 20000, align 16
     \\  %p = ptradd %buf, 19999
@@ -526,11 +526,11 @@ const aarch64_legacy_source =
     \\
 ;
 
-test "legacy fallback hardening supports stack protector and stack clash" {
+test "realigned custom frames support stack protector and stack clash" {
     var ctx = try ir.Context.init(alloc);
     defer ctx.deinit();
-    const x86_module = try parse(&ctx, x86_legacy_source);
-    const aarch64_module = try parse(&ctx, aarch64_legacy_source);
+    const x86_module = try parse(&ctx, x86_custom_source);
+    const aarch64_module = try parse(&ctx, aarch64_custom_source);
 
     const x_off = try compile(x86_module, .x86_64, .{ .hardening = .{
         .stack_protector = false,
@@ -539,11 +539,11 @@ test "legacy fallback hardening supports stack protector and stack clash" {
     defer freeCompiled(x_off);
     const x_on = try compile(x86_module, .x86_64, .{});
     defer freeCompiled(x_on);
-    const xlegacy_off = try functionBytes(&x_off, "xlegacy");
-    const xlegacy_on = try functionBytes(&x_on, "xlegacy");
-    try std.testing.expectEqualSlices(u8, &.{ 0xF3, 0x0F, 0x1E, 0xFA }, xlegacy_on[0..4]);
-    try std.testing.expect(std.mem.indexOf(u8, xlegacy_on, &.{ 0x0F, 0x0B }) != null);
-    try std.testing.expect(xlegacy_on.len > xlegacy_off.len);
+    const xcustom_off = try functionBytes(&x_off, "xcustom");
+    const xcustom_on = try functionBytes(&x_on, "xcustom");
+    try std.testing.expectEqualSlices(u8, &.{ 0xF3, 0x0F, 0x1E, 0xFA }, xcustom_on[0..4]);
+    try std.testing.expect(std.mem.indexOf(u8, xcustom_on, &.{ 0x0F, 0x0B }) != null);
+    try std.testing.expect(xcustom_on.len > xcustom_off.len);
 
     const a_off = try compile(aarch64_module, .aarch64, .{ .hardening = .{
         .stack_protector = false,
@@ -552,14 +552,14 @@ test "legacy fallback hardening supports stack protector and stack clash" {
     defer freeCompiled(a_off);
     const a_on = try compile(aarch64_module, .aarch64, .{});
     defer freeCompiled(a_on);
-    const alegacy_off = try functionBytes(&a_off, "alegacy");
-    const alegacy_on = try functionBytes(&a_on, "alegacy");
-    try std.testing.expect(alegacy_on.len > alegacy_off.len);
-    try std.testing.expectEqualSlices(u8, &.{ 0x5F, 0x24, 0x03, 0xD5 }, alegacy_on[0..4]);
-    try std.testing.expectEqualSlices(u8, &.{ 0x3F, 0x23, 0x03, 0xD5 }, alegacy_on[4..8]);
-    try std.testing.expect(std.mem.indexOf(u8, alegacy_on, &.{ 0x20, 0x00, 0x20, 0xD4 }) != null);
+    const acustom_off = try functionBytes(&a_off, "acustom");
+    const acustom_on = try functionBytes(&a_on, "acustom");
+    try std.testing.expect(acustom_on.len > acustom_off.len);
+    try std.testing.expectEqualSlices(u8, &.{ 0x5F, 0x24, 0x03, 0xD5 }, acustom_on[0..4]);
+    try std.testing.expectEqualSlices(u8, &.{ 0x3F, 0x23, 0x03, 0xD5 }, acustom_on[4..8]);
+    try std.testing.expect(std.mem.indexOf(u8, acustom_on, &.{ 0x20, 0x00, 0x20, 0xD4 }) != null);
 
-    const LegacyFn = *const fn (u64, u64) callconv(.c) u64;
+    const CustomFn = *const fn (u64, u64) callconv(.c) u64;
     const jit_options = [_]CompileOptions{
         .{ .hardening = .{
             .cet = false,
@@ -576,8 +576,8 @@ test "legacy fallback hardening supports stack protector and stack clash" {
         var jit = jit_mod.Jit.init(alloc);
         defer jit.deinit();
         try jit.addModule(x86_module, option);
-        const legacy_fn = try lookupFunction(LegacyFn, &jit, "xlegacy");
-        try std.testing.expectEqual(@as(u64, 0xAB + 5), legacy_fn(5, 0xAB));
+        const custom_fn = try lookupFunction(CustomFn, &jit, "xcustom");
+        try std.testing.expectEqual(@as(u64, 0xAB + 5), custom_fn(5, 0xAB));
     }
 }
 

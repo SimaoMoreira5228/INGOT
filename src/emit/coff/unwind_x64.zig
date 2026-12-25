@@ -32,7 +32,7 @@ pub const Tables = struct {
     targets: std.ArrayList(Target) = .empty,
 };
 
-// NOTE: the fallback emitters record no prologue offsets, so their functions get no entry.
+// NOTE: a function without a prologue records no offsets, so it gets no entry.
 fn describesFrame(unwind: *const ct.UnwindInfo) bool {
     if (unwind.alloc_end != 0) return true;
     for (unwind.saved()) |saved| {

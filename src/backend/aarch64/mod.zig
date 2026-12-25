@@ -7,26 +7,18 @@ const verifier = @import("../../ir/verifier.zig");
 const opt = @import("../../opt/mod.zig");
 const legalize = @import("../../opt/legalize/mod.zig");
 const encode = @import("aarch64_gen");
-const abi = @import("abi.zig");
 const ct = @import("types.zig");
-const legacy = @import("legacy/mod.zig");
 const mir = @import("mir/mod.zig");
-const fn_compile = legacy.fn_compile;
 const mir_codegen = mir.codegen;
 const mir_config = mir.config;
-const mir_debug = @import("../../mir/debug.zig");
 const debug_info = @import("../../emit/dwarf/debug_info.zig");
 const runtime_stackmap = @import("../../runtime/stackmap.zig");
 const vec_unit = @import("vec_unit");
 
-const Type = types.Type;
 const Function = ir.Function;
-const no_slot = ct.no_slot;
-const no_label = ct.no_label;
 const alignUpU64 = ct.alignUpU64;
 const typeSupported = ct.typeSupported;
 const typeSize = ct.typeSize;
-const FnCompiler = fn_compile.FnCompiler;
 
 pub const CompileOptions = ct.CompileOptions;
 pub const FunctionInfo = ct.FunctionInfo;
@@ -218,7 +210,7 @@ fn compileGlobals(
 fn compileFunction(
     gpa: std.mem.Allocator,
     arena: std.mem.Allocator,
-    func: *Function,
+    func: *const Function,
     enc: *encode.Encoder,
     relocs: *std.ArrayList(Reloc),
     traps: *std.ArrayList(TrapInfo),
@@ -228,141 +220,19 @@ fn compileFunction(
     hardening: ct.HardeningOptions,
     pic: bool,
 ) Error!FunctionInfo {
-    if (mir_codegen.supports(func)) {
-        return mir_codegen.compileFunction(
-            gpa,
-            arena,
-            func,
-            enc,
-            relocs,
-            traps,
-            stackmap_sites,
-            recorder,
-            opt_level,
-            &mir_config.target_config,
-            hardening,
-            pic,
-        );
-    }
-    // NOTE: the legacy emitter addresses every symbol directly.
-    if (pic or abi_args.needsMirBackend(func)) return error.Unsupported;
-    if (func.gc_strategy != null) return error.Unsupported;
-
-    var custom = try abi.resolveConvention(arena, func);
-    var preserved: []abi.Preserved = &.{};
-    if (custom) |*conv| {
-        try abi.validateFunctionSignature(func, conv);
-        preserved = conv.preserved;
-    } else {
-        try abi.validateFunctionSignature(func, null);
-        if (funcHasCustomCall(func)) {
-            preserved = try abi.cPreserved(arena);
-        }
-    }
-
-    try encode.padTo(enc, 16);
-    const start = enc.len();
-    if (start > std.math.maxInt(u32)) return error.OutputTooLarge;
-
-    const slots = try arena.alloc(u32, func.next_value_id);
-    @memset(slots, no_slot);
-    const alloca_offsets = try arena.alloc(u32, func.next_value_id);
-    @memset(alloca_offsets, no_slot);
-    const block_labels = try arena.alloc(u32, func.next_block_id);
-    @memset(block_labels, no_slot);
-
-    var max_params: usize = 0;
-    for (func.blocks.items) |block| {
-        max_params = @max(max_params, block.params.items.len);
-    }
-    const temp_slots = try arena.alloc(u32, max_params);
-
-    var labels: std.ArrayList(usize) = .empty;
-    for (func.blocks.items) |block| {
-        if (block.id >= block_labels.len) return error.InvalidBlock;
-        const label_id: u32 = @intCast(labels.items.len);
-        block_labels[block.id] = label_id;
-        try labels.append(arena, no_label);
-    }
-
-    var self = FnCompiler{
-        .gpa = gpa,
-        .arena = arena,
-        .func = func,
-        .enc = enc,
-        .relocs = relocs,
-        .traps = traps,
-        .slots = slots,
-        .alloca_offsets = alloca_offsets,
-        .temp_slots = temp_slots,
-        .labels = labels,
-        .fixups = .empty,
-        .block_labels = block_labels,
-        .frame_size = 0,
-        .custom = custom,
-        .preserved = preserved,
-        .preserve_slots = &.{},
-        .recorder = recorder,
-        .hardening = hardening,
-    };
-
-    const frame = try self.layout();
-    try self.emitPrologue(frame);
-    const prologue_end = enc.len() - start;
-    try self.emitBlocks();
-    try self.resolveFixups();
-
-    const end = enc.len();
-    const size = end - start;
-    if (size > std.math.maxInt(u32)) return error.OutputTooLarge;
-    var unwind = try buildFallbackUnwind(&self, frame, prologue_end);
-    if (hardening.pac) {
-        unwind.ra_signed_from = hardening.signedPrologueBytes();
-    }
-    if (recorder.locations) |locations| {
-        const stack_align: u32 = if (self.custom) |conv| @max(@as(u32, 16), conv.stack_align) else 16;
-        if (stack_align <= 16) {
-            locations.* = .{ .values = try mir_debug.collectSlotLocations(arena, func, self.slots, 16) };
-        }
-    }
-
-    return .{
-        .name = func.name,
-        .offset = @intCast(start),
-        .size = @intCast(size),
-        .unwind = unwind,
-    };
-}
-
-fn buildFallbackUnwind(self: *const FnCompiler, frame: u32, prologue_end: usize) Error!ct.UnwindInfo {
-    var unwind: ct.UnwindInfo = .{};
-    unwind.cfa_offset = 16 + frame;
-    if (prologue_end > std.math.maxInt(u32)) return error.OutputTooLarge;
-    unwind.prologue_end = @intCast(prologue_end);
-    try unwind.addSavedReg(29, 16);
-    try unwind.addSavedReg(30, 8);
-    for (self.preserved, 0..) |item, i| {
-        if (i >= self.preserve_slots.len) return error.MissingSlot;
-        const offset: i32 = @intCast(16 + self.preserve_slots[i]);
-        switch (item) {
-            .gpr => |reg| try unwind.addSavedReg(@intCast(reg), offset),
-            .fpr => |fpr| try unwind.addSavedReg(64 + @as(u16, fpr), offset),
-        }
-    }
-    return unwind;
-}
-
-fn funcHasCustomCall(func: *Function) bool {
-    for (func.values.items) |v| {
-        if (v.op != .call) continue;
-        const info = switch (v.extra) {
-            .call => |c| c,
-            else => continue,
-        };
-        switch (info.cc) {
-            .custom => return true,
-            else => {},
-        }
-    }
-    return false;
+    if (!mir_codegen.supports(func)) return error.Unsupported;
+    return mir_codegen.compileFunction(
+        gpa,
+        arena,
+        func,
+        enc,
+        relocs,
+        traps,
+        stackmap_sites,
+        recorder,
+        opt_level,
+        &mir_config.target_config,
+        hardening,
+        pic,
+    );
 }

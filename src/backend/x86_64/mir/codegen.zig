@@ -6,7 +6,6 @@ const encode = @import("x86_64_gen");
 const loop_align = @import("loop_align.zig");
 const mir_config = @import("config.zig");
 const mir_ops = @import("ops.zig");
-const mir_call = @import("call.zig");
 const mir_isel = @import("isel.zig");
 const mir_lower = @import("../../../mir/lower/mod.zig");
 const mir_opt = @import("../../../mir/opt/mod.zig");

@@ -1,6 +1,5 @@
 const mir = @import("../../../mir/mod.zig");
 const encode = @import("x86_64_gen");
-const ct = @import("../types.zig");
 const mir_config = @import("config.zig");
 const mir_call = @import("call.zig");
 const mir_isel = @import("isel.zig");

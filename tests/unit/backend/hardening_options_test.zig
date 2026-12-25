@@ -76,14 +76,14 @@ const option_sources =
     \\
 ;
 
-const legacy_x86_source =
+const custom_x86_source =
     \\callconv @vm on x86_64 {
     \\  args: rdi rsi
     \\  returns: rax
     \\  preserved: none
     \\  stack: align 16, no red zone
     \\}
-    \\func callconv @vm @xlegacy(%x: i64, %y: i64) -> i64 {
+    \\func callconv @vm @xcustom(%x: i64, %y: i64) -> i64 {
     \\entry:
     \\  %buf = alloca.i8 20000, align 16
     \\  %p = ptradd %buf, 19999
@@ -97,14 +97,14 @@ const legacy_x86_source =
     \\
 ;
 
-const legacy_aarch64_source =
+const custom_aarch64_source =
     \\callconv @avm on aarch64 {
     \\  args: x0 x1
     \\  returns: x0
     \\  preserved: none
     \\  stack: align 16, no red zone
     \\}
-    \\func callconv @avm @alegacy(%x: i64, %y: i64) -> i64 {
+    \\func callconv @avm @acustom(%x: i64, %y: i64) -> i64 {
     \\entry:
     \\  %buf = alloca.i8 20000, align 16
     \\  %p = ptradd %buf, 19999
@@ -144,7 +144,7 @@ const loop_uninit_source =
     \\
 ;
 
-test "init locals zero emits alloca clearing for mir and legacy on every target" {
+test "init locals zero emits alloca clearing with and without custom conventions on every target" {
     var ctx = try ir.Context.init(alloc);
     defer ctx.deinit();
     const module = try parse(&ctx, option_sources);
@@ -161,25 +161,25 @@ test "init locals zero emits alloca clearing for mir and legacy on every target"
         try std.testing.expect(!std.mem.eql(u8, off_alloca, on_alloca));
     }
 
-    var legacy_x86_ctx = try ir.Context.init(alloc);
-    defer legacy_x86_ctx.deinit();
-    const legacy_x86 = try parse(&legacy_x86_ctx, legacy_x86_source);
-    const legacy_x86_off = try compile(legacy_x86, .x86_64, hardeningBase(false, false));
-    defer freeCompiled(legacy_x86_off);
-    const legacy_x86_on = try compile(legacy_x86, .x86_64, hardeningBase(true, false));
-    defer freeCompiled(legacy_x86_on);
-    try std.testing.expect(legacy_x86_on.text.len > legacy_x86_off.text.len);
-    try std.testing.expect(!std.mem.eql(u8, legacy_x86_off.text, legacy_x86_on.text));
+    var custom_x86_ctx = try ir.Context.init(alloc);
+    defer custom_x86_ctx.deinit();
+    const custom_x86 = try parse(&custom_x86_ctx, custom_x86_source);
+    const custom_x86_off = try compile(custom_x86, .x86_64, hardeningBase(false, false));
+    defer freeCompiled(custom_x86_off);
+    const custom_x86_on = try compile(custom_x86, .x86_64, hardeningBase(true, false));
+    defer freeCompiled(custom_x86_on);
+    try std.testing.expect(custom_x86_on.text.len > custom_x86_off.text.len);
+    try std.testing.expect(!std.mem.eql(u8, custom_x86_off.text, custom_x86_on.text));
 
-    var legacy_arm_ctx = try ir.Context.init(alloc);
-    defer legacy_arm_ctx.deinit();
-    const legacy_arm = try parse(&legacy_arm_ctx, legacy_aarch64_source);
-    const legacy_arm_off = try compile(legacy_arm, .aarch64, hardeningBase(false, false));
-    defer freeCompiled(legacy_arm_off);
-    const legacy_arm_on = try compile(legacy_arm, .aarch64, hardeningBase(true, false));
-    defer freeCompiled(legacy_arm_on);
-    try std.testing.expect(legacy_arm_on.text.len > legacy_arm_off.text.len);
-    try std.testing.expect(!std.mem.eql(u8, legacy_arm_off.text, legacy_arm_on.text));
+    var custom_arm_ctx = try ir.Context.init(alloc);
+    defer custom_arm_ctx.deinit();
+    const custom_arm = try parse(&custom_arm_ctx, custom_aarch64_source);
+    const custom_arm_off = try compile(custom_arm, .aarch64, hardeningBase(false, false));
+    defer freeCompiled(custom_arm_off);
+    const custom_arm_on = try compile(custom_arm, .aarch64, hardeningBase(true, false));
+    defer freeCompiled(custom_arm_on);
+    try std.testing.expect(custom_arm_on.text.len > custom_arm_off.text.len);
+    try std.testing.expect(!std.mem.eql(u8, custom_arm_off.text, custom_arm_on.text));
 }
 
 test "init locals zero clears every allocation execution in x86 jit" {
@@ -200,7 +200,7 @@ test "init locals zero clears every allocation execution in x86 jit" {
     }
 }
 
-test "clear call clobbered emits return clearing for mir and legacy on every target" {
+test "clear call clobbered emits return clearing with and without custom conventions on every target" {
     var ctx = try ir.Context.init(alloc);
     defer ctx.deinit();
     const module = try parse(&ctx, option_sources);
@@ -218,25 +218,25 @@ test "clear call clobbered emits return clearing for mir and legacy on every tar
         }
     }
 
-    var legacy_x86_ctx = try ir.Context.init(alloc);
-    defer legacy_x86_ctx.deinit();
-    const legacy_x86 = try parse(&legacy_x86_ctx, legacy_x86_source);
-    const legacy_x86_off = try compile(legacy_x86, .x86_64, hardeningBase(false, false));
-    defer freeCompiled(legacy_x86_off);
-    const legacy_x86_on = try compile(legacy_x86, .x86_64, hardeningBase(false, true));
-    defer freeCompiled(legacy_x86_on);
-    try std.testing.expect(legacy_x86_on.text.len > legacy_x86_off.text.len);
-    try std.testing.expect(!std.mem.eql(u8, legacy_x86_off.text, legacy_x86_on.text));
+    var custom_x86_ctx = try ir.Context.init(alloc);
+    defer custom_x86_ctx.deinit();
+    const custom_x86 = try parse(&custom_x86_ctx, custom_x86_source);
+    const custom_x86_off = try compile(custom_x86, .x86_64, hardeningBase(false, false));
+    defer freeCompiled(custom_x86_off);
+    const custom_x86_on = try compile(custom_x86, .x86_64, hardeningBase(false, true));
+    defer freeCompiled(custom_x86_on);
+    try std.testing.expect(custom_x86_on.text.len > custom_x86_off.text.len);
+    try std.testing.expect(!std.mem.eql(u8, custom_x86_off.text, custom_x86_on.text));
 
-    var legacy_arm_ctx = try ir.Context.init(alloc);
-    defer legacy_arm_ctx.deinit();
-    const legacy_arm = try parse(&legacy_arm_ctx, legacy_aarch64_source);
-    const legacy_arm_off = try compile(legacy_arm, .aarch64, hardeningBase(false, false));
-    defer freeCompiled(legacy_arm_off);
-    const legacy_arm_on = try compile(legacy_arm, .aarch64, hardeningBase(false, true));
-    defer freeCompiled(legacy_arm_on);
-    try std.testing.expect(legacy_arm_on.text.len > legacy_arm_off.text.len);
-    try std.testing.expect(!std.mem.eql(u8, legacy_arm_off.text, legacy_arm_on.text));
+    var custom_arm_ctx = try ir.Context.init(alloc);
+    defer custom_arm_ctx.deinit();
+    const custom_arm = try parse(&custom_arm_ctx, custom_aarch64_source);
+    const custom_arm_off = try compile(custom_arm, .aarch64, hardeningBase(false, false));
+    defer freeCompiled(custom_arm_off);
+    const custom_arm_on = try compile(custom_arm, .aarch64, hardeningBase(false, true));
+    defer freeCompiled(custom_arm_on);
+    try std.testing.expect(custom_arm_on.text.len > custom_arm_off.text.len);
+    try std.testing.expect(!std.mem.eql(u8, custom_arm_off.text, custom_arm_on.text));
 }
 
 const return_preserve_source =

@@ -61,27 +61,3 @@ pub fn collectMirLocations(
     }
     return try list.toOwnedSlice(arena);
 }
-
-pub fn collectSlotLocations(
-    arena: std.mem.Allocator,
-    func: *const ir.Function,
-    slots: []const u32,
-    cfa_above_frame: i64,
-) ![]const DebugValueLocation {
-    var list: std.ArrayList(DebugValueLocation) = .empty;
-    for (func.values.items) |value| {
-        const name = value.name orelse continue;
-        if (name.len == 0) continue;
-        if (value.ty.isVoid()) continue;
-        if (value.id >= slots.len) continue;
-        const slot = slots[value.id];
-        if (slot == std.math.maxInt(u32)) continue;
-
-        const offset = -cfa_above_frame - @as(i64, @intCast(slot));
-        try list.append(arena, .{
-            .value_id = value.id,
-            .location = .{ .frame_offset = offset },
-        });
-    }
-    return try list.toOwnedSlice(arena);
-}

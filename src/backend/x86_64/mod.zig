@@ -8,27 +8,18 @@ const verifier = @import("../../ir/verifier.zig");
 const opt = @import("../../opt/mod.zig");
 const legalize = @import("../../opt/legalize/mod.zig");
 const encode = @import("x86_64_gen");
-const abi = @import("abi.zig");
 const ct = @import("types.zig");
-const legacy = @import("legacy/mod.zig");
 const mir = @import("mir/mod.zig");
-const fn_compile = legacy.fn_compile;
 const mir_codegen = mir.codegen;
 const mir_config = mir.config;
-const unwind_mod = @import("unwind.zig");
-const mir_debug = @import("../../mir/debug.zig");
 const debug_info = @import("../../emit/dwarf/debug_info.zig");
 const runtime_stackmap = @import("../../runtime/stackmap.zig");
 const vec_unit = @import("vec_unit");
 
-const Type = types.Type;
 const Function = ir.Function;
-const no_slot = ct.no_slot;
-const no_label = ct.no_label;
 const alignUpU64 = ct.alignUpU64;
 const typeSupported = ct.typeSupported;
 const typeSize = ct.typeSize;
-const FnCompiler = fn_compile.FnCompiler;
 
 pub const CompileOptions = ct.CompileOptions;
 pub const FunctionInfo = ct.FunctionInfo;
@@ -226,7 +217,7 @@ fn compileGlobals(
 fn compileFunction(
     gpa: std.mem.Allocator,
     arena: std.mem.Allocator,
-    func: *Function,
+    func: *const Function,
     enc: *encode.Encoder,
     relocs: *std.ArrayList(Reloc),
     traps: *std.ArrayList(TrapInfo),
@@ -236,175 +227,19 @@ fn compileFunction(
     hardening: ct.HardeningOptions,
     pic: bool,
 ) Error!FunctionInfo {
-    if (mir_codegen.supports(func)) {
-        return mir_codegen.compileFunction(
-            gpa,
-            arena,
-            func,
-            enc,
-            relocs,
-            traps,
-            stackmap_sites,
-            recorder,
-            opt_level,
-            &mir_config.target_config,
-            hardening,
-            pic,
-        );
-    }
-    // NOTE: the legacy emitter addresses every symbol directly.
-    if (pic or abi_args.needsMirBackend(func)) return error.Unsupported;
-
-    var custom: ?abi.Convention = null;
-    switch (func.cc) {
-        .c => {},
-        .custom => custom = try abi.resolve(arena, func.module, func.cc),
-        else => return error.Unsupported,
-    }
-    if (!typeSupported(func.ret_type)) return error.Unsupported;
-
-    if (custom) |conv| {
-        const loc = try conv.returnLocation(func.ret_type);
-        switch (loc) {
-            .gpr => |reg| if (conv.isPreservedGpr(reg)) return error.Unsupported,
-            else => {},
-        }
-
-        var int_params: usize = 0;
-        var float_params: usize = 0;
-        for (func.params.items) |param| {
-            if (!typeSupported(param.ty) or param.ty.isVoid()) return error.Unsupported;
-            switch (param.ty.kind) {
-                .float => {
-                    if (param.ty.bits != 32 and param.ty.bits != 64) return error.Unsupported;
-                    float_params += 1;
-                    if (float_params > conv.fp_args.len) return error.Unsupported;
-                },
-                .int, .ptr, .ref => {
-                    int_params += 1;
-                    if (int_params > conv.args.len) return error.Unsupported;
-                },
-                else => return error.Unsupported,
-            }
-        }
-    } else {
-        var int_params: usize = 0;
-        var float_params: usize = 0;
-        for (func.params.items) |param| {
-            if (!typeSupported(param.ty) or param.ty.isVoid()) return error.Unsupported;
-            switch (param.ty.kind) {
-                .float => {
-                    float_params += 1;
-                    if (float_params > 8) return error.Unsupported;
-                },
-                .int, .ptr, .ref => {
-                    int_params += 1;
-                    if (int_params > 6) return error.Unsupported;
-                },
-                else => return error.Unsupported,
-            }
-        }
-    }
-
-    var preserved: []abi.Preserved = &.{};
-    if (custom) |conv| {
-        preserved = conv.preserved;
-    } else if (funcHasCustomCall(func)) {
-        preserved = try cPreserved(arena);
-    }
-
-    try encode.padTo(enc, 16);
-    const start = enc.len();
-    if (start > std.math.maxInt(u32)) return error.OutputTooLarge;
-
-    const slots = try arena.alloc(u32, func.next_value_id);
-    @memset(slots, no_slot);
-    const alloca_offsets = try arena.alloc(u32, func.next_value_id);
-    @memset(alloca_offsets, no_slot);
-    const block_labels = try arena.alloc(u32, func.next_block_id);
-    @memset(block_labels, no_slot);
-
-    var max_params: usize = 0;
-    for (func.blocks.items) |block| {
-        max_params = @max(max_params, block.params.items.len);
-    }
-    const temp_slots = try arena.alloc(u32, max_params);
-
-    var labels: std.ArrayList(usize) = .empty;
-    for (func.blocks.items) |block| {
-        if (block.id >= block_labels.len) return error.InvalidBlock;
-        const label_id: u32 = @intCast(labels.items.len);
-        block_labels[block.id] = label_id;
-        try labels.append(arena, no_label);
-    }
-
-    var self = FnCompiler{
-        .gpa = gpa,
-        .arena = arena,
-        .func = func,
-        .enc = enc,
-        .relocs = relocs,
-        .traps = traps,
-        .slots = slots,
-        .alloca_offsets = alloca_offsets,
-        .temp_slots = temp_slots,
-        .labels = labels,
-        .fixups = .empty,
-        .block_labels = block_labels,
-        .frame_size = 0,
-        .custom = custom,
-        .preserved = preserved,
-        .preserve_slots = &.{},
-        .recorder = recorder,
-        .hardening = hardening,
-    };
-
-    const frame = try self.layout();
-    try self.emitPrologue(frame);
-    const prologue_end = enc.len() - start;
-    try self.emitBlocks();
-    try self.resolveFixups();
-
-    const end = enc.len();
-    const size = end - start;
-    if (size > std.math.maxInt(u32)) return error.OutputTooLarge;
-    const unwind = try unwind_mod.buildFallbackUnwind(self.preserved, self.preserve_slots, frame, prologue_end);
-    if (recorder.locations) |locations| {
-        const stack_align: u32 = if (self.custom) |conv| @max(@as(u32, 16), conv.stack_align) else 16;
-        if (stack_align <= 16) {
-            locations.* = .{ .values = try mir_debug.collectSlotLocations(arena, func, self.slots, 16) };
-        }
-    }
-
-    return .{
-        .name = func.name,
-        .offset = @intCast(start),
-        .size = @intCast(size),
-        .unwind = unwind,
-    };
-}
-
-fn funcHasCustomCall(func: *Function) bool {
-    for (func.values.items) |v| {
-        if (v.op != .call) continue;
-        const info = switch (v.extra) {
-            .call => |c| c,
-            else => continue,
-        };
-        switch (info.cc) {
-            .custom => return true,
-            else => {},
-        }
-    }
-    return false;
-}
-
-fn cPreserved(arena: std.mem.Allocator) ![]abi.Preserved {
-    const list = try arena.alloc(abi.Preserved, 5);
-    list[0] = .{ .gpr = .rbx };
-    list[1] = .{ .gpr = .r12 };
-    list[2] = .{ .gpr = .r13 };
-    list[3] = .{ .gpr = .r14 };
-    list[4] = .{ .gpr = .r15 };
-    return list;
+    if (!mir_codegen.supports(func)) return error.Unsupported;
+    return mir_codegen.compileFunction(
+        gpa,
+        arena,
+        func,
+        enc,
+        relocs,
+        traps,
+        stackmap_sites,
+        recorder,
+        opt_level,
+        &mir_config.target_config,
+        hardening,
+        pic,
+    );
 }

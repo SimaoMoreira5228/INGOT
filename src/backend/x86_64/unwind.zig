@@ -69,21 +69,3 @@ pub fn addPreserved(unwind: *ct.UnwindInfo, item: abi.Preserved, offset: i32) !v
         .xmm => |xmm| try unwind.addSavedReg(17 + @as(u16, xmm), offset),
     }
 }
-
-pub fn buildFallbackUnwind(
-    preserved: []const abi.Preserved,
-    preserve_slots: []const u32,
-    frame: u32,
-    prologue_end: usize,
-) ct.Error!ct.UnwindInfo {
-    var unwind: ct.UnwindInfo = .{};
-    unwind.cfa_offset = 16 + frame;
-    if (prologue_end > std.math.maxInt(u32)) return error.OutputTooLarge;
-    unwind.prologue_end = @intCast(prologue_end);
-    try unwind.addSavedReg(6, 16);
-    for (preserved, 0..) |item, i| {
-        if (i >= preserve_slots.len) return error.MissingSlot;
-        try addPreserved(&unwind, item, @intCast(16 + preserve_slots[i]));
-    }
-    return unwind;
-}
