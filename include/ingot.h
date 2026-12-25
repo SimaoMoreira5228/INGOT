@@ -347,6 +347,29 @@ IG_API ig_value *ig_va_arg(ig_builder *b, const ig_type *type, ig_value *list);
 /* Marks a call to a variadic function. named_count is how many parameters the callee names. */
 IG_API ig_status ig_call_set_variadic(ig_builder *b, ig_value *call, uint32_t named_count);
 
+/* C record layout for a target. bit_width is -1 for an ordinary member. A bitfield's size and alignment are those
+   of its declared type. explicit_alignment is from _Alignas or an aligned attribute, or 0. offsets receives one bit offset per member. */
+typedef struct ig_member {
+    uint64_t size;
+    uint32_t alignment;
+    uint32_t explicit_alignment;
+    int32_t bit_width;
+    int32_t named;
+} ig_member;
+
+#define IG_LAYOUT_UNION 1u
+#define IG_LAYOUT_PACKED 2u
+
+IG_API ig_status ig_layout_compute(
+    ig_target_arch arch,
+    const ig_member *members,
+    size_t count,
+    uint32_t flags,
+    uint32_t min_alignment,
+    uint64_t *offsets,
+    uint64_t *size,
+    uint32_t *alignment);
+
 /* A struct passed by value is declared once per module. The values that carry it stay pointers. */
 typedef struct ig_field {
     const ig_type *type;
