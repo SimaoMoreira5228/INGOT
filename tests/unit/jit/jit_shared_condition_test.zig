@@ -42,3 +42,37 @@ test "a comparison read after its block is threaded away keeps its value" {
     try std.testing.expectEqual(@as(i32, 7), f(5));
     try std.testing.expectEqual(@as(i32, 0), f(0));
 }
+
+test "a comparison of a widened bool with zero keeps its negation" {
+    var ctx = try ir.Context.init(alloc);
+    defer ctx.deinit();
+    const module = try text.parseModule(alloc, &ctx,
+        \\func @f(%x: i32) -> i32 {
+        \\entry:
+        \\  %two = const.i32 2
+        \\  %big = icmp.sge.i32 %x, %two
+        \\  %wide = zext.i32 %big
+        \\  %zero = const.i32 0
+        \\  %not = icmp.eq.i32 %wide, %zero
+        \\  %again = zext.i32 %not
+        \\  %set = icmp.ne.i32 %again, %zero
+        \\  brif %set, small, large
+        \\small:
+        \\  %a = const.i32 10
+        \\  ret %a
+        \\large:
+        \\  %b = const.i32 20
+        \\  ret %b
+        \\}
+        \\
+    );
+
+    var jit = Jit.init(alloc);
+    defer jit.deinit();
+    try jit.addModule(module, .{ .opt_level = 0 });
+    const F = *const fn (i32) callconv(.c) i32;
+    const f: F = @ptrCast(@alignCast(jit.lookup("f") orelse return error.TestUnexpectedResult));
+
+    try std.testing.expectEqual(@as(i32, 10), f(0));
+    try std.testing.expectEqual(@as(i32, 20), f(5));
+}

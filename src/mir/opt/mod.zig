@@ -468,11 +468,18 @@ fn simplifyBoolCompare(
     const source = boolCastSource(func, defs, lhs) orelse return null;
 
     var out = original;
-    out.op = .mov;
     out.operands = try singleOperand(arena, source);
-    out.imm = 0;
-    out.imm_operand = .none;
     out.extra = .none;
+    // NOTE: `!= 0` is the bool itself, `== 0` its negation.
+    if (pred == .ne) {
+        out.op = .mov;
+        out.imm = 0;
+        out.imm_operand = .none;
+    } else {
+        out.op = .xor;
+        out.imm = 1;
+        out.imm_operand = .rhs;
+    }
     return out;
 }
 
