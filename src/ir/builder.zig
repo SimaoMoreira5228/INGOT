@@ -1,4 +1,5 @@
 const std = @import("std");
+const ssa_finish = @import("ssa_finish.zig");
 const edit = @import("edit.zig");
 const ir = @import("mod.zig");
 const types = @import("types.zig");
@@ -50,6 +51,10 @@ pub const FunctionBuilder = struct {
     current: *Block,
     defs: std.AutoHashMap(DefKey, *Value),
     incomplete: std.AutoHashMap(u32, std.ArrayList(IncompletePhi)),
+    // NOTE: trivial block parameters found while some block is unsealed, rewritten together afterwards.
+    forwards: std.AutoHashMapUnmanaged(*Value, *Value) = .empty,
+    // NOTE: the block parameters made for variables.
+    phis: std.ArrayList(*Value) = .empty,
     next_var_id: u32 = 0,
     source_loc: ?SourceLoc = null,
 
@@ -108,16 +113,26 @@ pub const FunctionBuilder = struct {
 
     pub fn seal(self: *FunctionBuilder, block: *Block) !void {
         block.sealed = true;
-        if (self.incomplete.fetchRemove(block.id)) |kv| {
-            for (kv.value.items) |entry| {
+        if (self.incomplete.get(block.id)) |phis| {
+            for (phis.items) |entry| {
                 _ = try self.addPhiOperands(entry.var_, block, entry.phi);
             }
+            _ = self.incomplete.remove(block.id);
         }
+        if (self.incomplete.count() == 0) self.flush();
     }
+
+    pub fn flush(self: *FunctionBuilder) void {
+        if (self.forwards.count() == 0) return;
+        self.func.replaceAllUsesMapped(&self.forwards);
+        self.forwards.clearRetainingCapacity();
+    }
+
+    pub const finish = ssa_finish.finish;
 
     fn readVariable(self: *FunctionBuilder, v: *Var, block: *Block) BuildError!*Value {
         const key = DefKey{ .block_id = block.id, .var_id = v.id };
-        if (self.defs.get(key)) |val| return val;
+        if (self.defs.get(key)) |val| return ir.resolve(&self.forwards, val);
         return self.readVariableRecursive(v, block);
     }
 
@@ -125,6 +140,7 @@ pub const FunctionBuilder = struct {
         const key = DefKey{ .block_id = block.id, .var_id = v.id };
         if (!block.sealed) {
             const phi = try block.addParam(v.ty, null);
+            try self.phis.append(self.alloc, phi);
             try self.defs.put(key, phi);
             const gop = try self.incomplete.getOrPut(block.id);
             if (!gop.found_existing) gop.value_ptr.* = .empty;
@@ -146,6 +162,7 @@ pub const FunctionBuilder = struct {
         }
 
         const phi = try block.addParam(v.ty, null);
+        try self.phis.append(self.alloc, phi);
         try self.defs.put(key, phi);
         return self.addPhiOperands(v, block, phi);
     }
@@ -191,7 +208,7 @@ pub const FunctionBuilder = struct {
             const term = pred.block.last orelse continue;
             const edge = self.func.edgePtr(term, pred.edge) orelse continue;
             if (phi.param_index >= edge.args.len) continue;
-            const arg = edge.args[phi.param_index] orelse continue;
+            const arg = ir.resolve(&self.forwards, edge.args[phi.param_index] orelse continue);
             if (arg == phi) continue;
             if (same == null) {
                 same = arg;
@@ -201,7 +218,11 @@ pub const FunctionBuilder = struct {
         }
 
         if (same) |val| {
-            self.func.replaceAllUses(phi, val);
+            if (self.incomplete.count() == 0 and self.forwards.count() == 0) {
+                self.func.replaceAllUses(phi, val);
+            } else {
+                try self.forwards.put(self.alloc, phi, val);
+            }
             return val;
         }
 

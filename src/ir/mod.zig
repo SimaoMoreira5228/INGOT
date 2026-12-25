@@ -322,6 +322,51 @@ pub const Function = struct {
         }
     }
 
+    // NOTE: one pass for any number of replacements. A replacement may itself have been replaced.
+    pub fn replaceAllUsesMapped(self: *Function, forwards: *const std.AutoHashMapUnmanaged(*Value, *Value)) void {
+        for (self.values.items) |v| {
+            for (v.operands) |*op| {
+                op.* = resolve(forwards, op.*);
+            }
+            const frame_state = @constCast(v.frame_state);
+            for (frame_state) |*fs| {
+                fs.* = resolve(forwards, fs.*);
+            }
+            var v_edges = v.edges();
+            while (v_edges.next()) |edge| {
+                for (edge.args) |*arg| {
+                    if (arg.*) |a| arg.* = resolve(forwards, a);
+                }
+            }
+        }
+    }
+
+    // NOTE: drops the parameters in `dead` from a block, along with what each edge passes for them.
+    pub fn removeParams(self: *Function, block: *Block, dead: *const std.AutoHashMapUnmanaged(*Value, void)) void {
+        const params = block.params.items;
+        var kept: usize = 0;
+        for (params, 0..) |param, index| {
+            if (dead.contains(param)) continue;
+            if (kept != index) {
+                for (block.preds.items) |pred| {
+                    const term = pred.block.last orelse continue;
+                    const edge = self.edgePtr(term, pred.edge) orelse continue;
+                    edge.args[kept] = edge.args[index];
+                }
+            }
+            params[kept] = param;
+            param.param_index = @intCast(kept);
+            kept += 1;
+        }
+        if (kept == params.len) return;
+        for (block.preds.items) |pred| {
+            const term = pred.block.last orelse continue;
+            const edge = self.edgePtr(term, pred.edge) orelse continue;
+            edge.args = edge.args[0..kept];
+        }
+        block.params.items.len = kept;
+    }
+
     pub fn findBlock(self: *Function, name: []const u8) ?*Block {
         for (self.blocks.items) |b| {
             if (b.name) |n| {
@@ -331,6 +376,12 @@ pub const Function = struct {
         return null;
     }
 };
+
+pub fn resolve(forwards: *const std.AutoHashMapUnmanaged(*Value, *Value), value: *Value) *Value {
+    var found = value;
+    while (forwards.get(found)) |next| found = next;
+    return found;
+}
 
 fn replaceInArgs(args: []?*Value, old: *Value, new: *Value) void {
     for (args) |*arg| {

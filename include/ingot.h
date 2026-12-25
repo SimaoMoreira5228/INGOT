@@ -181,6 +181,9 @@ IG_API ig_type *ig_type_tuple(ig_context *ctx, ig_type **elems, size_t count);
 IG_API ig_builder *ig_builder_new(ig_func *func);
 IG_API ig_status ig_builder_set_loc(ig_builder *builder, uint32_t file, uint32_t line, uint32_t column);
 IG_API void ig_builder_at(ig_builder *builder, ig_block *block);
+IG_API ig_block *ig_builder_current(ig_builder *b);
+/* NOTE: Call once a function is built and sealed, to drop the block parameters that turned out to be unnecessary. */
+IG_API ig_status ig_builder_finish(ig_builder *b);
 IG_API ig_block *ig_block_new(ig_builder *builder);
 IG_API ig_block *ig_block_new_named(ig_builder *builder, const char *name);
 IG_API ig_var *ig_builder_var(ig_builder *builder, ig_type *ty);
@@ -531,6 +534,8 @@ IG_API ig_status ig_compile_object(
     const ig_options *options,
     const char *path
 );
+/* NOTE: The textual form of a module, released with ig_free. */
+IG_API ig_status ig_module_print(ig_module *module, char **out_data, size_t *out_size);
 IG_API ig_status ig_compile_object_mem(
     ig_module *module,
     ig_target *target,

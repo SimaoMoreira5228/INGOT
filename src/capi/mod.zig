@@ -162,6 +162,14 @@ pub export fn ig_global_new(
     const m = module orelse return null;
     const n = cString(name) orelse return null;
     const t = ty orelse return null;
+    // NOTE: a name is one symbol, and a later definition completes an earlier declaration.
+    if (m.global_map.get(n)) |known| {
+        if (is_extern == 0) {
+            known.is_extern = false;
+            known.ty = t;
+        }
+        return known;
+    }
     return m.createGlobal(n, t, is_extern != 0) catch null;
 }
 
@@ -182,6 +190,17 @@ pub export fn ig_builder_at(builder: ?*Builder, block: ?*Block) void {
     const b = builder orelse return;
     const blk = block orelse return;
     b.fb.at(blk);
+}
+
+pub export fn ig_builder_current(builder: ?*Builder) ?*Block {
+    const b = builder orelse return null;
+    return b.fb.current;
+}
+
+pub export fn ig_builder_finish(builder: ?*Builder) Status {
+    const b = builder orelse return .invalid_argument;
+    b.fb.finish() catch |err| return statusFromError(err);
+    return .ok;
 }
 
 pub export fn ig_block_new(builder: ?*Builder) ?*Block {

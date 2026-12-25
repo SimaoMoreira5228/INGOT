@@ -1,4 +1,5 @@
 const std = @import("std");
+const ir_text = @import("../ir/text/mod.zig");
 const builtin = @import("builtin");
 const ir = @import("../ir/mod.zig");
 const object = @import("../emit/mod.zig");
@@ -115,6 +116,17 @@ pub export fn ig_compile_object(
     var threaded: std.Io.Threaded = .init_single_threaded;
     const io = threaded.io();
     std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path_span, .data = bytes }) catch return .io;
+    return .ok;
+}
+
+// NOTE: the textual form of a module, released with `ig_free`.
+pub export fn ig_module_print(module: ?*Module, out_data: ?*?[*]u8, out_size: ?*usize) Status {
+    const m = module orelse return .invalid_argument;
+    const data_ptr = out_data orelse return .invalid_argument;
+    const size_ptr = out_size orelse return .invalid_argument;
+    const text = ir_text.printModule(std.heap.c_allocator, m) catch |err| return statusFromError(err);
+    data_ptr.* = text.ptr;
+    size_ptr.* = text.len;
     return .ok;
 }
 

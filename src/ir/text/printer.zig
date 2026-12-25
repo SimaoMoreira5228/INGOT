@@ -1,4 +1,5 @@
 const std = @import("std");
+const block_order = @import("block_order.zig");
 const ir = @import("../mod.zig");
 const gc_text = @import("gc.zig");
 const struct_text = @import("struct_text.zig");
@@ -221,7 +222,9 @@ pub const Printer = struct {
         }
         try self.write(" {\n");
 
-        for (func.blocks.items) |block| {
+        const order = try block_order.definitionsFirst(self.gpa, func);
+        defer self.gpa.free(order);
+        for (order) |block| {
             try self.writeBlock(block, indent + 2);
         }
 
