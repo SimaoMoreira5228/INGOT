@@ -144,6 +144,8 @@ IG_API ig_func *ig_module_find_func(ig_module *module, const char *name);
 IG_API ig_global *ig_global_new(ig_module *module, const char *name, ig_type *ty, int is_extern);
 IG_API int ig_module_add_source_file(ig_module *module, const char *path);
 IG_API ig_status ig_module_verify(ig_module *module);
+/* The number ig_builder_set_loc knows a source file by, adding the file if the module has not seen it. */
+IG_API ig_status ig_module_add_file(ig_module *module, const char *name, uint32_t *out_file);
 
 typedef enum ig_linkage {
     IG_LINKAGE_EXPORTED = 0,

@@ -118,6 +118,14 @@ pub export fn ig_module_new(ctx: ?*Context, name: ?[*:0]const u8) ?*Module {
     return c.createModule(n) catch null;
 }
 
+pub export fn ig_module_add_file(module: ?*Module, name: ?[*:0]const u8, out_file: ?*u32) Status {
+    const m = module orelse return .invalid_argument;
+    const n = cString(name) orelse return .invalid_argument;
+    const out = out_file orelse return .invalid_argument;
+    out.* = m.addSourceFile(n) catch |err| return statusFromError(err);
+    return .ok;
+}
+
 pub export fn ig_func_new(
     module: ?*Module,
     name: ?[*:0]const u8,
