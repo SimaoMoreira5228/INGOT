@@ -585,64 +585,85 @@ pub fn compileFunction(
     else
         try shrink.analyze(arena, mir_func, &alloc, &frame, target_config);
 
-    try encode.padTo(enc, 16);
-    const start = enc.len();
-    if (start > std.math.maxInt(u32)) return error.OutputTooLarge;
-
-    var self = Emitter{
-        .gpa = gpa,
-        .arena = arena,
-        .enc = enc,
-        .relocs = relocs,
-        .traps = traps,
-        .func = mir_func,
-        .alloc = &alloc,
-        .frame = frame,
-        .plan = plan,
-        .start = start,
-        .callee_gpr_disp = callee_gpr_disp,
-        .callee_fpr_disp = callee_fpr_disp,
-        .ra_disp = ra_disp,
-        .s0_disp = s0_disp,
-        .total_frame = @intCast(total_frame),
-        .va_save_bytes = mir_varargs.saveBytes(mir_func),
-        .labels = .empty,
-        .fixups = .empty,
-        .use_counts = use_counts,
-        .recorder = recorder,
-        .stackmap = .{
-            .gpa = gpa,
-            .sites = stackmap_sites,
-            .frame_size = @intCast(total_frame),
-            .enabled = mir_func.gc_strategy != null,
-        },
-        .root_sites = root_sites,
-        .hardening = hardening,
-        .guard = guard,
-        .func_cc = func.cc,
-        .custom = custom_conv,
-        .module = func.module,
-        .slot_mode = slot_mode,
-        .saved_regs = saved_regs,
-        .saved_disps = saved_disps,
-        .obligations = obligations,
-        .prologue_scratch = prologue_scratch,
-        .spill_scratch = spill_scratch,
-        .spill_addr_scratch = spill_addr_scratch,
-        .epilogue_scratch = epilogue_scratch,
+    const marks = .{
+        .code = enc.len(),
+        .relocs = relocs.items.len,
+        .traps = traps.items.len,
+        .stackmap_sites = stackmap_sites.items.len,
+        .lines = if (recorder.lines) |lines| lines.items.len else 0,
     };
-    for (mir_func.blocks) |_| {
-        try self.labels.append(arena, ct.no_label);
-    }
+    var self: Emitter = undefined;
+    var start: usize = 0;
+    var long_branches = false;
+    while (true) {
+        try encode.padTo(enc, 16);
+        start = enc.len();
+        if (start > std.math.maxInt(u32)) return error.OutputTooLarge;
 
-    if (plan.frameless or plan.prologue_block != null) {
-        try spillParams(&self);
-    } else {
-        try emitPrologue(&self);
+        self = Emitter{
+            .long_branches = long_branches,
+            .gpa = gpa,
+            .arena = arena,
+            .enc = enc,
+            .relocs = relocs,
+            .traps = traps,
+            .func = mir_func,
+            .alloc = &alloc,
+            .frame = frame,
+            .plan = plan,
+            .start = start,
+            .callee_gpr_disp = callee_gpr_disp,
+            .callee_fpr_disp = callee_fpr_disp,
+            .ra_disp = ra_disp,
+            .s0_disp = s0_disp,
+            .total_frame = @intCast(total_frame),
+            .va_save_bytes = mir_varargs.saveBytes(mir_func),
+            .labels = .empty,
+            .fixups = .empty,
+            .use_counts = use_counts,
+            .recorder = recorder,
+            .stackmap = .{
+                .gpa = gpa,
+                .sites = stackmap_sites,
+                .frame_size = @intCast(total_frame),
+                .enabled = mir_func.gc_strategy != null,
+            },
+            .root_sites = root_sites,
+            .hardening = hardening,
+            .guard = guard,
+            .func_cc = func.cc,
+            .custom = custom_conv,
+            .module = func.module,
+            .slot_mode = slot_mode,
+            .saved_regs = saved_regs,
+            .saved_disps = saved_disps,
+            .obligations = obligations,
+            .prologue_scratch = prologue_scratch,
+            .spill_scratch = spill_scratch,
+            .spill_addr_scratch = spill_addr_scratch,
+            .epilogue_scratch = epilogue_scratch,
+        };
+        for (mir_func.blocks) |_| {
+            try self.labels.append(arena, ct.no_label);
+        }
+
+        if (plan.frameless or plan.prologue_block != null) {
+            try spillParams(&self);
+        } else {
+            try emitPrologue(&self);
+        }
+        self.prologue_end = enc.len() - start;
+        try emitBlocks(&self);
+        try self.resolveFixups();
+
+        if (!self.branch_out_of_reach or long_branches) break;
+        long_branches = true;
+        enc.code.shrinkRetainingCapacity(marks.code);
+        relocs.shrinkRetainingCapacity(marks.relocs);
+        traps.shrinkRetainingCapacity(marks.traps);
+        stackmap_sites.shrinkRetainingCapacity(marks.stackmap_sites);
+        if (recorder.lines) |lines| lines.shrinkRetainingCapacity(marks.lines);
     }
-    self.prologue_end = enc.len() - start;
-    try emitBlocks(&self);
-    try self.resolveFixups();
 
     const end = enc.len();
     const size = end - start;

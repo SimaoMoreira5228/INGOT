@@ -409,7 +409,7 @@ test "riscv64 codegen rejects unsupported functions instead of falling back" {
     );
 }
 
-test "riscv64 codegen detects conditional branch range overflow" {
+test "riscv64 codegen reaches far conditional branch targets" {
     const alloc = std.testing.allocator;
     var source: std.ArrayList(u8) = .empty;
     defer source.deinit(alloc);
@@ -438,8 +438,16 @@ test "riscv64 codegen detects conditional branch range overflow" {
     var ctx = try ir.Context.init(alloc);
     defer ctx.deinit();
     const mod = try text.parseModule(alloc, &ctx, source.items);
-    try std.testing.expectError(
-        error.OutputTooLarge,
-        codegen.compileModule(alloc, mod, .{}),
-    );
+    const compiled = try codegen.compileModule(alloc, mod, .{});
+    defer freeCompiled(compiled);
+
+    // NOTE: the long form is a conditional branch over the next instruction, a jump.
+    var skipped_jumps: usize = 0;
+    var offset: usize = 0;
+    while (offset + 8 <= compiled.text.len) : (offset += 4) {
+        const first = std.mem.readInt(u32, compiled.text[offset..][0..4], .little);
+        const second = std.mem.readInt(u32, compiled.text[offset + 4 ..][0..4], .little);
+        if (first & 0x7f == 0x63 and first & 0xf00 == 0x400 and second & 0x7f == 0x6f) skipped_jumps += 1;
+    }
+    try std.testing.expect(skipped_jumps > 0);
 }

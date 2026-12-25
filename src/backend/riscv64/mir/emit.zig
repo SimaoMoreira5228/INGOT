@@ -61,6 +61,8 @@ fn fitsImm12(value: i64) bool {
 
 pub const Emitter = struct {
     gpa: std.mem.Allocator,
+    long_branches: bool = false,
+    branch_out_of_reach: bool = false,
     arena: std.mem.Allocator,
     enc: *encode.Encoder,
     relocs: *std.ArrayList(ct.Reloc),
@@ -536,33 +538,13 @@ pub const Emitter = struct {
         rs2: encode.Reg,
         label: u32,
     ) Error!void {
-        const patch = self.enc.len();
-        switch (cond) {
-            .eq => {
-                _ = try mir_isel.requireInst(.BEQ);
-                try encode.encode_BEQ(self.enc, rs1, rs2, 0);
-            },
-            .ne => {
-                _ = try mir_isel.requireInst(.BNE);
-                try encode.encode_BNE(self.enc, rs1, rs2, 0);
-            },
-            .lt => {
-                _ = try mir_isel.requireInst(.BLT);
-                try encode.encode_BLT(self.enc, rs1, rs2, 0);
-            },
-            .ge => {
-                _ = try mir_isel.requireInst(.BGE);
-                try encode.encode_BGE(self.enc, rs1, rs2, 0);
-            },
-            .ltu => {
-                _ = try mir_isel.requireInst(.BLTU);
-                try encode.encode_BLTU(self.enc, rs1, rs2, 0);
-            },
-            .geu => {
-                _ = try mir_isel.requireInst(.BGEU);
-                try encode.encode_BGEU(self.enc, rs1, rs2, 0);
-            },
+        // NOTE: a conditional branch reaches 4 KiB, so a long one skips over a jump.
+        if (self.long_branches) {
+            try self.encodeBranch(invertBranch(cond), rs1, rs2, 8);
+            return self.emitJmp(label);
         }
+        const patch = self.enc.len();
+        try self.encodeBranch(cond, rs1, rs2, 0);
         try self.fixups.append(self.arena, .{
             .patch = patch,
             .label = label,
@@ -571,6 +553,41 @@ pub const Emitter = struct {
             .rs1 = rs1,
             .rs2 = rs2,
         });
+    }
+
+    fn encodeBranch(
+        self: *Emitter,
+        cond: BranchCond,
+        rs1: encode.Reg,
+        rs2: encode.Reg,
+        offset: i16,
+    ) Error!void {
+        switch (cond) {
+            .eq => {
+                _ = try mir_isel.requireInst(.BEQ);
+                try encode.encode_BEQ(self.enc, rs1, rs2, offset);
+            },
+            .ne => {
+                _ = try mir_isel.requireInst(.BNE);
+                try encode.encode_BNE(self.enc, rs1, rs2, offset);
+            },
+            .lt => {
+                _ = try mir_isel.requireInst(.BLT);
+                try encode.encode_BLT(self.enc, rs1, rs2, offset);
+            },
+            .ge => {
+                _ = try mir_isel.requireInst(.BGE);
+                try encode.encode_BGE(self.enc, rs1, rs2, offset);
+            },
+            .ltu => {
+                _ = try mir_isel.requireInst(.BLTU);
+                try encode.encode_BLTU(self.enc, rs1, rs2, offset);
+            },
+            .geu => {
+                _ = try mir_isel.requireInst(.BGEU);
+                try encode.encode_BGEU(self.enc, rs1, rs2, offset);
+            },
+        }
     }
 
     fn edgeHasCopies(self: *const Emitter, edge: mir.Edge) Error!bool {
@@ -644,7 +661,10 @@ pub const Emitter = struct {
                     encode.encode_JAL(&tmp, R.zero, @intCast(delta)) catch return error.OutputTooLarge;
                 },
                 .branch => {
-                    if (delta < -4096 or delta > 4094) return error.OutputTooLarge;
+                    if (delta < -4096 or delta > 4094) {
+                        self.branch_out_of_reach = true;
+                        return;
+                    }
                     const imm: i16 = @intCast(delta);
                     switch (fixup.cond) {
                         .eq => encode.encode_BEQ(&tmp, fixup.rs1, fixup.rs2, imm) catch return error.OutputTooLarge,
