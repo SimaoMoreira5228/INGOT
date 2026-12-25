@@ -107,8 +107,12 @@ fn emitMemory(f: *Fn, values: *std.ArrayList(Val)) !void {
 
 // NOTE: NaN payloads may differ between the interpreter and hardware, so they are replaced before the bits are read.
 pub fn emitObserve(f: *Fn, values: *std.ArrayList(Val)) !void {
-    const kind = randomKind(f);
-    const source = try pickFloat(f, values, kind);
+    const source = try pickFloat(f, values, randomKind(f));
+    try observe(f, values, source);
+}
+
+fn observe(f: *Fn, values: *std.ArrayList(Val), source: Val) !void {
+    const kind = source.kind;
     const unordered = try f.newName();
     try f.print(
         "    {s} = fcmp.uno.{s} {s}, {s}\n",
@@ -159,6 +163,60 @@ pub fn emitOp(f: *Fn, values: *std.ArrayList(Val)) !void {
         7 => try emitMemory(f, values),
         8 => try emitToInt(f, values),
         else => try emitObserve(f, values),
+    }
+}
+
+fn emitSplat(f: *Fn, values: *std.ArrayList(Val), kind: Kind, vector: []const u8) ![]const u8 {
+    const scalar = try pickFloat(f, values, kind);
+    const name = try f.newName();
+    try f.print("    {s} = splat.{s} {s}\n", .{ name, vector, scalar.name });
+    return name;
+}
+
+// NOTE: every lane is observed, with NaNs replaced since their payloads are unspecified.
+pub fn emitVector(f: *Fn, values: *std.ArrayList(Val)) !void {
+    const kind = randomKind(f);
+    const lanes: usize = if (kind == .f32) 4 else 2;
+    const vector: []const u8 = if (kind == .f32) "v4xf32" else "v2xf64";
+
+    var current = try emitSplat(f, values, kind, vector);
+    const other = try emitSplat(f, values, kind, vector);
+    const inserted = try pickFloat(f, values, kind);
+    const mixed = try f.newName();
+    const insert_lane = f.rng.below(lanes);
+    try f.print("    {s} = insert.{d}.{s} {s}, {s}\n", .{ mixed, insert_lane, vector, current, inserted.name });
+    current = mixed;
+
+    for (0..1 + f.rng.below(4)) |_| {
+        const op = float_ops[f.rng.below(float_ops.len)];
+        const next = try f.newName();
+        const swapped = f.rng.chance(1, 2);
+        try f.print("    {s} = {s}.{s} {s}, {s}\n", .{
+            next, op, vector, if (swapped) other else current, if (swapped) current else other,
+        });
+        current = next;
+    }
+
+    const shuffled = try f.newName();
+    try f.print("    {s} = shuffle.{s} {s}, {s}, [", .{ shuffled, vector, current, other });
+    for (0..lanes) |lane| {
+        try f.print("{s}{d}", .{ if (lane == 0) "" else ", ", f.rng.below(2 * lanes) });
+    }
+    try f.write("]\n");
+
+    const slot = try f.newName();
+    try f.print("    {s} = alloca.{s}, align 16\n", .{ slot, vector });
+    try f.print("    store.{s} {s}, {s}, align 16\n", .{ vector, slot, shuffled });
+    const loaded = try f.newName();
+    try f.print("    {s} = load.{s} {s}, align 16\n", .{ loaded, vector, slot });
+
+    for (0..lanes) |lane| {
+        const element = try f.newName();
+        try f.print("    {s} = extract.{d} {s}\n", .{ element, lane, loaded });
+        var observed = std.ArrayList(Val).empty;
+        try observed.append(f.alloc, .{ .name = element, .kind = kind });
+        try observe(f, &observed, .{ .name = element, .kind = kind });
+        try values.append(f.alloc, observed.items[observed.items.len - 1]);
     }
 }
 

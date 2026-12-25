@@ -580,6 +580,7 @@ fn generateMain(
     if (features.vectors) {
         try f.emitVectorV4I32(&values);
         try f.emitVectorV2I64(&values);
+        try floats.emitVector(&f, &values);
     }
 
     const condition = try f.emitCompareValue(&values);
