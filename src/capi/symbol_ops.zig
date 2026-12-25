@@ -10,6 +10,7 @@ pub const Linkage = enum(c_int) {
     exported = 0,
     local = 1,
     weak = 2,
+    available = 3,
     _,
 
     fn toIr(self: Linkage) ?ir.Linkage {
@@ -17,6 +18,7 @@ pub const Linkage = enum(c_int) {
             .exported => .exported,
             .local => .local,
             .weak => .weak,
+            .available => .available,
             _ => null,
         };
     }
@@ -81,5 +83,33 @@ pub export fn ig_func_addr(builder: ?*capi.Builder, func: ?*Function) ?*Value {
 pub export fn ig_global_set_thread_local(global: ?*ir.Global, is_thread_local: c_int) Status {
     const target = global orelse return .invalid_argument;
     target.thread_local = is_thread_local != 0;
+    return .ok;
+}
+
+pub const Visibility = enum(c_int) {
+    default = 0,
+    hidden = 1,
+    protected = 2,
+    _,
+
+    fn toIr(self: Visibility) ?ir.Visibility {
+        return switch (self) {
+            .default => .default,
+            .hidden => .hidden,
+            .protected => .protected,
+            _ => null,
+        };
+    }
+};
+
+pub export fn ig_func_set_visibility(func: ?*ir.Function, visibility: Visibility) Status {
+    const target = func orelse return .invalid_argument;
+    target.visibility = visibility.toIr() orelse return .invalid_argument;
+    return .ok;
+}
+
+pub export fn ig_global_set_visibility(global: ?*ir.Global, visibility: Visibility) Status {
+    const target = global orelse return .invalid_argument;
+    target.visibility = visibility.toIr() orelse return .invalid_argument;
     return .ok;
 }

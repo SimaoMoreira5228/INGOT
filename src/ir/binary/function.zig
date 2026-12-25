@@ -22,6 +22,7 @@ pub const FunctionHeader = struct {
     ret_type: *const types.Type,
     gc_strategy: ?[]const u8 = null,
     linkage: ir.Linkage,
+    visibility: ir.Visibility,
     ret_layout: ?*const ir.StructLayout = null,
     variadic: bool = false,
     entry: ?u32,
@@ -40,6 +41,7 @@ pub fn encodeFunction(
     try writer.writeType(func.ret_type, 0);
     try writer.writeOptionalString(func.gc_strategy);
     try writer.writeU8(@backingInt(func.linkage));
+    try writer.writeU8(@backingInt(func.visibility));
     try struct_codec.writeReference(writer, func.ret_layout, &tables.layouts);
     try writer.writeBool(func.variadic);
 
@@ -144,7 +146,9 @@ pub fn readFunctionHeader(reader: *format.Reader, module: *const ir.Module) !Fun
     const ret_type = try format.readType(reader, ctx, 0);
     const gc_strategy = try reader.readOptionalString();
     const linkage_tag = try reader.readU8();
-    if (linkage_tag > @backingInt(ir.Linkage.weak)) return error.InvalidLinkage;
+    if (linkage_tag > @backingInt(ir.Linkage.available)) return error.InvalidLinkage;
+    const visibility_tag = try reader.readU8();
+    if (visibility_tag > @backingInt(ir.Visibility.protected)) return error.InvalidLinkage;
     const ret_layout = try struct_codec.readReference(reader, module);
     const variadic = try reader.readBool();
 
@@ -163,6 +167,7 @@ pub fn readFunctionHeader(reader: *format.Reader, module: *const ir.Module) !Fun
         .cc = cc,
         .ret_type = ret_type,
         .linkage = @fromBackingInt(@intCast(linkage_tag)),
+        .visibility = @fromBackingInt(@intCast(visibility_tag)),
         .ret_layout = ret_layout,
         .variadic = variadic,
         .gc_strategy = if (gc_strategy) |strategy| try ctx.alloc.dupe(u8, strategy) else null,

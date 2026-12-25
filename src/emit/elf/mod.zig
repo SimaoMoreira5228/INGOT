@@ -592,7 +592,7 @@ pub fn emitElf64ForArchDebugStackmaps(
         const base = symtab_offset + i * symbol_size;
         putU32(out, base + 0, symbol.name_off);
         putU8(out, base + 4, symbol.info);
-        putU8(out, base + 5, 0);
+        putU8(out, base + 5, symbol.other);
         putU16(out, base + 6, symbol.shndx);
         putU64(out, base + 8, symbol.value);
         putU64(out, base + 16, symbol.size);

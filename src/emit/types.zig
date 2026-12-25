@@ -119,6 +119,7 @@ pub const UnwindInfo = struct {
 pub const FunctionInfo = struct {
     name: []const u8,
     linkage: ir.Linkage = .exported,
+    visibility: ir.Visibility = .default,
     offset: u32,
     size: u32,
     unwind: UnwindInfo = .{},
@@ -235,6 +236,7 @@ pub const Reloc = struct {
 pub const GlobalInfo = struct {
     name: []const u8,
     linkage: ir.Linkage = .exported,
+    visibility: ir.Visibility = .default,
     thread_local: bool = false,
     relocs: []const ir.GlobalReloc = &.{},
     offset: u32,

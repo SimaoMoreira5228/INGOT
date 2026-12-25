@@ -161,6 +161,7 @@ pub fn build(
     const entry_offset = entryCfaOffset(arch);
 
     for (functions) |func| {
+        if (func.linkage == .available) continue;
         const start = out.items.len;
         try appendU32(out, alloc, 0);
         try appendU32(out, alloc, @intCast(start + 4));

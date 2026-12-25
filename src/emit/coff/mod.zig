@@ -90,6 +90,7 @@ fn storageClass(linkage: ir.Linkage) error{Unsupported}!u8 {
         .exported => image_sym_class_external,
         .local => image_sym_class_static,
         .weak => error.Unsupported,
+        .available => unreachable,
     };
 }
 const image_sym_type_function: u16 = 0x20;
@@ -384,6 +385,7 @@ pub fn emitCoff64ForArch(
     try symbol_indices.put(".text", text_section_symbol_index);
 
     for (functions) |func| {
+        if (func.linkage == .available) continue;
         if (symbol_indices.contains(func.name)) return error.DuplicateSymbol;
         const index = try u32Value(symbols.items.len);
         try symbols.append(arena, .{

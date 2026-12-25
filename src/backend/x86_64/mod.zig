@@ -87,6 +87,12 @@ pub fn compileModule(gpa: std.mem.Allocator, module: *ir.Module, options: Compil
             .lines = if (options.debug_info) &debug_lines else null,
             .locations = if (options.debug_info) &debug_locations[func_index] else null,
         };
+        // NOTE: an entry with no code keeps the list in step with the module's functions.
+        if (func.linkage == .available) {
+            const offset = std.math.cast(u32, enc.len()) orelse return error.OutputTooLarge;
+            try functions.append(gpa, .{ .name = func.name, .linkage = .available, .offset = offset, .size = 0 });
+            continue;
+        }
         const info = try compileFunction(
             gpa,
             arena,
@@ -101,6 +107,7 @@ pub fn compileModule(gpa: std.mem.Allocator, module: *ir.Module, options: Compil
         );
         var linked = info;
         linked.linkage = func.linkage;
+        linked.visibility = func.visibility;
         try functions.append(gpa, linked);
     }
 
@@ -195,6 +202,7 @@ fn compileGlobals(
         try globals.append(gpa, .{
             .name = global.name,
             .linkage = global.linkage,
+            .visibility = global.visibility,
             .thread_local = global.thread_local,
             .relocs = global.relocs,
             .offset = @intCast(offset),

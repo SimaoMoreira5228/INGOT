@@ -163,6 +163,7 @@ pub const Function = struct {
     name: []const u8,
     cc: CallingConvention = .c,
     linkage: Linkage = .exported,
+    visibility: Visibility = .default,
     gc_strategy: ?[]const u8 = null,
     ret_type: *const Type,
     ret_layout: ?*const StructLayout = null,
@@ -300,6 +301,14 @@ pub const Linkage = enum(u8) {
     exported,
     local,
     weak,
+    // NOTE: the body may be inlined here, but the symbol is defined elsewhere, as for C99 `inline`.
+    available,
+};
+
+pub const Visibility = enum(u8) {
+    default,
+    hidden,
+    protected,
 };
 
 // NOTE: each relocation fills one pointer sized field of the initializer with a symbol's address.
@@ -319,6 +328,7 @@ pub const Global = struct {
     // NOTE: each thread has its own copy, and its address differs between threads.
     thread_local: bool = false,
     linkage: Linkage = .exported,
+    visibility: Visibility = .default,
     alignment: u32 = 1,
     init: ?[]const u8 = null,
     relocs: []const GlobalReloc = &.{},

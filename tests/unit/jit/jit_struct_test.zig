@@ -159,3 +159,33 @@ test "thread-local globals round-trip and are refused where they cannot work" {
     );
     try std.testing.expectError(error.InvalidGlobalType, pointed);
 }
+
+test "visibility and available linkage round-trip and are checked" {
+    var ctx = try ir.Context.init(gpa);
+    defer ctx.deinit();
+    const module = try text.parseModule(gpa, &ctx,
+        \\hidden global @table: i64 = 1, align 8
+        \\available func @helper() -> void {
+        \\entry:
+        \\  ret
+        \\}
+        \\protected func @entry_point() -> void {
+        \\entry:
+        \\  ret
+        \\}
+    );
+
+    const bytes = try binary.encodeModule(gpa, module);
+    defer gpa.free(bytes);
+    var second = try ir.Context.init(gpa);
+    defer second.deinit();
+    const decoded = try binary.decodeModule(gpa, &second, bytes);
+    try std.testing.expectEqual(ir.Linkage.available, decoded.findFunction("helper").?.linkage);
+    try std.testing.expectEqual(ir.Visibility.protected, decoded.findFunction("entry_point").?.visibility);
+    try std.testing.expectEqual(ir.Visibility.hidden, decoded.global_map.get("table").?.visibility);
+
+    var third = try ir.Context.init(gpa);
+    defer third.deinit();
+    const local_hidden = text.parseModule(gpa, &third, "local hidden global @x: i64 = 0");
+    try std.testing.expectError(error.InvalidLinkage, local_hidden);
+}

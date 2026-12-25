@@ -146,9 +146,19 @@ IG_API ig_status ig_module_verify(ig_module *module);
 typedef enum ig_linkage {
     IG_LINKAGE_EXPORTED = 0,
     IG_LINKAGE_LOCAL = 1,
-    IG_LINKAGE_WEAK = 2
+    IG_LINKAGE_WEAK = 2,
+    /* The body may be inlined here; the symbol is defined elsewhere. */
+    IG_LINKAGE_AVAILABLE = 3
 } ig_linkage;
 
+typedef enum ig_visibility {
+    IG_VISIBILITY_DEFAULT = 0,
+    IG_VISIBILITY_HIDDEN = 1,
+    IG_VISIBILITY_PROTECTED = 2
+} ig_visibility;
+
+IG_API ig_status ig_func_set_visibility(ig_func *func, ig_visibility visibility);
+IG_API ig_status ig_global_set_visibility(ig_global *global, ig_visibility visibility);
 IG_API ig_status ig_func_set_linkage(ig_func *func, ig_linkage linkage);
 IG_API ig_status ig_global_set_linkage(ig_global *global, ig_linkage linkage);
 IG_API ig_status ig_global_set_initializer(ig_global *global, const void *bytes, size_t len);

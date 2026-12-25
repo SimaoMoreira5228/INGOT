@@ -160,6 +160,8 @@ fn encodeGlobals(writer: *format.Writer, module: *ir.Module) !void {
         flags |= @as(u8, @backingInt(global.linkage)) << 2;
         try writer.writeU8((flags) | @as(u8, @intFromBool(global.thread_local)) << 4);
 
+        try writer.writeU8(@backingInt(global.visibility));
+
         try writer.writeU32(global.alignment);
         if (global.init) |init_bytes| {
             try writer.writeU8(1);
@@ -284,6 +286,8 @@ fn decodeGlobals(
         const linkage_tag = (flags >> 2) & 3;
         if (flags >> 5 != 0) return error.InvalidGlobalFlags;
         if (linkage_tag > @backingInt(ir.Linkage.weak)) return error.InvalidGlobalFlags;
+        const visibility_tag = try reader.readU8();
+        if (visibility_tag > @backingInt(ir.Visibility.protected)) return error.InvalidGlobalFlags;
         const alignment = try reader.readU32();
 
         const init_tag = try reader.readU8();
@@ -301,6 +305,7 @@ fn decodeGlobals(
         global.is_const = (flags & 2) != 0;
         global.thread_local = (flags & 16) != 0;
         global.linkage = @fromBackingInt(@intCast(linkage_tag));
+        global.visibility = @fromBackingInt(@intCast(visibility_tag));
 
         const reloc_count = try reader.readCount(16);
         var reloc_index: u32 = 0;
@@ -337,6 +342,7 @@ fn decodeFunctions(
         func.next_block_id = header.next_block_id;
         func.gc_strategy = header.gc_strategy;
         func.linkage = header.linkage;
+        func.visibility = header.visibility;
         func.ret_layout = header.ret_layout;
         func.variadic = header.variadic;
     }

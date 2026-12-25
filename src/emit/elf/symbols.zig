@@ -12,6 +12,7 @@ pub const ElfSym = struct {
     name: []const u8,
     name_off: u32 = 0,
     info: u8,
+    other: u8 = 0,
     shndx: u16,
     value: u64,
     size: u64,
@@ -24,8 +25,17 @@ pub fn symbolInfo(linkage: ir.Linkage, symbol_type: u8) u8 {
         .local => 0,
         .exported => 1,
         .weak => 2,
+        .available => unreachable,
     };
     return (binding << 4) | symbol_type;
+}
+
+fn elfVisibility(visibility: ir.Visibility) u8 {
+    return switch (visibility) {
+        .default => 0,
+        .hidden => 2,
+        .protected => 3,
+    };
 }
 
 pub fn appendDefinedSymbol(
@@ -51,10 +61,11 @@ pub fn appendDefinedSymbols(
     pass: SymbolPass,
 ) !void {
     for (functions) |func| {
-        if ((func.linkage == .local) != (pass == .locals)) continue;
+        if (func.linkage == .available or (func.linkage == .local) != (pass == .locals)) continue;
         try appendDefinedSymbol(symbols, defined, arena, .{
             .name = func.name,
             .info = symbolInfo(func.linkage, 2),
+            .other = elfVisibility(func.visibility),
             .shndx = section_index.text,
             .value = func.offset,
             .size = func.size,
@@ -65,6 +76,7 @@ pub fn appendDefinedSymbols(
         try appendDefinedSymbol(symbols, defined, arena, .{
             .name = global.name,
             .info = symbolInfo(global.linkage, if (global.thread_local) 6 else 1),
+            .other = elfVisibility(global.visibility),
             .shndx = if (global.thread_local) tdata_section else section_index.data,
             .value = global.offset,
             .size = global.size,

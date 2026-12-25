@@ -200,7 +200,7 @@ pub const Jit = struct {
     }
 
     fn publish(self: *Jit, name: []const u8, linkage: ir.Linkage, address: usize) void {
-        if (linkage == .local) return;
+        if (linkage == .local or linkage == .available) return;
         if (linkage == .weak and self.symbols.contains(name)) return;
         self.symbols.putAssumeCapacity(name, address);
     }
@@ -214,7 +214,7 @@ pub const Jit = struct {
         name: []const u8,
     ) !usize {
         for (functions) |func| {
-            if (!std.mem.eql(u8, func.name, name)) continue;
+            if (func.linkage == .available or !std.mem.eql(u8, func.name, name)) continue;
             if (func.linkage == .weak) {
                 if (self.symbols.get(name)) |address| return address;
             }

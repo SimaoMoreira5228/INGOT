@@ -194,11 +194,12 @@ pub fn collect(
         .arena = arena,
         .map = std.AutoHashMap(*const ir.Type, u32).init(arena),
     };
-    const out_functions = try arena.alloc(object_types.DebugFunction, module.functions.items.len);
+    var out_functions: std.ArrayList(object_types.DebugFunction) = .empty;
     const file_count = module.source_files.items.len;
 
     for (module.functions.items, 0..) |func, index| {
         const info = functions[index];
+        if (info.linkage == .available) continue;
         const decl = validLoc(findFunctionLoc(func), file_count);
         const ret_type_index = try type_builder.indexFor(func.ret_type);
         const locations: []const object_types.DebugValueLocation = if (index < function_locations.len)
@@ -231,7 +232,7 @@ pub fn collect(
             }
         }
 
-        out_functions[index] = .{
+        try out_functions.append(arena, .{
             .name = try arena.dupe(u8, func.name),
             .offset = info.offset,
             .size = info.size,
@@ -242,12 +243,12 @@ pub fn collect(
             .decl_column = if (decl) |loc| loc.column else 0,
             .params = params,
             .locals = try locals.toOwnedSlice(arena),
-        };
+        });
     }
 
     return .{
         .arena = arena_holder,
         .types = try type_builder.types.toOwnedSlice(arena),
-        .functions = out_functions,
+        .functions = out_functions.items,
     };
 }

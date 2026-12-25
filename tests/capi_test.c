@@ -313,6 +313,9 @@ int main(void) {
 
     ig_global *per_thread = ig_global_new(struct_mod, "per_thread", i64, 0);
     assert(ig_global_set_thread_local(per_thread, 1) == IG_OK);
+    assert(ig_global_set_visibility(per_thread, IG_VISIBILITY_HIDDEN) == IG_OK);
+    assert(ig_func_set_visibility(keep, IG_VISIBILITY_PROTECTED) == IG_OK);
+    assert(ig_func_set_linkage(forward, IG_LINKAGE_AVAILABLE) == IG_OK);
 
     ig_module *cross = ig_module_new(ctx, "cross");
     ig_func *reader = ig_func_new(cross, "reader", IG_CC_C, &ptr, 1, i64);

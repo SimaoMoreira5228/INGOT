@@ -199,6 +199,7 @@ pub const Printer = struct {
     fn writeFunction(self: *Printer, func: *ir.Function, indent: usize) !void {
         try self.writeSpaces(indent);
         try self.writeLinkage(func.linkage);
+        try self.writeVisibility(func.visibility);
         try self.write("func");
         try self.writeCallingConvention(func.cc);
         try self.print(" @{s}(", .{func.name});
@@ -608,12 +609,19 @@ pub const Printer = struct {
             .exported => {},
             .local => try self.write("local "),
             .weak => try self.write("weak "),
+            .available => try self.write("available "),
         }
+    }
+
+    fn writeVisibility(self: *Printer, visibility: ir.Visibility) !void {
+        if (visibility == .default) return;
+        try self.print("{s} ", .{@tagName(visibility)});
     }
 
     fn writeGlobal(self: *Printer, global: *ir.Global, indent: usize) !void {
         try self.writeSpaces(indent);
         try self.writeLinkage(global.linkage);
+        try self.writeVisibility(global.visibility);
         if (global.thread_local) try self.write("thread_local ");
         if (global.is_const) try self.write("const ");
         if (global.is_extern) {

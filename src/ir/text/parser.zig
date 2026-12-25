@@ -214,6 +214,9 @@ pub const Parser = struct {
 
         if (eq(tok.text, "local")) return self.parseLinked(.local);
         if (eq(tok.text, "weak")) return self.parseLinked(.weak);
+        if (eq(tok.text, "available")) return self.parseLinked(.available);
+        if (eq(tok.text, "hidden")) return self.parseVisible(.hidden);
+        if (eq(tok.text, "protected")) return self.parseVisible(.protected);
         if (eq(tok.text, "func")) return self.parseFunction();
         if (eq(tok.text, "thread_local")) return self.parseThreadLocal();
         if (eq(tok.text, "struct")) return struct_parser_mod.parseLayout(self);
@@ -237,6 +240,21 @@ pub const Parser = struct {
             return error.UnexpectedToken;
         }
         return error.UnexpectedToken;
+    }
+
+    fn parseVisible(self: *Parser, visibility: ir.Visibility) Error!void {
+        self.pos += 1;
+        const function_count = self.module.functions.items.len;
+        const global_count = self.module.globals.items.len;
+        try self.parseTopLevel();
+
+        if (self.module.functions.items.len > function_count) {
+            self.module.functions.items[function_count].visibility = visibility;
+        } else if (self.module.globals.items.len > global_count) {
+            self.module.globals.items[global_count].visibility = visibility;
+        } else {
+            return error.UnexpectedToken;
+        }
     }
 
     fn parseThreadLocal(self: *Parser) Error!void {

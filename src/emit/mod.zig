@@ -140,6 +140,9 @@ pub fn emitObjectBytesForArchFormat(
         for (compiled.globals) |global| {
             if (global.relocs.len > 0 or global.thread_local) return error.Unsupported;
         }
+        for (compiled.functions) |func| {
+            if (func.linkage == .available) return error.Unsupported;
+        }
     }
 
     // NOTE: COFF and RDI outputs do not carry stack maps yet.
