@@ -150,7 +150,6 @@ test "riscv64 mir support gate rejects unsupported constructs" {
     try expectUnsupported(sourceHalf);
     try expectUnsupported(sourceBf16);
     try expectUnsupported(sourceVector);
-    try expectUnsupported(sourceFrameState);
 }
 
 test "riscv64 mir support gate accepts custom conventions and tail calls" {
@@ -236,14 +235,6 @@ const sourceVector =
     \\func @vec(%a: v4xf32) -> v4xf32 {
     \\entry:
     \\  ret %a
-    \\}
-;
-
-const sourceFrameState =
-    \\func @frame_fn(%a: i64, %b: i64) -> i64 {
-    \\entry:
-    \\  %masked = add.i64 %a, %b, frame_state(%a, %b)
-    \\  ret %masked
     \\}
 ;
 
@@ -373,7 +364,7 @@ test "riscv64 mir emits prologue, relocations, and records unreachable traps" {
 test "riscv64 codegen rejects unsupported functions instead of falling back" {
     var ctx = try ir.Context.init(std.testing.allocator);
     defer ctx.deinit();
-    const mod = try text.parseModule(std.testing.allocator, &ctx, sourceFrameState);
+    const mod = try text.parseModule(std.testing.allocator, &ctx, sourceDynamicAlloca);
     try std.testing.expectError(
         error.Unsupported,
         codegen.compileModule(std.testing.allocator, mod, .{}),

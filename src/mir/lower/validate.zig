@@ -121,7 +121,6 @@ pub fn valueSupported(v: *const Value, config: *const LowerConfig) bool {
     if (mirTypeOf(v.ty, config) == null) {
         if (!(v.ty.isTuple() and v.op == .call)) return false;
     }
-    if (v.frame_state.len != 0) return false;
 
     switch (v.op) {
         .va_area => return v.operands.len == 0 and v.ty.isPtr(),

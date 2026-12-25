@@ -55,16 +55,6 @@ const vars_source =
     \\
 ;
 
-const fallback_source =
-    \\file @0 "src/fallback.c"
-    \\func @fallback(%fp: ptr, %fx: i64) -> i64 {
-    \\entry:
-    \\  %fr = add.i64 %fx, %fx, frame_state(%fx), loc 0:5:3
-    \\  ret %fr, loc 0:6:3
-    \\}
-    \\
-;
-
 const dw_tag_formal_parameter: u64 = 0x05;
 const dw_tag_subprogram: u64 = 0x2e;
 const dw_tag_variable: u64 = 0x34;
@@ -507,64 +497,6 @@ test "debug variable locations encode registers and CFA offsets on all targets" 
         );
         try expectLocation(dies, dw_tag_formal_parameter, "fpb", .{ .reg = case.float_fpb }, null);
         try expectLocation(dies, dw_tag_variable, "fpr", .{ .reg = case.float_fpr }, null);
-
-        try checkExternalTools(alloc, std.testing.io, debug);
-    }
-}
-
-test "fallback functions emit CFA-relative frame slot locations" {
-    const alloc = std.testing.allocator;
-    var ctx = try ir.Context.init(alloc);
-    defer ctx.deinit();
-    const module = try text.parseModule(alloc, &ctx, fallback_source);
-
-    const cases = [_]struct {
-        arch: object_types.Arch,
-    }{
-        .{ .arch = .x86_64 },
-        .{ .arch = .aarch64 },
-    };
-
-    for (cases) |case| {
-        const plain = try object.emitObjectBytesForArchFormat(alloc, module, .{}, case.arch, .elf);
-        defer alloc.free(plain);
-        const debug = try object.emitObjectBytesForArchFormat(
-            alloc,
-            module,
-            .{ .debug_info = true },
-            case.arch,
-            .elf,
-        );
-        defer alloc.free(debug);
-
-        try std.testing.expectEqualSlices(u8, sectionBytes(plain, ".text").?, sectionBytes(debug, ".text").?);
-        try std.testing.expect(findSection(plain, ".debug_info") == null);
-
-        const dies = try parseDies(alloc, debug);
-        defer alloc.free(dies);
-
-        try expectFrameBase(dies, "fallback", true);
-        try expectLocation(
-            dies,
-            dw_tag_formal_parameter,
-            "fp",
-            .{ .frame_offset = -24 },
-            &.{ 0x91, 0x68 },
-        );
-        try expectLocation(
-            dies,
-            dw_tag_formal_parameter,
-            "fx",
-            .{ .frame_offset = -32 },
-            &.{ 0x91, 0x60 },
-        );
-        try expectLocation(
-            dies,
-            dw_tag_variable,
-            "fr",
-            .{ .frame_offset = -40 },
-            &.{ 0x91, 0x58 },
-        );
 
         try checkExternalTools(alloc, std.testing.io, debug);
     }

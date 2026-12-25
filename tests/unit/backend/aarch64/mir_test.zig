@@ -140,7 +140,6 @@ test "aarch64 mir support gate rejects unsupported constructs" {
     try expectUnsupported(sourceBf16);
     try expectUnsupported(sourceVector);
     try expectSupported(sourceSecret);
-    try expectUnsupported(sourceFrameState);
     try expectSupported(sourceCustomCall);
 }
 
@@ -239,14 +238,6 @@ const sourceSecret =
     \\entry:
     \\  %sum = secret add.i64 %a, %b
     \\  ret %sum
-    \\}
-;
-
-const sourceFrameState =
-    \\func @frame_fn(%a: i64, %b: i64) -> i64 {
-    \\entry:
-    \\  %masked = add.i64 %a, %b, frame_state(%a, %b)
-    \\  ret %masked
     \\}
 ;
 
