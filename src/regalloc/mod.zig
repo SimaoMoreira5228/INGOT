@@ -532,15 +532,12 @@ fn allocateLinear(
     for (func.blocks, 0..) |_, block_index| {
         const layout = layouts[block_index];
         const flow = &flows[block_index];
-        for (0..vcount) |v| {
-            const vreg: mir.VReg = @intCast(v);
-            if (flow.live_in.has(v)) {
-                lowerPos(start, has_start, vreg, layout.start);
-                raiseEnd(end, vreg, layout.start);
-            }
-            if (flow.live_out.has(v)) {
-                raiseEnd(end, vreg, layout.end);
-            }
+        for (flow.live_in) |vreg| {
+            lowerPos(start, has_start, vreg, layout.start);
+            raiseEnd(end, vreg, layout.start);
+        }
+        for (flow.live_out) |vreg| {
+            raiseEnd(end, vreg, layout.end);
         }
     }
 

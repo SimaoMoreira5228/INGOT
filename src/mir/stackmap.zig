@@ -2,7 +2,6 @@ const std = @import("std");
 const mir = @import("mod.zig");
 const mir_target = @import("target.zig");
 const regalloc = @import("../regalloc/mod.zig");
-const liveness = @import("liveness.zig");
 const flow = @import("flow.zig");
 const runtime_stackmap = @import("../runtime/stackmap.zig");
 
@@ -157,12 +156,12 @@ fn derivedLess(a: DerivedVRegs, b: DerivedVRegs) bool {
 fn computeCallRoots(arena: std.mem.Allocator, func: *const mir.Function) ![]RootVRegs {
     const vcount = func.vregs.len;
     const flows = try flow.computeFlows(arena, func, .{});
-    const live = try arena.alloc(bool, vcount);
+    var live = try flow.LiveSet.init(arena, vcount);
 
     const defs = try collectDefs(arena, func);
     var roots_list: std.ArrayList(RootVRegs) = .empty;
     for (func.blocks, 0..) |block, block_index| {
-        flows[block_index].live_out.expand(live);
+        try live.reset(flows[block_index].live_out);
 
         var index = block.insts.len;
         while (index > 0) {
@@ -171,14 +170,13 @@ fn computeCallRoots(arena: std.mem.Allocator, func: *const mir.Function) ![]Root
             if (inst.isSafepoint()) {
                 var vregs: std.ArrayList(mir.VReg) = .empty;
                 var derived_pairs: std.ArrayList(DerivedVRegs) = .empty;
-                for (live, 0..) |is_live, v| {
-                    if (!is_live) continue;
+                for (live.items.items) |v| {
                     if (inst.dst) |dst| {
                         if (dst == v) continue;
                     }
                     if (func.vregs[v].ty.kind != .ref) continue;
 
-                    var current: mir.VReg = @intCast(v);
+                    var current = v;
                     try appendUniqueVreg(&vregs, arena, current);
                     var depth: usize = 0;
                     while (depth < 64) : (depth += 1) {
@@ -197,9 +195,9 @@ fn computeCallRoots(arena: std.mem.Allocator, func: *const mir.Function) ![]Root
             }
             if (inst.dst) |dst| {
                 if (dst >= vcount) return error.Unsupported;
-                live[dst] = false;
+                live.remove(dst);
             }
-            try liveness.addInstUses(inst, live);
+            try flow.visitUses(inst.*, .{}, &live);
         }
     }
 

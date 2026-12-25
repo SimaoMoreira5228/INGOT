@@ -3,7 +3,6 @@ const mir = @import("../mir/mod.zig");
 const sched_model = @import("model.zig");
 const sched_flow = @import("../mir/flow.zig");
 
-const Bits = sched_flow.Bits;
 const no_unit: u32 = std.math.maxInt(u32);
 
 const UseEntry = struct {
@@ -61,7 +60,7 @@ const PressureState = struct {
     rem_uses: []u32,
     counts: [3]i32,
     vregs: []const mir.VRegInfo,
-    live_out: Bits,
+    live_out: []const mir.VReg,
     ignored: []const bool,
 
     fn classIndex(ty: mir.MirType) ?usize {
@@ -102,7 +101,7 @@ const PressureState = struct {
         if (self.rem_uses[vreg] > 0) {
             self.rem_uses[vreg] -= 1;
         }
-        if (self.rem_uses[vreg] == 0 and self.live_flag[vreg] and !self.live_out.has(vreg)) {
+        if (self.rem_uses[vreg] == 0 and self.live_flag[vreg] and !sched_flow.BlockFlow.contains(self.live_out, vreg)) {
             self.release(vreg);
         }
     }
@@ -202,10 +201,6 @@ fn containsVreg(values: []const mir.VReg, vreg: mir.VReg) bool {
         }
     }
     return false;
-}
-
-fn containsParam(params: []const mir.VReg, vreg: mir.VReg) bool {
-    return containsVreg(params, vreg);
 }
 
 fn isFusedCallProducer(producer: mir.Inst, next: mir.Inst, use_counts: []const u32) bool {
@@ -342,19 +337,52 @@ fn buildGraph(
     return graph;
 }
 
+// NOTE: one entry per register, shared by the blocks, each of which clears what it touched.
+const Scratch = struct {
+    live_flag: []bool,
+    rem_uses: []u32,
+
+    fn init(arena: std.mem.Allocator, vcount: usize) !Scratch {
+        const scratch = Scratch{ .live_flag = try arena.alloc(bool, vcount), .rem_uses = try arena.alloc(u32, vcount) };
+        @memset(scratch.live_flag, false);
+        @memset(scratch.rem_uses, 0);
+        return scratch;
+    }
+
+    pub fn use(self: *const Scratch, vreg: mir.VReg) error{}!void {
+        self.touch(vreg);
+    }
+
+    fn touch(self: *const Scratch, vreg: mir.VReg) void {
+        if (vreg >= self.live_flag.len) return;
+        self.live_flag[vreg] = false;
+        self.rem_uses[vreg] = 0;
+    }
+
+    fn clear(self: *const Scratch, block: *const mir.Block, live_in: []const mir.VReg) void {
+        for (block.insts) |inst| {
+            sched_flow.visitUses(inst, .{ .alloca_uses = true }, self) catch |err| switch (err) {};
+            if (inst.dst) |dst| self.touch(dst);
+        }
+        for (block.params) |param| {
+            self.touch(param);
+        }
+        for (live_in) |vreg| {
+            self.touch(vreg);
+        }
+    }
+};
+
 fn initPressure(
-    arena: std.mem.Allocator,
     func: *const mir.Function,
     block: *const mir.Block,
     block_index: usize,
     flow: *const sched_flow.BlockFlow,
     ignored: []const bool,
+    scratch: Scratch,
 ) !PressureState {
-    const vcount = func.vregs.len;
-    const live_flag = try arena.alloc(bool, vcount);
-    @memset(live_flag, false);
-    const rem_uses = try arena.alloc(u32, vcount);
-    @memset(rem_uses, 0);
+    const live_flag = scratch.live_flag;
+    const rem_uses = scratch.rem_uses;
     for (block.insts) |inst| {
         var sink = CountSink{ .counts = rem_uses };
         try sched_flow.visitUses(inst, .{ .alloca_uses = true }, &sink);
@@ -368,25 +396,22 @@ fn initPressure(
         .live_out = flow.live_out,
         .ignored = ignored,
     };
-    for (0..vcount) |index| {
-        const vreg: mir.VReg = @intCast(index);
-        var live = flow.live_in.has(index);
-        if (flow.all.has(index) or flow.live_out.has(index)) {
-            if (containsParam(block.params, vreg)) {
-                live = true;
-            }
-            if (block_index == func.entry and containsParam(func.params, vreg)) {
-                live = true;
-            }
-        }
-        if (ignored[index] or func.vregs[index].ty.isVoid()) {
-            live = false;
-        }
-        if (live) {
-            state.addLive(vreg);
+    for (flow.live_in) |vreg| {
+        addIfTracked(&state, func, ignored, vreg);
+    }
+    const entry_params: []const mir.VReg = if (block_index == func.entry) func.params else &.{};
+    for ([_][]const mir.VReg{ block.params, entry_params }) |params| {
+        for (params) |vreg| {
+            const used = vreg < rem_uses.len and rem_uses[vreg] > 0;
+            if (used or sched_flow.BlockFlow.contains(flow.live_out, vreg)) addIfTracked(&state, func, ignored, vreg);
         }
     }
     return state;
+}
+
+fn addIfTracked(state: *PressureState, func: *const mir.Function, ignored: []const bool, vreg: mir.VReg) void {
+    if (vreg >= ignored.len or ignored[vreg] or func.vregs[vreg].ty.isVoid()) return;
+    state.addLive(vreg);
 }
 
 fn unitDelta(state: *const PressureState, unit: Unit) [3]i32 {
@@ -396,7 +421,7 @@ fn unitDelta(state: *const PressureState, unit: Unit) [3]i32 {
         if (vreg >= state.live_flag.len or state.ignored[vreg]) {
             continue;
         }
-        if (!state.live_flag[vreg] or state.live_out.has(vreg)) {
+        if (!state.live_flag[vreg] or sched_flow.BlockFlow.contains(state.live_out, vreg)) {
             continue;
         }
         if (state.rem_uses[vreg] != entry.count) {
@@ -407,7 +432,7 @@ fn unitDelta(state: *const PressureState, unit: Unit) [3]i32 {
     }
     if (unit.dst) |dst| {
         if (dst < state.live_flag.len and !state.ignored[dst] and !state.live_flag[dst]) {
-            if (state.rem_uses[dst] > 0 or state.live_out.has(dst)) {
+            if (state.rem_uses[dst] > 0 or sched_flow.BlockFlow.contains(state.live_out, dst)) {
                 const cls = PressureState.classIndex(state.vregs[dst].ty) orelse return delta;
                 delta[cls] += 1;
             }
@@ -428,7 +453,7 @@ fn applyUnit(
         try sched_flow.visitUses(inst, .{ .alloca_uses = true }, &sink);
         if (inst.dst) |dst| {
             if (dst < state.live_flag.len and !state.ignored[dst] and !state.live_flag[dst]) {
-                if (state.rem_uses[dst] > 0 or state.live_out.has(dst)) {
+                if (state.rem_uses[dst] > 0 or sched_flow.BlockFlow.contains(state.live_out, dst)) {
                     state.addLive(dst);
                 }
             }
@@ -483,6 +508,7 @@ fn scheduleBlock(
     model: *const sched_model.Model,
     config: anytype,
     use_counts: []const u32,
+    scratch: Scratch,
 ) !bool {
     if (block.insts.len <= 2) {
         return false;
@@ -514,7 +540,9 @@ fn scheduleBlock(
         effectiveCap(config.fpr_cap, config.pressure_slack),
         effectiveCap(config.vector_cap, config.pressure_slack),
     };
-    var state = try initPressure(arena, func, block, block_index, flow, ignored);
+    var state = try initPressure(func, block, block_index, flow, ignored, scratch);
+    // NOTE: the schedule keeps the block's instructions, so clearing through them finds what was touched.
+    defer scratch.clear(block, flow.live_in);
     const scheduled = try arena.alloc(bool, units.len);
     @memset(scheduled, false);
     const order = try arena.alloc(u32, units.len);
@@ -633,6 +661,7 @@ pub fn schedule(
     const use_counts = try collectUseCounts(arena, func);
     const ignored = try collectIgnored(arena, func, use_counts);
     const flows = try sched_flow.computeFlows(arena, func, .{ .alloca_uses = true });
+    const scratch = try Scratch.init(arena, func.vregs.len);
     var changed = false;
     for (func.blocks, 0..) |*block, block_index| {
         if (try scheduleBlock(
@@ -645,6 +674,7 @@ pub fn schedule(
             active_model,
             config,
             use_counts,
+            scratch,
         )) {
             changed = true;
         }

@@ -13,29 +13,23 @@ const Successors = struct {
     len: usize = 0,
 };
 
+// NOTE: which of the registers that a copy could join are live at once. Others are never asked about.
 const Interference = struct {
-    words: usize,
-    bits: []u64,
+    arena: std.mem.Allocator,
+    candidate: []const bool,
+    pairs: std.AutoHashMapUnmanaged(u64, void) = .empty,
 
-    fn init(arena: std.mem.Allocator, count: usize) !Interference {
-        const words = (count + 63) / 64;
-        const bits = try arena.alloc(u64, count * words);
-        @memset(bits, 0);
-        return .{
-            .words = words,
-            .bits = bits,
-        };
-    }
-
-    fn add(self: *Interference, a: usize, b: usize) void {
-        if (a == b) return;
-        self.bits[a * self.words + b / 64] |= @as(u64, 1) << @intCast(b % 64);
-        self.bits[b * self.words + a / 64] |= @as(u64, 1) << @intCast(a % 64);
+    fn add(self: *Interference, a: usize, b: usize) !void {
+        if (a == b or !self.candidate[a] or !self.candidate[b]) return;
+        try self.pairs.put(self.arena, key(a, b), {});
     }
 
     fn has(self: *const Interference, a: usize, b: usize) bool {
-        if (a == b) return false;
-        return (self.bits[a * self.words + b / 64] & (@as(u64, 1) << @intCast(b % 64))) != 0;
+        return a != b and self.pairs.contains(key(a, b));
+    }
+
+    fn key(a: usize, b: usize) u64 {
+        return @as(u64, @min(a, b)) << 32 | @max(a, b);
     }
 };
 
@@ -152,37 +146,6 @@ fn successorsOf(block: *const mir.Block) Successors {
     return result;
 }
 
-fn addLiveUses(inst: *const mir.Inst, live: []bool, vcount: usize) void {
-    for (inst.operands) |operand| {
-        if (operand < vcount) live[operand] = true;
-    }
-    if (inst.addr_index) |index| {
-        if (index < vcount) live[index] = true;
-    }
-    switch (inst.extra) {
-        .call => |target| switch (target) {
-            .indirect => |vreg| if (vreg < vcount) {
-                live[vreg] = true;
-            },
-            .symbol => {},
-        },
-        .edge => |edge| {
-            for (edge.args) |arg| {
-                if (arg < vcount) live[arg] = true;
-            }
-        },
-        .brif => |info| {
-            for (info.then_edge.args) |arg| {
-                if (arg < vcount) live[arg] = true;
-            }
-            for (info.else_edge.args) |arg| {
-                if (arg < vcount) live[arg] = true;
-            }
-        },
-        else => {},
-    }
-}
-
 fn buildInterference(
     arena: std.mem.Allocator,
     func: *const mir.Function,
@@ -190,10 +153,10 @@ fn buildInterference(
     interference: *Interference,
 ) !void {
     const vcount = func.vregs.len;
-    const live = try arena.alloc(bool, vcount);
+    var live = try mir_flow.LiveSet.init(arena, vcount);
 
     for (func.blocks, 0..) |block, block_index| {
-        flows[block_index].live_out.expand(live);
+        try live.reset(flows[block_index].live_out);
 
         var inst_index = block.insts.len;
         while (inst_index > 0) {
@@ -205,36 +168,34 @@ fn buildInterference(
                         inst.operands[0]
                     else
                         null;
-                    for (0..vcount) |v| {
-                        if (v == dst or !live[v]) continue;
+                    for (live.items.items) |v| {
+                        if (v == dst) continue;
                         if (copy_src != null and copy_src.? == v and
                             sameType(func.vregs[dst].ty, func.vregs[v].ty))
                         {
                             continue;
                         }
-                        interference.add(dst, v);
+                        try interference.add(dst, v);
                     }
-                    live[dst] = false;
+                    live.remove(dst);
                 }
             }
-            addLiveUses(&inst, live, vcount);
+            try mir_flow.visitUses(inst, .{}, &live);
         }
 
         for (block.params) |param| {
-            if (param >= vcount or !live[param]) continue;
-            for (0..vcount) |v| {
-                if (v != param and live[v]) {
-                    interference.add(param, @intCast(v));
-                }
+            if (!live.has(param)) continue;
+            for (live.items.items) |v| {
+                if (v != param) try interference.add(param, v);
             }
         }
 
         if (block_index == func.entry) {
             for (func.params, 0..) |param_a, index_a| {
-                if (param_a >= vcount or !live[param_a]) continue;
+                if (!live.has(param_a)) continue;
                 for (func.params[index_a + 1 ..]) |param_b| {
-                    if (param_b >= vcount or param_b == param_a or !live[param_b]) continue;
-                    interference.add(param_a, param_b);
+                    if (param_b == param_a or !live.has(param_b)) continue;
+                    try interference.add(param_a, param_b);
                 }
             }
         }
@@ -495,6 +456,61 @@ fn tryCoalesceTerminator(coalescer: *Coalescer, block: *const mir.Block) !void {
     }
 }
 
+// NOTE: the registers some instruction or edge pairs with another of the same type, which `tryMerge` needs.
+fn collectCandidates(
+    arena: std.mem.Allocator,
+    func: *const mir.Function,
+    uses: []const u32,
+    is_alloca: []const bool,
+) ![]bool {
+    const candidate = try arena.alloc(bool, func.vregs.len);
+    @memset(candidate, false);
+    const Pair = struct {
+        func: *const mir.Function,
+        uses: []const u32,
+        is_alloca: []const bool,
+        candidate: []bool,
+        dst: mir.VReg = 0,
+
+        fn note(self: @This(), a: mir.VReg, b: mir.VReg) void {
+            if (a == b or a >= self.candidate.len or b >= self.candidate.len) return;
+            if (self.uses[a] == 0 or self.uses[b] == 0 or self.is_alloca[a] or self.is_alloca[b]) return;
+            if (!sameType(self.func.vregs[a].ty, self.func.vregs[b].ty)) return;
+            self.candidate[a] = true;
+            self.candidate[b] = true;
+        }
+
+        fn edge(self: @This(), taken: mir.Edge) void {
+            if (taken.target >= self.func.blocks.len) return;
+            const params = self.func.blocks[taken.target].params;
+            if (taken.args.len != params.len) return;
+            for (params, taken.args) |param, arg| {
+                self.note(param, arg);
+            }
+        }
+
+        pub fn use(self: *@This(), vreg: mir.VReg) !void {
+            self.note(self.dst, vreg);
+        }
+    };
+    var pair = Pair{ .func = func, .uses = uses, .is_alloca = is_alloca, .candidate = candidate };
+    for (func.blocks) |block| {
+        for (block.insts) |inst| {
+            switch (inst.extra) {
+                .edge => |taken| pair.edge(taken),
+                .brif => |info| {
+                    pair.edge(info.then_edge);
+                    pair.edge(info.else_edge);
+                },
+                else => {},
+            }
+            pair.dst = inst.dst orelse continue;
+            try mir_flow.visitUses(inst, .{}, &pair);
+        }
+    }
+    return candidate;
+}
+
 pub fn coalesce(arena: std.mem.Allocator, func: *mir.Function) ![]mir.VReg {
     const vcount = func.vregs.len;
     const representative = try arena.alloc(mir.VReg, vcount);
@@ -504,8 +520,6 @@ pub fn coalesce(arena: std.mem.Allocator, func: *mir.Function) ![]mir.VReg {
     if (vcount == 0) return representative;
 
     const flows = try mir_flow.computeFlows(arena, func, .{});
-    var interference = try Interference.init(arena, vcount);
-    try buildInterference(arena, func, flows, &interference);
 
     const parent = try arena.alloc(mir.VReg, vcount);
     for (parent, 0..) |*entry, i| {
@@ -520,6 +534,9 @@ pub fn coalesce(arena: std.mem.Allocator, func: *mir.Function) ![]mir.VReg {
     const uses = try collectUseCounts(arena, func);
     const defs = try collectDefs(arena, func);
     const is_alloca = try collectAllocas(arena, func);
+    const candidate = try collectCandidates(arena, func, uses, is_alloca);
+    var interference = Interference{ .arena = arena, .candidate = candidate };
+    try buildInterference(arena, func, flows, &interference);
 
     var coalescer = Coalescer{
         .arena = arena,

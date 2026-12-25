@@ -1,6 +1,5 @@
 const std = @import("std");
 const mir = @import("mod.zig");
-const liveness = @import("liveness.zig");
 const flow = @import("flow.zig");
 
 pub const Frame = struct {
@@ -40,9 +39,9 @@ pub fn forceSlots(
     }
 
     const flows = try flow.computeFlows(arena, func, .{});
-    const live = try arena.alloc(bool, func.vregs.len);
+    var live = try flow.LiveSet.init(arena, func.vregs.len);
     for (func.blocks, flows) |block, block_flow| {
-        block_flow.live_out.expand(live);
+        try live.reset(block_flow.live_out);
 
         var index = block.insts.len;
         while (index > 0) {
@@ -50,8 +49,8 @@ pub fn forceSlots(
             const inst = &block.insts[index];
             const custom_call = inst.op == .call and inst.call_cc.hasRegisterAssignment();
             if (custom_call) {
-                for (live, 0..) |is_live, vreg| {
-                    if (is_live) forced[vreg] = true;
+                for (live.items.items) |vreg| {
+                    forced[vreg] = true;
                 }
             }
             if (custom_call or (inst.tail and frame.clobbers_before_tail)) {
@@ -61,10 +60,10 @@ pub fn forceSlots(
                 try forceOperands(forced, inst);
             }
             if (inst.dst) |dst| {
-                if (dst >= live.len) return error.Unsupported;
-                live[dst] = false;
+                if (dst >= func.vregs.len) return error.Unsupported;
+                live.remove(dst);
             }
-            try liveness.addInstUses(inst, live);
+            try flow.visitUses(inst.*, .{}, &live);
         }
     }
 }

@@ -1,7 +1,7 @@
 const std = @import("std");
 const mir = @import("mod.zig");
 const thread_bool_mod = @import("thread_bool.zig");
-const threadBoolJoin = thread_bool_mod.threadBoolJoin;
+const threadBoolJoins = thread_bool_mod.threadBoolJoins;
 
 const no_vreg: mir.VReg = std.math.maxInt(u32);
 const no_block: u32 = std.math.maxInt(u32);
@@ -237,12 +237,21 @@ fn pureBlock(block: *const mir.Block) bool {
     return true;
 }
 
-fn simplifyDiamond(arena: std.mem.Allocator, func: *mir.Function) !bool {
+fn simplifyDiamonds(arena: std.mem.Allocator, func: *mir.Function) !bool {
     if (func.blocks.len < 4) return false;
     const preds = try collectPredecessors(arena, func);
+    const removed = try arena.alloc(bool, func.blocks.len);
+    @memset(removed, false);
+    var vregs: std.ArrayList(mir.VRegInfo) = .empty;
+    try vregs.appendSlice(arena, func.vregs);
+    var changed = false;
 
-    for (func.blocks, 0..) |header, header_index| {
-        if (header.insts.len == 0) continue;
+    // NOTE: from the last block, so that an inner diamond tends to fold before the one around it.
+    var header_index = func.blocks.len;
+    while (header_index > 0) {
+        header_index -= 1;
+        const header = func.blocks[header_index];
+        if (removed[header_index] or header.insts.len == 0) continue;
         const term = header.insts[header.insts.len - 1];
         if (term.op != .brif) continue;
         const info = switch (term.extra) {
@@ -287,7 +296,6 @@ fn simplifyDiamond(arena: std.mem.Allocator, func: *mir.Function) !bool {
         const join = &func.blocks[join_index];
         if (then_edge.args.len != join.params.len or else_edge.args.len != join.params.len) continue;
 
-        var select_count: usize = 0;
         var valid = true;
         for (join.params, 0..) |param, i| {
             if (param >= func.vregs.len) {
@@ -313,17 +321,10 @@ fn simplifyDiamond(arena: std.mem.Allocator, func: *mir.Function) !bool {
                 valid = false;
                 break;
             }
-            if (then_arg != else_arg) select_count += 1;
         }
         if (!valid) continue;
 
-        const old_vcount = func.vregs.len;
-        const new_vregs = try arena.alloc(mir.VRegInfo, old_vcount + select_count);
-        @memcpy(new_vregs[0..old_vcount], func.vregs);
-        func.vregs = new_vregs;
-
         const new_args = try arena.alloc(mir.VReg, join.params.len);
-        var next_vreg: usize = old_vcount;
         var insts: std.ArrayList(mir.Inst) = .empty;
         for (header.insts[0 .. header.insts.len - 1]) |inst| {
             try insts.append(arena, inst);
@@ -341,13 +342,13 @@ fn simplifyDiamond(arena: std.mem.Allocator, func: *mir.Function) !bool {
                 new_args[i] = then_arg;
                 continue;
             }
-            const select_vreg: mir.VReg = @intCast(next_vreg);
-            func.vregs[select_vreg] = .{
+            const select_vreg: mir.VReg = @intCast(vregs.items.len);
+            try vregs.append(arena, .{
                 .ty = func.vregs[param].ty,
                 .def_block = @intCast(header_index),
                 .param = .none,
-            };
-            next_vreg += 1;
+            });
+            func.vregs = vregs.items;
             const operands = try arena.alloc(mir.VReg, 3);
             operands[0] = cond;
             operands[1] = then_arg;
@@ -372,87 +373,84 @@ fn simplifyDiamond(arena: std.mem.Allocator, func: *mir.Function) !bool {
         });
         func.blocks[header_index].insts = try insts.toOwnedSlice(arena);
 
-        const removed = try arena.alloc(bool, func.blocks.len);
-        @memset(removed, false);
         removed[then_index] = true;
         removed[else_index] = true;
-        try removeBlocks(arena, func, removed);
-        return true;
+        changed = true;
     }
-    return false;
+    if (changed) try removeBlocks(arena, func, removed);
+    return changed;
 }
 
-fn mergeBlockPair(arena: std.mem.Allocator, func: *mir.Function) !bool {
+fn resolve(alias: []mir.VReg, vreg: mir.VReg) mir.VReg {
+    var current = vreg;
+    while (alias[current] != current) {
+        alias[current] = alias[alias[current]];
+        current = alias[current];
+    }
+    return current;
+}
+
+// NOTE: the parameters of `target` can become the arguments only if no argument is itself one of them.
+fn mergeable(func: *const mir.Function, alias: []mir.VReg, target: mir.Block, args: []const mir.VReg) bool {
+    if (target.insts.len == 0 or args.len != target.params.len) return false;
+    for (target.params, args) |param, arg| {
+        if (param >= func.vregs.len or arg >= func.vregs.len) return false;
+        if (!sameType(func.vregs[param].ty, func.vregs[arg].ty)) return false;
+        if (std.mem.findScalar(mir.VReg, target.params, resolve(alias, arg)) != null) return false;
+    }
+    return true;
+}
+
+// NOTE: a block takes in each successor that nothing else jumps to, a whole chain at a time.
+fn mergeBlockPairs(arena: std.mem.Allocator, func: *mir.Function) !bool {
     if (func.blocks.len < 2) return false;
     const preds = try collectPredecessors(arena, func);
-
-    for (func.blocks, 0..) |block, block_index| {
-        if (block.insts.len == 0) continue;
-        const term = block.insts[block.insts.len - 1];
-        if (term.op != .br) continue;
-        const edge = switch (term.extra) {
-            .edge => |e| e,
-            else => continue,
-        };
-        const target_index = edge.target;
-        if (target_index >= func.blocks.len) continue;
-        if (target_index == block_index or target_index == func.entry) continue;
-        if (preds[target_index] != 1) continue;
-        const target = &func.blocks[target_index];
-        if (target.insts.len == 0) continue;
-        if (edge.args.len != target.params.len) continue;
-        var params_ok = true;
-        for (target.params, 0..) |param, i| {
-            const arg = edge.args[i];
-            if (param >= func.vregs.len or arg >= func.vregs.len) {
-                params_ok = false;
-                break;
-            }
-            if (!sameType(func.vregs[param].ty, func.vregs[arg].ty)) {
-                params_ok = false;
-                break;
-            }
-            for (target.params) |other| {
-                if (arg == other) {
-                    params_ok = false;
-                    break;
-                }
-            }
-            if (!params_ok) break;
-        }
-        if (!params_ok) continue;
-
-        const alias = try arena.alloc(mir.VReg, func.vregs.len);
-        for (alias, 0..) |*entry, i| {
-            entry.* = @intCast(i);
-        }
-        for (target.params, 0..) |param, i| {
-            if (param >= alias.len) return error.MissingSlot;
-            alias[param] = edge.args[i];
-        }
-        try rewriteAllBlocks(arena, func, alias);
-
-        var insts: std.ArrayList(mir.Inst) = .empty;
-        for (func.blocks[block_index].insts[0 .. func.blocks[block_index].insts.len - 1]) |inst| {
-            try insts.append(arena, inst);
-        }
-        for (func.blocks[target_index].insts) |inst| {
-            try insts.append(arena, inst);
-        }
-        func.blocks[block_index].insts = try insts.toOwnedSlice(arena);
-
-        const removed = try arena.alloc(bool, func.blocks.len);
-        @memset(removed, false);
-        removed[target_index] = true;
-        try removeBlocks(arena, func, removed);
-        return true;
+    const removed = try arena.alloc(bool, func.blocks.len);
+    @memset(removed, false);
+    const alias = try arena.alloc(mir.VReg, func.vregs.len);
+    for (alias, 0..) |*entry, i| {
+        entry.* = @intCast(i);
     }
-    return false;
+    var changed = false;
+
+    for (func.blocks, 0..) |*block, block_index| {
+        if (removed[block_index]) continue;
+        var insts: std.ArrayList(mir.Inst) = .empty;
+        var current = block.insts;
+        while (current.len > 0) {
+            const term = current[current.len - 1];
+            if (term.op != .br or term.extra != .edge) break;
+            const edge = term.extra.edge;
+            if (edge.target >= func.blocks.len) break;
+            if (edge.target == block_index or edge.target == func.entry or preds[edge.target] != 1) break;
+            const target = func.blocks[edge.target];
+            if (!mergeable(func, alias, target, edge.args)) break;
+
+            for (target.params, edge.args) |param, arg| {
+                alias[param] = resolve(alias, arg);
+            }
+            if (insts.items.len == 0) try insts.appendSlice(arena, current);
+            _ = insts.pop();
+            try insts.appendSlice(arena, target.insts);
+            current = insts.items;
+            removed[edge.target] = true;
+            changed = true;
+        }
+        block.insts = current;
+    }
+    if (!changed) return false;
+
+    for (alias, 0..) |_, i| {
+        _ = resolve(alias, @intCast(i));
+    }
+    try rewriteAllBlocks(arena, func, alias);
+    try removeBlocks(arena, func, removed);
+    return true;
 }
 
 pub fn simplify(arena: std.mem.Allocator, func: *mir.Function) !void {
-    while (try simplifyDiamond(arena, func)) {}
-    while (try mergeBlockPair(arena, func)) {}
-    while (try threadBoolJoin(arena, func)) {}
-    while (try mergeBlockPair(arena, func)) {}
+    while (try simplifyDiamonds(arena, func)) {}
+    _ = try mergeBlockPairs(arena, func);
+    while (try threadBoolJoins(arena, func)) {}
+    _ = try mergeBlockPairs(arena, func);
 }

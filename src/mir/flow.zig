@@ -1,30 +1,65 @@
 const std = @import("std");
 const mir = @import("mod.zig");
-const ssa_flow = @import("../regalloc/ssa/flow.zig");
 
-pub const Bits = ssa_flow.Bits;
+const none: u32 = std.math.maxInt(u32);
 
+// NOTE: the registers live at the ends of a block, in ascending order. Lists rather than bit sets, because most
+// registers never leave their block.
 pub const BlockFlow = struct {
-    use: Bits,
-    def: Bits,
-    all: Bits,
-    live_in: Bits,
-    live_out: Bits,
+    live_in: []const mir.VReg,
+    live_out: []const mir.VReg,
+
+    pub fn contains(sorted: []const mir.VReg, vreg: mir.VReg) bool {
+        return std.sort.binarySearch(mir.VReg, sorted, vreg, order) != null;
+    }
+
+    fn order(vreg: mir.VReg, item: mir.VReg) std.math.Order {
+        return std.math.order(vreg, item);
+    }
 };
 
-const FlowSink = struct {
-    use_bits: Bits,
-    all_bits: Bits,
-    def_bits: Bits,
+// NOTE: the live registers while walking one block, which costs what is live rather than every register.
+pub const LiveSet = struct {
+    arena: std.mem.Allocator,
+    items: std.ArrayList(mir.VReg) = .empty,
+    at: []u32,
 
-    pub fn use(self: *FlowSink, vreg: mir.VReg) !void {
-        if (vreg >= self.use_bits.bit_count) {
-            return;
+    pub fn init(arena: std.mem.Allocator, vcount: usize) !LiveSet {
+        const at = try arena.alloc(u32, vcount);
+        @memset(at, none);
+        return .{ .arena = arena, .at = at };
+    }
+
+    pub fn reset(self: *LiveSet, live: []const mir.VReg) !void {
+        for (self.items.items) |vreg| {
+            self.at[vreg] = none;
         }
-        self.all_bits.set(vreg);
-        if (!self.def_bits.has(vreg)) {
-            self.use_bits.set(vreg);
+        self.items.clearRetainingCapacity();
+        for (live) |vreg| {
+            try self.add(vreg);
         }
+    }
+
+    pub fn has(self: *const LiveSet, vreg: mir.VReg) bool {
+        return vreg < self.at.len and self.at[vreg] != none;
+    }
+
+    pub fn add(self: *LiveSet, vreg: mir.VReg) !void {
+        if (vreg >= self.at.len or self.at[vreg] != none) return;
+        self.at[vreg] = @intCast(self.items.items.len);
+        try self.items.append(self.arena, vreg);
+    }
+
+    pub fn remove(self: *LiveSet, vreg: mir.VReg) void {
+        if (!self.has(vreg)) return;
+        const index = self.at[vreg];
+        _ = self.items.swapRemove(index);
+        if (index < self.items.items.len) self.at[self.items.items[index]] = index;
+        self.at[vreg] = none;
+    }
+
+    pub fn use(self: *LiveSet, vreg: mir.VReg) !void {
+        try self.add(vreg);
     }
 };
 
@@ -57,97 +92,111 @@ pub fn visitUses(inst: mir.Inst, options: Options, sink: anytype) !void {
     }
 }
 
-// NOTE: liveness per block, as bit sets so that functions with many blocks and registers stay affordable.
+const Lists = []std.ArrayList(u32);
+
+// NOTE: for each register, the blocks that read it before writing it, and the blocks that write it.
+const Occurrences = struct {
+    arena: std.mem.Allocator,
+    exposed: Lists,
+    defined: Lists,
+    block: u32 = 0,
+
+    pub fn use(self: *Occurrences, vreg: mir.VReg) !void {
+        if (vreg >= self.exposed.len) return;
+        if (self.defined[vreg].getLastOrNull() == self.block) return;
+        if (self.exposed[vreg].getLastOrNull() == self.block) return;
+        try self.exposed[vreg].append(self.arena, self.block);
+    }
+
+    fn def(self: *Occurrences, vreg: mir.VReg) !void {
+        if (vreg >= self.defined.len or self.defined[vreg].getLastOrNull() == self.block) return;
+        try self.defined[vreg].append(self.arena, self.block);
+    }
+};
+
+fn predecessorLists(arena: std.mem.Allocator, func: *const mir.Function) !Lists {
+    const lists = try arena.alloc(std.ArrayList(u32), func.blocks.len);
+    @memset(lists, .empty);
+    for (func.blocks, 0..) |block, index| {
+        if (block.insts.len == 0) continue;
+        const from: u32 = @intCast(index);
+        switch (block.insts[block.insts.len - 1].extra) {
+            .edge => |edge| if (edge.target < lists.len) try lists[edge.target].append(arena, from),
+            .brif => |info| {
+                if (info.then_edge.target < lists.len) try lists[info.then_edge.target].append(arena, from);
+                if (info.else_edge.target < lists.len) try lists[info.else_edge.target].append(arena, from);
+            },
+            else => {},
+        }
+    }
+    return lists;
+}
+
+// NOTE: walks back from each read of a register to its writes, so the cost is the total size of the live sets.
 pub fn computeFlows(arena: std.mem.Allocator, func: *const mir.Function, options: Options) ![]BlockFlow {
     const vcount = func.vregs.len;
-    const flows = try arena.alloc(BlockFlow, func.blocks.len);
-    for (func.blocks, 0..) |block, block_index| {
-        const use_bits = try Bits.init(arena, vcount);
-        const def_bits = try Bits.init(arena, vcount);
-        const all_bits = try Bits.init(arena, vcount);
-        const live_in = try Bits.init(arena, vcount);
-        const live_out = try Bits.init(arena, vcount);
-
+    var found = Occurrences{
+        .arena = arena,
+        .exposed = try arena.alloc(std.ArrayList(u32), vcount),
+        .defined = try arena.alloc(std.ArrayList(u32), vcount),
+    };
+    @memset(found.exposed, .empty);
+    @memset(found.defined, .empty);
+    for (func.blocks, 0..) |block, index| {
+        found.block = @intCast(index);
         for (block.params) |param| {
-            if (param < vcount) {
-                def_bits.set(param);
-            }
+            try found.def(param);
         }
-        if (block_index == func.entry) {
+        if (index == func.entry) {
             for (func.params) |param| {
-                if (param < vcount) {
-                    def_bits.set(param);
-                }
+                try found.def(param);
             }
         }
         for (block.insts) |inst| {
-            var sink = FlowSink{
-                .use_bits = use_bits,
-                .all_bits = all_bits,
-                .def_bits = def_bits,
-            };
-            try visitUses(inst, options, &sink);
-            if (inst.dst) |dst| {
-                if (dst < vcount) {
-                    def_bits.set(dst);
-                }
-            }
+            try visitUses(inst, options, &found);
+            if (inst.dst) |dst| try found.def(dst);
         }
-        flows[block_index] = .{
-            .use = use_bits,
-            .def = def_bits,
-            .all = all_bits,
-            .live_in = live_in,
-            .live_out = live_out,
-        };
     }
 
-    var changed = true;
-    while (changed) {
-        changed = false;
-        // NOTE: successors mostly come later, so going backwards converges in a few passes.
-        var block_index = func.blocks.len;
-        while (block_index > 0) {
-            block_index -= 1;
-            const block = func.blocks[block_index];
-            const flow = &flows[block_index];
-            flow.live_out.clearAll();
-            if (block.insts.len > 0) {
-                const term = block.insts[block.insts.len - 1];
-                switch (term.op) {
-                    .br => switch (term.extra) {
-                        .edge => |edge| if (edge.target < flows.len) {
-                            flow.live_out.unionWith(flows[edge.target].live_in);
-                        },
-                        else => {},
-                    },
-                    .brif => switch (term.extra) {
-                        .brif => |info| {
-                            if (info.then_edge.target < flows.len) {
-                                flow.live_out.unionWith(flows[info.then_edge.target].live_in);
-                            }
-                            if (info.else_edge.target < flows.len) {
-                                flow.live_out.unionWith(flows[info.else_edge.target].live_in);
-                            }
-                        },
-                        else => {},
-                    },
-                    else => {},
-                }
-            }
-            for (
-                flow.live_in.words,
-                flow.use.words,
-                flow.def.words,
-                flow.live_out.words,
-            ) |*in_word, use_word, def_word, out_word| {
-                const next = use_word | (out_word & ~def_word);
-                if (in_word.* != next) {
-                    in_word.* = next;
-                    changed = true;
-                }
+    const predecessors = try predecessorLists(arena, func);
+    const live_in = try arena.alloc(std.ArrayList(mir.VReg), func.blocks.len);
+    const live_out = try arena.alloc(std.ArrayList(mir.VReg), func.blocks.len);
+    @memset(live_in, .empty);
+    @memset(live_out, .empty);
+    // NOTE: each holds the last register that marked the block, which spares clearing them between registers.
+    const writes = try arena.alloc(usize, func.blocks.len);
+    const entered = try arena.alloc(usize, func.blocks.len);
+    const left = try arena.alloc(usize, func.blocks.len);
+    @memset(writes, vcount);
+    @memset(entered, vcount);
+    @memset(left, vcount);
+    var work: std.ArrayList(u32) = .empty;
+
+    for (found.exposed, found.defined, 0..) |exposed, defined, index| {
+        const vreg: mir.VReg = @intCast(index);
+        for (defined.items) |block| {
+            writes[block] = index;
+        }
+        for (exposed.items) |block| {
+            entered[block] = index;
+            try work.append(arena, block);
+        }
+        while (work.pop()) |block| {
+            try live_in[block].append(arena, vreg);
+            for (predecessors[block].items) |from| {
+                if (left[from] == index) continue;
+                left[from] = index;
+                try live_out[from].append(arena, vreg);
+                if (writes[from] == index or entered[from] == index) continue;
+                entered[from] = index;
+                try work.append(arena, from);
             }
         }
+    }
+
+    const flows = try arena.alloc(BlockFlow, func.blocks.len);
+    for (flows, live_in, live_out) |*flow, in, out| {
+        flow.* = .{ .live_in = in.items, .live_out = out.items };
     }
     return flows;
 }

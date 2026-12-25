@@ -107,34 +107,86 @@ pub fn selectedEdge(
     };
 }
 
-fn readOutside(func: *const mir.Function, home: usize, value: mir.VReg) bool {
-    for (func.blocks, 0..) |block, block_index| {
-        if (block_index == home) continue;
-        for (block.insts) |inst| {
-            if (std.mem.findScalar(mir.VReg, inst.operands, value) != null) return true;
-            if (inst.addr_index) |index| {
-                if (index == value) return true;
-            }
-            switch (inst.extra) {
-                .call => |target| switch (target) {
-                    .indirect => |callee| if (callee == value) return true,
-                    .symbol => {},
-                },
-                .edge => |edge| if (std.mem.findScalar(mir.VReg, edge.args, value) != null) return true,
-                .brif => |info| {
-                    if (std.mem.findScalar(mir.VReg, info.then_edge.args, value) != null) return true;
-                    if (std.mem.findScalar(mir.VReg, info.else_edge.args, value) != null) return true;
-                },
-                else => {},
-            }
+const no_block: u32 = std.math.maxInt(u32);
+const many_blocks: u32 = std.math.maxInt(u32) - 1;
+
+// NOTE: for each register, the one block that reads it, if there is only one.
+const Readers = struct {
+    blocks: []u32,
+
+    fn note(self: Readers, block: u32, values: []const mir.VReg) void {
+        for (values) |value| {
+            if (value >= self.blocks.len) continue;
+            const reader = &self.blocks[value];
+            if (reader.* == no_block) reader.* = block else if (reader.* != block) reader.* = many_blocks;
         }
     }
-    return false;
+
+    fn outside(self: Readers, home: u32, value: mir.VReg) bool {
+        return self.blocks[value] != no_block and self.blocks[value] != home;
+    }
+
+    fn collect(arena: std.mem.Allocator, func: *const mir.Function) !Readers {
+        const self = Readers{ .blocks = try arena.alloc(u32, func.vregs.len) };
+        @memset(self.blocks, no_block);
+        for (func.blocks, 0..) |block, index| {
+            const at: u32 = @intCast(index);
+            for (block.insts) |inst| {
+                self.note(at, inst.operands);
+                if (inst.addr_index) |value| self.note(at, &.{value});
+                switch (inst.extra) {
+                    .call => |target| switch (target) {
+                        .indirect => |callee| self.note(at, &.{callee}),
+                        .symbol => {},
+                    },
+                    .edge => |edge| self.note(at, edge.args),
+                    .brif => |info| {
+                        self.note(at, info.then_edge.args);
+                        self.note(at, info.else_edge.args);
+                    },
+                    else => {},
+                }
+            }
+        }
+        return self;
+    }
+};
+
+// NOTE: the blocks that jump to each block. An entry may be out of date or repeated.
+fn predecessorLists(arena: std.mem.Allocator, func: *const mir.Function) ![]std.ArrayList(u32) {
+    const lists = try arena.alloc(std.ArrayList(u32), func.blocks.len);
+    @memset(lists, .empty);
+    for (func.blocks, 0..) |block, index| {
+        if (block.insts.len == 0) continue;
+        switch (block.insts[block.insts.len - 1].extra) {
+            .edge => |edge| try addPredecessor(arena, lists, edge.target, @intCast(index)),
+            .brif => |info| {
+                try addPredecessor(arena, lists, info.then_edge.target, @intCast(index));
+                try addPredecessor(arena, lists, info.else_edge.target, @intCast(index));
+            },
+            else => {},
+        }
+    }
+    return lists;
 }
 
-pub fn threadBoolJoin(arena: std.mem.Allocator, func: *mir.Function) !bool {
+fn addPredecessor(arena: std.mem.Allocator, lists: []std.ArrayList(u32), target: u32, from: u32) !void {
+    if (target >= lists.len) return error.InvalidBlock;
+    try lists[target].append(arena, from);
+}
+
+pub fn threadBoolJoins(arena: std.mem.Allocator, func: *mir.Function) !bool {
     if (func.blocks.len < 2) return false;
     const defs = try collectDefs(arena, func);
+    const readers = try Readers.collect(arena, func);
+    const predecessors = try predecessorLists(arena, func);
+    const removed = try arena.alloc(bool, func.blocks.len);
+    @memset(removed, false);
+    // NOTE: the join that last looked at each block, so that a repeated predecessor counts once.
+    const seen = try arena.alloc(usize, func.blocks.len);
+    @memset(seen, std.math.maxInt(usize));
+    var preds: std.ArrayList(PredEdge) = .empty;
+    var changed = false;
 
     for (func.blocks, 0..) |join_block, join_index| {
         if (join_index == func.entry) continue;
@@ -186,10 +238,20 @@ pub fn threadBoolJoin(arena: std.mem.Allocator, func: *mir.Function) !bool {
         if (info.then_edge.target >= func.blocks.len or info.else_edge.target >= func.blocks.len) continue;
         if (info.then_edge.target == join_index or info.else_edge.target == join_index) continue;
 
-        var preds: std.ArrayList(PredEdge) = .empty;
+        const home: u32 = @intCast(join_index);
+        // NOTE: the block goes away, so neither its parameter nor its comparison may be read elsewhere.
+        if (readers.outside(home, param) or readers.outside(home, cond_vreg)) continue;
+        if (cond_vreg != param) {
+            if (std.mem.findScalar(mir.VReg, info.then_edge.args, cond_vreg) != null) continue;
+            if (std.mem.findScalar(mir.VReg, info.else_edge.args, cond_vreg) != null) continue;
+        }
+
+        preds.clearRetainingCapacity();
         var valid = true;
-        for (func.blocks, 0..) |block, block_index| {
-            if (block_index == join_index) continue;
+        for (predecessors[join_index].items) |block_index| {
+            if (block_index == join_index or removed[block_index] or seen[block_index] == join_index) continue;
+            seen[block_index] = join_index;
+            const block = func.blocks[block_index];
             if (block.insts.len == 0) continue;
             const block_term = block.insts[block.insts.len - 1];
             switch (block_term.op) {
@@ -219,7 +281,7 @@ pub fn threadBoolJoin(arena: std.mem.Allocator, func: *mir.Function) !bool {
                             .constant => {},
                         }
                         try preds.append(arena, .{
-                            .block = @intCast(block_index),
+                            .block = block_index,
                             .slot = .br,
                             .edge = edge,
                             .truth = truth,
@@ -251,7 +313,7 @@ pub fn threadBoolJoin(arena: std.mem.Allocator, func: *mir.Function) !bool {
                                 },
                             }
                             try preds.append(arena, .{
-                                .block = @intCast(block_index),
+                                .block = block_index,
                                 .slot = item.slot,
                                 .edge = item.edge,
                                 .truth = truth,
@@ -267,9 +329,6 @@ pub fn threadBoolJoin(arena: std.mem.Allocator, func: *mir.Function) !bool {
         if (!valid) continue;
         if (preds.items.len == 0) continue;
 
-        // NOTE: the block goes away, so neither its parameter nor its comparison may be read elsewhere.
-        if (readOutside(func, join_index, param) or readOutside(func, join_index, cond_vreg)) continue;
-
         for (preds.items) |pred| {
             const replacement = pred.edge.args[0];
             const take_then = switch (pred.truth) {
@@ -280,6 +339,12 @@ pub fn threadBoolJoin(arena: std.mem.Allocator, func: *mir.Function) !bool {
             const other_raw = if (take_then) info.else_edge else info.then_edge;
             const chosen = try selectedEdge(arena, chosen_raw, param, replacement);
             const other = try selectedEdge(arena, other_raw, param, replacement);
+            readers.note(pred.block, chosen.args);
+            try addPredecessor(arena, predecessors, chosen.target, pred.block);
+            if (pred.slot == .br and pred.truth == .value) {
+                readers.note(pred.block, other.args);
+                try addPredecessor(arena, predecessors, other.target, pred.block);
+            }
 
             var block = &func.blocks[pred.block];
             const block_term = &block.insts[block.insts.len - 1];
@@ -317,11 +382,9 @@ pub fn threadBoolJoin(arena: std.mem.Allocator, func: *mir.Function) !bool {
             }
         }
 
-        const removed = try arena.alloc(bool, func.blocks.len);
-        @memset(removed, false);
         removed[join_index] = true;
-        try removeBlocks(arena, func, removed);
-        return true;
+        changed = true;
     }
-    return false;
+    if (changed) try removeBlocks(arena, func, removed);
+    return changed;
 }
