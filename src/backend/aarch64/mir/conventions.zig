@@ -21,6 +21,11 @@ pub const Conventions = struct {
     own: ?abi.Convention = null,
     saved: []const abi.Preserved = &.{},
 
+    pub fn realignment(self: Conventions) ?u32 {
+        const own = self.own orelse return null;
+        return if (own.stack_align > 16) own.stack_align else null;
+    }
+
     pub fn needsFullFrame(self: Conventions) bool {
         return self.own != null or self.saved.len > 0;
     }
@@ -34,13 +39,15 @@ fn resolve(arena: std.mem.Allocator, module: *const ir.Module, cc: ir.CallingCon
 }
 
 pub fn supportsSignature(func: *const ir.Function) bool {
-    const name = switch (func.cc) {
-        .custom => |name| name,
-        else => return true,
-    };
-    if (func.ret_type.isTuple()) return false;
-    const desc = func.module.findCallConv(name, .aarch64) orelse return true;
-    return desc.stack_align <= 16;
+    return func.cc != .custom or !func.ret_type.isTuple();
+}
+
+// NOTE: the realigning prologue overwrites `x16` and `x17` before the parameters are stored.
+fn passesScratch(own: abi.Convention) bool {
+    for (own.args) |reg| {
+        if (reg == R.x16 or reg == R.x17) return true;
+    }
+    return false;
 }
 
 pub fn analyze(arena: std.mem.Allocator, func: *const ir.Function) !Conventions {
@@ -49,6 +56,7 @@ pub fn analyze(arena: std.mem.Allocator, func: *const ir.Function) !Conventions 
         const own = try resolve(arena, func.module, func.cc);
         result.own = own;
         result.saved = own.preserved;
+        if (result.realignment() != null and passesScratch(own)) return error.Unsupported;
         return result;
     }
     for (func.values.items) |value| {
@@ -115,6 +123,9 @@ fn saveAddress(self: *Emitter, index: usize) Error!i32 {
     return self.frame.save_disp + @as(i32, @intCast(index * save_slot_size));
 }
 
+const anchor_size = 16;
+const max_immediate = 4080;
+
 pub fn saveRegisters(self: *Emitter) Error!void {
     for (self.conventions.saved, 0..) |item, index| {
         const disp = try saveAddress(self, index);
@@ -129,6 +140,12 @@ pub fn saveRegisters(self: *Emitter) Error!void {
 }
 
 pub fn restoreRegisters(self: *Emitter) Error!void {
+    // NOTE: a realigned frame restores these in its epilogue, once nothing reads the working frame.
+    if (self.conventions.realignment() != null) return;
+    try restoreSaved(self);
+}
+
+pub fn restoreSaved(self: *Emitter) Error!void {
     for (self.conventions.saved, 0..) |item, index| {
         const disp = try saveAddress(self, index);
         switch (item) {
@@ -138,6 +155,43 @@ pub fn restoreRegisters(self: *Emitter) Error!void {
                 try encode.encode_LDRQrt(self.enc, fpr, R.x17, 0);
             },
         }
+    }
+}
+
+// NOTE: the first allocation keeps the saved registers at fixed distances from the entry `sp`. The aligned
+// frame the body uses goes below it, with one more slot to remember where the entry `sp` was.
+pub fn realignFrame(self: *Emitter) Error!void {
+    const alignment = self.conventions.realignment() orelse return;
+    try lowerSp(self, self.total_frame + anchor_size);
+    try encode.encode_ADD64ri(self.enc, R.x16, R.sp, 0);
+    try encode.encode_AND64rr(self.enc, R.x17, R.xzr, R.xzr);
+    try self.emitSubConstant(R.x17, alignment);
+    try encode.encode_AND64rr(self.enc, R.x16, R.x16, R.x17);
+    try encode.encode_ADD64ri(self.enc, R.sp, R.x16, 0);
+    try self.storeSlotGpr(R.x29, @intCast(self.total_frame));
+}
+
+// NOTE: `sp` only ever moves to the save area or below it, so a signal cannot overwrite the saved registers.
+pub fn returnToSaveArea(self: *Emitter) Error!void {
+    try self.loadSlotGpr(R.x29, @intCast(self.total_frame));
+    var remaining = self.total_frame;
+    var source = R.x29;
+    while (true) {
+        const step: u32 = @min(remaining, max_immediate);
+        try encode.encode_SUB64ri(self.enc, R.sp, source, @intCast(step));
+        source = R.sp;
+        remaining -= step;
+        if (remaining == 0) break;
+    }
+}
+
+fn lowerSp(self: *Emitter, bytes: u32) Error!void {
+    var remaining = bytes;
+    while (remaining > 0) {
+        const step: u32 = @min(remaining, max_immediate);
+        try encode.encode_SUB64ri(self.enc, R.sp, R.sp, @intCast(step));
+        try encode.encode_STR64rt(self.enc, R.xzr, R.sp, 0);
+        remaining -= step;
     }
 }
 

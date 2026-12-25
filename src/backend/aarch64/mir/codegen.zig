@@ -179,11 +179,16 @@ fn emitParams(self: *Emitter) Error!void {
 fn emitPrologue(self: *Emitter) Error!void {
     try emitFramePrologue(self);
     try conventions_emit.saveRegisters(self);
+    try conventions_emit.realignFrame(self);
     try emitParams(self);
     if (self.guard) |guard| try hardening_emit.emitMirCanaryInit(self, guard);
 }
 
 fn emitFrameEpilogue(self: *Emitter) Error!void {
+    if (self.conventions.realignment() != null) {
+        try conventions_emit.returnToSaveArea(self);
+        try conventions_emit.restoreSaved(self);
+    }
     for (mir_config.callee_gprs, 0..) |id, i| {
         if (!self.alloc.callee_used[i]) continue;
         const reg = try mir_config.regFromId(id);
@@ -621,6 +626,8 @@ pub fn compileFunction(
         plan.frameless,
         self.prologue_end,
     );
+    const realigned = conventions.realignment() != null;
+    if (realigned) unwind.anchor_slot = @intCast(total_frame);
     for (conventions.saved, 0..) |item, index| {
         const slot = frame.save_disp + @as(i32, @intCast(index * conventions_emit.save_slot_size));
         const offset: i32 = @as(i32, @intCast(16 + total_frame)) - slot;
@@ -633,7 +640,8 @@ pub fn compileFunction(
     if (hardening.pac) {
         unwind.ra_signed_from = hardening.signedPrologueBytes();
     }
-    if (recorder.locations) |locations| {
+    // NOTE: locations are relative to the entry `sp`, which a realigned frame has no fixed distance to.
+    if (recorder.locations) |locations| if (!realigned) {
         locations.* = .{
             .values = try mir_debug.collectMirLocations(
                 arena,
@@ -645,7 +653,7 @@ pub fn compileFunction(
                 mir_config,
             ),
         };
-    }
+    };
     return .{
         .name = func.name,
         .offset = @intCast(start),

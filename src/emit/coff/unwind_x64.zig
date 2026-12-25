@@ -130,6 +130,8 @@ fn appendWord(arena: Allocator, tables: *Tables, target: Target, addend: u32) !v
 pub fn build(arena: Allocator, functions: []const ct.FunctionInfo) !Tables {
     var tables = Tables{};
     for (functions) |func| {
+        // NOTE: Windows would need a frame register to describe a realigned frame.
+        if (func.unwind.anchor_slot != null) return error.Unsupported;
         if (func.linkage == .available or !describesFrame(&func.unwind)) continue;
         const info_offset = std.math.cast(u32, tables.xdata.items.len) orelse return error.OutputTooLarge;
         try appendInfo(arena, &tables.xdata, &func.unwind);

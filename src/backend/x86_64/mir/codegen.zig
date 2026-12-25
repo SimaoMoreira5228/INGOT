@@ -604,7 +604,7 @@ pub const Emitter = struct {
 };
 
 pub fn supports(func: *const ir.Function) bool {
-    if (!conventions_emit.supportsSignature(func, mir_config.target_config.stack_alignment)) return false;
+    if (!conventions_emit.supportsSignature(func)) return false;
     return ir_escape.tailCallsKeepFrameUnreachable(func) and mir_lower.supports(func, &mir_config.lower_config);
 }
 
@@ -737,13 +737,16 @@ pub fn compileFunction(
     const end = enc.len();
     const size = end - start;
     if (size > std.math.maxInt(u32)) return error.OutputTooLarge;
-    var unwind = try unwind_mod.buildMirUnwind(&alloc, frame.frame_size, self.prologue_end);
+    const realigned = conventions.realignment() != null;
+    var unwind = try unwind_mod.buildMirUnwind(&alloc, frame.frame_size, self.prologue_end, realigned);
     for (conventions.saved, 0..) |item, index| {
+        if (realigned and item == .gpr and item.gpr == .rbp) continue;
         const slot: u32 = @intCast(frame.save_disp + @as(i32, @intCast(index * conventions_emit.save_slot_size)));
         try unwind_mod.addPreserved(&unwind, item, @intCast(unwind.cfa_offset - slot));
     }
     self.marks.apply(&unwind, start);
-    if (recorder.locations) |locations| {
+    // NOTE: locations are relative to the entry `sp`, which a realigned frame has no fixed distance to.
+    if (recorder.locations) |locations| if (!realigned) {
         locations.* = .{
             .values = try mir_debug.collectMirLocations(
                 arena,
@@ -755,7 +758,7 @@ pub fn compileFunction(
                 mir_config,
             ),
         };
-    }
+    };
     return .{
         .name = func.name,
         .offset = @intCast(start),

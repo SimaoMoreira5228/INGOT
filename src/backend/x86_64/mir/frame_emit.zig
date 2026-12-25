@@ -8,6 +8,7 @@ const conventions = @import("conventions.zig");
 const hardening = @import("../hardening.zig");
 
 const no_disp = @import("../../../mir/frame/layout.zig").no_disp;
+const anchor_size = 16;
 
 pub fn emitCanaryInit(ctx: anytype) !void {
     if (ctx.frame.canary_disp == no_disp) return;
@@ -28,26 +29,65 @@ pub fn prepareTailCall(ctx: anytype) !void {
     }
 }
 
+// NOTE: a realigned frame holds the entry `sp` in `rbp`, so `rbp` is pushed first and apart from the rest.
+fn pushedRegister(ctx: anytype, index: usize) !?encode.Reg {
+    if (!ctx.alloc.callee_used[index]) return null;
+    const reg = try mir_config.regFromId(mir_config.callee_gprs[index]);
+    if (reg == .rbp and ctx.conventions.realignment() != null) return null;
+    return reg;
+}
+
+pub fn pushedBytes(ctx: anytype) !u32 {
+    var bytes: u32 = 0;
+    for (0..mir_config.callee_gprs.len) |index| {
+        if (try pushedRegister(ctx, index) != null) bytes += 8;
+    }
+    return bytes;
+}
+
 pub fn emitFramePrologue(ctx: anytype) !void {
-    for (mir_config.callee_gprs, 0..) |id, i| {
-        if (!ctx.alloc.callee_used[i]) continue;
-        const reg = try mir_config.regFromId(id);
+    if (ctx.conventions.realignment() != null) {
+        try encode.encode_PUSH64r(ctx.enc, .rbp);
+        try encode.encode_MOV64rr(ctx.enc, .rbp, .rsp);
+    }
+    for (0..mir_config.callee_gprs.len) |index| {
+        const reg = (try pushedRegister(ctx, index)) orelse continue;
         try encode.encode_PUSH64r(ctx.enc, reg);
         ctx.marks.save(ctx.enc.len());
     }
-    if (ctx.frame.frame_size > 0) {
+    try allocateFrame(ctx, ctx.frame.frame_size);
+}
+
+// NOTE: the first allocation keeps the saved registers at fixed distances from the entry `sp`. The aligned
+// frame the body uses goes below it, with one more slot to remember where the entry `sp` was.
+pub fn realignFrame(ctx: anytype) !void {
+    const alignment = ctx.conventions.realignment() orelse return;
+    try allocateFrame(ctx, ctx.frame.frame_size + anchor_size);
+    try encode.encode_AND64ri32(ctx.enc, .rsp, -@as(i32, @intCast(alignment)));
+    try encode.encode_MOV64mr(ctx.enc, .rbp, .{ .base = .rsp, .disp = @intCast(ctx.frame.frame_size) });
+}
+
+fn returnToSaveArea(ctx: anytype) !void {
+    try encode.encode_MOV64rm(ctx.enc, .rbp, .{ .base = .rsp, .disp = @intCast(ctx.frame.frame_size) });
+    const below = try pushedBytes(ctx) + ctx.frame.frame_size;
+    try encode.encode_SUB64ri32(ctx.enc, .rbp, @bitCast(below));
+    try encode.encode_MOV64rr(ctx.enc, .rsp, .rbp);
+}
+
+fn allocateFrame(ctx: anytype, bytes: u32) !void {
+    if (bytes > 0) {
         // NOTE: Windows grows the stack one guard page at a time, so its functions always probe. Its prologues
         // are limited to 255 bytes, which only the looping probe stays within.
         const windows = if (ctx.conventions.own) |own| own.positional else false;
         const probes = ctx.hardening.stack_clash or windows;
-        if (probes and ctx.frame.frame_size > 4096 and ctx.conventions.own != null and !windows) {
-            try emitUnrolledStackProbe(ctx, ctx.frame.frame_size);
-        } else if (probes and ctx.frame.frame_size > 4096) {
-            try hardening.emitStackProbe(ctx, ctx.frame.frame_size, .r11, .r10);
-        } else if (ctx.frame.frame_size <= 127) {
-            try encode.encode_SUB64ri8(ctx.enc, .rsp, @intCast(ctx.frame.frame_size));
+        if (probes and bytes > 4096 and ctx.conventions.own != null and !windows) {
+            try emitUnrolledStackProbe(ctx, bytes);
+        } else if (probes and bytes > 4096) {
+            try hardening.emitStackProbe(ctx, bytes, .r11, .r10);
+        } else if (bytes <= 127) {
+            try encode.encode_SUB64ri8(ctx.enc, .rsp, @intCast(bytes));
         } else {
-            try encode.encode_SUB64ri32(ctx.enc, .rsp, @bitCast(ctx.frame.frame_size));
+            try encode.encode_SUB64ri32(ctx.enc, .rsp, @bitCast(bytes));
         }
         ctx.marks.alloc_end = ctx.enc.len();
     }
@@ -88,11 +128,16 @@ pub fn emitPrologue(ctx: anytype) !void {
     }
     try emitFramePrologue(ctx);
     try conventions.saveRegisters(ctx);
+    try realignFrame(ctx);
     try storeParams(ctx);
     try emitCanaryInit(ctx);
 }
 
 pub fn emitEpilogue(ctx: anytype) !void {
+    if (ctx.conventions.realignment() != null) {
+        try returnToSaveArea(ctx);
+        try conventions.restoreSaved(ctx);
+    }
     if (ctx.frame.frame_size > 0) {
         if (ctx.frame.frame_size <= 127) {
             try encode.encode_ADD64ri8(ctx.enc, .rsp, @intCast(ctx.frame.frame_size));
@@ -103,10 +148,10 @@ pub fn emitEpilogue(ctx: anytype) !void {
     var i = mir_config.callee_gprs.len;
     while (i > 0) {
         i -= 1;
-        if (!ctx.alloc.callee_used[i]) continue;
-        const reg = try mir_config.regFromId(mir_config.callee_gprs[i]);
+        const reg = (try pushedRegister(ctx, i)) orelse continue;
         try encode.encode_POP64r(ctx.enc, reg);
     }
+    if (ctx.conventions.realignment() != null) try encode.encode_POP64r(ctx.enc, .rbp);
 }
 
 pub fn emitRet(ctx: anytype, inst: mir.Inst) !void {

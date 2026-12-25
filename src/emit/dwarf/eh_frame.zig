@@ -10,6 +10,10 @@ pub const Reloc = struct {
 };
 
 const cfa_def: u8 = 0x0c;
+const cfa_def_expression: u8 = 0x0f;
+const op_breg0: u8 = 0x70;
+const op_deref: u8 = 0x06;
+const op_plus_uconst: u8 = 0x23;
 const cfa_offset: u8 = 0x0e;
 const offset_extended: u8 = 0x05;
 const advance_loc1: u8 = 0x02;
@@ -125,6 +129,21 @@ fn emitAdvanceLoc(out: *std.ArrayList(u8), alloc: std.mem.Allocator, delta: u32)
     try appendU32(out, alloc, delta);
 }
 
+// NOTE: a DWARF expression for `*(sp + slot) + bias`.
+fn appendAnchoredCfa(out: *std.ArrayList(u8), alloc: std.mem.Allocator, arch: Arch, slot: u32) !void {
+    var expression: std.ArrayList(u8) = .empty;
+    defer expression.deinit(alloc);
+    try appendU8(&expression, alloc, op_breg0 + @as(u8, @intCast(cfaRegister(arch))));
+    try appendSleb(&expression, alloc, std.math.cast(i32, slot) orelse return error.OutputTooLarge);
+    try appendU8(&expression, alloc, op_deref);
+    try appendU8(&expression, alloc, op_plus_uconst);
+    try appendUleb(&expression, alloc, object_types.UnwindInfo.anchor_bias);
+
+    try appendU8(out, alloc, cfa_def_expression);
+    try appendUleb(out, alloc, @intCast(expression.items.len));
+    try out.appendSlice(alloc, expression.items);
+}
+
 fn writeCie(out: *std.ArrayList(u8), alloc: std.mem.Allocator, arch: Arch) !void {
     const start = out.items.len;
     try appendU32(out, alloc, 0);
@@ -177,7 +196,9 @@ pub fn build(
         if (func.unwind.prologue_end > signed_from) {
             try emitAdvanceLoc(out, alloc, func.unwind.prologue_end - signed_from);
         }
-        if (func.unwind.cfa_offset != entry_offset) {
+        if (func.unwind.anchor_slot) |slot| {
+            try appendAnchoredCfa(out, alloc, arch, slot);
+        } else if (func.unwind.cfa_offset != entry_offset) {
             try appendU8(out, alloc, cfa_offset);
             try appendUleb(out, alloc, func.unwind.cfa_offset);
         }

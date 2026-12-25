@@ -18,6 +18,11 @@ pub const Conventions = struct {
     own: ?abi.Convention = null,
     saved: []const abi.Preserved = &.{},
 
+    pub fn realignment(self: Conventions) ?u32 {
+        const own = self.own orelse return null;
+        return if (own.stack_align > 16) own.stack_align else null;
+    }
+
     pub fn needsFullFrame(self: Conventions) bool {
         return self.own != null or self.saved.len > 0;
     }
@@ -73,14 +78,19 @@ pub fn narrowSaved(
     conventions.saved = saved.items;
 }
 
-pub fn supportsSignature(func: *const ir.Function, stack_alignment: u32) bool {
-    const name = switch (func.cc) {
-        .custom => |name| name,
-        else => return true,
-    };
-    if (func.ret_type.isTuple()) return false;
-    const desc = func.module.findCallConv(name, .x86_64) orelse return true;
-    return desc.stack_align <= stack_alignment;
+pub fn supportsSignature(func: *const ir.Function) bool {
+    return func.cc != .custom or !func.ret_type.isTuple();
+}
+
+// NOTE: the realigning prologue overwrites `rbp` before the parameters are stored.
+fn passesFramePointer(own: abi.Convention) bool {
+    for (own.args) |reg| {
+        if (reg == .rbp) return true;
+    }
+    for (own.returns_gpr) |reg| {
+        if (reg == .rbp) return true;
+    }
+    return false;
 }
 
 fn resolve(arena: std.mem.Allocator, module: *const ir.Module, cc: ir.CallingConvention) !abi.Convention {
@@ -96,6 +106,7 @@ pub fn analyze(arena: std.mem.Allocator, func: *const ir.Function) !Conventions 
         const own = try resolve(arena, func.module, func.cc);
         result.own = own;
         result.saved = own.preserved;
+        if (result.realignment() != null and passesFramePointer(own)) return error.Unsupported;
         return result;
     }
     for (func.values.items) |value| {
@@ -157,6 +168,12 @@ pub fn saveRegisters(ctx: anytype) !void {
 }
 
 pub fn restoreRegisters(ctx: anytype) !void {
+    // NOTE: a realigned frame restores these in its epilogue, once nothing reads the working frame.
+    if (ctx.conventions.realignment() != null) return;
+    try restoreSaved(ctx);
+}
+
+pub fn restoreSaved(ctx: anytype) !void {
     for (ctx.conventions.saved, 0..) |item, index| {
         const disp = try saveAddress(ctx, index);
         switch (item) {

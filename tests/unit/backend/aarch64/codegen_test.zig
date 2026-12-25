@@ -331,7 +331,10 @@ test "aarch64 compile custom convention functions, calls, and indirect calls" {
         try std.testing.expectEqual(codegen.RelocKind.call26, reloc.kind);
         try std.testing.expectEqualStrings(symbols[i], reloc.symbol);
     }
-    try std.testing.expect(std.mem.indexOf(u8, compiled.text, &.{ 0xDE, 0xEB, 0x7B, 0x92 }) != null);
+    for (compiled.functions[0..3]) |function| {
+        try std.testing.expect(function.unwind.anchor_slot != null);
+    }
+    try std.testing.expectEqual(@as(?u32, null), compiled.functions[3].unwind.anchor_slot);
 }
 
 test "aarch64 compile tail call relocations and register limits" {
