@@ -176,7 +176,7 @@ fn passesInt128(call: *const Value) bool {
 
 fn needsLowering(call: *const Value, arch: ir.TargetArch) bool {
     const info = call.extra.call;
-    if (info.cc == .win64 and passesInt128(call)) return true;
+    if (info.cc == .win64 and (call.ty.isTuple() or passesInt128(call))) return true;
     if (arch == .riscv64 and info.named_args != null) return true;
     if (info.result_layout != null) return true;
     for (info.args_abi) |abi| {
@@ -337,7 +337,8 @@ pub fn lowerModule(module: *ir.Module, arch: ir.TargetArch) Error!void {
 
         const windows = func.cc == .win64;
         var windows_named: usize = func.params.items.len;
-        if (windows and (functionUsesStructs(func) or usesInt128(func) or func.variadic)) {
+        const rewritten = usesInt128(func) or func.ret_type.isTuple() or func.variadic;
+        if (windows and (functionUsesStructs(func) or rewritten)) {
             if (arch != .x86_64) return error.Unsupported;
             windows_named = try win64_args.lowerSignature(func);
         }

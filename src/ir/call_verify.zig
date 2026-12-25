@@ -59,6 +59,12 @@ fn isWin64Scalar(ty: *const ir.Type) bool {
 // NOTE: a vector of two `i64` lanes is how an `i128` result leaves, in `xmm0`.
 fn isWin64Result(ty: *const ir.Type) bool {
     if (ty.isVoid() or isWin64Scalar(ty)) return true;
+    if (ty.isTuple()) {
+        for (ty.elems) |elem| {
+            if (!isWin64Scalar(elem)) return false;
+        }
+        return true;
+    }
     return ty.kind == .vector and !ty.scalable and ty.lanes == 2 and ty.elem.?.kind == .int and ty.elem.?.bits == 64;
 }
 

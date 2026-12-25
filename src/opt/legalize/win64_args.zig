@@ -44,10 +44,58 @@ fn reshape(cursor: *Cursor, value: *Value, ty: *const ir.Type) Error!*Value {
     return cursor.emit(.load, ty, &.{slot}, .{ .memory = .{} });
 }
 
+fn elementBytes(ty: *const ir.Type) u32 {
+    return std.math.ceilPowerOfTwoAssert(u32, ty.sizeBytes());
+}
+
+// NOTE: several results travel like the C struct holding them in order.
+fn elementOffset(elems: []const *const ir.Type, index: usize) u32 {
+    var offset: u32 = 0;
+    for (elems[0 .. index + 1], 0..) |elem, i| {
+        offset = std.mem.alignForward(u32, offset, elementBytes(elem));
+        if (i < index) offset += elementBytes(elem);
+    }
+    return offset;
+}
+
+fn tupleLayout(func: *ir.Function, ty: *const ir.Type) Error!*const Layout {
+    const last = ty.elems.len - 1;
+    var alignment: u32 = 1;
+    for (ty.elems) |elem| {
+        alignment = @max(alignment, elementBytes(elem));
+    }
+    const end = elementOffset(ty.elems, last) + elementBytes(ty.elems[last]);
+    const layout = try func.module.ctx.alloc.create(Layout);
+    layout.* = .{ .name = "", .size = std.mem.alignForward(u32, end, alignment), .alignment = alignment, .fields = &.{} };
+    return layout;
+}
+
+fn elementAddress(cursor: *Cursor, base: *Value, elems: []const *const ir.Type, index: usize) Error!*Value {
+    return cursor.address(base, elementOffset(elems, index));
+}
+
 fn newCopy(func: *ir.Function, layout: *const Layout) Error!*Value {
     var aligned = layout.*;
     aligned.alignment = @max(copy_alignment, layout.alignment);
     return abi_args.newTemporary(func, &aligned);
+}
+
+// NOTE: the results are read right after the call, where the slot still holds them.
+fn readElements(func: *ir.Function, call: *Value, slot: *Value) Error!void {
+    const block = call.block orelse return error.Unsupported;
+    var cursor = Cursor{ .func = func, .block = block, .before = call, .loc = call.source_loc };
+    // NOTE: a copy, since replacing an `extract` removes it from the list being walked.
+    for (try func.module.ctx.alloc.dupe(*Value, func.values.items)) |user| {
+        if (user.block == null or user.op != .extract or user.extra != .extract_index) continue;
+        if (user.operands.len != 1 or user.operands[0] != call) continue;
+
+        const index = user.extra.extract_index;
+        const at = try elementAddress(&cursor, slot, call.ty.elems, index);
+        const loaded = try cursor.emit(.load, user.ty, &.{at}, .{ .memory = .{} });
+        func.replaceAllUses(user, loaded);
+        edit.removeInstruction(user.block.?, user);
+        edit.removeValue(func, user);
+    }
 }
 
 pub fn lowerCall(func: *ir.Function, call: *Value) Error!void {
@@ -66,7 +114,9 @@ pub fn lowerCall(func: *ir.Function, call: *Value) Error!void {
     var ret_ty = call.ty;
     const wide_result = isInt128(call.ty);
     if (wide_result) ret_ty = try lanesType(&cursor);
-    if (info.result_layout) |layout| {
+    const several = call.ty.isTuple();
+    const result_layout = if (several) try tupleLayout(func, call.ty) else info.result_layout;
+    if (result_layout) |layout| {
         result = try newCopy(func, layout);
         if (fitsRegister(layout)) {
             ret_ty = try cursor.intType(layout.size);
@@ -102,7 +152,7 @@ pub fn lowerCall(func: *ir.Function, call: *Value) Error!void {
 
     var lowered = info;
     if (info.named_args) |named| {
-        const hidden_result = if (info.result_layout) |layout| !fitsRegister(layout) else false;
+        const hidden_result = if (result_layout) |layout| !fitsRegister(layout) else false;
         lowered.named_args = named + @intFromBool(hidden_result);
     }
     lowered.args_abi = &.{};
@@ -110,10 +160,14 @@ pub fn lowerCall(func: *ir.Function, call: *Value) Error!void {
     const replacement = try cursor.emit(.call, ret_ty, operands.items, .{ .call = lowered });
 
     if (result) |temporary| {
-        if (fitsRegister(info.result_layout.?)) {
-            try cursor.store(temporary, wholePart(info.result_layout.?), replacement);
+        if (fitsRegister(result_layout.?)) {
+            try cursor.store(temporary, wholePart(result_layout.?), replacement);
         }
-        func.replaceAllUses(call, temporary);
+        if (several) {
+            try readElements(func, call, temporary);
+        } else {
+            func.replaceAllUses(call, temporary);
+        }
     } else if (wide_result) {
         func.replaceAllUses(call, try reshape(&cursor, replacement, call.ty));
     } else {
@@ -121,6 +175,30 @@ pub fn lowerCall(func: *ir.Function, call: *Value) Error!void {
     }
     edit.removeInstruction(block, call);
     edit.removeValue(func, call);
+}
+
+// NOTE: writes the results into one struct, which the struct return then takes over.
+fn gatherResults(func: *ir.Function) Error!void {
+    const gpa = func.module.ctx.alloc;
+    const elems = func.ret_type.elems;
+    const layout = try tupleLayout(func, func.ret_type);
+    const ptr_ty = func.module.ctx.typePtr(0) catch return error.OutOfMemory;
+    const void_ty = func.module.ctx.typeVoid() catch return error.OutOfMemory;
+    for (func.blocks.items) |block| {
+        const ret = block.last orelse continue;
+        if (ret.op != .ret) continue;
+        if (ret.operands.len != elems.len) return error.Unsupported;
+
+        const slot = try newCopy(func, layout);
+        var cursor = Cursor{ .func = func, .block = block, .before = ret, .loc = ret.source_loc };
+        for (ret.operands, 0..) |result, index| {
+            const at = try elementAddress(&cursor, slot, elems, index);
+            _ = try cursor.emit(.store, void_ty, &.{ at, result }, .{ .memory = .{} });
+        }
+        ret.operands = try gpa.dupe(*Value, &.{slot});
+    }
+    func.ret_type = ptr_ty;
+    func.ret_layout = layout;
 }
 
 // NOTE: returns how many parameters come before the ones homed for `va_start`.
@@ -132,6 +210,7 @@ pub fn lowerSignature(func: *ir.Function) Error!usize {
 
     var params: std.ArrayList(*Value) = .empty;
     var hidden: ?*Value = null;
+    if (func.ret_type.isTuple()) try gatherResults(func);
     if (func.ret_layout) |layout| {
         if (!fitsRegister(layout)) {
             const ptr_ty = func.module.ctx.typePtr(0) catch return error.OutOfMemory;

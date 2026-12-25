@@ -644,3 +644,41 @@ test "win64 passes i128 by address and returns it in a vector register" {
         try std.testing.expectEqual(@as(i64, 28), f(7));
     }
 }
+
+test "win64 returns several results like the struct holding them" {
+    if (builtin.cpu.arch != .x86_64 or builtin.os.tag == .windows) return error.SkipZigTest;
+
+    for ([_]u2{ 0, 2 }) |level| {
+        var ctx = try ir.Context.init(gpa);
+        defer ctx.deinit();
+        const module = try text.parseModule(gpa, &ctx,
+            \\func win64 @pair(%a: i32, %b: i32) -> (i32, i32) {
+            \\entry:
+            \\  ret %a, %b
+            \\}
+            \\func win64 @mixed(%a: i8, %b: i64) -> (i8, i64) {
+            \\entry:
+            \\  %r = call.(i8, i64) win64 @wide(%a, %b)
+            \\  %x = extract.0 %r
+            \\  %y = extract.1 %r
+            \\  ret %x, %y
+            \\}
+            \\func win64 @wide(%a: i8, %b: i64) -> (i8, i64) {
+            \\entry:
+            \\  ret %a, %b
+            \\}
+        );
+        var jit = Jit.init(gpa);
+        defer jit.deinit();
+        try jit.addModule(module, .{ .opt_level = level });
+
+        const TwoInts = extern struct { a: i32, b: i32 };
+        const ByteWord = extern struct { a: i8, b: i64 };
+        const TwoIntsFn = *const fn (i32, i32) callconv(.{ .x86_64_win = .{} }) TwoInts;
+        const ByteWordFn = *const fn (i8, i64) callconv(.{ .x86_64_win = .{} }) ByteWord;
+        const pair: TwoIntsFn = @ptrCast(@alignCast(jit.lookup("pair").?));
+        const mixed: ByteWordFn = @ptrCast(@alignCast(jit.lookup("mixed").?));
+        try std.testing.expectEqual(TwoInts{ .a = 1, .b = -2 }, pair(1, -2));
+        try std.testing.expectEqual(ByteWord{ .a = -3, .b = 4 }, mixed(-3, 4));
+    }
+}
