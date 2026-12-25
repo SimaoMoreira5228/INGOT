@@ -5,6 +5,7 @@ const regalloc = @import("../../../regalloc/mod.zig");
 const mir = @import("../../../mir/mod.zig");
 const sched_mod = @import("../../../sched/model.zig");
 const encode = @import("aarch64_gen");
+const vector_gate = @import("../../../mir/vector_gate.zig");
 
 const R = encode.Regs;
 
@@ -229,6 +230,7 @@ pub const target_config = mir_target.Config{
 };
 
 pub const lower_config = mir_lower.LowerConfig{
+    .vector_gate = vector_gate.Gate(encode, "neon").lowerGate(),
     .max_float_results = 4,
     .tail_calls = true,
     .custom_conventions = true,

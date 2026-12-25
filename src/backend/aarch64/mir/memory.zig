@@ -38,7 +38,7 @@ fn scaleIndex(ctx: anytype, reg: encode.Reg, scale: u8) !void {
     }
 }
 
-fn computeAddress(ctx: anytype, inst: mir.Inst, base_vreg: ?mir.VReg, out_reg: encode.Reg) !void {
+pub fn computeAddress(ctx: anytype, inst: mir.Inst, base_vreg: ?mir.VReg, out_reg: encode.Reg) !void {
     if (inst.addr_alloca) |alloca_vreg| {
         const alloca_disp = try ctx.allocaDisp(alloca_vreg);
         try encode.encode_ADD64ri(ctx.enc, out_reg, R.sp, 0);

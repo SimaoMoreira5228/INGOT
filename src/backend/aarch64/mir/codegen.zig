@@ -1,4 +1,5 @@
 const std = @import("std");
+const mir_vector = @import("vector.zig");
 const ir = @import("../../../ir/mod.zig");
 const mir = @import("../../../mir/mod.zig");
 const ct = @import("../types.zig");
@@ -470,10 +471,15 @@ pub fn compileFunction(
         };
         try mir_convention.forceSlots(arena, mir_func, shape, stackmap_pre.forced);
     }
+    // NOTE: a call preserves only the low half of `v8` to `v15`, so no vector may wait there.
+    var allocation_config = target_config.*;
+    if (mir_vector.usesVectors(mir_func)) {
+        allocation_config.fpr_pool = allocation_config.fpr_pool[0..allocation_config.fpr_caller_count];
+    }
     var alloc = try regalloc.allocateWithOptions(
         arena,
         mir_func,
-        target_config,
+        &allocation_config,
         .{ .opt_level = opt_level, .force_slots = stackmap_pre.forced },
     );
     try conventions_emit.releaseOutgoingRegisters(

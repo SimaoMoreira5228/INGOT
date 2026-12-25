@@ -10,6 +10,7 @@ const mir_float = @import("float.zig");
 const mir_gc = @import("gc.zig");
 const mir_atomic = @import("atomic.zig");
 const mir_bit = @import("bit.zig");
+const mir_vector = @import("vector.zig");
 
 const R = encode.Regs;
 
@@ -486,6 +487,7 @@ fn emitPtrAdd(ctx: anytype, inst: mir.Inst) !void {
 }
 
 pub fn emitInst(ctx: anytype, inst: mir.Inst) !void {
+    if (mir_vector.involvesVector(ctx.func, inst)) return mir_vector.emitInst(ctx, inst);
     switch (inst.op) {
         .mov, .freeze => try emitMove(ctx, inst),
         .const_int, .const_null => try emitConstInt(ctx, inst),

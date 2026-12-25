@@ -66,6 +66,6 @@ test "x86 generated VecUnit metadata drives vector legality" {
 
     const aarch64 = @import("aarch64_gen");
     const riscv64 = @import("riscv64_gen");
-    try std.testing.expectEqual(@as(usize, 0), aarch64.vecunits.len);
+    try std.testing.expectEqual(@as(usize, 1), aarch64.vecunits.len);
     try std.testing.expectEqual(@as(usize, 0), riscv64.vecunits.len);
 }

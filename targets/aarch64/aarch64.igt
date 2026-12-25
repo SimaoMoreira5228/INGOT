@@ -4,10 +4,39 @@ target aarch64 {
   regclass fpr32 = [s0..s31]
   regclass fpr64 = [d0..d31]
   regclass fpr128 = [q0..q31]
+  regclass vec = [v0..v31]
 
   enum cond = [eq ne cs cc mi pl vs vc hi ls ge lt gt le al nv]
 
   alias xzr = sp
+
+  vecunit neon {
+    widths: [128]
+    partial: false
+    lanes: [i32 i64 f32 f64]
+    op add: [i32 i64] cost 1
+    op sub: [i32 i64] cost 1
+    op mul: [i32 i64] cost 4
+    op and: [i32 i64] cost 1
+    op or: [i32 i64] cost 1
+    op xor: [i32 i64] cost 1
+    op shl: [i32 i64] cost 1
+    op lshr: [i32 i64] cost 2
+    op ashr: [i32 i64] cost 2
+    op fadd: [f32 f64] cost 3
+    op fsub: [f32 f64] cost 3
+    op fmul: [f32 f64] cost 3
+    op fdiv: [f32 f64] cost 10
+    op fneg: [f32 f64] cost 1
+    op fabs: [f32 f64] cost 1
+    op splat: [i32 i64 f32 f64] cost 1
+    op extract: [i32 i64 f32 f64] cost 1
+    op insert: [i32 i64 f32 f64] cost 1
+    op shuffle: [i32 i64 f32 f64] cost 4
+    op load: [i32 i64 f32 f64] cost 1
+    op store: [i32 i64 f32 f64] cost 1
+    op freeze: [i32 i64 f32 f64] cost 1
+  }
 
   inst NOP() {
     encode: 0xD503201F
@@ -777,5 +806,185 @@ target aarch64 {
     encode: 0xD5033ABF
     sched: mem, lat 1
     asm: "dmb ishst"
+  }
+  inst VADD4S(rd: vec, rn: vec, rm: vec) {
+    encode: 0x4EA08400 | rd@0:5 | rn@5:5 | rm@16:5
+    sched: fpu, lat 3
+    asm: "add {rd}.4s, {rn}.4s, {rm}.4s"
+  }
+  inst VADD2D(rd: vec, rn: vec, rm: vec) {
+    encode: 0x4EE08400 | rd@0:5 | rn@5:5 | rm@16:5
+    sched: fpu, lat 3
+    asm: "add {rd}.2d, {rn}.2d, {rm}.2d"
+  }
+  inst VSUB4S(rd: vec, rn: vec, rm: vec) {
+    encode: 0x6EA08400 | rd@0:5 | rn@5:5 | rm@16:5
+    sched: fpu, lat 3
+    asm: "sub {rd}.4s, {rn}.4s, {rm}.4s"
+  }
+  inst VSUB2D(rd: vec, rn: vec, rm: vec) {
+    encode: 0x6EE08400 | rd@0:5 | rn@5:5 | rm@16:5
+    sched: fpu, lat 3
+    asm: "sub {rd}.2d, {rn}.2d, {rm}.2d"
+  }
+  inst VMUL4S(rd: vec, rn: vec, rm: vec) {
+    encode: 0x4EA09C00 | rd@0:5 | rn@5:5 | rm@16:5
+    sched: fpu, lat 3
+    asm: "mul {rd}.4s, {rn}.4s, {rm}.4s"
+  }
+  inst VAND16B(rd: vec, rn: vec, rm: vec) {
+    encode: 0x4E201C00 | rd@0:5 | rn@5:5 | rm@16:5
+    sched: fpu, lat 3
+    asm: "and {rd}.16b, {rn}.16b, {rm}.16b"
+  }
+  inst VORR16B(rd: vec, rn: vec, rm: vec) {
+    encode: 0x4EA01C00 | rd@0:5 | rn@5:5 | rm@16:5
+    sched: fpu, lat 3
+    asm: "orr {rd}.16b, {rn}.16b, {rm}.16b"
+  }
+  inst VEOR16B(rd: vec, rn: vec, rm: vec) {
+    encode: 0x6E201C00 | rd@0:5 | rn@5:5 | rm@16:5
+    sched: fpu, lat 3
+    asm: "eor {rd}.16b, {rn}.16b, {rm}.16b"
+  }
+  inst VUSHL4S(rd: vec, rn: vec, rm: vec) {
+    encode: 0x6EA04400 | rd@0:5 | rn@5:5 | rm@16:5
+    sched: fpu, lat 3
+    asm: "ushl {rd}.4s, {rn}.4s, {rm}.4s"
+  }
+  inst VUSHL2D(rd: vec, rn: vec, rm: vec) {
+    encode: 0x6EE04400 | rd@0:5 | rn@5:5 | rm@16:5
+    sched: fpu, lat 3
+    asm: "ushl {rd}.2d, {rn}.2d, {rm}.2d"
+  }
+  inst VSSHL4S(rd: vec, rn: vec, rm: vec) {
+    encode: 0x4EA04400 | rd@0:5 | rn@5:5 | rm@16:5
+    sched: fpu, lat 3
+    asm: "sshl {rd}.4s, {rn}.4s, {rm}.4s"
+  }
+  inst VSSHL2D(rd: vec, rn: vec, rm: vec) {
+    encode: 0x4EE04400 | rd@0:5 | rn@5:5 | rm@16:5
+    sched: fpu, lat 3
+    asm: "sshl {rd}.2d, {rn}.2d, {rm}.2d"
+  }
+  inst VFADD4S(rd: vec, rn: vec, rm: vec) {
+    encode: 0x4E20D400 | rd@0:5 | rn@5:5 | rm@16:5
+    sched: fpu, lat 3
+    asm: "fadd {rd}.4s, {rn}.4s, {rm}.4s"
+  }
+  inst VFADD2D(rd: vec, rn: vec, rm: vec) {
+    encode: 0x4E60D400 | rd@0:5 | rn@5:5 | rm@16:5
+    sched: fpu, lat 3
+    asm: "fadd {rd}.2d, {rn}.2d, {rm}.2d"
+  }
+  inst VFSUB4S(rd: vec, rn: vec, rm: vec) {
+    encode: 0x4EA0D400 | rd@0:5 | rn@5:5 | rm@16:5
+    sched: fpu, lat 3
+    asm: "fsub {rd}.4s, {rn}.4s, {rm}.4s"
+  }
+  inst VFSUB2D(rd: vec, rn: vec, rm: vec) {
+    encode: 0x4EE0D400 | rd@0:5 | rn@5:5 | rm@16:5
+    sched: fpu, lat 3
+    asm: "fsub {rd}.2d, {rn}.2d, {rm}.2d"
+  }
+  inst VFMUL4S(rd: vec, rn: vec, rm: vec) {
+    encode: 0x6E20DC00 | rd@0:5 | rn@5:5 | rm@16:5
+    sched: fpu, lat 3
+    asm: "fmul {rd}.4s, {rn}.4s, {rm}.4s"
+  }
+  inst VFMUL2D(rd: vec, rn: vec, rm: vec) {
+    encode: 0x6E60DC00 | rd@0:5 | rn@5:5 | rm@16:5
+    sched: fpu, lat 3
+    asm: "fmul {rd}.2d, {rn}.2d, {rm}.2d"
+  }
+  inst VFDIV4S(rd: vec, rn: vec, rm: vec) {
+    encode: 0x6E20FC00 | rd@0:5 | rn@5:5 | rm@16:5
+    sched: fpu, lat 3
+    asm: "fdiv {rd}.4s, {rn}.4s, {rm}.4s"
+  }
+  inst VFDIV2D(rd: vec, rn: vec, rm: vec) {
+    encode: 0x6E60FC00 | rd@0:5 | rn@5:5 | rm@16:5
+    sched: fpu, lat 3
+    asm: "fdiv {rd}.2d, {rn}.2d, {rm}.2d"
+  }
+  inst VNEG4S(rd: vec, rn: vec) {
+    encode: 0x6EA0B800 | rd@0:5 | rn@5:5
+    sched: fpu, lat 2
+    asm: "neg {rd}.4s, {rn}.4s"
+  }
+  inst VNEG2D(rd: vec, rn: vec) {
+    encode: 0x6EE0B800 | rd@0:5 | rn@5:5
+    sched: fpu, lat 2
+    asm: "neg {rd}.2d, {rn}.2d"
+  }
+  inst VFNEG4S(rd: vec, rn: vec) {
+    encode: 0x6EA0F800 | rd@0:5 | rn@5:5
+    sched: fpu, lat 2
+    asm: "fneg {rd}.4s, {rn}.4s"
+  }
+  inst VFNEG2D(rd: vec, rn: vec) {
+    encode: 0x6EE0F800 | rd@0:5 | rn@5:5
+    sched: fpu, lat 2
+    asm: "fneg {rd}.2d, {rn}.2d"
+  }
+  inst VFABS4S(rd: vec, rn: vec) {
+    encode: 0x4EA0F800 | rd@0:5 | rn@5:5
+    sched: fpu, lat 2
+    asm: "fabs {rd}.4s, {rn}.4s"
+  }
+  inst VFABS2D(rd: vec, rn: vec) {
+    encode: 0x4EE0F800 | rd@0:5 | rn@5:5
+    sched: fpu, lat 2
+    asm: "fabs {rd}.2d, {rn}.2d"
+  }
+  inst VDUP4S(rd: vec, rn: gpr32) {
+    encode: 0x4E040C00 | rd@0:5 | rn@5:5
+    sched: fpu, lat 3
+    asm: "dup {rd}.4s, {rn:zreg}"
+  }
+  inst VDUP2D(rd: vec, rn: gpr) {
+    encode: 0x4E080C00 | rd@0:5 | rn@5:5
+    sched: fpu, lat 3
+    asm: "dup {rd}.2d, {rn:zreg}"
+  }
+  inst VDUPS(rd: vec, rn: vec, index: u32) {
+    encode: 0x4E040400 | rd@0:5 | rn@5:5 | index@19:2
+    sched: fpu, lat 3
+    asm: "dup {rd}.4s, {rn}.s[{index:hex}]"
+  }
+  inst VDUPD(rd: vec, rn: vec, index: u32) {
+    encode: 0x4E080400 | rd@0:5 | rn@5:5 | index@20:1
+    sched: fpu, lat 3
+    asm: "dup {rd}.2d, {rn}.d[{index:hex}]"
+  }
+  inst VINSWS(rd: vec, rn: gpr32, index: u32) {
+    encode: 0x4E041C00 | rd@0:5 | rn@5:5 | index@19:2
+    sched: fpu, lat 3
+    asm: "mov {rd}.s[{index:hex}], {rn:zreg}"
+  }
+  inst VINSXD(rd: vec, rn: gpr, index: u32) {
+    encode: 0x4E081C00 | rd@0:5 | rn@5:5 | index@20:1
+    sched: fpu, lat 3
+    asm: "mov {rd}.d[{index:hex}], {rn:zreg}"
+  }
+  inst VINSS(rd: vec, rn: vec, index: u32, from: u32) {
+    encode: 0x6E040400 | rd@0:5 | rn@5:5 | index@19:2 | from@13:2
+    sched: fpu, lat 3
+    asm: "mov {rd}.s[{index:hex}], {rn}.s[{from:hex}]"
+  }
+  inst VINSD(rd: vec, rn: vec, index: u32, from: u32) {
+    encode: 0x6E080400 | rd@0:5 | rn@5:5 | index@20:1 | from@14:1
+    sched: fpu, lat 3
+    asm: "mov {rd}.d[{index:hex}], {rn}.d[{from:hex}]"
+  }
+  inst UMOVWS(rd: gpr32, rn: vec, index: u32) {
+    encode: 0x0E043C00 | rd@0:5 | rn@5:5 | index@19:2
+    sched: fpu, lat 3
+    asm: "mov {rd:zreg}, {rn}.s[{index:hex}]"
+  }
+  inst UMOVXD(rd: gpr, rn: vec, index: u32) {
+    encode: 0x4E083C00 | rd@0:5 | rn@5:5 | index@20:1
+    sched: fpu, lat 3
+    asm: "mov {rd:zreg}, {rn}.d[{index:hex}]"
   }
 }

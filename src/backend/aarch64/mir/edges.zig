@@ -5,8 +5,26 @@ const mir_config = @import("config.zig");
 
 const LocRef = edges.LocRef;
 const R = encode.Regs;
+const vector = @import("vector.zig");
+
+fn emitVectorMove(ctx: anytype, src: LocRef, dst: LocRef) !void {
+    const source: encode.FReg = switch (src) {
+        .fpr => |id| try mir_config.fprFromId(id),
+        .disp => |disp| blk: {
+            try vector.loadSlot(ctx, 0, disp);
+            break :blk 0;
+        },
+        .gpr => return error.Unsupported,
+    };
+    switch (dst) {
+        .fpr => |id| try vector.move(ctx, try mir_config.fprFromId(id), source),
+        .disp => |disp| try vector.storeSlot(ctx, source, disp),
+        .gpr => return error.Unsupported,
+    }
+}
 
 fn emitLocMove(ctx: anytype, src: LocRef, dst: LocRef, ty: mir.MirType) !void {
+    if (ty.isVector()) return emitVectorMove(ctx, src, dst);
     if (ty.isFloat()) {
         const bits = ty.bits;
         if (bits != 32 and bits != 64) return error.Unsupported;
