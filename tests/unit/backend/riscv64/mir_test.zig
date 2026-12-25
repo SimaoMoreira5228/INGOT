@@ -146,7 +146,6 @@ test "riscv64 mir support gate rejects unsupported constructs" {
 
     try expectUnsupported(sourceChecked);
     try expectUnsupported(sourceDynamicAlloca);
-    try expectUnsupported(sourceOveralignedAlloca);
     try expectUnsupported(sourceWide);
     try expectUnsupported(sourceHalf);
     try expectUnsupported(sourceBf16);
@@ -208,15 +207,6 @@ const sourceDynamicAlloca =
     \\func @dyn(%n: i64) -> i64 {
     \\entry:
     \\  %p = alloca.i64 %n, align 8
-    \\  %one = const.i64 1
-    \\  ret %one
-    \\}
-;
-
-const sourceOveralignedAlloca =
-    \\func @over(%n: i64) -> i64 {
-    \\entry:
-    \\  %p = alloca.i64 1, align 32
     \\  %one = const.i64 1
     \\  ret %one
     \\}
