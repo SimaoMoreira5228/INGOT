@@ -385,3 +385,38 @@ test "an extern declaration cannot be local" {
         ir_text.parseModule(std.testing.allocator, &ctx, "local extern @x: i64\n"),
     );
 }
+
+test "trap entries record where each trap came from" {
+    const alloc = std.testing.allocator;
+    var ctx = try ir.Context.init(alloc);
+    defer ctx.deinit();
+    const module = try ir_text.parseModule(alloc, &ctx,
+        \\module @m {
+        \\  file @0 "a.c"
+        \\  file @1 "b.c"
+        \\  func @f(%p: ptr) -> void {
+        \\  entry:
+        \\    check.null %p, trap 2, loc 1:10:3
+        \\    trap 42, loc 0:40:9
+        \\  }
+        \\}
+    );
+
+    const compiled = try codegen.compileModule(alloc, module, .{});
+    defer {
+        alloc.free(compiled.text);
+        alloc.free(compiled.functions);
+        alloc.free(compiled.relocs);
+        alloc.free(compiled.data);
+        alloc.free(compiled.globals);
+        alloc.free(compiled.traps);
+        alloc.free(compiled.stackmaps);
+    }
+    try std.testing.expectEqual(@as(usize, 2), compiled.traps.len);
+    for (compiled.traps) |trap| {
+        const null_check = trap.code == 2;
+        try std.testing.expectEqual(@as(u32, if (null_check) 1 else 0), trap.file);
+        try std.testing.expectEqual(@as(u32, if (null_check) 10 else 40), trap.line);
+        try std.testing.expectEqual(@as(u32, if (null_check) 3 else 9), trap.column);
+    }
+}

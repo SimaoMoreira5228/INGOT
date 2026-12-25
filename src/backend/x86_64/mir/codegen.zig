@@ -57,6 +57,8 @@ pub const Emitter = struct {
     fixups: std.ArrayList(Fixup),
     use_counts: []const u32,
     recorder: debug_info.Recorder,
+    // NOTE: where the instruction being emitted came from, for its trap entries.
+    location: ir.SourceLoc = .{},
     stackmap: runtime_stackmap.Builder,
     root_sites: []const mir_stackmap.RootSite,
     hardening: ct.HardeningOptions,
@@ -72,6 +74,7 @@ pub const Emitter = struct {
     override_location: regalloc.Location = .unused,
 
     pub fn recordLine(self: *Emitter, loc: ?ir.SourceLoc) Error!void {
+        self.location = loc orelse .{};
         try self.recorder.record(self.enc.len(), loc);
     }
 
@@ -345,6 +348,9 @@ pub const Emitter = struct {
         try self.traps.append(self.gpa, .{
             .offset = @intCast(offset),
             .code = code,
+            .file = self.location.file,
+            .line = self.location.line,
+            .column = self.location.column,
         });
         _ = try mir_isel.requireInst(.UD2);
         try encode.encode_UD2(self.enc);

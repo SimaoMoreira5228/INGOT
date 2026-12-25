@@ -252,6 +252,7 @@ pub const GlobalInfo = struct {
 pub const TrapInfo = struct {
     offset: u32,
     code: u16,
+    file: u32 = 0,
     line: u32 = 0,
     column: u32 = 0,
 };

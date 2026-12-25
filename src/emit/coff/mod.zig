@@ -549,7 +549,7 @@ pub fn emitCoff64ForArch(
         putU16(out, base + 10, 0);
         putU32(out, base + 12, trap.line);
         putU32(out, base + 16, trap.column);
-        putU32(out, base + 20, 0);
+        putU32(out, base + 20, trap.file);
     }
 
     for (relocs, 0..) |reloc, i| {

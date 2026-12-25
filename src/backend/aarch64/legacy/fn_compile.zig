@@ -51,6 +51,8 @@ pub const FnCompiler = struct {
     preserved: []abi.Preserved,
     preserve_slots: []u32,
     recorder: debug_info.Recorder,
+    // NOTE: where the instruction being emitted came from, for its trap entries.
+    location: ir.SourceLoc = .{},
     hardening: ct.HardeningOptions,
     guard: ?hardening_mod.Guard = null,
     canary_slot: u32 = no_slot,
@@ -468,6 +470,9 @@ pub const FnCompiler = struct {
         try self.traps.append(self.gpa, .{
             .offset = @intCast(offset),
             .code = code,
+            .file = self.location.file,
+            .line = self.location.line,
+            .column = self.location.column,
         });
         try encode.encode_BRK(self.enc, code);
     }
@@ -549,6 +554,7 @@ pub const FnCompiler = struct {
         try self.bindLabel(try self.blockLabel(block));
         var current = block.first;
         while (current) |v| : (current = v.next) {
+            self.location = v.source_loc orelse .{};
             try self.recorder.record(self.enc.len(), v.source_loc);
             try self.lowerInstruction(v);
         }
