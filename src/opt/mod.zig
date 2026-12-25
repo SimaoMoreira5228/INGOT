@@ -9,6 +9,7 @@ const vec_unit = @import("vec_unit");
 const loops_mod = @import("../analysis/loops.zig");
 const remarks = @import("../diagnostics/mod.zig");
 const idiom = @import("idiom/mod.zig");
+const redundant_masks = @import("passes/redundant_masks.zig");
 const switch_lowering = @import("legalize/switch.zig");
 
 const checks = passes.checks;
@@ -141,6 +142,9 @@ pub fn optimizeFunctionWithOptions(
 
         const rewritten = try rewrite.rewriteFunction(func);
         changed = changed or rewritten;
+
+        const unmasked = try redundant_masks.removeRedundantMasks(temp, func);
+        changed = changed or unmasked;
 
         const reduced = try strength.reduceStrength(temp, func);
         changed = changed or reduced;

@@ -1,6 +1,6 @@
 const std = @import("std");
 const ir = @import("../../ir/mod.zig");
-const redundant_masks = @import("redundant_masks.zig");
+const redundant_masks = @import("../passes/redundant_masks.zig");
 const switch_lowering = @import("switch.zig");
 const dce = @import("../passes/dce.zig");
 const cfg = @import("../passes/cfg.zig");
