@@ -95,7 +95,22 @@ fn kindBits(kind: Kind) usize {
     };
 }
 
+// NOTE: the extremes are where extension, overflow and sign bugs show.
+fn boundaryValue(rng: *Rng, bits: u7) i64 {
+    const unused: u6 = @intCast(64 - bits);
+    const lowest = @as(i64, std.math.minInt(i64)) >> unused;
+    return switch (rng.below(6)) {
+        0 => lowest,
+        1 => ~lowest,
+        2 => -1,
+        3 => 0,
+        4 => 1,
+        else => @as(i64, @bitCast(rng.next())) >> unused,
+    };
+}
+
 fn randomScalarValue(rng: *Rng, kind: Kind) i64 {
+    if (kind != .i1 and rng.chance(1, 3)) return boundaryValue(rng, @intCast(kindBits(kind)));
     return switch (kind) {
         .i1 => @intFromBool(rng.chance(1, 2)),
         .i7 => rng.signed(-64, 63),
@@ -404,6 +419,30 @@ fn emitSwitch(f: *Fn, values: *std.ArrayList(Val)) !void {
     try values.append(f.alloc, .{ .name = joined, .kind = .i64 });
 }
 
+// NOTE: a value that never reaches the result hides whatever was wrong with it.
+fn mixAll(f: *Fn, values: []const Val, start: []const u8) ![]const u8 {
+    const factor = try f.newName();
+    try f.print("    {s} = const.i64 1099511628211\n", .{factor});
+    var total = start;
+    for (values) |value| {
+        const wide = switch (value.kind) {
+            .i64 => value.name,
+            .i1, .i7, .i8, .i16, .i24, .i32 => blk: {
+                const name = try f.newName();
+                try f.print("    {s} = zext.i64 {s}\n", .{ name, value.name });
+                break :blk name;
+            },
+            .v4i32, .v2i64, .f32, .f64 => continue,
+        };
+        const scaled = try f.newName();
+        try f.print("    {s} = mul.i64 {s}, {s}\n", .{ scaled, total, factor });
+        const next = try f.newName();
+        try f.print("    {s} = xor.i64 {s}, {s}\n", .{ next, scaled, wide });
+        total = next;
+    }
+    return total;
+}
+
 fn generateHelper(alloc: Allocator, out: *std.ArrayList(u8), rng: *Rng, index: usize) !Helper {
     var f = Fn{ .alloc = alloc, .out = out, .rng = rng };
     const param_count = 1 + rng.below(3);
@@ -449,7 +488,8 @@ fn generateHelper(alloc: Allocator, out: *std.ArrayList(u8), rng: *Rng, index: u
     const tail = try f.pickVal(&values, .i64);
     const result = try f.newName();
     try f.print("    {s} = add.i64 {s}, {s}\n", .{ result, join_param, tail.name });
-    try f.print("    ret {s}\n", .{result});
+    const everything = try mixAll(&f, values.items, result);
+    try f.print("    ret {s}\n", .{everything});
     try f.write("}\n");
 
     return .{
@@ -458,7 +498,13 @@ fn generateHelper(alloc: Allocator, out: *std.ArrayList(u8), rng: *Rng, index: u
     };
 }
 
-fn generateMain(alloc: Allocator, out: *std.ArrayList(u8), rng: *Rng, helpers: []const Helper) !void {
+fn generateMain(
+    alloc: Allocator,
+    out: *std.ArrayList(u8),
+    rng: *Rng,
+    helpers: []const Helper,
+    features: Features,
+) !void {
     var f = Fn{ .alloc = alloc, .out = out, .rng = rng };
     try f.write("func @main() -> i64 {\n");
     try f.write("  entry:\n");
@@ -512,8 +558,10 @@ fn generateMain(alloc: Allocator, out: *std.ArrayList(u8), rng: *Rng, helpers: [
     try floats.emitHelperCall(&f, &values);
     try floats.emitObserve(&f, &values);
     try f.emitScalarOps(&values, rng.between(2, 4));
-    try f.emitVectorV4I32(&values);
-    try f.emitVectorV2I64(&values);
+    if (features.vectors) {
+        try f.emitVectorV4I32(&values);
+        try f.emitVectorV2I64(&values);
+    }
 
     const condition = try f.emitCompareValue(&values);
     const then_label = try f.newLabel();
@@ -588,11 +636,17 @@ fn generateMain(alloc: Allocator, out: *std.ArrayList(u8), rng: *Rng, helpers: [
     try f.print("    {s} = load.i64 {s}, align 8\n", .{ post_value, post_pointer });
     const result = try f.newName();
     try f.print("    {s} = add.i64 {s}, {s}\n", .{ result, mixed, post_value });
-    try f.print("    ret {s}\n", .{result});
+    const everything = try mixAll(&f, values.items, result);
+    try f.print("    ret {s}\n", .{everything});
     try f.write("}\n");
 }
 
-fn generateText(alloc: Allocator, seed: u64) ![]u8 {
+pub const Features = struct {
+    // NOTE: only the x86-64 backend compiles vector operations.
+    vectors: bool = true,
+};
+
+fn generateText(alloc: Allocator, seed: u64, features: Features) ![]u8 {
     var rng = Rng.init(seed);
     var out: std.ArrayList(u8) = .empty;
     var helpers: std.ArrayList(Helper) = .empty;
@@ -603,13 +657,13 @@ fn generateText(alloc: Allocator, seed: u64) ![]u8 {
         const helper = try generateHelper(alloc, &out, &rng, index);
         try helpers.append(alloc, helper);
     }
-    try generateMain(alloc, &out, &rng, helpers.items);
+    try generateMain(alloc, &out, &rng, helpers.items, features);
     return try out.toOwnedSlice(alloc);
 }
 
-pub fn generate(alloc: Allocator, seed: u64) ![]u8 {
+pub fn generate(alloc: Allocator, seed: u64, features: Features) ![]u8 {
     var arena_state = std.heap.ArenaAllocator.init(alloc);
     defer arena_state.deinit();
-    const text = try generateText(arena_state.allocator(), seed);
+    const text = try generateText(arena_state.allocator(), seed, features);
     return try alloc.dupe(u8, text);
 }

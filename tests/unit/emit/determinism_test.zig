@@ -80,7 +80,7 @@ test "object emission is deterministic across fresh compilations" {
 }
 
 test "generated fuzz module emits deterministic x86_64 objects" {
-    const source = try generator.generate(alloc, 37);
+    const source = try generator.generate(alloc, 37, .{});
     defer alloc.free(source);
     const targets = [_]Target{
         .{ .arch = .x86_64, .format = .elf },
@@ -99,7 +99,7 @@ test "generated fuzz module emits deterministic x86_64 objects" {
 }
 
 test "binary and text IR encoding are deterministic across contexts" {
-    const generated = try generator.generate(alloc, 59);
+    const generated = try generator.generate(alloc, 59, .{});
     defer alloc.free(generated);
     const programs = [_][]const u8{ sum_source, fact_source, globals_source, generated };
 

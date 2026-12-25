@@ -41,15 +41,15 @@ fn evalJit(source: []const u8, opt_level: u8) !u64 {
 }
 
 test "igfuzz generation is deterministic per seed and varies between seeds" {
-    const first = try generator.generate(alloc, 123);
+    const first = try generator.generate(alloc, 123, .{});
     defer alloc.free(first);
-    const second = try generator.generate(alloc, 123);
+    const second = try generator.generate(alloc, 123, .{});
     defer alloc.free(second);
     try std.testing.expectEqualStrings(first, second);
 
     var differs = false;
     for ([_]u64{ 0, 1, 2, 124 }) |seed| {
-        const other = try generator.generate(alloc, seed);
+        const other = try generator.generate(alloc, seed, .{});
         defer alloc.free(other);
         if (!std.mem.eql(u8, first, other)) differs = true;
     }
@@ -59,7 +59,7 @@ test "igfuzz generation is deterministic per seed and varies between seeds" {
 test "igfuzz generated programs verify and match interpreter across JIT opt levels" {
     var seed: u64 = 1;
     while (seed <= 24) : (seed += 1) {
-        const source = try generator.generate(alloc, seed);
+        const source = try generator.generate(alloc, seed, .{});
         defer alloc.free(source);
 
         const interpreted = try evalInterpreter(source);
@@ -96,7 +96,7 @@ test "igfuzz generator covers calls loops memory vectors and scalar ops" {
 
     var seed: u64 = 1;
     while (seed <= 24) : (seed += 1) {
-        const source = try generator.generate(alloc, seed);
+        const source = try generator.generate(alloc, seed, .{});
         defer alloc.free(source);
 
         var ctx = try ir.Context.init(alloc);

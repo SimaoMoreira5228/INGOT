@@ -1,6 +1,7 @@
 const std = @import("std");
 const generator = @import("generator.zig");
 const reducer = @import("reduce.zig");
+const cross = @import("cross.zig");
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -12,6 +13,7 @@ const Options = struct {
     opt: ?u8 = null,
     verbose: bool = false,
     keep: bool = false,
+    target: ?cross.Target = null,
 };
 
 const CommandResult = struct {
@@ -33,6 +35,7 @@ const RunContext = struct {
     case_path: []const u8,
     opt_level: u8 = 0,
     defined_mismatch: bool = false,
+    cross_target: ?cross.Cross = null,
 };
 
 // NOTE: a reduction that reads uninitialized memory makes the interpreter result poison.
@@ -49,7 +52,7 @@ pub fn main(init: std.process.Init) !void {
 
 fn usage() void {
     std.debug.print(
-        \\usage: igfuzz --ingot <path> [--iterations N] [--seed S] [--opt O0..O3] [--verbose] [--keep]
+        \\usage: igfuzz --ingot <path> [--iterations N] [--seed S] [--opt O0..O3] [--verbose] [--keep] [--target aarch64|riscv64]
         \\
     , .{});
 }
@@ -76,6 +79,10 @@ fn parseOptions(args: []const []const u8) !Options {
             if (index >= args.len) return error.MissingIngotPath;
             options.ingot = args[index];
             have_ingot = true;
+        } else if (std.mem.eql(u8, arg, "--target")) {
+            index += 1;
+            if (index >= args.len) return error.MissingTarget;
+            options.target = std.meta.stringToEnum(cross.Target, args[index]) orelse return error.UnknownTarget;
         } else if (std.mem.eql(u8, arg, "--iterations")) {
             index += 1;
             if (index >= args.len) return error.MissingIterations;
@@ -126,6 +133,12 @@ fn printSummary(io: Io, iterations: u32, base_seed: u64) !void {
 }
 
 fn runDiffCommand(ctx: *RunContext, level: u8) !CommandResult {
+    if (ctx.cross_target) |target| {
+        const text = try ctx.temp_dir.readFileAlloc(ctx.io, "case.ig", ctx.gpa, .limited(1 << 24));
+        defer ctx.gpa.free(text);
+        const outcome = try target.diff(text, level);
+        return .{ .success = outcome.success, .stdout = outcome.stdout, .stderr = outcome.stderr };
+    }
     var opt_buffer: [8]u8 = undefined;
     const opt_flag = try std.fmt.bufPrint(&opt_buffer, "-O{d}", .{level});
     const result = try std.process.run(ctx.gpa, ctx.io, .{
@@ -225,6 +238,18 @@ fn run(init: std.process.Init) !void {
         .case_path = case_path,
     };
 
+    if (options.target) |target| {
+        ctx.cross_target = .{
+            .gpa = gpa,
+            .io = io,
+            .dir = temp_dir,
+            .root = root_path,
+            .ingot = options.ingot,
+            .target = target,
+        };
+        try ctx.cross_target.?.setUp();
+    }
+
     var levels: [4]u8 = .{ 0, 1, 2, 3 };
     var level_count: usize = levels.len;
     if (options.opt) |level| {
@@ -235,7 +260,7 @@ fn run(init: std.process.Init) !void {
     var iteration: u32 = 0;
     while (iteration < options.iterations) : (iteration += 1) {
         const seed = options.seed +% @as(u64, iteration);
-        const text = try generator.generate(arena, seed);
+        const text = try generator.generate(arena, seed, .{ .vectors = options.target == null });
         for (levels[0..level_count]) |level| {
             const result = try runDiffAtLevel(&ctx, text, level);
             defer result.deinit(gpa);
