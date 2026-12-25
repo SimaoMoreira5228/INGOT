@@ -74,6 +74,7 @@ pub const Emitter = struct {
     callee_fpr_disp: []i32,
     ra_disp: i32,
     s0_disp: i32,
+    va_save_bytes: u32 = 0,
     total_frame: u32,
     labels: std.ArrayList(usize),
     fixups: std.ArrayList(Fixup),

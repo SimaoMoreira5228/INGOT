@@ -336,6 +336,7 @@ fn decodeFunctions(
         func.gc_strategy = header.gc_strategy;
         func.linkage = header.linkage;
         func.ret_layout = header.ret_layout;
+        func.variadic = header.variadic;
     }
 
     for (slices, 0..) |slice, index| {

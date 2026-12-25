@@ -98,3 +98,31 @@ test "a call that disagrees with its callee about a struct is rejected" {
     );
     try std.testing.expectError(error.InvalidCall, result);
 }
+
+test "a variadic function reads what a C caller passed" {
+    if (builtin.cpu.arch != .x86_64 or builtin.os.tag == .windows) return error.SkipZigTest;
+
+    for ([_]u2{ 0, 2 }) |level| {
+        var ctx = try ir.Context.init(gpa);
+        defer ctx.deinit();
+        const module = try text.parseModule(gpa, &ctx,
+            \\func @add_two(%n: i64, ...) -> f64 {
+            \\entry:
+            \\  %ap = alloca.i64 32, align 16
+            \\  va_start %ap
+            \\  %x = va_arg.i64 %ap
+            \\  %d = va_arg.f64 %ap
+            \\  %a = sitofp.f64 %n
+            \\  %b = sitofp.f64 %x
+            \\  %c = fadd.f64 %a, %b
+            \\  %r = fadd.f64 %c, %d
+            \\  ret %r
+            \\}
+        );
+        var jit = Jit.init(gpa);
+        defer jit.deinit();
+        try jit.addModule(module, .{ .opt_level = level });
+        const entry: *const fn (i64, ...) callconv(.c) f64 = @ptrCast(@alignCast(jit.lookup("add_two").?));
+        try std.testing.expectEqual(@as(f64, 111.5), entry(100, @as(i64, 9), @as(f64, 2.5)));
+    }
+}

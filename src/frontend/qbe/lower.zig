@@ -237,7 +237,8 @@ fn createFunctions(
             param_types[i] = try syntax.mapType(ctx, param.ty);
         }
 
-        _ = try module.createFunction(func.name, .c, param_types, ret_ty);
+        const created = try module.createFunction(func.name, .c, param_types, ret_ty);
+        created.variadic = func.variadic;
     }
 }
 

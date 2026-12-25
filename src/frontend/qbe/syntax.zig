@@ -194,6 +194,7 @@ pub fn isStoreOp(text: []const u8) bool {
 pub fn isUnaryAssignment(text: []const u8) bool {
     if (eq(text, "neg")) return true;
     if (eq(text, "copy")) return true;
+    if (eq(text, "vaarg")) return true;
     if (eq(text, "cast")) return true;
     if (eq(text, "phi")) return true;
     if (eq(text, "call")) return true;

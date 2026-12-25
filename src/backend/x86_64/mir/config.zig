@@ -144,6 +144,7 @@ fn schedLookup(inst: *const mir.Inst) sched_mod.InstSchedule {
     const vector = ty.isVector();
     const imm = inst.imm_operand != .none;
     const id: encode.InstId = switch (inst.op) {
+        .va_area => .LEA64rm,
         .mov, .freeze => if (vector)
             .MOVDQUrr
         else if (ty.isFloat())

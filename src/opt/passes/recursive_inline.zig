@@ -10,6 +10,7 @@ const Value = ir.Value;
 const max_expanded_cost: u64 = 160;
 
 pub fn expandSelfRecursion(temp: std.mem.Allocator, func: *Function) !bool {
+    if (func.variadic) return false;
     if (!inliner.calleeAllowed(func)) return false;
 
     const body_cost = inliner.analyzeFunction(func).cost;

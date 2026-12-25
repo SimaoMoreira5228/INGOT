@@ -56,6 +56,12 @@ pub fn lowerInst(env: *Env, block: *Block, inst: parser.Inst) Error!void {
         return;
     }
 
+    if (syntax.eq(inst.op, "vastart")) {
+        const list = try env.resolveAddress(block, inst.operands[0]);
+        _ = try env.b.vaStart(list);
+        return;
+    }
+
     if (syntax.eq(inst.op, "hlt")) {
         _ = try env.b.unreachable_();
         return;
@@ -63,6 +69,12 @@ pub fn lowerInst(env: *Env, block: *Block, inst: parser.Inst) Error!void {
 
     const result_name = inst.result orelse return error.UnsupportedInstruction;
     const res_ty = try syntax.mapType(ctx, inst.ty orelse return error.InvalidType);
+
+    if (syntax.eq(inst.op, "vaarg")) {
+        const list = try env.resolveAddress(block, inst.operands[0]);
+        try env.defineLocal(result_name, try env.b.vaArg(res_ty, list));
+        return;
+    }
 
     if (syntax.eq(inst.op, "copy")) {
         const value = try env.resolveOperand(block, inst.operands[0], res_ty);
@@ -514,7 +526,8 @@ fn lowerCall(env: *Env, block: *Block, inst: parser.Inst) Error!*Value {
     }
 
     if (defined_fn) |target| {
-        if (args.items.len != target.params.items.len) return error.ArgumentCountMismatch;
+        const extra = target.variadic and args.items.len > target.params.items.len;
+        if (args.items.len != target.params.items.len and !extra) return error.ArgumentCountMismatch;
     }
 
     const call = if (indirect_target) |fn_ptr|

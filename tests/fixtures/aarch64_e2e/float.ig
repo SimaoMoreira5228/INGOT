@@ -326,3 +326,39 @@ entry:
   %r = call.f64 @sum_variadic(%n, ..., %a, %b, %c)
   ret %r
 }
+
+func @add_variadic(%n: i64, ...) -> i64 {
+entry:
+  %ap = alloca.i64 32, align 16
+  %zero = const.i64 0
+  va_start %ap
+  br loop(%zero, %zero)
+loop(%i: i64, %acc: i64):
+  %more = icmp.slt.i64 %i, %n
+  brif %more, body, done
+body:
+  %x = va_arg.i64 %ap
+  %d = va_arg.f64 %ap
+  %di = fptosi.i64 %d
+  %ten = const.i64 10
+  %one = const.i64 1
+  %m = mul.i64 %acc, %ten
+  %b = add.i64 %m, %x
+  %c = add.i64 %b, %di
+  %j = add.i64 %i, %one
+  br loop(%j, %c)
+done:
+  ret %acc
+}
+
+func @far_slot(%x: i64) -> i64 {
+entry:
+  %big = alloca.i64 1024, align 8
+  %far = alloca.i64 1, align 8
+  store.i64 %big, %x, align 8
+  store.i64 %far, %x, align 8
+  %a = load.i64 %big, align 8
+  %b = load.i64 %far, align 8
+  %r = add.i64 %a, %b
+  ret %r
+}

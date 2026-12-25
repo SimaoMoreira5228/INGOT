@@ -126,7 +126,7 @@ test "callconv optional clauses default and parse" {
     try std.testing.expectEqualStrings(printed, again);
 }
 
-test "callconv binary round-trip version 17" {
+test "callconv binary round-trip version 18" {
     var ctx = try ir.Context.init(alloc);
     defer ctx.deinit();
     const module = try text.parseModule(alloc, &ctx, conv_source);
@@ -135,7 +135,7 @@ test "callconv binary round-trip version 17" {
 
     const bytes = try binary.encodeModule(alloc, module);
     defer alloc.free(bytes);
-    try std.testing.expectEqual(@as(u8, 17), bytes[4]);
+    try std.testing.expectEqual(@as(u8, 18), bytes[4]);
 
     const decoded = try binary.decodeModule(alloc, &ctx, bytes);
     try verifier.verifyModule(alloc, decoded);

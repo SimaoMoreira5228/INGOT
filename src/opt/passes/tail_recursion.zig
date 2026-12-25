@@ -38,6 +38,7 @@ pub fn eliminateTailRecursion(temp: std.mem.Allocator, func: *Function) !bool {
 }
 
 fn isCandidate(func: *Function) bool {
+    if (func.variadic) return false;
     if (func.gc_strategy != null) return false;
     if (func.entry == null) return false;
 

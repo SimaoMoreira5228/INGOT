@@ -7,6 +7,7 @@ const lexer = @import("lexer.zig");
 const syntax = @import("syntax.zig");
 const gc_text = @import("gc.zig");
 const global_parser_mod = @import("global_parser.zig");
+const struct_parser_mod = @import("struct_parser.zig");
 
 const Token = lexer.Token;
 const Kind = lexer.Kind;
@@ -104,7 +105,7 @@ pub const Parser = struct {
         return error.UnexpectedToken;
     }
 
-    fn matchIdent(self: *Parser, text: []const u8) bool {
+    pub fn matchIdent(self: *Parser, text: []const u8) bool {
         const tok = self.peek();
         if (tok.kind != .ident) return false;
         if (!eq(tok.text, text)) return false;
@@ -214,7 +215,7 @@ pub const Parser = struct {
         if (eq(tok.text, "local")) return self.parseLinked(.local);
         if (eq(tok.text, "weak")) return self.parseLinked(.weak);
         if (eq(tok.text, "func")) return self.parseFunction();
-        if (eq(tok.text, "struct")) return self.parseLayout();
+        if (eq(tok.text, "struct")) return struct_parser_mod.parseLayout(self);
         if (eq(tok.text, "alias")) return self.parseAlias();
         if (eq(tok.text, "callconv")) return self.parseCallConv();
         if (eq(tok.text, "gcstrategy")) return gc_text.parseStrategy(self);
@@ -390,53 +391,6 @@ pub const Parser = struct {
         if (id != index) return error.InvalidSourceFile;
     }
 
-    pub fn parseArgAbi(self: *Parser) Error!ir.ArgAbi {
-        var abi = ir.ArgAbi{};
-        if (self.matchIdent("byval")) {
-            const name = try self.expect(.global);
-            abi.layout = self.module.findLayout(name.text) orelse return error.InvalidType;
-        }
-        if (self.matchIdent("onstack")) {
-            abi.place = .stack;
-        } else if (self.matchIdent("inresult")) {
-            abi.place = .result_register;
-        } else if (self.matchIdent("asinteger")) {
-            abi.place = .integer;
-        }
-        return abi;
-    }
-
-    // NOTE: `struct @name size N align N { type offset, ... }`
-    fn parseLayout(self: *Parser) Error!void {
-        try self.expectWord("struct");
-        const name = try self.expect(.global);
-        try self.expectWord("size");
-        const size = try self.expect(.int);
-        try self.expectWord("align");
-        const alignment = try self.expect(.int);
-        _ = try self.expect(.lbrace);
-
-        var fields: std.ArrayList(ir.StructField) = .empty;
-        defer fields.deinit(self.gpa);
-        while (!self.check(.rbrace)) {
-            const ty = try self.parseType();
-            const offset = try self.expect(.int);
-            try fields.append(self.gpa, .{
-                .ty = ty,
-                .offset = std.fmt.parseInt(u32, offset.text, 10) catch return error.InvalidType,
-            });
-            if (!self.match(.comma)) break;
-        }
-        _ = try self.expect(.rbrace);
-
-        _ = self.module.addLayout(.{
-            .name = name.text,
-            .size = std.fmt.parseInt(u32, size.text, 10) catch return error.InvalidType,
-            .alignment = std.fmt.parseInt(u32, alignment.text, 10) catch return error.InvalidType,
-            .fields = fields.items,
-        }) catch return error.InvalidType;
-    }
-
     fn parseFunction(self: *Parser) Error!void {
         try self.expectWord("func");
 
@@ -462,13 +416,18 @@ pub const Parser = struct {
         defer param_names.deinit(self.gpa);
         var param_abis: std.ArrayList(ir.ArgAbi) = .empty;
         defer param_abis.deinit(self.gpa);
+        var variadic = false;
 
         if (!self.check(.rparen)) {
             while (true) {
+                if (self.match(.ellipsis)) {
+                    variadic = true;
+                    break;
+                }
                 const pname = try self.expect(.value);
                 _ = try self.expect(.colon);
                 const pty = try self.parseType();
-                try param_abis.append(self.gpa, try self.parseArgAbi());
+                try param_abis.append(self.gpa, try struct_parser_mod.parseArgAbi(self));
                 try param_types.append(self.gpa, pty);
                 try param_names.append(self.gpa, pname.text);
                 if (!self.match(.comma)) break;
@@ -477,7 +436,7 @@ pub const Parser = struct {
         _ = try self.expect(.rparen);
         _ = try self.expect(.arrow);
         const ret_ty = try self.parseType();
-        const ret_abi = try self.parseArgAbi();
+        const ret_abi = try struct_parser_mod.parseArgAbi(self);
         var gc_strategy: ?[]const u8 = null;
         if (self.peek().kind == .ident and eq(self.peek().text, "gc")) {
             self.pos += 1;
@@ -490,6 +449,7 @@ pub const Parser = struct {
         const func = try self.module.createFunction(name_tok.text, cc, param_types.items, ret_ty);
         func.gc_strategy = gc_strategy;
         func.ret_layout = ret_abi.layout;
+        func.variadic = variadic;
         for (func.params.items, param_abis.items) |param, abi| {
             if (abi.layout != null or abi.place != .assigned) param.extra = .{ .param_abi = abi };
         }

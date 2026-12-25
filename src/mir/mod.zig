@@ -125,6 +125,7 @@ pub const Op = enum {
     atomic_store,
     atomic_rmw,
     atomic_cmpxchg,
+    va_area,
     fence,
 
     br,
@@ -237,6 +238,7 @@ pub const Function = struct {
     gc_strategy: ?*const ir.gc.Strategy = null,
     ret_ty: MirType,
     ret_arity: u8 = 1,
+    variadic: bool = false,
     param_places: []const ir.ArgPlace = &.{},
     params: []VReg,
     entry: u32,

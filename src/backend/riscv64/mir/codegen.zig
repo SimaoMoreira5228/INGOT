@@ -23,6 +23,7 @@ const debug_info = @import("../../../emit/dwarf/debug_info.zig");
 const runtime_stackmap = @import("../../../runtime/stackmap.zig");
 const arg_places = @import("../../../mir/arg_places.zig");
 const mir_call = @import("call.zig");
+const mir_varargs = @import("varargs.zig");
 const ir_escape = @import("../../../ir/escape.zig");
 const mir_stackmap = @import("../../../mir/stackmap.zig");
 const hardening_emit = @import("../hardening.zig");
@@ -67,7 +68,7 @@ fn spillCParams(self: *Emitter) Error!void {
 }
 
 fn loadStackParam(self: *Emitter, vreg: mir.VReg, index: usize) Error!void {
-    const disp: i32 = @intCast(self.total_frame + index * arg_places.stack_slot_size);
+    const disp: i32 = @intCast(self.total_frame + self.va_save_bytes + index * arg_places.stack_slot_size);
     const ty = self.func.vregs[vreg].ty;
     try self.loadSlotGprUsing(self.spill_scratch, disp, self.spill_addr_scratch);
     if (ty.kind == .int) try self.canonicalizeReg(self.spill_scratch, ty.bits);
@@ -192,6 +193,7 @@ pub fn emitCanaryCheck(self: *Emitter) Error!void {
 }
 
 fn emitFramePrologue(self: *Emitter) Error!void {
+    try mir_varargs.emitSaveArea(self);
     if (self.hardening.stack_clash and self.total_frame > 4096) {
         try emitStackProbe(self, self.total_frame);
     } else {
@@ -235,6 +237,9 @@ fn emitFrameEpilogue(self: *Emitter) Error!void {
     try self.loadSlotGprUsing(R.ra, self.ra_disp, self.epilogue_scratch);
     try self.loadSlotGprUsing(R.s0, self.s0_disp, self.epilogue_scratch);
     try self.adjustSpWithScratch(@intCast(self.total_frame), self.epilogue_scratch);
+    if (self.va_save_bytes != 0) {
+        try self.adjustSpWithScratch(@intCast(self.va_save_bytes), self.epilogue_scratch);
+    }
 }
 
 fn emitEdgeCopies(self: *Emitter, edge: mir.Edge) Error!void {
@@ -575,7 +580,7 @@ pub fn compileFunction(
     const total_frame = alignUp(cursor, frame_align);
     if (total_frame > ct.max_frame_size) return error.OutputTooLarge;
 
-    const plan: shrink.Plan = if (arg_places.hasStackParams(mir_func, target_config))
+    const plan: shrink.Plan = if (arg_places.hasStackParams(mir_func, target_config) or mir_func.variadic)
         .{}
     else
         try shrink.analyze(arena, mir_func, &alloc, &frame, target_config);
@@ -600,6 +605,7 @@ pub fn compileFunction(
         .ra_disp = ra_disp,
         .s0_disp = s0_disp,
         .total_frame = @intCast(total_frame),
+        .va_save_bytes = mir_varargs.saveBytes(mir_func),
         .labels = .empty,
         .fixups = .empty,
         .use_counts = use_counts,
@@ -648,6 +654,7 @@ pub fn compileFunction(
         ra_disp,
         s0_disp,
         total_frame,
+        self.va_save_bytes,
         plan.frameless,
         self.prologue_end,
         saved_regs,
@@ -681,6 +688,7 @@ fn buildUnwind(
     ra_disp: i32,
     s0_disp: i32,
     total_frame: u64,
+    va_save_bytes: u32,
     frameless: bool,
     prologue_end: usize,
     saved_regs: []const abi.Preserved,
@@ -693,11 +701,11 @@ fn buildUnwind(
         return unwind;
     }
     if (total_frame > std.math.maxInt(u32)) return error.OutputTooLarge;
-    unwind.cfa_offset = @intCast(total_frame);
+    unwind.cfa_offset = @intCast(total_frame + va_save_bytes);
     if (prologue_end > std.math.maxInt(u32)) return error.OutputTooLarge;
     unwind.prologue_end = @intCast(prologue_end);
     if (ra_disp < 0 or s0_disp < 0) return error.MissingSlot;
-    const frame_i32: i32 = @intCast(total_frame);
+    const frame_i32: i32 = @intCast(total_frame + va_save_bytes);
     try unwind.addSavedReg(1, frame_i32 - ra_disp);
     try unwind.addSavedReg(8, frame_i32 - s0_disp);
     for (alloc.callee_used, 0..) |used, i| {

@@ -37,6 +37,7 @@ fn vregOf(map: []const u32, value: *const Value) Error!mir.VReg {
 fn mirOpFor(op: ir.Op) ?mir.Op {
     return switch (op) {
         .add => .add,
+        .va_area => .va_area,
         .sub => .sub,
         .mul => .mul,
         .udiv => .udiv,
@@ -205,6 +206,7 @@ pub fn lower(arena: std.mem.Allocator, func: *const Function, config: *const Low
 
     out.* = .{
         .name = func.name,
+        .variadic = func.variadic,
         .param_places = param_places,
         .gc_strategy = strategy,
         .ret_ty = ret_ty,

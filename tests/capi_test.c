@@ -291,6 +291,18 @@ int main(void) {
     assert(ig_builder_ret(forward_builder, kept) == IG_OK);
     assert(ig_module_verify(struct_mod) == IG_OK);
 
+    ig_func *logger = ig_func_new(struct_mod, "logger", IG_CC_C, &i64, 1, i64);
+    assert(ig_func_set_variadic(logger) == IG_OK);
+    ig_builder *logger_builder = ig_builder_new(logger);
+    ig_value *list = ig_alloca(logger_builder, i64, ig_const_int(logger_builder, i64, 4), 16);
+    assert(list != NULL);
+    assert(ig_va_start(logger_builder, list) == IG_OK);
+    ig_value *first = ig_va_arg(logger_builder, i64, list);
+    assert(first != NULL);
+    assert(ig_builder_ret(logger_builder, first) == IG_OK);
+    assert(ig_va_start(forward_builder, argument) != IG_OK);
+    assert(ig_module_verify(struct_mod) == IG_OK);
+
     ig_context_free(ctx);
     return 0;
 }

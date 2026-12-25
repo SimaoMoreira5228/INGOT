@@ -184,6 +184,18 @@ fn validateStore(ty: mir.MirType, bits: u16) !void {
     _ = try mir_isel.requireOpName(name, 2, expected);
 }
 
+// NOTE: the first argument passed on the stack sits above the frame, the saved registers and the return address.
+pub fn emitVaArea(ctx: anytype, inst: mir.Inst) !void {
+    const dst = inst.dst orelse return error.MissingSlot;
+    var pushed: usize = 0;
+    for (ctx.alloc.callee_used) |used| {
+        if (used) pushed += 1;
+    }
+    const disp: i32 = @intCast(ctx.frame.frame_size + (pushed + 1) * 8);
+    try encode.encode_LEA64rm(ctx.enc, .rax, .{ .base = .rsp, .disp = disp });
+    try ctx.storeRaw(dst, .rax);
+}
+
 pub fn emitAlloca(ctx: anytype, inst: mir.Inst) !void {
     const dst = inst.dst orelse return error.MissingSlot;
     _ = try mir_isel.requirePattern(.ptradd, 64, null, &.{.LEA64rm});

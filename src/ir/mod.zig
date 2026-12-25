@@ -166,6 +166,7 @@ pub const Function = struct {
     gc_strategy: ?[]const u8 = null,
     ret_type: *const Type,
     ret_layout: ?*const StructLayout = null,
+    variadic: bool = false,
     params: std.ArrayList(*Value) = .empty,
     blocks: std.ArrayList(*Block) = .empty,
     values: std.ArrayList(*Value) = .empty,

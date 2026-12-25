@@ -112,3 +112,26 @@ pub export fn ig_call_set_variadic(builder: ?*capi.Builder, call: ?*ir.Value, na
     value.extra.call.named_args = named_count;
     return .ok;
 }
+
+pub export fn ig_func_set_variadic(func: ?*ir.Function) Status {
+    const target = func orelse return .invalid_argument;
+    if (target.cc != .c) return .invalid_argument;
+    target.variadic = true;
+    return .ok;
+}
+
+pub export fn ig_va_start(builder: ?*capi.Builder, list: ?*ir.Value) Status {
+    const b = builder orelse return .invalid_argument;
+    const value = list orelse return .invalid_argument;
+    if (!b.fb.func.variadic or !value.ty.isPtr()) return .invalid_argument;
+    _ = b.fb.vaStart(value) catch return .invalid_argument;
+    return .ok;
+}
+
+pub export fn ig_va_arg(builder: ?*capi.Builder, ty: ?*const types.Type, list: ?*ir.Value) ?*ir.Value {
+    const b = builder orelse return null;
+    const result = ty orelse return null;
+    const value = list orelse return null;
+    if (!value.ty.isPtr()) return null;
+    return b.fb.vaArg(result, value) catch null;
+}

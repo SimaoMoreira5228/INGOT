@@ -122,6 +122,7 @@ pub fn valueSupported(v: *const Value, config: *const LowerConfig) bool {
     if (v.secret or v.frame_state.len != 0) return false;
 
     switch (v.op) {
+        .va_area => return v.operands.len == 0 and v.ty.isPtr(),
         .param => {
             if (scalarTypeSupported(v.ty, config)) return true;
             if (v.block == null) return false;

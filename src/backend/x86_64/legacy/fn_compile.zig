@@ -527,6 +527,7 @@ pub const FnCompiler = struct {
     fn lowerInstruction(self: *FnCompiler, v: *Value) Error!void {
         try mir_isel.validateFallbackValue(v);
         switch (v.op) {
+            .va_start, .va_arg, .va_area => return error.Unsupported,
             .param => {},
             .const_int,
             .const_float,

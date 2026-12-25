@@ -576,6 +576,7 @@ pub const FnCompiler = struct {
 
     fn lowerInstruction(self: *FnCompiler, v: *Value) Error!void {
         switch (v.op) {
+            .va_start, .va_arg, .va_area => return error.Unsupported,
             .param => {},
             .const_int,
             .const_float,

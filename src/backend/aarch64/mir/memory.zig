@@ -78,6 +78,24 @@ fn storeName(buf: []u8, ty: mir.MirType, bits: u16) ![]const u8 {
     return mir_isel.patternName(buf, "store", kind, name_bits);
 }
 
+// NOTE: in a register add, number 31 names the zero register, so the stack pointer is copied out first.
+fn emitStackAddress(ctx: anytype, dst: encode.Reg, offset: u64) !void {
+    if (offset <= 4095) {
+        try encode.encode_ADD64ri(ctx.enc, dst, R.sp, @intCast(offset));
+        return;
+    }
+    const scratch = if (dst == R.x17) R.x16 else R.x17;
+    try encode.encode_ADD64ri(ctx.enc, dst, R.sp, 0);
+    move_imm.emit(ctx.enc, scratch, offset) catch return error.InvalidImmediate;
+    try encode.encode_ADD64rr(ctx.enc, dst, dst, scratch);
+}
+
+pub fn emitVaArea(ctx: anytype, inst: mir.Inst) !void {
+    const dst = inst.dst orelse return error.MissingSlot;
+    try emitStackAddress(ctx, R.x16, ctx.total_frame + 16);
+    try ctx.storeRaw(dst, R.x16);
+}
+
 pub fn emitAlloca(ctx: anytype, inst: mir.Inst) !void {
     const dst = inst.dst orelse return error.MissingSlot;
     const disp = try ctx.allocaDisp(dst);
@@ -85,29 +103,14 @@ pub fn emitAlloca(ctx: anytype, inst: mir.Inst) !void {
         .alloca => |a| a.bytes,
         else => return error.Unsupported,
     };
-    if (size > std.math.maxInt(u32)) return error.OutputTooLarge;
+    if (size > std.math.maxInt(u32) or disp < 0) return error.OutputTooLarge;
     const bytes: u32 = @intCast(size);
-    if (try ctx.gprLocation(dst)) |dreg| {
-        if (disp >= 0 and disp <= 4095) {
-            try encode.encode_ADD64ri(ctx.enc, dreg, R.sp, @intCast(disp));
-        } else {
-            move_imm.emit(ctx.enc, dreg, @intCast(disp)) catch return error.InvalidImmediate;
-            try encode.encode_ADD64rr(ctx.enc, dreg, R.sp, dreg);
-        }
-        if (ctx.hardening.init_locals_zero) {
-            try hardening_emit.emitZeroMemory(ctx, dreg, bytes);
-        }
-        return;
-    }
-    if (disp >= 0 and disp <= 4095) {
-        try encode.encode_ADD64ri(ctx.enc, R.x16, R.sp, @intCast(disp));
-    } else {
-        move_imm.emit(ctx.enc, R.x16, @intCast(disp)) catch return error.InvalidImmediate;
-        try encode.encode_ADD64rr(ctx.enc, R.x16, R.sp, R.x16);
-    }
-    try ctx.storeRaw(dst, R.x16);
+    const location = try ctx.gprLocation(dst);
+    const address = location orelse R.x16;
+    try emitStackAddress(ctx, address, @intCast(disp));
+    if (location == null) try ctx.storeRaw(dst, address);
     if (ctx.hardening.init_locals_zero) {
-        try hardening_emit.emitZeroMemory(ctx, R.x16, bytes);
+        try hardening_emit.emitZeroMemory(ctx, address, bytes);
     }
 }
 

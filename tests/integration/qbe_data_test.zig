@@ -68,3 +68,18 @@ test "a variadic call keeps the position of its ellipsis" {
     }
     return error.TestUnexpectedResult;
 }
+
+test "variadic definitions import with their va instructions" {
+    var ctx = try ir.Context.init(std.testing.allocator);
+    defer ctx.deinit();
+    const module = try qbe.importModule(std.testing.allocator, &ctx,
+        \\export function l $first(w %n, ...) {
+        \\@start
+        \\  %ap =l alloc8 32
+        \\  vastart %ap
+        \\  %x =l vaarg %ap
+        \\  ret %x
+        \\}
+    );
+    try std.testing.expect(module.findFunction("first").?.variadic);
+}

@@ -503,6 +503,7 @@ pub fn emitInst(ctx: anytype, inst: mir.Inst) !void {
         .select => try emitSelect(ctx, inst),
         .ptradd, .ref_derive => try emitPtrAdd(ctx, inst),
         .alloca => try mir_memory.emitAlloca(ctx, inst),
+        .va_area => try mir_memory.emitVaArea(ctx, inst),
         .load => try mir_memory.emitLoad(ctx, inst),
         .store => try mir_memory.emitStore(ctx, inst),
         .global_addr => try mir_memory.emitGlobalAddr(ctx, inst),

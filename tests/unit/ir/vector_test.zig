@@ -95,14 +95,14 @@ test "vector ops text round-trip" {
     try std.testing.expectEqualStrings(printed, printed_again);
 }
 
-test "vector ops binary version 17 round-trip" {
+test "vector ops binary version 18 round-trip" {
     var ctx = try ir.Context.init(alloc);
     defer ctx.deinit();
 
     const module = try parseValid(&ctx, vector_source);
     const bytes = try binary.encodeModule(alloc, module);
     defer alloc.free(bytes);
-    try std.testing.expectEqual(@as(u8, 17), bytes[4]);
+    try std.testing.expectEqual(@as(u8, 18), bytes[4]);
 
     const decoded = try binary.decodeModule(alloc, &ctx, bytes);
     try verifier.verifyModule(alloc, decoded);

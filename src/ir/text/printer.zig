@@ -4,6 +4,7 @@ const gc_text = @import("gc.zig");
 const struct_text = @import("struct_text.zig");
 const types = @import("../types.zig");
 const bigint = @import("../bigint.zig");
+const call_printer_mod = @import("call_printer.zig");
 
 const Type = types.Type;
 
@@ -47,7 +48,7 @@ pub const Printer = struct {
         try self.write(ty.name(&buf));
     }
 
-    fn writeOperand(self: *Printer, value: *const ir.Value) !void {
+    pub fn writeOperand(self: *Printer, value: *const ir.Value) !void {
         var buf: [16]u8 = undefined;
         try self.print("%{s}", .{self.valueName(value, &buf)});
     }
@@ -187,7 +188,7 @@ pub const Printer = struct {
         try self.write("}\n");
     }
 
-    fn writeCallingConvention(self: *Printer, cc: ir.CallingConvention) !void {
+    pub fn writeCallingConvention(self: *Printer, cc: ir.CallingConvention) !void {
         switch (cc) {
             .c => {},
             .custom => |name| try self.print(" callconv @{s}", .{name}),
@@ -209,6 +210,7 @@ pub const Printer = struct {
             try self.writeType(param.ty);
             if (param.extra == .param_abi) try struct_text.writeArgAbi(self, param.extra.param_abi);
         }
+        if (func.variadic) try self.write(if (func.params.items.len == 0) "..." else ", ...");
         try self.write(") -> ");
         try self.writeType(func.ret_type);
         try struct_text.writeArgAbi(self, .{ .layout = func.ret_layout });
@@ -534,7 +536,18 @@ pub const Printer = struct {
                 try self.write("fence.");
                 try self.write(orderingName(value.extra.fence));
             },
-            .call => try self.writeCall(value),
+            .call => try call_printer_mod.writeCall(self, value),
+            .va_start => {
+                try self.write("va_start ");
+                try self.writeOperand(value.operands[0]);
+            },
+            .va_arg => {
+                try self.write("va_arg.");
+                try self.writeType(value.ty);
+                try self.write(" ");
+                try self.writeOperand(value.operands[0]);
+            },
+            .va_area => try self.write("va_area.ptr"),
             .global_addr => {
                 try self.write("global.addr @");
                 try self.write(value.extra.global.name);
@@ -588,40 +601,6 @@ pub const Printer = struct {
         try self.write(".");
         try self.write(if (signed) "s" else "u");
         try self.write(".");
-    }
-
-    fn writeCall(self: *Printer, value: *ir.Value) !void {
-        try self.write("call.");
-        try self.writeType(value.ty);
-
-        const info = value.extra.call;
-        try struct_text.writeArgAbi(self, .{ .layout = info.result_layout });
-        try self.writeCallingConvention(info.cc);
-        if (info.tail) try self.write(" tail");
-        if (info.nogc) try self.write(" nogc");
-        try self.write(" ");
-
-        var first_arg: usize = 0;
-        switch (info.callee) {
-            .function => |func| try self.print("@{s}", .{func.name}),
-            .symbol => |name| try self.print("@{s}", .{name}),
-            .indirect => {
-                if (value.operands.len == 0) return;
-                try self.writeOperand(value.operands[0]);
-                first_arg = 1;
-            },
-        }
-
-        try self.write("(");
-        const args = if (first_arg <= value.operands.len) value.operands[first_arg..] else value.operands[0..0];
-        for (args, 0..) |arg, i| {
-            if (i > 0) try self.write(", ");
-            if (info.named_args != null and info.named_args.? == i) try self.write("..., ");
-            try self.writeOperand(arg);
-            if (i < info.args_abi.len) try struct_text.writeArgAbi(self, info.args_abi[i]);
-        }
-        if (info.named_args != null and info.named_args.? == args.len) try self.write(if (args.len == 0) "..." else ", ...");
-        try self.write(")");
     }
 
     fn writeLinkage(self: *Printer, linkage: ir.Linkage) !void {

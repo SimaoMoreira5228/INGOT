@@ -540,7 +540,7 @@ pub fn compileFunction(
     try conventions_emit.validateFrame(conventions, total_frame);
 
     const stack_params = arg_places.hasStackParams(mir_func, target_config);
-    const plan: shrink.Plan = if (conventions.needsFullFrame() or stack_params)
+    const plan: shrink.Plan = if (conventions.needsFullFrame() or stack_params or mir_func.variadic)
         .{}
     else
         try shrink.analyze(arena, mir_func, &alloc, &frame, target_config);

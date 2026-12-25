@@ -329,6 +329,11 @@ fn parseInst(p: *Parser, alloc: std.mem.Allocator) Error!Inst {
         return .{ .op = op, .operands = operands };
     }
 
+    if (syntax.eq(op, "vastart")) {
+        const list = try parseOperand(p);
+        return .{ .op = op, .operands = try oneOperand(alloc, list) };
+    }
+
     if (syntax.eq(op, "call")) {
         const call = try parseCall(p, alloc);
         return .{

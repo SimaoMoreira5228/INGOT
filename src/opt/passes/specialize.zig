@@ -198,7 +198,7 @@ pub fn specializeModule(temp: Allocator, module: *Module, opt_level: u8) !bool {
                 continue;
             }
 
-            if (ir.hasAbiMarks(callee) or info.args_abi.len != 0 or info.result_layout != null) {
+            if (callee.variadic or ir.hasAbiMarks(callee) or info.args_abi.len != 0 or info.result_layout != null) {
                 temp.free(constants);
                 continue;
             }

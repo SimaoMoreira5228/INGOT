@@ -110,6 +110,9 @@ pub const Op = enum {
     atomic_store,
     atomic_rmw,
     atomic_cmpxchg,
+    va_start,
+    va_arg,
+    va_area,
     fence,
 
     pub fn isTerminator(self: Op) bool {
@@ -147,6 +150,8 @@ pub const Op = enum {
             .atomic_rmw,
             .atomic_cmpxchg,
             .fence,
+            .va_start,
+            .va_arg,
             => false,
             else => true,
         };

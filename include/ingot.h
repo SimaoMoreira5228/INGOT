@@ -339,6 +339,10 @@ IG_API ig_value *ig_call_indirect_custom(
 );
 
 IG_API ig_status ig_call_set_nogc(ig_builder *b, ig_value *call);
+/* Variadic definitions. The list is the target's va_list, so it can be handed to C. */
+IG_API ig_status ig_func_set_variadic(ig_func *func);
+IG_API ig_status ig_va_start(ig_builder *b, ig_value *list);
+IG_API ig_value *ig_va_arg(ig_builder *b, const ig_type *type, ig_value *list);
 /* Marks a call to a variadic function. named_count is how many parameters the callee names. */
 IG_API ig_status ig_call_set_variadic(ig_builder *b, ig_value *call, uint32_t named_count);
 

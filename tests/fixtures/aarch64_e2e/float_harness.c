@@ -64,6 +64,8 @@ double sum_variadic(int count, ...) {
     return count + first * 100 + (double)second * 10 + third;
 }
 
+extern int64_t add_variadic(int64_t, ...);
+extern int64_t far_slot(int64_t);
 int main(void) {
     CHECK(f64ops(3.0, 2.0) == 2.0, 1);
     CHECK(f64ops(1.5, 0.5) == 0.5, 2);
@@ -153,6 +155,8 @@ int main(void) {
     struct wide twice = through_structs((struct wide){ 7, 8, 9 }, (struct pair){ 1, 2 });
     if (twice.a != 7 || twice.b != 8 || twice.c != 9) return 95;
     if (call_variadic(1.5, 7, 0.25) != 3 + 150.0 + 70.0 + 0.25) return 96;
+    if (add_variadic(10, (int64_t)1, 0.0, (int64_t)1, 1.0, (int64_t)1, 2.0, (int64_t)1, 3.0, (int64_t)1, 4.0, (int64_t)1, 5.0, (int64_t)1, 6.0, (int64_t)1, 7.0, (int64_t)1, 8.0, (int64_t)1, 9.0) != 1234567900LL) return 97;
+    if (far_slot(21) != 42) return 98;
     printf("ok\n");
     return 0;
 }

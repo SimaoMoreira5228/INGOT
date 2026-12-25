@@ -1,4 +1,5 @@
 const std = @import("std");
+const struct_parser = @import("struct_parser.zig");
 const ir = @import("../mod.zig");
 const types = @import("../types.zig");
 const syntax = @import("syntax.zig");
@@ -214,6 +215,20 @@ fn parseInstructionBody(
     if (eq(root, "atomic")) return parseAtomic(p, func, block, lhs, rest);
     if (eq(root, "fence")) return parseFence(p, func, block, lhs, rest);
     if (eq(root, "call")) return parseCall(p, func, block, lhs, rest);
+    if (eq(root, "va_start")) {
+        const list = try p.parseOperand();
+        const void_ty = try p.ctx.typeVoid();
+        return p.finishValue(func, block, lhs, .va_start, void_ty, &.{list}, .{}, .none);
+    }
+    if (eq(root, "va_arg")) {
+        const ty = try p.resolveType(rest);
+        const list = try p.parseOperand();
+        return p.finishValue(func, block, lhs, .va_arg, ty, &.{list}, .{}, .none);
+    }
+    if (eq(root, "va_area")) {
+        const area_ty = try p.ctx.typePtr(0);
+        return p.finishValue(func, block, lhs, .va_area, area_ty, &.{}, .{}, .none);
+    }
     if (eq(root, "check")) return parseCheck(p, func, block, lhs, rest);
     if (eq(root, "trap")) return parseTrap(p, func, block, lhs, rest);
     if (eq(root, "safepoint")) {
@@ -607,7 +622,7 @@ fn parseCall(p: *Parser, func: *ir.Function, block: *ir.Block, lhs: ?[]const u8,
         explicit_ret = try p.parseType();
     }
 
-    const result_abi = try p.parseArgAbi();
+    const result_abi = try struct_parser.parseArgAbi(p);
     var cc: ir.CallingConvention = .c;
     if (p.peek().kind == .ident) {
         if (eq(p.peek().text, "callconv")) {
@@ -661,7 +676,7 @@ fn parseCall(p: *Parser, func: *ir.Function, block: *ir.Block, lhs: ?[]const u8,
             const arg = try p.parseOperand();
             passed += 1;
             try operands.append(p.gpa, arg);
-            const abi = try p.parseArgAbi();
+            const abi = try struct_parser.parseArgAbi(p);
             marked = marked or abi.layout != null or abi.place != .assigned;
             try args_abi.append(p.gpa, abi);
             if (!p.match(.comma)) break;

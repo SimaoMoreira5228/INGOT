@@ -358,6 +358,15 @@ pub const FunctionBuilder = struct {
         }
     }
 
+    pub fn vaStart(self: *FunctionBuilder, list: *Value) !*Value {
+        const void_ty = try self.func.module.ctx.typeVoid();
+        return self.emit(.va_start, void_ty, &.{list}, .{}, .none);
+    }
+
+    pub fn vaArg(self: *FunctionBuilder, ty: *const Type, list: *Value) !*Value {
+        return self.emit(.va_arg, ty, &.{list}, .{}, .none);
+    }
+
     pub fn callIndirect(
         self: *FunctionBuilder,
         callee: *Value,

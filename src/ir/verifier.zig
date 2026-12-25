@@ -4,6 +4,8 @@ const callconv_mod = @import("callconv.zig");
 const types = @import("types.zig");
 const vector_verify = @import("vector_verify.zig");
 const dominance_verify_mod = @import("dominance_verify.zig");
+const call_verify_mod = @import("call_verify.zig");
+const verifyStructArgs = call_verify_mod.verifyStructArgs;
 const verifyDominance = dominance_verify_mod.verifyDominance;
 
 const Value = ir.Value;
@@ -120,50 +122,6 @@ fn verifyGlobalRelocs(global: *const ir.Global) Error!void {
         if (reloc.offset < next_free) return error.InvalidGlobalType;
         next_free = @as(u64, reloc.offset) + 8;
         if (next_free > global.ty.sizeBytes()) return error.InvalidGlobalType;
-    }
-}
-
-fn verifyStructArgs(func: *const Function) !void {
-    if (func.ret_layout != null and !func.ret_type.isPtr()) return error.TypeMismatch;
-    for (func.params.items) |param| {
-        if (param.extra != .param_abi) continue;
-        if (param.extra.param_abi.layout != null and !param.ty.isPtr()) return error.TypeMismatch;
-    }
-
-    for (func.blocks.items) |block| {
-        var current = block.first;
-        while (current) |value| : (current = value.next) {
-            if (value.op != .call or value.extra != .call) continue;
-            try verifyCallStructs(func.module, value);
-        }
-    }
-}
-
-fn verifyCallStructs(module: *const ir.Module, call: *const Value) !void {
-    const info = call.extra.call;
-    const first_arg: usize = if (info.callee == .indirect) 1 else 0;
-    const args = call.operands[first_arg..];
-    if (info.args_abi.len != 0 and info.args_abi.len != args.len) return error.InvalidCall;
-    if (info.result_layout != null and !call.ty.isPtr()) return error.TypeMismatch;
-    if (info.named_args) |named| {
-        if (named > args.len or info.tail or info.cc != .c) return error.InvalidCall;
-    }
-    for (info.args_abi, 0..) |abi, i| {
-        if (abi.layout != null and !args[i].ty.isPtr()) return error.TypeMismatch;
-    }
-
-    const target = switch (info.callee) {
-        .function => |function| function,
-        .symbol => |name| module.func_map.get(name) orelse return,
-        .indirect => return,
-    };
-    // NOTE: a caller and callee that disagree would pass the struct in different places.
-    if (target.ret_layout != info.result_layout) return error.InvalidCall;
-    for (target.params.items, 0..) |param, i| {
-        if (i >= args.len) break;
-        const expected: ir.ArgAbi = if (param.extra == .param_abi) param.extra.param_abi else .{};
-        const actual: ir.ArgAbi = if (info.args_abi.len != 0) info.args_abi[i] else .{};
-        if (expected.layout != actual.layout or expected.place != actual.place) return error.InvalidCall;
     }
 }
 
@@ -588,8 +546,11 @@ fn verifyValue(func: *Function, v: *Value) Error!void {
                 .function => |callee| {
                     if (callee.module != func.module) return error.InvalidCall;
                     if (!callee.ret_type.eql(v.ty)) return error.TypeMismatch;
-                    if (v.operands.len != callee.params.items.len) return error.InvalidOperandCount;
-                    for (v.operands, callee.params.items) |arg, p| {
+                    // NOTE: ABI lowering adds parameters to a variadic callee, so only the named ones correspond.
+                    const count = if (callee.variadic) info.named_args orelse return error.InvalidCall else v.operands.len;
+                    if (count > callee.params.items.len or count > v.operands.len) return error.InvalidOperandCount;
+                    if (!callee.variadic and count != callee.params.items.len) return error.InvalidOperandCount;
+                    for (v.operands[0..count], callee.params.items[0..count]) |arg, p| {
                         if (!arg.ty.eql(p.ty)) return error.TypeMismatch;
                     }
                 },
@@ -608,6 +569,20 @@ fn verifyValue(func: *Function, v: *Value) Error!void {
                     else => {},
                 }
             }
+        },
+        .va_start => {
+            try expectOperands(v, 1);
+            if (!func.variadic or !v.operands[0].ty.isPtr() or !v.ty.isVoid()) return error.InvalidOperand;
+        },
+        .va_arg => {
+            try expectOperands(v, 1);
+            const scalar = (v.ty.isInt() and (v.ty.bits == 32 or v.ty.bits == 64)) or
+                (v.ty.isFloat() and v.ty.bits == 64) or v.ty.isPtr();
+            if (!v.operands[0].ty.isPtr() or !scalar) return error.TypeMismatch;
+        },
+        .va_area => {
+            try expectOperands(v, 0);
+            if (!func.variadic or !v.ty.isPtr()) return error.InvalidOperand;
         },
         .global_addr => {
             if (!v.ty.isPtr()) return error.TypeMismatch;

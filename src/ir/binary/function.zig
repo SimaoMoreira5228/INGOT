@@ -23,6 +23,7 @@ pub const FunctionHeader = struct {
     gc_strategy: ?[]const u8 = null,
     linkage: ir.Linkage,
     ret_layout: ?*const ir.StructLayout = null,
+    variadic: bool = false,
     entry: ?u32,
     next_value_id: u32,
     next_block_id: u32,
@@ -40,6 +41,7 @@ pub fn encodeFunction(
     try writer.writeOptionalString(func.gc_strategy);
     try writer.writeU8(@backingInt(func.linkage));
     try struct_codec.writeReference(writer, func.ret_layout, &tables.layouts);
+    try writer.writeBool(func.variadic);
 
     if (func.entry) |entry| {
         if (entry.func != func) return error.InvalidBlockReference;
@@ -144,6 +146,7 @@ pub fn readFunctionHeader(reader: *format.Reader, module: *const ir.Module) !Fun
     const linkage_tag = try reader.readU8();
     if (linkage_tag > @backingInt(ir.Linkage.weak)) return error.InvalidLinkage;
     const ret_layout = try struct_codec.readReference(reader, module);
+    const variadic = try reader.readBool();
 
     const entry_tag = try reader.readU8();
     const entry: ?u32 = switch (entry_tag) {
@@ -161,6 +164,7 @@ pub fn readFunctionHeader(reader: *format.Reader, module: *const ir.Module) !Fun
         .ret_type = ret_type,
         .linkage = @fromBackingInt(@intCast(linkage_tag)),
         .ret_layout = ret_layout,
+        .variadic = variadic,
         .gc_strategy = if (gc_strategy) |strategy| try ctx.alloc.dupe(u8, strategy) else null,
         .entry = entry,
         .next_value_id = next_value_id,

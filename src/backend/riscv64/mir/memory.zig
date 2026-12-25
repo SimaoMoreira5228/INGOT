@@ -1,4 +1,5 @@
 const std = @import("std");
+const mir_varargs = @import("varargs.zig");
 const mir = @import("../../../mir/mod.zig");
 const encode = @import("riscv64_gen");
 const mir_isel = @import("isel.zig");
@@ -72,6 +73,15 @@ fn storeName(buf: []u8, ty: mir.MirType, bits: u16) ![]const u8 {
     const kind: []const u8 = if (ty.isFloat()) "f" else "i";
     const name_bits: u16 = if (!ty.isFloat() and bits == 1) 8 else bits;
     return mir_isel.patternName(buf, "store", kind, name_bits);
+}
+
+pub fn emitVaArea(ctx: anytype, inst: mir.Inst) !void {
+    const dst = inst.dst orelse return error.MissingSlot;
+    // NOTE: the save area is rounded to 16 bytes, so its first register may sit above the rounding.
+    const offset: u64 = ctx.total_frame + ctx.va_save_bytes - mir_varargs.unnamedBytes(ctx.func);
+    try ctx.loadImm(R.t0, offset);
+    try encode.encode_ADD(ctx.enc, R.t0, R.sp, R.t0);
+    try ctx.storeRaw(dst, R.t0);
 }
 
 pub fn emitAlloca(ctx: anytype, inst: mir.Inst) !void {
