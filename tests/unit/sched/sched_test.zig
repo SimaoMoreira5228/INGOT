@@ -516,6 +516,40 @@ test "post scheduler reorders register-only ops by latency and is idempotent" {
     try std.testing.expectEqual(@as(?mir.VReg, m), block.insts[0].dst);
 }
 
+test "post scheduler leaves oversized regions alone" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    var builder = try FuncBuilder.init(arena);
+    const left = try builder.param(i64Type());
+    const right = try builder.param(i64Type());
+    var results: [65]mir.VReg = undefined;
+    for (0..32) |index| {
+        results[index] = try builder.vreg(i64Type());
+        try builder.emit(try binInst(arena, .add, results[index], left, right));
+    }
+    for (32..results.len) |index| {
+        results[index] = try builder.vreg(i64Type());
+        try builder.emit(try binInst(arena, .mul, results[index], left, right));
+    }
+    try builder.emit(try retInst(arena, results[results.len - 1]));
+    const func = try builder.finish("post_large_region");
+
+    const locations = try arena.alloc(Location, func.vregs.len);
+    locations[0] = .{ .gpr = 200 };
+    locations[1] = .{ .gpr = 201 };
+    for (results, 0..) |_, index| {
+        locations[index + 2] = .{ .gpr = @intCast(index) };
+    }
+    const alloc = try makeAlloc(arena, func.vregs.len, locations);
+    const frame_info = dummyFrame();
+
+    try std.testing.expect(!try sched.schedulePost(arena, func, &alloc, &frame_info, &synthetic_model, .{}));
+    try std.testing.expectEqual(results[0], func.blocks[0].insts[0].dst.?);
+    try std.testing.expectEqual(results[32], func.blocks[0].insts[32].dst.?);
+}
+
 test "post scheduler respects RAW WAR and WAW physical hazards and barriers" {
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();

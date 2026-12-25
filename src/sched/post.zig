@@ -7,6 +7,7 @@ const mir_analysis = @import("../mir/analysis.zig");
 
 const max_reads = 16;
 const max_writes = 4;
+const max_schedule_region = 64;
 
 const LocSet = struct {
     items: [max_reads]u16 = undefined,
@@ -280,6 +281,9 @@ fn scheduleRegion(
     if (count < 2) {
         return false;
     }
+    // shortcut: skip regions over 64 instructions to cap pairwise hazards,
+    // replace with indexed dependencies when profiling warrants it.
+    if (count > max_schedule_region) return false;
     const infos = try arena.alloc(LocInfo, count);
     for (0..count) |offset| {
         const inst = block.insts[start + offset];
