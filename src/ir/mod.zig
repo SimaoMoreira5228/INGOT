@@ -346,7 +346,10 @@ pub const Function = struct {
         const params = block.params.items;
         var kept: usize = 0;
         for (params, 0..) |param, index| {
-            if (dead.contains(param)) continue;
+            if (dead.contains(param)) {
+                param.block = null;
+                continue;
+            }
             if (kept != index) {
                 for (block.preds.items) |pred| {
                     const term = pred.block.last orelse continue;

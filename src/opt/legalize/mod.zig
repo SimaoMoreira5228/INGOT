@@ -1,4 +1,5 @@
 const std = @import("std");
+const block_order = @import("../../ir/block_order.zig");
 const checked = @import("checked.zig");
 const aligned_alloca = @import("aligned_alloca.zig");
 const ir = @import("../../ir/mod.zig");
@@ -652,6 +653,11 @@ fn legalizeFunction(
     config: Config,
 ) Error!bool {
     if (!functionNeedsLegalization(func, config)) return false;
+
+    // NOTE: a wide value is split before anything reads it.
+    const order = try block_order.definitionsFirst(gpa, func);
+    defer gpa.free(order);
+    @memcpy(func.blocks.items, order);
 
     const orig_next_id = func.next_value_id;
     var arena_state = std.heap.ArenaAllocator.init(gpa);

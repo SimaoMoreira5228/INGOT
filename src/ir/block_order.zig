@@ -1,8 +1,8 @@
 const std = @import("std");
-const ir = @import("../mod.zig");
+const ir = @import("mod.zig");
 
-// NOTE: the parser needs each value defined above its uses. The function's own order is kept when it
-// does that already, and otherwise the blocks come in reverse postorder, which puts dominators first.
+// NOTE: each value comes above its uses, as the text parser and wide integer lowering need. The order is kept
+// when it does that already, and otherwise the blocks come in reverse postorder, which puts dominators first.
 pub fn definitionsFirst(gpa: std.mem.Allocator, func: *const ir.Function) ![]*ir.Block {
     const blocks = func.blocks.items;
     if (try ordered(gpa, blocks)) return gpa.dupe(*ir.Block, blocks);

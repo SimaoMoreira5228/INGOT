@@ -1,5 +1,5 @@
 const std = @import("std");
-const block_order = @import("block_order.zig");
+const block_order = @import("../block_order.zig");
 const ir = @import("../mod.zig");
 const gc_text = @import("gc.zig");
 const struct_text = @import("struct_text.zig");

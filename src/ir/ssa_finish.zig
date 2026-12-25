@@ -1,5 +1,6 @@
 const std = @import("std");
 const ir = @import("mod.zig");
+const edit = @import("edit.zig");
 const FunctionBuilder = @import("builder.zig").FunctionBuilder;
 
 const Value = ir.Value;
@@ -25,6 +26,8 @@ pub fn finish(self: *FunctionBuilder) !void {
     for (self.func.blocks.items) |block| {
         self.func.removeParams(block, &dead);
     }
+    // NOTE: a deleted parameter still listed among the values would be legalized, and rejected, as if used.
+    edit.compactValues(self.func);
 }
 
 fn onlyArgument(self: *FunctionBuilder, phi: *Value) ?*Value {
