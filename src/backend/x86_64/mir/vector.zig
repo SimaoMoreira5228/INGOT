@@ -268,6 +268,25 @@ fn emitShiftLanes(ctx: anytype, inst: mir.Inst) !void {
     try loadVectorFromScratch(ctx, dst, 32);
 }
 
+// NOTE: loads one operand into `out` and returns the register holding the other, which must not be `out`.
+fn prepareOperands(ctx: anytype, lhs: mir.VReg, rhs: mir.VReg, out: u8, commutative: bool) !u8 {
+    if (try ctx.xmmLocation(rhs)) |right| {
+        if (right != out) {
+            try ctx.loadVector(lhs, out);
+            return right;
+        }
+        if (commutative) {
+            if (try ctx.xmmLocation(lhs)) |left| {
+                if (left != out) return left;
+            }
+        }
+    }
+
+    try ctx.loadVector(rhs, 1);
+    try ctx.loadVector(lhs, out);
+    return 1;
+}
+
 fn emitIntBinaryDirect(ctx: anytype, inst: mir.Inst, expected: []const encode.InstId) !void {
     const dst = inst.dst orelse return error.MissingSlot;
     const lhs = inst.operands[0];
@@ -275,17 +294,16 @@ fn emitIntBinaryDirect(ctx: anytype, inst: mir.Inst, expected: []const encode.In
     const out_xmm = try ctx.xmmLocation(dst) orelse 0;
     const id = try mir_isel.requireVectorBinary(inst.op, inst.ty, expected);
 
-    try ctx.loadVector(rhs, 1);
-    try ctx.loadVector(lhs, out_xmm);
+    const other = try prepareOperands(ctx, lhs, rhs, out_xmm, inst.op != .sub);
     switch (id) {
-        .PADDD => try encode.encode_PADDD(ctx.enc, out_xmm, 1),
-        .PADDQ => try encode.encode_PADDQ(ctx.enc, out_xmm, 1),
-        .PSUBD => try encode.encode_PSUBD(ctx.enc, out_xmm, 1),
-        .PSUBQ => try encode.encode_PSUBQ(ctx.enc, out_xmm, 1),
-        .PAND => try encode.encode_PAND(ctx.enc, out_xmm, 1),
-        .POR => try encode.encode_POR(ctx.enc, out_xmm, 1),
-        .PXOR => try encode.encode_PXOR(ctx.enc, out_xmm, 1),
-        .PMULLD => try encode.encode_PMULLD(ctx.enc, out_xmm, 1),
+        .PADDD => try encode.encode_PADDD(ctx.enc, out_xmm, other),
+        .PADDQ => try encode.encode_PADDQ(ctx.enc, out_xmm, other),
+        .PSUBD => try encode.encode_PSUBD(ctx.enc, out_xmm, other),
+        .PSUBQ => try encode.encode_PSUBQ(ctx.enc, out_xmm, other),
+        .PAND => try encode.encode_PAND(ctx.enc, out_xmm, other),
+        .POR => try encode.encode_POR(ctx.enc, out_xmm, other),
+        .PXOR => try encode.encode_PXOR(ctx.enc, out_xmm, other),
+        .PMULLD => try encode.encode_PMULLD(ctx.enc, out_xmm, other),
         else => return error.Unsupported,
     }
     if (try ctx.xmmLocation(dst) == null) {
@@ -341,17 +359,17 @@ pub fn emitFloatBinary(ctx: anytype, inst: mir.Inst) !void {
     };
     const id = try mir_isel.requireVectorBinary(inst.op, inst.ty, expected);
 
-    try ctx.loadVector(rhs, 1);
-    try ctx.loadVector(lhs, out_xmm);
+    // NOTE: float operands are never swapped, since that would change which NaN payload survives.
+    const other = try prepareOperands(ctx, lhs, rhs, out_xmm, false);
     switch (id) {
-        .ADDPSrr => try encode.encode_ADDPSrr(ctx.enc, out_xmm, 1),
-        .ADDPDrr => try encode.encode_ADDPDrr(ctx.enc, out_xmm, 1),
-        .SUBPSrr => try encode.encode_SUBPSrr(ctx.enc, out_xmm, 1),
-        .SUBPDrr => try encode.encode_SUBPDrr(ctx.enc, out_xmm, 1),
-        .MULPSrr => try encode.encode_MULPSrr(ctx.enc, out_xmm, 1),
-        .MULPDrr => try encode.encode_MULPDrr(ctx.enc, out_xmm, 1),
-        .DIVPSrr => try encode.encode_DIVPSrr(ctx.enc, out_xmm, 1),
-        .DIVPDrr => try encode.encode_DIVPDrr(ctx.enc, out_xmm, 1),
+        .ADDPSrr => try encode.encode_ADDPSrr(ctx.enc, out_xmm, other),
+        .ADDPDrr => try encode.encode_ADDPDrr(ctx.enc, out_xmm, other),
+        .SUBPSrr => try encode.encode_SUBPSrr(ctx.enc, out_xmm, other),
+        .SUBPDrr => try encode.encode_SUBPDrr(ctx.enc, out_xmm, other),
+        .MULPSrr => try encode.encode_MULPSrr(ctx.enc, out_xmm, other),
+        .MULPDrr => try encode.encode_MULPDrr(ctx.enc, out_xmm, other),
+        .DIVPSrr => try encode.encode_DIVPSrr(ctx.enc, out_xmm, other),
+        .DIVPDrr => try encode.encode_DIVPDrr(ctx.enc, out_xmm, other),
         else => return error.Unsupported,
     }
     if (try ctx.xmmLocation(dst) == null) {
