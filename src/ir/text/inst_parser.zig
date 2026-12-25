@@ -814,6 +814,11 @@ fn parseCall(p: *Parser, func: *ir.Function, block: *ir.Block, lhs: ?[]const u8,
         p.pos += 1;
         tail = true;
     }
+    var nogc = false;
+    if (p.peek().kind == .ident and eq(p.peek().text, "nogc")) {
+        p.pos += 1;
+        nogc = true;
+    }
 
     var operands: std.ArrayList(*ir.Value) = .empty;
     defer operands.deinit(p.gpa);
@@ -856,7 +861,7 @@ fn parseCall(p: *Parser, func: *ir.Function, block: *ir.Block, lhs: ?[]const u8,
         }
     }
 
-    const extra: ir.Extra = .{ .call = .{ .cc = cc, .callee = callee, .tail = tail } };
+    const extra: ir.Extra = .{ .call = .{ .cc = cc, .callee = callee, .tail = tail, .nogc = nogc } };
     return p.finishValue(func, block, lhs, .call, ret_ty.?, operands.items, .{}, extra);
 }
 

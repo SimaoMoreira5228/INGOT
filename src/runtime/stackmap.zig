@@ -36,9 +36,10 @@ pub const Builder = struct {
     enabled: bool = false,
     pending: []const i32 = &.{},
     pending_derived: []const DerivedPair = &.{},
+    suppressed: bool = false,
 
     pub fn record(self: *Builder, text_offset: usize) !void {
-        if (!self.enabled) return;
+        if (!self.enabled or self.suppressed) return;
         if (text_offset > std.math.maxInt(u32)) return error.OutputTooLarge;
         try self.sites.append(self.gpa, .{
             .text_offset = @intCast(text_offset),

@@ -590,6 +590,7 @@ const Printer = struct {
         const info = value.extra.call;
         try self.writeCallingConvention(info.cc);
         if (info.tail) try self.write(" tail");
+        if (info.nogc) try self.write(" nogc");
         try self.write(" ");
 
         var first_arg: usize = 0;

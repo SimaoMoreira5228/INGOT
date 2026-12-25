@@ -324,6 +324,8 @@ IG_API ig_value *ig_call_indirect_custom(
     int tail
 );
 
+IG_API ig_status ig_call_set_nogc(ig_builder *b, ig_value *call);
+
 IG_API ig_value *ig_extract(ig_builder *b, ig_value *tuple, uint32_t index);
 IG_API ig_value *ig_extract_lane(ig_builder *b, ig_value *vec, uint32_t index);
 IG_API ig_value *ig_splat(ig_builder *b, ig_value *scalar, ig_type *vec_type);

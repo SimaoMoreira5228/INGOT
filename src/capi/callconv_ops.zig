@@ -121,3 +121,10 @@ pub export fn ig_call_indirect_custom(
     const cc = capi.customCC(conv, b.fb.alloc) catch return null;
     return b.fb.callIndirectWithTail(fn_ptr, vals, ret, cc, tail != 0) catch null;
 }
+
+pub export fn ig_call_set_nogc(builder: ?*capi.Builder, call_value: ?*Value) Status {
+    const b = builder orelse return .invalid_argument;
+    const value = call_value orelse return .invalid_argument;
+    b.fb.setNoGc(value) catch return .invalid_argument;
+    return .ok;
+}

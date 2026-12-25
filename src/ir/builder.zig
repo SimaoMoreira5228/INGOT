@@ -351,6 +351,13 @@ pub const FunctionBuilder = struct {
         return self.emit(.call, ret_ty, args, .{}, extra);
     }
 
+    pub fn setNoGc(_: *FunctionBuilder, call_value: *Value) !void {
+        switch (call_value.extra) {
+            .call => |*info| info.nogc = true,
+            else => return error.InvalidCall,
+        }
+    }
+
     pub fn callIndirect(
         self: *FunctionBuilder,
         callee: *Value,

@@ -475,6 +475,7 @@ fn lowerInst(
                 .operands = operands,
                 .extra = .{ .call = target },
                 .tail = info.tail,
+                .nogc = info.nogc,
                 .call_cc = info.cc,
                 .source_loc = v.source_loc,
             };

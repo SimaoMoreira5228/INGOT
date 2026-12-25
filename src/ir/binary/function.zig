@@ -161,6 +161,7 @@ fn encodeExtra(
             try writer.writeU8(6);
             try encodeCallingConvention(writer, info.cc);
             try writer.writeBool(info.tail);
+            try writer.writeBool(info.nogc);
             switch (info.callee) {
                 .function => |callee| {
                     const index = tables.functions.get(callee) orelse return error.UndefinedCallee;
@@ -627,6 +628,7 @@ fn readExtra(
         6 => {
             const cc = try decodeCallingConvention(reader, ctx);
             const tail = try reader.readBool();
+            const nogc = try reader.readBool();
             const callee_tag = try reader.readU8();
             var callee: ir.Callee = undefined;
             switch (callee_tag) {
@@ -644,7 +646,7 @@ fn readExtra(
                 2 => callee = .indirect,
                 else => return error.InvalidCalleeTag,
             }
-            return .{ .resolved = .{ .call = .{ .cc = cc, .callee = callee, .tail = tail } } };
+            return .{ .resolved = .{ .call = .{ .cc = cc, .callee = callee, .tail = tail, .nogc = nogc } } };
         },
         7 => {
             const global_index = try reader.readU32();

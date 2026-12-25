@@ -188,6 +188,8 @@ int main(void) {
     ig_value *tail_args[1] = {tail_arg};
     ig_value *tail_call = ig_call_symbol_ex(tlb, "external_callee", i64, tail_args, 1, IG_CC_C, 1);
     assert(tail_call != NULL);
+    assert(ig_call_set_nogc(tlb, tail_call) == IG_OK);
+    assert(ig_call_set_nogc(tlb, tail_arg) != IG_OK);
     assert(ig_builder_ret(tlb, tail_call) == IG_OK);
 
     ig_func *gc_fn = ig_func_new(checked_mod, "gc_refs", IG_CC_C, &ref, 1, ref);

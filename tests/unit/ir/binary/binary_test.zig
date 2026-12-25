@@ -192,7 +192,7 @@ test "binary round-trip empty module" {
     defer alloc.free(bytes);
     try std.testing.expect(bytes.len > 12);
     try std.testing.expectEqualSlices(u8, bytes[0..4], &format.magic);
-    try std.testing.expectEqual(@as(u8, 12), bytes[4]);
+    try std.testing.expectEqual(@as(u8, 13), bytes[4]);
     try std.testing.expectEqual(@as(u8, 0), bytes[5]);
     try std.testing.expectEqual(@as(u8, 0), bytes[6]);
     try std.testing.expectEqual(@as(u8, 0), bytes[7]);
@@ -611,7 +611,7 @@ test "binary rejects unknown tags and invalid types" {
     const bad_pred = [_]u8{200};
     try expectRawError(error.InvalidCmpPred, .{ .values = &.{.{ .extra_tag = 3, .extra_payload = &bad_pred }} });
 
-    const bad_callee = [_]u8{ 0, 0, 200 };
+    const bad_callee = [_]u8{ 0, 0, 0, 200 };
     try expectRawError(error.InvalidCalleeTag, .{ .values = &.{.{ .op_tag = @backingInt(ir.Op.call), .extra_tag = 6, .extra_payload = &bad_callee }} });
 
     var type_writer = format.Writer.init(alloc);

@@ -174,6 +174,31 @@ test "elf objects emit decodable stackmaps for all targets" {
     }
 }
 
+test "nogc calls are not safepoints on any target" {
+    var ctx = try ir.Context.init(alloc);
+    defer ctx.deinit();
+    const source =
+        \\gcstrategy "toy" {
+        \\}
+        \\func @quiet(%p: ref, %x: i64) -> ref gc "toy" {
+        \\entry:
+        \\  %y = call.i64 nogc @helper(%x)
+        \\  %z = call.i64 nogc @helper(%y)
+        \\  ret %p
+        \\}
+    ;
+    const module = try text.parseModule(alloc, &ctx, source);
+    const printed = try text.printModule(alloc, module);
+    defer alloc.free(printed);
+    try std.testing.expect(std.mem.indexOf(u8, printed, "call.i64 nogc @helper") != null);
+
+    for ([_]object.Arch{ .x86_64, .aarch64, .riscv64 }) |arch| {
+        const bytes = try object.emitObjectBytesForArch(alloc, module, .{}, arch);
+        defer alloc.free(bytes);
+        try std.testing.expect(findSection(bytes, "ingot_stackmaps") == null);
+    }
+}
+
 test "non-gc objects omit the stackmap section" {
     var ctx = try ir.Context.init(alloc);
     defer ctx.deinit();

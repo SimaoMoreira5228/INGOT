@@ -216,8 +216,13 @@ pub const Inst = struct {
     extra: Extra = .none,
     trap_code: u16 = 0,
     tail: bool = false,
+    nogc: bool = false,
     call_cc: ir.CallingConvention = .c,
     source_loc: ?ir.SourceLoc = null,
+
+    pub fn isSafepoint(self: *const Inst) bool {
+        return self.op.isCallLike() and !self.nogc;
+    }
 };
 
 pub const Block = struct {

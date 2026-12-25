@@ -299,6 +299,7 @@ pub const CallInfo = struct {
     cc: CallingConvention = .c,
     callee: Callee,
     tail: bool = false,
+    nogc: bool = false,
 };
 
 pub const Extra = union(enum) {
