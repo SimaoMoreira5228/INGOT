@@ -96,7 +96,7 @@ pub const SavedReg = struct {
     cfa_offset: i32 = 0,
 };
 
-pub const max_saved_regs: usize = 32;
+pub const max_saved_regs: usize = 64;
 
 pub const UnwindInfo = struct {
     ra_signed_from: u32 = 0,

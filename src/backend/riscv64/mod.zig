@@ -40,6 +40,7 @@ pub fn compileModule(gpa: std.mem.Allocator, module: *ir.Module, options: Compil
     }
     _ = try legalize.legalizeModule(gpa, module, .{
         .legal_widths = mir_config.lower_config.int_widths,
+        .arch = .riscv64,
         .homogeneous_float_results = mir_config.lower_config.max_float_results,
     });
     try verifier.verifyModule(gpa, module);

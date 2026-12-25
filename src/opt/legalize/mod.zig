@@ -19,6 +19,8 @@ const Type = types.Type;
 pub const Config = struct {
     legal_widths: []const u16 = &.{ 1, 8, 16, 32, 64 },
     homogeneous_float_results: u8 = 2,
+    // NOTE: needed only to lower the preserving conventions.
+    arch: ?ir.TargetArch = null,
 };
 
 pub const Error = error{Unsupported} || std.mem.Allocator.Error;
@@ -140,7 +142,7 @@ pub fn legalizeModule(
     module: *ir.Module,
     config: Config,
 ) Error!bool {
-    var changed = try builtin_callconv.lowerBuiltinConventions(module);
+    var changed = try builtin_callconv.lowerBuiltinConventions(module, config.arch);
     for (module.functions.items) |func| {
         if (try switch_lowering.lowerSwitches(func)) changed = true;
         // NOTE: register allocation assumes every block can be reached, also at -O0.

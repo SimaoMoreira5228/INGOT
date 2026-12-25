@@ -201,15 +201,6 @@ test "aarch64 compile rejects unsupported signatures and constructs" {
     var ctx = try ir.Context.init(std.testing.allocator);
     defer ctx.deinit();
     const i64_ty = try ctx.typeInt(64);
-    const void_ty = try ctx.typeVoid();
-
-    {
-        const mod = try ctx.createModule("preserve_most_cc");
-        const func = try mod.createFunction("f", .preserve_most, &.{}, void_ty);
-        var fb = try FunctionBuilder.init(func);
-        _ = try fb.ret(null);
-        try expectUnsupported(mod);
-    }
 
     {
         const mod = try ctx.createModule("dynamic_alloca");

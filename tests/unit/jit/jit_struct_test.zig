@@ -414,3 +414,73 @@ test "a mask goes only when nothing reads the bits it clears" {
     defer gpa.free(printed);
     try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, printed, "and.i32"));
 }
+
+test "preserving conventions compile and keep their caller's values" {
+    if (builtin.cpu.arch != .x86_64 or builtin.os.tag == .windows) return error.SkipZigTest;
+
+    for ([_]u2{ 0, 2 }) |level| {
+        var ctx = try ir.Context.init(gpa);
+        defer ctx.deinit();
+        const module = try text.parseModule(gpa, &ctx,
+            \\func preserve_most @most(%a: i64, %b: i64) -> i64 {
+            \\entry:
+            \\  %r = sub.i64 %a, %b
+            \\  ret %r
+            \\}
+            \\func preserve_none @none(%a: i64, %b: i64) -> i64 {
+            \\entry:
+            \\  %r = mul.i64 %a, %b
+            \\  ret %r
+            \\}
+            \\func @f(%x: i64, %y: i64) -> i64 {
+            \\entry:
+            \\  %k = add.i64 %x, %y
+            \\  %m = call.i64 preserve_most @most(%x, %y)
+            \\  %n = call.i64 preserve_none @none(%m, %y)
+            \\  %r = add.i64 %n, %k
+            \\  ret %r
+            \\}
+        );
+        var jit = Jit.init(gpa);
+        defer jit.deinit();
+        try jit.addModule(module, .{ .opt_level = level });
+        const f: *const fn (i64, i64) callconv(.c) i64 = @ptrCast(@alignCast(jit.lookup("f").?));
+        try std.testing.expectEqual(@as(i64, 34), f(10, 3));
+    }
+}
+
+test "preserve_none tail calls run in constant stack space" {
+    if (builtin.cpu.arch != .x86_64 or builtin.os.tag == .windows) return error.SkipZigTest;
+
+    for ([_]u2{ 0, 2 }) |level| {
+        var ctx = try ir.Context.init(gpa);
+        defer ctx.deinit();
+        const module = try text.parseModule(gpa, &ctx,
+            \\func preserve_none @count(%n: i64, %total: i64) -> i64 {
+            \\entry:
+            \\  %zero = const.i64 0
+            \\  %done = icmp.eq.i64 %n, %zero
+            \\  brif %done, out, more
+            \\more:
+            \\  %one = const.i64 1
+            \\  %m = sub.i64 %n, %one
+            \\  %t = add.i64 %total, %one
+            \\  %r = call.i64 preserve_none tail @count(%m, %t)
+            \\  ret %r
+            \\out:
+            \\  ret %total
+            \\}
+            \\func @f(%n: i64) -> i64 {
+            \\entry:
+            \\  %zero = const.i64 0
+            \\  %r = call.i64 preserve_none @count(%n, %zero)
+            \\  ret %r
+            \\}
+        );
+        var jit = Jit.init(gpa);
+        defer jit.deinit();
+        try jit.addModule(module, .{ .opt_level = level });
+        const f: *const fn (i64) callconv(.c) i64 = @ptrCast(@alignCast(jit.lookup("f").?));
+        try std.testing.expectEqual(@as(i64, 10_000_000), f(10_000_000));
+    }
+}
