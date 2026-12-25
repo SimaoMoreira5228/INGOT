@@ -104,3 +104,19 @@ test "symbols without export are local" {
     try std.testing.expectEqual(ir.Linkage.local, module.findFunction("helper").?.linkage);
     try std.testing.expectEqual(ir.Linkage.exported, module.findFunction("entry").?.linkage);
 }
+
+test "thread data and thread operands mark globals thread-local" {
+    var ctx = try ir.Context.init(std.testing.allocator);
+    defer ctx.deinit();
+    const module = try qbe.importModule(std.testing.allocator, &ctx,
+        \\thread export data $mine = { w 1 }
+        \\export function w $read() {
+        \\@start
+        \\  %x =w loadw thread $theirs
+        \\  ret %x
+        \\}
+    );
+    try std.testing.expect(module.global_map.get("mine").?.thread_local);
+    try std.testing.expect(module.global_map.get("theirs").?.thread_local);
+    try std.testing.expect(module.global_map.get("theirs").?.is_extern);
+}

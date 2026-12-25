@@ -29,6 +29,11 @@ target aarch64 {
     sched: control, lat 1
     asm: "autiasp"
   }
+  inst MRS_TPIDR(rd: gpr) {
+    encode: 0xD53BD040 | rd@0:5
+    sched: alu, lat 4
+    asm: "mrs {rd:zreg}, TPIDR_EL0"
+  }
   inst RET() {
     encode: 0xD65F03C0
     sched: control, lat 1

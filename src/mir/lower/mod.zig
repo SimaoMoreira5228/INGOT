@@ -532,7 +532,7 @@ fn lowerInst(
                 .op = .global_addr,
                 .dst = dst,
                 .ty = ty,
-                .extra = .{ .symbol = global.name },
+                .extra = if (global.thread_local) .{ .tls_symbol = global.name } else .{ .symbol = global.name },
                 .source_loc = v.source_loc,
             };
         },

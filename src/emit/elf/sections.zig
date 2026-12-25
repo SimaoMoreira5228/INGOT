@@ -23,6 +23,7 @@ const shf_write: u64 = 0x1;
 const shf_alloc: u64 = 0x2;
 const shf_execinstr: u64 = 0x4;
 const shf_info_link: u64 = 0x40;
+const shf_tls: u64 = 0x400;
 
 pub const Layout = struct {
     headers_offset: usize,
@@ -77,6 +78,12 @@ pub const Layout = struct {
     rela_stackmaps_name_off: u32,
     rela_stackmaps_offset: usize,
     rela_stackmaps_bytes: usize,
+
+    tdata_section: u16,
+    tdata_name_off: u32,
+    tdata_offset: usize,
+    tdata_bytes: usize,
+    tdata_alignment: u32,
 
     rela_data_section: u16,
     rela_data_name_off: u32,
@@ -151,6 +158,22 @@ fn headerAt(layout: Layout, index: u16) usize {
 }
 
 pub fn write(out: []u8, layout: Layout) void {
+    if (layout.tdata_section != 0) {
+        putSectionHeader(
+            out,
+            headerAt(layout, layout.tdata_section),
+            layout.tdata_name_off,
+            1,
+            shf_alloc | shf_write | shf_tls,
+            layout.tdata_offset,
+            layout.tdata_bytes,
+            0,
+            0,
+            layout.tdata_alignment,
+            0,
+        );
+    }
+
     putSectionHeader(
         out,
         headerAt(layout, section_index.text),

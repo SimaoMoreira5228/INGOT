@@ -27,9 +27,18 @@ const PhiInfo = struct {
 pub fn lowerModule(module: *Module, ast: parser.Module, temp: std.mem.Allocator) Error!void {
     try lowerData(module, ast.data, temp);
     try createFunctions(module, ast.functions, temp);
+    try markThreadLocals(module, ast.thread_symbols);
 
     for (ast.functions) |func| {
         try lowerFunction(module, func, temp);
+    }
+}
+
+fn markThreadLocals(module: *Module, names: []const []const u8) Error!void {
+    const i8_ty = try module.ctx.typeInt(8);
+    for (names) |name| {
+        const global = module.global_map.get(name) orelse try module.createGlobal(name, i8_ty, true);
+        global.thread_local = true;
     }
 }
 

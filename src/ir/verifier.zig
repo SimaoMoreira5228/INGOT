@@ -59,6 +59,7 @@ pub const DefInfo = struct {
 };
 
 pub fn verifyModule(gpa: std.mem.Allocator, module: *Module) Error!void {
+    try verifyThreadLocals(module);
     if (module.alias_names.items.len == 0) return error.InvalidAliasClass;
     if (module.alias_names.items[0].len != 0) return error.InvalidAliasClass;
     if (module.alias_parents.items.len != module.alias_names.items.len) return error.InvalidAliasClass;
@@ -112,6 +113,17 @@ fn verifyCallingConvention(module: *Module, cc: ir.CallingConvention) Error!void
             }
         },
         else => {},
+    }
+}
+
+// NOTE: a static initializer cannot name a per-thread address, and `.tdata` takes no relocations here.
+fn verifyThreadLocals(module: *const ir.Module) Error!void {
+    for (module.globals.items) |global| {
+        if (global.thread_local and global.relocs.len != 0) return error.InvalidGlobalType;
+        for (global.relocs) |reloc| {
+            const target = module.global_map.get(reloc.symbol) orelse continue;
+            if (target.thread_local) return error.InvalidGlobalType;
+        }
     }
 }
 

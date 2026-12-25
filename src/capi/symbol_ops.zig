@@ -77,3 +77,9 @@ pub export fn ig_func_addr(builder: ?*capi.Builder, func: ?*Function) ?*Value {
     };
     return b.fb.globalAddr(symbol) catch null;
 }
+
+pub export fn ig_global_set_thread_local(global: ?*ir.Global, is_thread_local: c_int) Status {
+    const target = global orelse return .invalid_argument;
+    target.thread_local = is_thread_local != 0;
+    return .ok;
+}

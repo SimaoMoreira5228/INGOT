@@ -40,6 +40,7 @@ pub fn relocType(arch: Arch, kind: object_types.RelocKind) error{RelocationArchM
         .x86_64 => switch (kind) {
             .call32, .jump32 => r_x86_64_plt32,
             .pc32 => r_x86_64_pc32,
+            .x86_gottpoff => 22,
             else => error.RelocationArchMismatch,
         },
         .aarch64 => switch (kind) {
@@ -47,6 +48,8 @@ pub fn relocType(arch: Arch, kind: object_types.RelocKind) error{RelocationArchM
             .jump26 => r_aarch64_jump26,
             .adr_prel_pg_hi21 => r_aarch64_adr_prel_pg_hi21,
             .add_abs_lo12_nc => r_aarch64_add_abs_lo12_nc,
+            .aarch64_tlsie_page21 => 541,
+            .aarch64_tlsie_lo12 => 542,
             else => error.RelocationArchMismatch,
         },
         .riscv64 => switch (kind) {
@@ -56,6 +59,7 @@ pub fn relocType(arch: Arch, kind: object_types.RelocKind) error{RelocationArchM
             .riscv_call_plt => r_riscv_call_plt,
             .riscv_pcrel_hi20 => r_riscv_pcrel_hi20,
             .riscv_pcrel_lo12_i => r_riscv_pcrel_lo12_i,
+            .riscv_tls_got_hi20 => 21,
             else => error.RelocationArchMismatch,
         },
     };

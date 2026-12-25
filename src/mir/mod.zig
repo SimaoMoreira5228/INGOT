@@ -192,6 +192,7 @@ pub const Extra = union(enum) {
     atomic: AtomicExtra,
     alloca: AllocaInfo,
     symbol: []const u8,
+    tls_symbol: []const u8,
     call: CallTarget,
     edge: Edge,
     brif: BrIfInfo,

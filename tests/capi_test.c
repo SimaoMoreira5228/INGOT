@@ -311,6 +311,9 @@ int main(void) {
     assert(ig_layout_compute(IG_TARGET_AARCH64, members, 2, 0, 1, offsets, &record_size, &record_alignment) == IG_OK);
     assert(record_size == 16 && record_alignment == 8 && offsets[1] == 64);
 
+    ig_global *per_thread = ig_global_new(struct_mod, "per_thread", i64, 0);
+    assert(ig_global_set_thread_local(per_thread, 1) == IG_OK);
+
     ig_context_free(ctx);
     return 0;
 }

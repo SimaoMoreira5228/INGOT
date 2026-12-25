@@ -158,7 +158,7 @@ fn encodeGlobals(writer: *format.Writer, module: *ir.Module) !void {
         if (global.is_extern) flags |= 1;
         if (global.is_const) flags |= 2;
         flags |= @as(u8, @backingInt(global.linkage)) << 2;
-        try writer.writeU8(flags);
+        try writer.writeU8((flags) | @as(u8, @intFromBool(global.thread_local)) << 4);
 
         try writer.writeU32(global.alignment);
         if (global.init) |init_bytes| {
@@ -281,7 +281,8 @@ fn decodeGlobals(
         const ty = try format.readType(reader, ctx, 0);
 
         const flags = try reader.readU8();
-        const linkage_tag = flags >> 2;
+        const linkage_tag = (flags >> 2) & 3;
+        if (flags >> 5 != 0) return error.InvalidGlobalFlags;
         if (linkage_tag > @backingInt(ir.Linkage.weak)) return error.InvalidGlobalFlags;
         const alignment = try reader.readU32();
 
@@ -298,6 +299,7 @@ fn decodeGlobals(
         const global = try module.createGlobal(name, ty, (flags & 1) != 0);
         global.id = global_id;
         global.is_const = (flags & 2) != 0;
+        global.thread_local = (flags & 16) != 0;
         global.linkage = @fromBackingInt(@intCast(linkage_tag));
 
         const reloc_count = try reader.readCount(16);

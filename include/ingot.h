@@ -154,6 +154,7 @@ IG_API ig_status ig_global_set_linkage(ig_global *global, ig_linkage linkage);
 IG_API ig_status ig_global_set_initializer(ig_global *global, const void *bytes, size_t len);
 IG_API ig_status ig_global_add_reloc(ig_global *global, uint32_t offset, const char *symbol, int64_t addend);
 IG_API ig_status ig_global_set_const(ig_global *global, int is_const);
+IG_API ig_status ig_global_set_thread_local(ig_global *global, int is_thread_local);
 IG_API ig_status ig_global_set_alignment(ig_global *global, uint32_t alignment);
 
 IG_API ig_type *ig_type_void(ig_context *ctx);

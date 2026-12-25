@@ -215,6 +215,7 @@ pub const Parser = struct {
         if (eq(tok.text, "local")) return self.parseLinked(.local);
         if (eq(tok.text, "weak")) return self.parseLinked(.weak);
         if (eq(tok.text, "func")) return self.parseFunction();
+        if (eq(tok.text, "thread_local")) return self.parseThreadLocal();
         if (eq(tok.text, "struct")) return struct_parser_mod.parseLayout(self);
         if (eq(tok.text, "alias")) return self.parseAlias();
         if (eq(tok.text, "callconv")) return self.parseCallConv();
@@ -236,6 +237,14 @@ pub const Parser = struct {
             return error.UnexpectedToken;
         }
         return error.UnexpectedToken;
+    }
+
+    fn parseThreadLocal(self: *Parser) Error!void {
+        self.pos += 1;
+        const global_count = self.module.globals.items.len;
+        try self.parseTopLevel();
+        if (self.module.globals.items.len != global_count + 1) return error.InvalidGlobal;
+        self.module.globals.items[global_count].thread_local = true;
     }
 
     fn parseLinked(self: *Parser, linkage: ir.Linkage) Error!void {

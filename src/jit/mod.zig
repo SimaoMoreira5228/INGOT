@@ -134,7 +134,13 @@ pub const Jit = struct {
             data_base = @intFromPtr(memory.ptr);
         }
 
+        // NOTE: mapped code has no thread-local block of its own.
+        for (compiled.globals) |global| {
+            if (global.thread_local) return error.Unsupported;
+        }
+
         for (compiled.relocs) |reloc| {
+            if (reloc.kind.isThreadLocal()) return error.Unsupported;
             const memory = text_memory orelse return error.InvalidRelocation;
             const field_offset: usize = reloc.offset;
             if (field_offset > compiled.text.len or compiled.text.len - field_offset < 4) {

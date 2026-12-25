@@ -220,8 +220,23 @@ pub fn emitStore(ctx: anytype, inst: mir.Inst) !void {
     }
 }
 
+fn emitThreadLocalAddr(ctx: anytype, dst: mir.VReg, symbol: []const u8) !void {
+    const location = try ctx.gprLocation(dst);
+    const target: encode.Reg = location orelse R.x16;
+    const page = std.math.cast(u32, ctx.enc.len()) orelse return error.OutputTooLarge;
+    try encode.encode_ADRP(ctx.enc, R.x17, 0, 0);
+    try ctx.relocs.append(ctx.gpa, .{ .offset = page, .symbol = symbol, .kind = .aarch64_tlsie_page21, .addend = 0 });
+    const low = std.math.cast(u32, ctx.enc.len()) orelse return error.OutputTooLarge;
+    try encode.encode_LDR64rt(ctx.enc, R.x17, R.x17, 0);
+    try ctx.relocs.append(ctx.gpa, .{ .offset = low, .symbol = symbol, .kind = .aarch64_tlsie_lo12, .addend = 0 });
+    try encode.encode_MRS_TPIDR(ctx.enc, target);
+    try encode.encode_ADD64rr(ctx.enc, target, target, R.x17);
+    if (location == null) try ctx.storeRaw(dst, target);
+}
+
 pub fn emitGlobalAddr(ctx: anytype, inst: mir.Inst) !void {
     const dst = inst.dst orelse return error.MissingSlot;
+    if (inst.extra == .tls_symbol) return emitThreadLocalAddr(ctx, dst, inst.extra.tls_symbol);
     const symbol = switch (inst.extra) {
         .symbol => |s| s,
         else => return error.Unsupported,

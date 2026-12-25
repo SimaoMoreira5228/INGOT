@@ -138,7 +138,7 @@ pub fn emitObjectBytesForArchFormat(
     // NOTE: the RDI writer has no data relocations, so dropping them silently would produce a wrong image.
     if (format == .rdi) {
         for (compiled.globals) |global| {
-            if (global.relocs.len > 0) return error.Unsupported;
+            if (global.relocs.len > 0 or global.thread_local) return error.Unsupported;
         }
     }
 

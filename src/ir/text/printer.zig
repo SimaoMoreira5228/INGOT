@@ -614,6 +614,7 @@ pub const Printer = struct {
     fn writeGlobal(self: *Printer, global: *ir.Global, indent: usize) !void {
         try self.writeSpaces(indent);
         try self.writeLinkage(global.linkage);
+        if (global.thread_local) try self.write("thread_local ");
         if (global.is_const) try self.write("const ");
         if (global.is_extern) {
             try self.write("extern ");

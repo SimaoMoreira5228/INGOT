@@ -354,7 +354,11 @@ pub fn emitCoff64ForArch(
 ) Error![]u8 {
     try validateArch(arch);
 
+    for (globals) |global| {
+        if (global.thread_local) return error.Unsupported;
+    }
     for (relocs) |reloc| {
+        if (reloc.kind.isThreadLocal()) return error.Unsupported;
         try validateReloc(arch, reloc, text.len);
     }
 

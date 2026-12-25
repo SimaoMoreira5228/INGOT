@@ -362,3 +362,19 @@ entry:
   %r = add.i64 %a, %b
   ret %r
 }
+
+thread_local global @per_thread: i64 = 5, align 8
+thread_local extern @outside_thread: i64
+
+func @bump_per_thread() -> i64 {
+entry:
+  %p = global.addr @per_thread
+  %q = global.addr @outside_thread
+  %a = load.i64 %p, align 8
+  %one = const.i64 1
+  %b = add.i64 %a, %one
+  store.i64 %p, %b, align 8
+  %c = load.i64 %q, align 8
+  %r = add.i64 %b, %c
+  ret %r
+}

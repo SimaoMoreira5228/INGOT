@@ -7,6 +7,7 @@ const elf_sections = @import("sections.zig");
 const gnu_property = @import("gnu_property.zig");
 const elf_stackmaps = @import("stackmaps.zig");
 const elf_data_relocs = @import("data_relocs.zig");
+const elf_tls = @import("tls.zig");
 const target = @import("target.zig");
 const symbols_mod = @import("symbols.zig");
 const ElfSym = symbols_mod.ElfSym;
@@ -190,7 +191,13 @@ pub fn emitElf64ForArchDebugStackmaps(
         stackmaps_section = next_section;
         next_section += 2;
     }
-    const data_relocs = try elf_data_relocs.collect(arena, globals);
+    const split = try elf_tls.split(arena, data, globals);
+    var tdata_section: u16 = 0;
+    if (split.thread_data.len > 0) {
+        tdata_section = next_section;
+        next_section += 1;
+    }
+    const data_relocs = try elf_data_relocs.collect(arena, split.globals);
     var rela_data_section: u16 = 0;
     if (data_relocs.len > 0) {
         rela_data_section = next_section;
@@ -264,9 +271,9 @@ pub fn emitElf64ForArchDebugStackmaps(
         }
     }
     var defined = std.StringHashMap(u32).init(arena);
-    try appendDefinedSymbols(&symbols, &defined, arena, functions, globals, .locals);
+    try appendDefinedSymbols(&symbols, &defined, arena, functions, split.globals, tdata_section, .locals);
     const first_global_symbol: u32 = @intCast(symbols.items.len);
-    try appendDefinedSymbols(&symbols, &defined, arena, functions, globals, .non_locals);
+    try appendDefinedSymbols(&symbols, &defined, arena, functions, split.globals, tdata_section, .non_locals);
 
     var undefined_symbols = std.StringHashMap(u32).init(arena);
     for (relocs, 0..) |reloc, i| {
@@ -283,7 +290,7 @@ pub fn emitElf64ForArchDebugStackmaps(
         const index: u32 = @intCast(symbols.items.len);
         try symbols.append(arena, .{
             .name = reloc.symbol,
-            .info = 0x10,
+            .info = if (reloc.kind.isThreadLocal()) 0x16 else 0x10,
             .shndx = 0,
             .value = 0,
             .size = 0,
@@ -344,6 +351,10 @@ pub fn emitElf64ForArchDebugStackmaps(
         try appendName(&shstrtab, arena, elf_data_relocs.section_name)
     else
         0;
+    const tdata_name_off = if (split.thread_data.len > 0)
+        try appendName(&shstrtab, arena, elf_tls.section_name)
+    else
+        0;
     const property_name_off = if (property_note != null)
         try appendName(&shstrtab, arena, gnu_property.section_name)
     else
@@ -377,7 +388,7 @@ pub fn emitElf64ForArchDebugStackmaps(
     const rela_text_offset = try alignUp(try addSize(text_offset, text.len), 8);
     const rela_text_bytes = try mulSize(relocs.len, rela_size);
     const data_offset = try alignUp(try addSize(rela_text_offset, rela_text_bytes), 16);
-    const traps_offset = try alignUp(try addSize(data_offset, data.len), 8);
+    const traps_offset = try alignUp(try addSize(data_offset, split.data.len), 8);
     const traps_bytes = try mulSize(traps.len, trap_entry_size);
     const rela_traps_offset = try alignUp(try addSize(traps_offset, traps_bytes), 8);
     const rela_traps_bytes = try mulSize(traps.len, rela_size);
@@ -404,6 +415,11 @@ pub fn emitElf64ForArchDebugStackmaps(
     if (data_relocs.len > 0) {
         rela_data_offset = try alignUp(after_debug, 8);
         after_debug = try addSize(rela_data_offset, rela_data_bytes);
+    }
+    var tdata_offset: usize = 0;
+    if (split.thread_data.len > 0) {
+        tdata_offset = try alignUp(after_debug, split.thread_alignment);
+        after_debug = try addSize(tdata_offset, split.thread_data.len);
     }
     var property_offset: usize = 0;
     var property_bytes: usize = 0;
@@ -478,8 +494,11 @@ pub fn emitElf64ForArchDebugStackmaps(
     if (text.len > 0) {
         @memcpy(out[text_offset..][0..text.len], text);
     }
-    if (data.len > 0) {
-        @memcpy(out[data_offset..][0..data.len], data);
+    if (split.data.len > 0) {
+        @memcpy(out[data_offset..][0..split.data.len], split.data);
+    }
+    if (split.thread_data.len > 0) {
+        @memcpy(out[tdata_offset..][0..split.thread_data.len], split.thread_data);
     }
     if (eh_frame_bytes > 0) {
         @memcpy(out[eh_frame_offset..][0..eh_frame_bytes], eh_frame_data.items);
@@ -604,6 +623,11 @@ pub fn emitElf64ForArchDebugStackmaps(
         .gnu_stack_name_off = gnu_stack_name_off,
         .stackmaps_name_off = stackmaps_name_off,
         .has_stackmaps = has_stackmaps,
+        .tdata_section = tdata_section,
+        .tdata_name_off = tdata_name_off,
+        .tdata_offset = tdata_offset,
+        .tdata_bytes = split.thread_data.len,
+        .tdata_alignment = split.thread_alignment,
         .rela_data_section = rela_data_section,
         .rela_data_name_off = rela_data_name_off,
         .rela_data_offset = rela_data_offset,
@@ -619,7 +643,7 @@ pub fn emitElf64ForArchDebugStackmaps(
         .rela_text_offset = rela_text_offset,
         .rela_text_bytes = rela_text_bytes,
         .data_offset = data_offset,
-        .data_bytes = data.len,
+        .data_bytes = split.data.len,
         .traps_offset = traps_offset,
         .traps_bytes = traps_bytes,
         .rela_traps_offset = rela_traps_offset,

@@ -126,3 +126,36 @@ test "a variadic function reads what a C caller passed" {
         try std.testing.expectEqual(@as(f64, 111.5), entry(100, @as(i64, 9), @as(f64, 2.5)));
     }
 }
+
+test "thread-local globals round-trip and are refused where they cannot work" {
+    var ctx = try ir.Context.init(gpa);
+    defer ctx.deinit();
+    const module = try text.parseModule(gpa, &ctx,
+        \\thread_local global @counter: i64 = 1, align 8
+        \\func @read() -> i64 {
+        \\entry:
+        \\  %p = global.addr @counter
+        \\  %v = load.i64 %p, align 8
+        \\  ret %v
+        \\}
+    );
+
+    const bytes = try binary.encodeModule(gpa, module);
+    defer gpa.free(bytes);
+    var second = try ir.Context.init(gpa);
+    defer second.deinit();
+    const decoded = try binary.decodeModule(gpa, &second, bytes);
+    try std.testing.expect(decoded.global_map.get("counter").?.thread_local);
+
+    var jit = Jit.init(gpa);
+    defer jit.deinit();
+    try std.testing.expectError(error.Unsupported, jit.addModule(module, .{}));
+
+    var third = try ir.Context.init(gpa);
+    defer third.deinit();
+    const pointed = text.parseModule(gpa, &third,
+        \\thread_local global @counter: i64 = 1, align 8
+        \\global @table: i64 = 0, reloc(0, @counter)
+    );
+    try std.testing.expectError(error.InvalidGlobalType, pointed);
+}

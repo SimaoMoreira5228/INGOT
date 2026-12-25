@@ -211,6 +211,17 @@ pub const RelocKind = enum {
     riscv_call_plt,
     riscv_pcrel_hi20,
     riscv_pcrel_lo12_i,
+    x86_gottpoff,
+    aarch64_tlsie_page21,
+    aarch64_tlsie_lo12,
+    riscv_tls_got_hi20,
+
+    pub fn isThreadLocal(self: RelocKind) bool {
+        return switch (self) {
+            .x86_gottpoff, .aarch64_tlsie_page21, .aarch64_tlsie_lo12, .riscv_tls_got_hi20 => true,
+            else => false,
+        };
+    }
 };
 
 pub const Reloc = struct {
@@ -224,6 +235,7 @@ pub const Reloc = struct {
 pub const GlobalInfo = struct {
     name: []const u8,
     linkage: ir.Linkage = .exported,
+    thread_local: bool = false,
     relocs: []const ir.GlobalReloc = &.{},
     offset: u32,
     size: u32,

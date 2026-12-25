@@ -47,6 +47,7 @@ pub fn appendDefinedSymbols(
     arena: std.mem.Allocator,
     functions: []const FunctionInfo,
     globals: []const GlobalInfo,
+    tdata_section: u16,
     pass: SymbolPass,
 ) !void {
     for (functions) |func| {
@@ -63,8 +64,8 @@ pub fn appendDefinedSymbols(
         if ((global.linkage == .local) != (pass == .locals)) continue;
         try appendDefinedSymbol(symbols, defined, arena, .{
             .name = global.name,
-            .info = symbolInfo(global.linkage, 1),
-            .shndx = section_index.data,
+            .info = symbolInfo(global.linkage, if (global.thread_local) 6 else 1),
+            .shndx = if (global.thread_local) tdata_section else section_index.data,
             .value = global.offset,
             .size = global.size,
         });

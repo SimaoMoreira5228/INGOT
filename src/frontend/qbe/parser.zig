@@ -92,6 +92,7 @@ pub const Data = struct {
 };
 
 pub const Module = struct {
+    thread_symbols: []const []const u8 = &.{},
     functions: []const Function,
     data: []const Data,
 };
@@ -100,6 +101,7 @@ const Parser = struct {
     alloc: std.mem.Allocator,
     tokens: []const Token,
     pos: usize = 0,
+    thread_symbols: std.ArrayList([]const u8) = .empty,
 
     fn atEnd(self: *const Parser) bool {
         return self.peek().kind == .eof;
@@ -130,6 +132,13 @@ const Parser = struct {
     }
 };
 
+// NOTE: `thread $name` marks a use of a per-thread symbol, which may be defined in another file.
+fn parseThreadData(p: *Parser, alloc: std.mem.Allocator, exported: bool, data: *std.ArrayList(Data)) Error!void {
+    try p.expectKeyword("data");
+    try parseData(p, alloc, exported, data);
+    try p.thread_symbols.append(alloc, data.items[data.items.len - 1].name);
+}
+
 pub fn parseModule(alloc: std.mem.Allocator, tokens: []const Token) Error!Module {
     var p = Parser{ .alloc = alloc, .tokens = tokens };
     var functions: std.ArrayList(Function) = .empty;
@@ -145,7 +154,9 @@ pub fn parseModule(alloc: std.mem.Allocator, tokens: []const Token) Error!Module
             if (decl.kind != .ident) return error.UnexpectedToken;
             _ = p.next();
 
-            if (syntax.eq(decl.text, "function")) {
+            if (syntax.eq(decl.text, "thread")) {
+                try parseThreadData(&p, alloc, true, &data);
+            } else if (syntax.eq(decl.text, "function")) {
                 try parseFunction(&p, alloc, true, &functions);
             } else if (syntax.eq(decl.text, "data")) {
                 try parseData(&p, alloc, true, &data);
@@ -155,6 +166,12 @@ pub fn parseModule(alloc: std.mem.Allocator, tokens: []const Token) Error!Module
             continue;
         }
 
+        if (syntax.eq(tok.text, "thread")) {
+            const exported = syntax.eq(p.peek().text, "export");
+            if (exported) _ = p.next();
+            try parseThreadData(&p, alloc, exported, &data);
+            continue;
+        }
         if (syntax.eq(tok.text, "function")) {
             try parseFunction(&p, alloc, false, &functions);
             continue;
@@ -177,6 +194,7 @@ pub fn parseModule(alloc: std.mem.Allocator, tokens: []const Token) Error!Module
 
     return .{
         .functions = try functions.toOwnedSlice(alloc),
+        .thread_symbols = p.thread_symbols.items,
         .data = try data.toOwnedSlice(alloc),
     };
 }
@@ -524,6 +542,13 @@ fn parseOperand(p: *Parser) Error!Operand {
         .global => {
             _ = p.next();
             return .{ .global = tok.text };
+        },
+        .ident => {
+            if (!syntax.eq(tok.text, "thread")) return error.UnexpectedToken;
+            _ = p.next();
+            const name = try p.expect(.global);
+            try p.thread_symbols.append(p.alloc, name.text);
+            return .{ .global = name.text };
         },
         .number => {
             _ = p.next();

@@ -329,8 +329,25 @@ pub fn emitStore(ctx: anytype, inst: mir.Inst) !void {
     try emitStoreBits(ctx, addr, .rax, ty);
 }
 
+// NOTE: initial-exec. The thread pointer sits at %fs:0, and the linker may relax the offset to a constant.
+fn emitThreadLocalAddr(ctx: anytype, dst: mir.VReg, symbol: []const u8) !void {
+    const location = try ctx.gprLocation(dst);
+    const target: encode.Reg = location orelse .rax;
+    try encode.encode_XOR32rr(ctx.enc, target, target);
+    try encode.encode_MOV64rm_fs(ctx.enc, target, .{ .base = target, .disp = 0 });
+    try encode.encode_ADD64rip(ctx.enc, target, 0);
+    try ctx.relocs.append(ctx.gpa, .{
+        .offset = std.math.cast(u32, ctx.enc.len() - 4) orelse return error.OutputTooLarge,
+        .symbol = symbol,
+        .kind = .x86_gottpoff,
+        .addend = -4,
+    });
+    if (location == null) try ctx.storeRaw(dst, target);
+}
+
 pub fn emitGlobalAddr(ctx: anytype, inst: mir.Inst) !void {
     const dst = inst.dst orelse return error.MissingSlot;
+    if (inst.extra == .tls_symbol) return emitThreadLocalAddr(ctx, dst, inst.extra.tls_symbol);
     const symbol = switch (inst.extra) {
         .symbol => |s| s,
         else => return error.Unsupported,
