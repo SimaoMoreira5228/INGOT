@@ -1,13 +1,7 @@
 const std = @import("std");
 const mir = @import("../mir/mod.zig");
+const mir_flow = @import("../mir/flow.zig");
 const mir_analysis = @import("../mir/analysis.zig");
-
-const Flow = struct {
-    use_set: []bool,
-    def_set: []bool,
-    live_in: []bool,
-    live_out: []bool,
-};
 
 const DefRef = struct {
     block: u32,
@@ -158,112 +152,6 @@ fn successorsOf(block: *const mir.Block) Successors {
     return result;
 }
 
-fn markUse(flow: *Flow, defined: []const bool, vreg: mir.VReg, vcount: usize) void {
-    if (vreg >= vcount) return;
-    if (!defined[vreg]) {
-        flow.use_set[vreg] = true;
-    }
-}
-
-fn collectFlows(arena: std.mem.Allocator, func: *const mir.Function) ![]Flow {
-    const vcount = func.vregs.len;
-    const flows = try arena.alloc(Flow, func.blocks.len);
-
-    for (func.blocks, 0..) |block, block_index| {
-        const use_set = try arena.alloc(bool, vcount);
-        @memset(use_set, false);
-        const def_set = try arena.alloc(bool, vcount);
-        @memset(def_set, false);
-        const live_in = try arena.alloc(bool, vcount);
-        @memset(live_in, false);
-        const live_out = try arena.alloc(bool, vcount);
-        @memset(live_out, false);
-        const defined = try arena.alloc(bool, vcount);
-        @memset(defined, false);
-
-        var flow = Flow{
-            .use_set = use_set,
-            .def_set = def_set,
-            .live_in = live_in,
-            .live_out = live_out,
-        };
-
-        for (block.params) |param| {
-            if (param >= vcount) return error.MissingSlot;
-            def_set[param] = true;
-            defined[param] = true;
-        }
-
-        for (block.insts) |inst| {
-            for (inst.operands) |operand| {
-                markUse(&flow, defined, operand, vcount);
-            }
-            if (inst.addr_index) |index| {
-                markUse(&flow, defined, index, vcount);
-            }
-            switch (inst.extra) {
-                .call => |target| switch (target) {
-                    .indirect => |vreg| markUse(&flow, defined, vreg, vcount),
-                    .symbol => {},
-                },
-                .edge => |edge| {
-                    for (edge.args) |arg| {
-                        markUse(&flow, defined, arg, vcount);
-                    }
-                },
-                .brif => |info| {
-                    for (info.then_edge.args) |arg| {
-                        markUse(&flow, defined, arg, vcount);
-                    }
-                    for (info.else_edge.args) |arg| {
-                        markUse(&flow, defined, arg, vcount);
-                    }
-                },
-                else => {},
-            }
-            if (inst.dst) |dst| {
-                if (dst >= vcount) return error.MissingSlot;
-                def_set[dst] = true;
-                defined[dst] = true;
-            }
-        }
-
-        flows[block_index] = flow;
-    }
-    return flows;
-}
-
-fn solveFlows(func: *const mir.Function, flows: []Flow) !void {
-    const vcount = func.vregs.len;
-    var changed = true;
-    while (changed) {
-        changed = false;
-        for (func.blocks, 0..) |block, block_index| {
-            const flow = &flows[block_index];
-            @memset(flow.live_out, false);
-
-            const succs = successorsOf(&block);
-            for (succs.targets[0..succs.len]) |target| {
-                if (target >= func.blocks.len) return error.InvalidBlock;
-                const target_flow = &flows[target];
-                for (0..vcount) |v| {
-                    if (target_flow.live_in[v]) {
-                        flow.live_out[v] = true;
-                    }
-                }
-            }
-
-            for (0..vcount) |v| {
-                const next_in = flow.use_set[v] or (flow.live_out[v] and !flow.def_set[v]);
-                if (next_in != flow.live_in[v]) {
-                    flow.live_in[v] = next_in;
-                    changed = true;
-                }
-            }
-        }
-    }
-}
-
 fn addLiveUses(inst: *const mir.Inst, live: []bool, vcount: usize) void {
     for (inst.operands) |operand| {
         if (operand < vcount) live[operand] = true;
@@ -298,14 +186,14 @@ fn addLiveUses(inst: *const mir.Inst, live: []bool, vcount: usize) void {
 fn buildInterference(
     arena: std.mem.Allocator,
     func: *const mir.Function,
-    flows: []const Flow,
+    flows: []const mir_flow.BlockFlow,
     interference: *Interference,
 ) !void {
     const vcount = func.vregs.len;
     const live = try arena.alloc(bool, vcount);
 
     for (func.blocks, 0..) |block, block_index| {
-        @memcpy(live, flows[block_index].live_out);
+        flows[block_index].live_out.expand(live);
 
         var inst_index = block.insts.len;
         while (inst_index > 0) {
@@ -615,8 +503,7 @@ pub fn coalesce(arena: std.mem.Allocator, func: *mir.Function) ![]mir.VReg {
     }
     if (vcount == 0) return representative;
 
-    const flows = try collectFlows(arena, func);
-    try solveFlows(func, flows);
+    const flows = try mir_flow.computeFlows(arena, func, .{});
     var interference = try Interference.init(arena, vcount);
     try buildInterference(arena, func, flows, &interference);
 

@@ -1,7 +1,7 @@
 const std = @import("std");
 const mir = @import("../mir/mod.zig");
 const sched_model = @import("model.zig");
-const sched_flow = @import("flow.zig");
+const sched_flow = @import("../mir/flow.zig");
 
 const Bits = sched_flow.Bits;
 const no_unit: u32 = std.math.maxInt(u32);
@@ -150,7 +150,7 @@ fn collectUseCounts(arena: std.mem.Allocator, func: *const mir.Function) ![]u32 
     for (func.blocks) |block| {
         for (block.insts) |inst| {
             var sink = CountSink{ .counts = counts };
-            try sched_flow.visitUses(inst, &sink);
+            try sched_flow.visitUses(inst, .{ .alloca_uses = true }, &sink);
         }
     }
     return counts;
@@ -253,7 +253,7 @@ fn buildUnits(
                 .arena = arena,
                 .vcount = func.vregs.len,
             };
-            try sched_flow.visitUses(part, &sink);
+            try sched_flow.visitUses(part, .{ .alloca_uses = true }, &sink);
             const sched = model.schedule(&part);
             latency += @max(@as(u32, sched.latency), 1);
         }
@@ -354,7 +354,7 @@ fn initPressure(
     @memset(rem_uses, 0);
     for (block.insts) |inst| {
         var sink = CountSink{ .counts = rem_uses };
-        try sched_flow.visitUses(inst, &sink);
+        try sched_flow.visitUses(inst, .{ .alloca_uses = true }, &sink);
     }
 
     var state = PressureState{
@@ -422,7 +422,7 @@ fn applyUnit(
     while (offset < unit.count) : (offset += 1) {
         const inst = block.insts[unit.start + offset];
         var sink = ApplySink{ .state = state };
-        try sched_flow.visitUses(inst, &sink);
+        try sched_flow.visitUses(inst, .{ .alloca_uses = true }, &sink);
         if (inst.dst) |dst| {
             if (dst < state.live_flag.len and !state.ignored[dst] and !state.live_flag[dst]) {
                 if (state.rem_uses[dst] > 0 or state.live_out.has(dst)) {
@@ -629,7 +629,7 @@ pub fn schedule(
     }
     const use_counts = try collectUseCounts(arena, func);
     const ignored = try collectIgnored(arena, func, use_counts);
-    const flows = try sched_flow.computeFlows(arena, func);
+    const flows = try sched_flow.computeFlows(arena, func, .{ .alloca_uses = true });
     var changed = false;
     for (func.blocks, 0..) |*block, block_index| {
         if (try scheduleBlock(

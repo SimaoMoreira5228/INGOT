@@ -16,20 +16,42 @@ const Site = struct {
     active: bool = true,
 };
 
-fn sameSiteKey(a: Access, b: Access) bool {
-    if (a.mem.alias_class != b.mem.alias_class) return false;
-    if (a.mem.scope != b.mem.scope) return false;
-    if (a.mem.scope_kind != b.mem.scope_kind) return false;
-    if (a.root.kind != b.root.kind) return false;
-    if (a.root.id != b.root.id) return false;
-    if (a.offset == null or b.offset == null) return false;
-    if (a.offset.? != b.offset.?) return false;
-    if (a.size == null or b.size == null) return false;
-    return a.size.? == b.size.?;
-}
+// NOTE: loads with equal keys read the same bytes as the same type.
+const Key = struct {
+    alias_class: u32,
+    scope: u32,
+    scope_kind: ir.ScopeKind,
+    root_kind: memory_ssa.RootKind,
+    root_id: u64,
+    offset: i128,
+    size: u32,
+    ty: *const ir.Type,
 
-fn sameSiteType(a: *const Value, b: *const Value) bool {
-    return a.ty.eql(b.ty);
+    fn of(site: Site) Key {
+        return .{
+            .alias_class = site.access.mem.alias_class,
+            .scope = site.access.mem.scope,
+            .scope_kind = site.access.mem.scope_kind,
+            .root_kind = site.access.root.kind,
+            .root_id = site.access.root.id,
+            .offset = site.access.offset.?,
+            .size = site.access.size.?,
+            .ty = site.value.ty,
+        };
+    }
+};
+
+// NOTE: a farther dominating load has nothing to offer over the nearest, since every path from it to the
+// target goes through the nearest one. So each load is queried against one other.
+fn nearestSource(sites: []const Site, group: []const usize, dom: *const Dominators, target: usize) ?usize {
+    var best: ?usize = null;
+    for (group) |index| {
+        const candidate = sites[index];
+        if (index == target or !candidate.active or candidate.block == sites[target].block) continue;
+        if (!dom.dominates(candidate.block, sites[target].block)) continue;
+        if (best == null or dom.dominates(sites[best.?].block, candidate.block)) best = index;
+    }
+    return best;
 }
 
 fn valueDominates(dom: *const Dominators, value: *const Value, block: *const Block) bool {
@@ -106,58 +128,48 @@ pub fn hoistLoads(temp: std.mem.Allocator, func: *ir.Function) !bool {
     }
     if (sites.items.len < 2) return false;
 
+    var groups: std.AutoArrayHashMapUnmanaged(Key, std.ArrayList(usize)) = .empty;
+    defer {
+        for (groups.values()) |*group| group.deinit(temp);
+        groups.deinit(temp);
+    }
+    for (sites.items, 0..) |site, index| {
+        const entry = try groups.getOrPut(temp, Key.of(site));
+        if (!entry.found_existing) entry.value_ptr.* = .empty;
+        try entry.value_ptr.append(temp, index);
+    }
+
     var changed = false;
 
-    var forwarding_progress = true;
-    while (forwarding_progress) {
-        forwarding_progress = false;
-        for (sites.items, 0..) |*source, i| {
-            if (!source.active) continue;
-            for (sites.items, 0..) |*target, j| {
-                if (i == j or !target.active) continue;
-                if (source.block == target.block) continue;
-                if (!sameSiteKey(source.access, target.access)) continue;
-                if (!sameSiteType(source.value, target.value)) continue;
-                if (!dom.dominates(source.block, target.block)) continue;
-                const clobbered = try memory_ssa.pathHasClobber(
-                    temp,
-                    func,
-                    source.block,
-                    source.value,
-                    target.block,
-                    target.value,
-                    target.access,
-                );
-                if (clobbered) continue;
-                func.replaceAllUses(target.value, source.value);
-                try removed.append(temp, target.value);
-                target.active = false;
-                forwarding_progress = true;
-                changed = true;
-            }
+    var paths = memory_ssa.Paths{ .gpa = temp };
+    for (groups.values()) |group| {
+        for (group.items) |index| {
+            const target = &sites.items[index];
+            const found = nearestSource(sites.items, group.items, &dom, index) orelse continue;
+            const source = sites.items[found];
+            const clobbered = try paths.hasClobber(
+                func,
+                source.block,
+                source.value,
+                target.block,
+                target.value,
+                target.access,
+            );
+            if (clobbered) continue;
+            func.replaceAllUses(target.value, source.value);
+            try removed.append(temp, target.value);
+            target.active = false;
+            changed = true;
         }
     }
 
-    const group_visited = try temp.alloc(bool, sites.items.len);
-    defer temp.free(group_visited);
-    @memset(group_visited, false);
-
-    for (sites.items, 0..) |*first, i| {
-        if (!first.active or group_visited[i]) continue;
+    for (groups.values()) |*all| {
         var group: std.ArrayList(usize) = .empty;
         defer group.deinit(temp);
-        try group.append(temp, i);
-        for (sites.items[i + 1 ..], i + 1..) |*other, j| {
-            if (!other.active) continue;
-            if (!sameSiteKey(first.access, other.access)) continue;
-            if (!sameSiteType(first.value, other.value)) continue;
-            try group.append(temp, j);
+        for (all.items) |index| {
+            if (sites.items[index].active) try group.append(temp, index);
         }
-        if (group.items.len < 2) {
-            group_visited[i] = true;
-            continue;
-        }
-        for (group.items) |index| group_visited[index] = true;
+        if (group.items.len < 2) continue;
 
         var site_blocks: std.ArrayList(*Block) = .empty;
         defer site_blocks.deinit(temp);
@@ -189,8 +201,7 @@ pub fn hoistLoads(temp: std.mem.Allocator, func: *ir.Function) !bool {
         var blocked = false;
         for (group.items) |index| {
             const site = sites.items[index];
-            const clobbered = try memory_ssa.pathHasClobber(
-                temp,
+            const clobbered = try paths.hasClobber(
                 func,
                 common,
                 null,

@@ -9,6 +9,9 @@ pub const Dominators = struct {
     idom: []u32,
     order: []u32,
     entry_id: u32,
+    // NOTE: when a walk of the dominator tree enters and leaves each block, which decides dominance at once.
+    enter: []u32,
+    leave: []u32,
 
     pub const none: u32 = std.math.maxInt(u32);
 
@@ -116,17 +119,27 @@ pub const Dominators = struct {
             }
         }
 
+        const enter = try alloc.alloc(u32, count);
+        errdefer alloc.free(enter);
+        const leave = try alloc.alloc(u32, count);
+        errdefer alloc.free(leave);
+        try numberTree(alloc, idom, order, entry_id, enter, leave);
+
         return .{
             .alloc = alloc,
             .idom = idom,
             .order = order,
             .entry_id = entry_id,
+            .enter = enter,
+            .leave = leave,
         };
     }
 
     pub fn deinit(self: *Dominators) void {
         self.alloc.free(self.idom);
         self.alloc.free(self.order);
+        self.alloc.free(self.enter);
+        self.alloc.free(self.leave);
         self.* = undefined;
     }
 
@@ -147,16 +160,51 @@ pub const Dominators = struct {
         if (a >= self.idom.len or b >= self.idom.len) return false;
         if (self.idom[a] == none or self.idom[b] == none) return false;
 
-        var current = b;
-        while (true) {
-            if (current == a) return true;
-            if (current == self.entry_id) return false;
-            const parent = self.idom[current];
-            if (parent == current or parent == none) return false;
-            current = parent;
-        }
+        return self.enter[a] <= self.enter[b] and self.leave[b] <= self.leave[a];
     }
 };
+
+fn numberTree(
+    alloc: std.mem.Allocator,
+    idom: []const u32,
+    order: []const u32,
+    entry_id: u32,
+    enter: []u32,
+    leave: []u32,
+) !void {
+    // NOTE: the children of each block as a list threaded through `next`.
+    const first = try alloc.alloc(u32, idom.len);
+    defer alloc.free(first);
+    const next = try alloc.alloc(u32, idom.len);
+    defer alloc.free(next);
+    @memset(first, Dominators.none);
+    for (order) |block| {
+        if (block == entry_id or idom[block] == Dominators.none) continue;
+        next[block] = first[idom[block]];
+        first[idom[block]] = block;
+    }
+    @memset(enter, 0);
+    @memset(leave, 0);
+
+    var path: std.ArrayList(u32) = .empty;
+    defer path.deinit(alloc);
+    try path.append(alloc, entry_id);
+    var clock: u32 = 0;
+    enter[entry_id] = clock;
+    while (path.items.len > 0) {
+        const block = path.items[path.items.len - 1];
+        const child = first[block];
+        clock += 1;
+        if (child == Dominators.none) {
+            leave[block] = clock;
+            _ = path.pop();
+            continue;
+        }
+        first[block] = next[child];
+        enter[child] = clock;
+        try path.append(alloc, child);
+    }
+}
 
 const Frame = struct {
     block: *Block,

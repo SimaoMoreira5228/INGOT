@@ -1,5 +1,5 @@
 const std = @import("std");
-const mir = @import("../mir/mod.zig");
+const mir = @import("mod.zig");
 const ssa_flow = @import("../regalloc/ssa/flow.zig");
 
 pub const Bits = ssa_flow.Bits;
@@ -28,15 +28,20 @@ const FlowSink = struct {
     }
 };
 
-pub fn visitUses(inst: mir.Inst, sink: anytype) !void {
+pub const Options = struct {
+    // NOTE: whether an access through `addr_alloca` keeps that register live.
+    alloca_uses: bool = false,
+};
+
+pub fn visitUses(inst: mir.Inst, options: Options, sink: anytype) !void {
     for (inst.operands) |operand| {
         try sink.use(operand);
     }
     if (inst.addr_index) |index| {
         try sink.use(index);
     }
-    if (inst.addr_alloca) |alloca_vreg| {
-        try sink.use(alloca_vreg);
+    if (options.alloca_uses) {
+        if (inst.addr_alloca) |alloca_vreg| try sink.use(alloca_vreg);
     }
     switch (inst.extra) {
         .call => |target| switch (target) {
@@ -52,7 +57,8 @@ pub fn visitUses(inst: mir.Inst, sink: anytype) !void {
     }
 }
 
-pub fn computeFlows(arena: std.mem.Allocator, func: *const mir.Function) ![]BlockFlow {
+// NOTE: liveness per block, as bit sets so that functions with many blocks and registers stay affordable.
+pub fn computeFlows(arena: std.mem.Allocator, func: *const mir.Function, options: Options) ![]BlockFlow {
     const vcount = func.vregs.len;
     const flows = try arena.alloc(BlockFlow, func.blocks.len);
     for (func.blocks, 0..) |block, block_index| {
@@ -80,7 +86,7 @@ pub fn computeFlows(arena: std.mem.Allocator, func: *const mir.Function) ![]Bloc
                 .all_bits = all_bits,
                 .def_bits = def_bits,
             };
-            try visitUses(inst, &sink);
+            try visitUses(inst, options, &sink);
             if (inst.dst) |dst| {
                 if (dst < vcount) {
                     def_bits.set(dst);
@@ -99,7 +105,11 @@ pub fn computeFlows(arena: std.mem.Allocator, func: *const mir.Function) ![]Bloc
     var changed = true;
     while (changed) {
         changed = false;
-        for (func.blocks, 0..) |block, block_index| {
+        // NOTE: successors mostly come later, so going backwards converges in a few passes.
+        var block_index = func.blocks.len;
+        while (block_index > 0) {
+            block_index -= 1;
+            const block = func.blocks[block_index];
             const flow = &flows[block_index];
             flow.live_out.clearAll();
             if (block.insts.len > 0) {

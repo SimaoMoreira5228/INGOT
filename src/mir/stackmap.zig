@@ -3,6 +3,7 @@ const mir = @import("mod.zig");
 const mir_target = @import("target.zig");
 const regalloc = @import("../regalloc/mod.zig");
 const liveness = @import("liveness.zig");
+const flow = @import("flow.zig");
 const runtime_stackmap = @import("../runtime/stackmap.zig");
 
 const no_disp = mir_target.no_disp;
@@ -155,12 +156,13 @@ fn derivedLess(a: DerivedVRegs, b: DerivedVRegs) bool {
 
 fn computeCallRoots(arena: std.mem.Allocator, func: *const mir.Function) ![]RootVRegs {
     const vcount = func.vregs.len;
-    const live_out = try liveness.computeLiveOut(arena, func);
+    const flows = try flow.computeFlows(arena, func, .{});
+    const live = try arena.alloc(bool, vcount);
 
     const defs = try collectDefs(arena, func);
     var roots_list: std.ArrayList(RootVRegs) = .empty;
     for (func.blocks, 0..) |block, block_index| {
-        const live = try arena.dupe(bool, live_out[block_index]);
+        flows[block_index].live_out.expand(live);
 
         var index = block.insts.len;
         while (index > 0) {
@@ -197,7 +199,7 @@ fn computeCallRoots(arena: std.mem.Allocator, func: *const mir.Function) ![]Root
                 if (dst >= vcount) return error.Unsupported;
                 live[dst] = false;
             }
-            try liveness.addInstUses(inst, vcount, null, live);
+            try liveness.addInstUses(inst, live);
         }
     }
 

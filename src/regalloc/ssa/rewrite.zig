@@ -2,23 +2,20 @@ const std = @import("std");
 const ir = @import("../../ir/mod.zig");
 const mir = @import("../../mir/mod.zig");
 const ssa_flow = @import("flow.zig");
+const mir_flow = @import("../../mir/flow.zig");
 
+// NOTE: `vregs` owns the table while registers are added, and `func.vregs` is a view of it.
 fn appendVReg(
     arena: std.mem.Allocator,
+    vregs: *std.ArrayList(mir.VRegInfo),
     func: *mir.Function,
     ty: mir.MirType,
     def_block: u32,
 ) !mir.VReg {
     const vcount = func.vregs.len;
     if (vcount > std.math.maxInt(mir.VReg)) return error.OutputTooLarge;
-    const new_vregs = try arena.alloc(mir.VRegInfo, vcount + 1);
-    @memcpy(new_vregs[0..vcount], func.vregs);
-    new_vregs[vcount] = .{
-        .ty = ty,
-        .def_block = def_block,
-        .param = .none,
-    };
-    func.vregs = new_vregs;
+    try vregs.append(arena, .{ .ty = ty, .def_block = def_block, .param = .none });
+    func.vregs = vregs.items;
     return @intCast(vcount);
 }
 
@@ -219,6 +216,8 @@ pub fn rematerialize(
     forced: ?[]const bool,
 ) !void {
     const limit = analysis.vcount;
+    var vregs: std.ArrayList(mir.VRegInfo) = .empty;
+    try vregs.appendSlice(arena, func.vregs);
     for (0..limit) |vi| {
         const v: mir.VReg = @intCast(vi);
         if (!spilled[vi] or analysis.ignored[vi] or forcedAt(forced, vi)) continue;
@@ -250,6 +249,7 @@ pub fn rematerialize(
                 }
                 const fresh = try appendVReg(
                     arena,
+                    &vregs,
                     func,
                     func.vregs[v].ty,
                     @intCast(block_index),
@@ -279,10 +279,38 @@ fn containsBlock(blocks: []const u32, target: u32) bool {
     return false;
 }
 
+// NOTE: for each register, the blocks that read it in ascending order. Splitting one register changes only
+// its own uses, so the lists stay right for those still to be split.
+fn collectUsers(arena: std.mem.Allocator, func: *const mir.Function, limit: usize) ![]std.ArrayList(u32) {
+    const users = try arena.alloc(std.ArrayList(u32), limit);
+    for (users) |*list| {
+        list.* = .empty;
+    }
+    for (func.blocks, 0..) |block, block_index| {
+        for (block.insts) |inst| {
+            var sink = UserSink{ .arena = arena, .users = users, .block = @intCast(block_index) };
+            try mir_flow.visitUses(inst, .{}, &sink);
+        }
+    }
+    return users;
+}
+
+const UserSink = struct {
+    arena: std.mem.Allocator,
+    users: []std.ArrayList(u32),
+    block: u32,
+
+    pub fn use(self: *UserSink, vreg: mir.VReg) !void {
+        if (vreg >= self.users.len) return;
+        const list = &self.users[vreg];
+        if (list.items.len > 0 and list.items[list.items.len - 1] == self.block) return;
+        try list.append(self.arena, self.block);
+    }
+};
+
 fn chooseLoop(
-    func: *const mir.Function,
     analysis: *const ssa_flow.Analysis,
-    vreg: mir.VReg,
+    users: []const u32,
     def_block: ?u32,
 ) ?usize {
     var best: ?usize = null;
@@ -302,9 +330,8 @@ fn chooseLoop(
         if (!header_dominates_all) continue;
 
         var used_inside = false;
-        for (loop.blocks) |block| {
-            if (block >= func.blocks.len) continue;
-            if (blockHasUse(&func.blocks[block], vreg)) {
+        for (users) |block| {
+            if (containsBlock(loop.blocks, block)) {
                 used_inside = true;
                 break;
             }
@@ -338,6 +365,9 @@ pub fn split(
     const block_count = func.blocks.len;
     const loop_region = try arena.alloc(bool, block_count);
     @memset(loop_region, false);
+    const users = try collectUsers(arena, func, limit);
+    var vregs: std.ArrayList(mir.VRegInfo) = .empty;
+    try vregs.appendSlice(arena, func.vregs);
 
     for (0..limit) |vi| {
         const v: mir.VReg = @intCast(vi);
@@ -352,12 +382,12 @@ pub fn split(
             if (db >= block_count) continue;
         }
 
-        const chosen_loop = chooseLoop(func, analysis, v, def_block);
+        const chosen_loop = chooseLoop(analysis, users[vi].items, def_block);
         const source_loc = findDefSourceLoc(func, v);
 
         if (chosen_loop) |loop_index| {
             const loop = analysis.loops[loop_index];
-            const fresh = try appendVReg(arena, func, func.vregs[v].ty, loop.header);
+            const fresh = try appendVReg(arena, &vregs, func, func.vregs[v].ty, loop.header);
             for (loop.blocks) |block_index| {
                 try rewriteUsesInBlock(arena, func, block_index, v, fresh);
             }
@@ -373,9 +403,8 @@ pub fn split(
 
         var use_block_count: usize = 0;
         var splittable_blocks: usize = 0;
-        for (0..block_count) |block_index| {
+        for (users[vi].items) |block_index| {
             if (loop_region[block_index]) continue;
-            if (!blockHasUse(&func.blocks[block_index], v)) continue;
             use_block_count += 1;
             if (analysis.defs[vi].kind == .inst and def_block != null and def_block.? == block_index) {
                 continue;
@@ -384,13 +413,12 @@ pub fn split(
         }
         if (use_block_count < 2 or splittable_blocks == 0) continue;
 
-        for (0..block_count) |block_index| {
+        for (users[vi].items) |block_index| {
             if (loop_region[block_index]) continue;
             if (analysis.defs[vi].kind == .inst and def_block != null and def_block.? == block_index) {
                 continue;
             }
-            if (!blockHasUse(&func.blocks[block_index], v)) continue;
-            const fresh = try appendVReg(arena, func, func.vregs[v].ty, @intCast(block_index));
+            const fresh = try appendVReg(arena, &vregs, func, func.vregs[v].ty, @intCast(block_index));
             try rewriteUsesInBlock(arena, func, @intCast(block_index), v, fresh);
             const copy_inst = try makeMove(arena, fresh, v, func.vregs[v].ty, source_loc);
             try insertInstAtStart(arena, func, @intCast(block_index), copy_inst);

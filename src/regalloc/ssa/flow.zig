@@ -44,6 +44,36 @@ pub const Bits = struct {
         return (self.words[index / 64] & (@as(u64, 1) << @intCast(index % 64))) != 0;
     }
 
+    pub const Iterator = struct {
+        words: []const u64,
+        index: usize = 0,
+        current: u64 = 0,
+
+        // NOTE: the set bits in ascending order.
+        pub fn next(self: *Iterator) ?usize {
+            while (self.current == 0) {
+                if (self.index == self.words.len) return null;
+                self.current = self.words[self.index];
+                self.index += 1;
+            }
+            const bit = @ctz(self.current);
+            self.current &= self.current - 1;
+            return (self.index - 1) * 64 + bit;
+        }
+    };
+
+    pub fn iterator(self: Bits) Iterator {
+        return .{ .words = self.words };
+    }
+
+    pub fn expand(self: Bits, flags: []bool) void {
+        @memset(flags, false);
+        var set_bits = self.iterator();
+        while (set_bits.next()) |index| {
+            flags[index] = true;
+        }
+    }
+
     pub fn clearAll(self: Bits) void {
         @memset(self.words, 0);
     }

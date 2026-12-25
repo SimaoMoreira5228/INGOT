@@ -113,6 +113,13 @@ pub fn optimizeFunctionWithVecUnit(
     return optimizeFunctionWithOptions(gpa, func, opt_level, .{ .unit = unit });
 }
 
+// NOTE: no pass keeps anything for a later one, so each starts with an empty arena. Sharing one let a function
+// with thousands of blocks run out of memory.
+fn scratch(arena: *std.heap.ArenaAllocator) std.mem.Allocator {
+    _ = arena.reset(.retain_capacity);
+    return arena.allocator();
+}
+
 pub fn optimizeFunctionWithOptions(
     gpa: std.mem.Allocator,
     func: *ir.Function,
@@ -125,64 +132,63 @@ pub fn optimizeFunctionWithOptions(
 
     var arena_state = std.heap.ArenaAllocator.init(gpa);
     defer arena_state.deinit();
-    const temp = arena_state.allocator();
 
     var iteration: usize = 0;
     while (iteration < max_iterations) : (iteration += 1) {
         var changed = false;
 
-        const threaded = try threading.threadJumps(temp, func);
+        const threaded = try threading.threadJumps(scratch(&arena_state), func);
         changed = changed or threaded;
 
         if (opt_level >= 2) {
-            const selected = try select_form.formSelects(temp, func);
+            const selected = try select_form.formSelects(scratch(&arena_state), func);
             changed = changed or selected;
         }
 
-        const promoted = try mem2reg.promoteScalarAllocas(temp, func);
+        const promoted = try mem2reg.promoteScalarAllocas(scratch(&arena_state), func);
         changed = changed or promoted;
 
-        const propagated = try sccp.propagate(temp, func);
+        const propagated = try sccp.propagate(scratch(&arena_state), func);
         changed = changed or propagated;
 
-        const folded = try const_fold.foldConstants(temp, func);
+        const folded = try const_fold.foldConstants(scratch(&arena_state), func);
         changed = changed or folded;
 
-        const deduped = try cse.globalCse(temp, func);
+        const deduped = try cse.globalCse(scratch(&arena_state), func);
         changed = changed or deduped;
 
         const rewritten = try rewrite.rewriteFunction(func);
         changed = changed or rewritten;
 
-        const unmasked = try redundant_masks.removeRedundantMasks(temp, func);
+        const unmasked = try redundant_masks.removeRedundantMasks(scratch(&arena_state), func);
         changed = changed or unmasked;
 
-        const reduced = try strength.reduceStrength(temp, func);
+        const reduced = try strength.reduceStrength(scratch(&arena_state), func);
         changed = changed or reduced;
 
         if (opt_level >= 2) {
-            const idiom_changed = try idiom.recognizeIdioms(temp, func);
+            const idiom_changed = try idiom.recognizeIdioms(scratch(&arena_state), func);
             changed = changed or idiom_changed;
-            const bit_idiom_changed = try idiom.bit.recognizeIdioms(temp, func);
+            const bit_idiom_changed = try idiom.bit.recognizeIdioms(scratch(&arena_state), func);
             changed = changed or bit_idiom_changed;
 
-            const hoisted_early = try licm.hoistLoopInvariants(temp, func);
+            const hoisted_early = try licm.hoistLoopInvariants(scratch(&arena_state), func);
             changed = changed or hoisted_early;
-            const unswitched_early = try unswitch.unswitchLoops(temp, func);
+            const unswitched_early = try unswitch.unswitchLoops(scratch(&arena_state), func);
             changed = changed or unswitched_early;
 
-            const pre_checked = try checks.eliminateChecks(temp, func);
+            const pre_checked = try checks.eliminateChecks(scratch(&arena_state), func);
             changed = changed or pre_checked;
-            const versioned = try check_version.versionLoops(temp, func);
+            const versioned = try check_version.versionLoops(scratch(&arena_state), func);
             changed = changed or versioned;
-            const merged_overflow = try overflow.mergeOverflowChecks(temp, func);
+            const merged_overflow = try overflow.mergeOverflowChecks(scratch(&arena_state), func);
             changed = changed or merged_overflow;
         }
 
         if (opt_level >= 3) {
             var has_loops = false;
             if (func.entry != null) {
-                if (loops_mod.Loops.compute(temp, func)) |computed_value| {
+                if (loops_mod.Loops.compute(scratch(&arena_state), func)) |computed_value| {
                     var computed = computed_value;
                     has_loops = computed.loops.len > 0;
                     computed.deinit();
@@ -192,20 +198,20 @@ pub fn optimizeFunctionWithOptions(
                 }
             }
             if (has_loops) {
-                const pre_dce = try dce.deadCodeElimination(temp, func);
+                const pre_dce = try dce.deadCodeElimination(scratch(&arena_state), func);
                 changed = changed or pre_dce;
-                const pre_cfg = try cfg.simplifyCfg(temp, func);
+                const pre_cfg = try cfg.simplifyCfg(scratch(&arena_state), func);
                 changed = changed or pre_cfg;
-                const pre_mem2reg = try mem2reg.promoteScalarAllocas(temp, func);
+                const pre_mem2reg = try mem2reg.promoteScalarAllocas(scratch(&arena_state), func);
                 changed = changed or pre_mem2reg;
-                const pre_memory = try memory.optimizeMemory(temp, func);
+                const pre_memory = try memory.optimizeMemory(scratch(&arena_state), func);
                 changed = changed or pre_memory;
-                const pre_mem2reg_again = try mem2reg.promoteScalarAllocas(temp, func);
+                const pre_mem2reg_again = try mem2reg.promoteScalarAllocas(scratch(&arena_state), func);
                 changed = changed or pre_mem2reg_again;
-                const pre_cfg_again = try cfg.simplifyCfg(temp, func);
+                const pre_cfg_again = try cfg.simplifyCfg(scratch(&arena_state), func);
                 changed = changed or pre_cfg_again;
                 const loop_vectorized = try loop_vec.vectorizeLoopsWithRemarks(
-                    temp,
+                    scratch(&arena_state),
                     func,
                     opt_level,
                     options.unit,
@@ -216,26 +222,26 @@ pub fn optimizeFunctionWithOptions(
         }
 
         if (opt_level >= 2) {
-            const canonicalized = try canonicalize.canonicalizeLoops(temp, func);
+            const canonicalized = try canonicalize.canonicalizeLoops(scratch(&arena_state), func);
             changed = changed or canonicalized;
 
-            const scalar_replaced = try scalar_replace.replaceLoopScalars(temp, func);
+            const scalar_replaced = try scalar_replace.replaceLoopScalars(scratch(&arena_state), func);
             changed = changed or scalar_replaced;
         }
 
-        const unrolled = try unroll.unrollLoops(temp, func);
+        const unrolled = try unroll.unrollLoops(scratch(&arena_state), func);
         changed = changed or unrolled;
 
         if (opt_level >= 2) {
-            const runtime_unrolled = try runtime_unroll.runtimeUnrollLoops(temp, func);
+            const runtime_unrolled = try runtime_unroll.runtimeUnrollLoops(scratch(&arena_state), func);
             changed = changed or runtime_unrolled;
-            const rotated = try rotate.rotateLoops(temp, func);
+            const rotated = try rotate.rotateLoops(scratch(&arena_state), func);
             changed = changed or rotated;
         }
 
         if (opt_level >= 3) {
             const vectorized = try slp.vectorizeSlpWithRemarks(
-                temp,
+                scratch(&arena_state),
                 func,
                 opt_level,
                 options.unit,
@@ -244,47 +250,47 @@ pub fn optimizeFunctionWithOptions(
             changed = changed or vectorized;
         }
 
-        const removed = try dce.deadCodeElimination(temp, func);
+        const removed = try dce.deadCodeElimination(scratch(&arena_state), func);
         changed = changed or removed;
 
-        const simplified = try cfg.simplifyCfg(temp, func);
+        const simplified = try cfg.simplifyCfg(scratch(&arena_state), func);
         changed = changed or simplified;
 
-        const promoted_after = try mem2reg.promoteScalarAllocas(temp, func);
+        const promoted_after = try mem2reg.promoteScalarAllocas(scratch(&arena_state), func);
         changed = changed or promoted_after;
 
-        const memory_optimized = try memory.optimizeMemory(temp, func);
+        const memory_optimized = try memory.optimizeMemory(scratch(&arena_state), func);
         changed = changed or memory_optimized;
 
-        const hoisted = try licm.hoistLoopInvariants(temp, func);
+        const hoisted = try licm.hoistLoopInvariants(scratch(&arena_state), func);
         changed = changed or hoisted;
 
         if (opt_level >= 2) {
-            const unswitched = try unswitch.unswitchLoops(temp, func);
+            const unswitched = try unswitch.unswitchLoops(scratch(&arena_state), func);
             changed = changed or unswitched;
         }
 
-        const reassociated = try reassociate.reassociate(temp, func);
+        const reassociated = try reassociate.reassociate(scratch(&arena_state), func);
         changed = changed or reassociated;
 
-        const checked = try checks.eliminateChecks(temp, func);
+        const checked = try checks.eliminateChecks(scratch(&arena_state), func);
         changed = changed or checked;
 
         if (opt_level >= 2) {
-            const looped = try tail_recursion.eliminateTailRecursion(temp, func);
+            const looped = try tail_recursion.eliminateTailRecursion(scratch(&arena_state), func);
             changed = changed or looped;
         }
 
-        const pre_placement_dce = try dce.deadCodeElimination(temp, func);
+        const pre_placement_dce = try dce.deadCodeElimination(scratch(&arena_state), func);
         changed = changed or pre_placement_dce;
 
-        const placed = try gcm.placeFloatingValues(temp, func);
+        const placed = try gcm.placeFloatingValues(scratch(&arena_state), func);
         changed = changed or placed;
 
         if (!changed) break;
     }
 
     if (func.gc_strategy != null) {
-        _ = try safepoint_polls.insertPolls(temp, func);
+        _ = try safepoint_polls.insertPolls(scratch(&arena_state), func);
     }
 }

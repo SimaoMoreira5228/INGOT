@@ -260,102 +260,97 @@ fn scanBlock(block: *Block, stop: ?*Value, func: *const ir.Function, access: Acc
     return scanRange(block.first, stop, func, access);
 }
 
-fn appendSuccessors(block: *const Block, list: *std.ArrayList(*Block), temp: std.mem.Allocator) !void {
-    const term = block.last orelse return;
-    var term_edges = term.edges();
-    while (term_edges.next()) |edge| {
-        try list.append(temp, edge.block);
-    }
-}
+// NOTE: the working storage of the path queries, kept between them. A pass asks one for each pair of accesses,
+// and an arena cannot take back what each would allocate.
+pub const Paths = struct {
+    gpa: std.mem.Allocator,
+    visited: std.ArrayList(bool) = .empty,
+    reaches: std.ArrayList(bool) = .empty,
+    queue: std.ArrayList(*Block) = .empty,
 
-fn blockCanReachSelf(temp: std.mem.Allocator, func: *const ir.Function, block: *Block) !bool {
-    const count: usize = @intCast(func.next_block_id);
-    if (block.id >= count) return false;
-    const visited = try temp.alloc(bool, count);
-    defer temp.free(visited);
-    @memset(visited, false);
-    var queue: std.ArrayList(*Block) = .empty;
-    defer queue.deinit(temp);
-    visited[block.id] = true;
-    try appendSuccessors(block, &queue, temp);
-    var head: usize = 0;
-    while (head < queue.items.len) : (head += 1) {
-        const current = queue.items[head];
-        if (current == block) return true;
-        if (current.id >= count or visited[current.id]) continue;
-        visited[current.id] = true;
-        try appendSuccessors(current, &queue, temp);
+    fn cleared(self: *Paths, flags: *std.ArrayList(bool), count: usize) ![]bool {
+        try flags.resize(self.gpa, count);
+        @memset(flags.items, false);
+        return flags.items;
     }
-    return false;
-}
 
-pub fn pathHasClobber(
-    temp: std.mem.Allocator,
-    func: *const ir.Function,
-    start_block: *Block,
-    start_after: ?*Value,
-    target_block: *Block,
-    target_before: *Value,
-    access: Access,
-) !bool {
-    if (start_block == target_block) {
-        const start = if (start_after) |value| value.next else start_block.first;
-        if (scanRange(start, target_before, func, access) != null) return true;
+    fn appendSuccessors(self: *Paths, block: *const Block) !void {
+        const term = block.last orelse return;
+        var term_edges = term.edges();
+        while (term_edges.next()) |edge| {
+            try self.queue.append(self.gpa, edge.block);
+        }
+    }
+
+    fn canReachSelf(self: *Paths, func: *const ir.Function, block: *Block) !bool {
+        const count: usize = @intCast(func.next_block_id);
+        if (block.id >= count) return false;
+        const visited = try self.cleared(&self.visited, count);
+        visited[block.id] = true;
+        self.queue.clearRetainingCapacity();
+        try self.appendSuccessors(block);
+        var head: usize = 0;
+        while (head < self.queue.items.len) : (head += 1) {
+            const current = self.queue.items[head];
+            if (current == block) return true;
+            if (current.id >= count or visited[current.id]) continue;
+            visited[current.id] = true;
+            try self.appendSuccessors(current);
+        }
         return false;
     }
 
-    const count: usize = @intCast(func.next_block_id);
-    const can_reach_target = try temp.alloc(bool, count);
-    defer temp.free(can_reach_target);
-    @memset(can_reach_target, false);
-    if (target_block.id < count) can_reach_target[target_block.id] = true;
-    var reverse_queue: std.ArrayList(*Block) = .empty;
-    defer reverse_queue.deinit(temp);
-    try reverse_queue.append(temp, target_block);
-    var reverse_head: usize = 0;
-    while (reverse_head < reverse_queue.items.len) : (reverse_head += 1) {
-        const block = reverse_queue.items[reverse_head];
-        for (block.preds.items) |pred| {
-            const pred_block = pred.block;
-            if (pred_block.id >= count or can_reach_target[pred_block.id]) continue;
-            can_reach_target[pred_block.id] = true;
-            try reverse_queue.append(temp, pred_block);
+    pub fn hasClobber(
+        self: *Paths,
+        func: *const ir.Function,
+        start_block: *Block,
+        start_after: ?*Value,
+        target_block: *Block,
+        target_before: *Value,
+        access: Access,
+    ) !bool {
+        if (start_block == target_block) {
+            const start = if (start_after) |value| value.next else start_block.first;
+            return scanRange(start, target_before, func, access) != null;
         }
-    }
 
-    if (start_after) |after| {
-        if (try blockCanReachSelf(temp, func, start_block)) {
-            if (scanBlock(start_block, null, func, access) != null) return true;
-        } else {
-            if (scanRange(after.next, null, func, access) != null) return true;
-        }
-    }
-
-    const visited = try temp.alloc(bool, count);
-    defer temp.free(visited);
-    @memset(visited, false);
-    if (start_block.id < count) visited[start_block.id] = true;
-
-    var queue: std.ArrayList(*Block) = .empty;
-    defer queue.deinit(temp);
-    try appendSuccessors(start_block, &queue, temp);
-    var head: usize = 0;
-    while (head < queue.items.len) : (head += 1) {
-        const block = queue.items[head];
-        if (block.id >= count or visited[block.id]) continue;
-        if (!can_reach_target[block.id]) continue;
-        visited[block.id] = true;
-
-        if (block == target_block) {
-            if (try blockCanReachSelf(temp, func, target_block)) {
-                if (scanBlock(block, null, func, access) != null) return true;
-            } else if (scanBlock(block, target_before, func, access) != null) {
-                return true;
+        if (start_after) |after| {
+            if (try self.canReachSelf(func, start_block)) {
+                if (scanBlock(start_block, null, func, access) != null) return true;
+            } else {
+                if (scanRange(after.next, null, func, access) != null) return true;
             }
-        } else if (scanBlock(block, null, func, access) != null) {
-            return true;
         }
-        try appendSuccessors(block, &queue, temp);
+        const target_loops = try self.canReachSelf(func, target_block);
+
+        const count: usize = @intCast(func.next_block_id);
+        const reaches = try self.cleared(&self.reaches, count);
+        if (target_block.id < count) reaches[target_block.id] = true;
+        self.queue.clearRetainingCapacity();
+        try self.queue.append(self.gpa, target_block);
+        var head: usize = 0;
+        while (head < self.queue.items.len) : (head += 1) {
+            for (self.queue.items[head].preds.items) |pred| {
+                const from = pred.block;
+                if (from.id >= count or reaches[from.id]) continue;
+                reaches[from.id] = true;
+                try self.queue.append(self.gpa, from);
+            }
+        }
+
+        const visited = try self.cleared(&self.visited, count);
+        if (start_block.id < count) visited[start_block.id] = true;
+        self.queue.clearRetainingCapacity();
+        try self.appendSuccessors(start_block);
+        head = 0;
+        while (head < self.queue.items.len) : (head += 1) {
+            const block = self.queue.items[head];
+            if (block.id >= count or visited[block.id] or !reaches[block.id]) continue;
+            visited[block.id] = true;
+            const stop = if (block == target_block and !target_loops) target_before else null;
+            if (scanBlock(block, stop, func, access) != null) return true;
+            try self.appendSuccessors(block);
+        }
+        return false;
     }
-    return false;
-}
+};

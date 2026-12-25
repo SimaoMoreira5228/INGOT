@@ -1,6 +1,7 @@
 const std = @import("std");
 const mir = @import("mod.zig");
 const liveness = @import("liveness.zig");
+const flow = @import("flow.zig");
 
 pub const Frame = struct {
     custom_function: bool,
@@ -38,9 +39,10 @@ pub fn forceSlots(
         }
     }
 
-    const live_out = try liveness.computeLiveOut(arena, func);
-    for (func.blocks, live_out) |block, block_live_out| {
-        const live = try arena.dupe(bool, block_live_out);
+    const flows = try flow.computeFlows(arena, func, .{});
+    const live = try arena.alloc(bool, func.vregs.len);
+    for (func.blocks, flows) |block, block_flow| {
+        block_flow.live_out.expand(live);
 
         var index = block.insts.len;
         while (index > 0) {
@@ -62,7 +64,7 @@ pub fn forceSlots(
                 if (dst >= live.len) return error.Unsupported;
                 live[dst] = false;
             }
-            try liveness.addInstUses(inst, func.vregs.len, null, live);
+            try liveness.addInstUses(inst, live);
         }
     }
 }
