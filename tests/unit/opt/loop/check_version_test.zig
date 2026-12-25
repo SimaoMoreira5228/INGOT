@@ -380,3 +380,40 @@ test "offset indices and inclusive bounds are versioned too" {
     try std.testing.expectEqual(@as(u128, 11), fits.bits);
     try std.testing.expectError(error.Trapped, evalInt(&ctx, module, "offset", &.{ 10, 13 }));
 }
+
+test "a loop whose values are used after it is closed and versioned" {
+    const program =
+        \\func @after(%n: i64, %len: i64) -> i64 {
+        \\entry:
+        \\  %z = const.i64 0
+        \\  %one = const.i64 1
+        \\  br head(%z, %z)
+        \\head(%i: i64, %acc: i64):
+        \\  %c = icmp.slt.i64 %i, %n
+        \\  brif %c, body, out
+        \\body:
+        \\  check.bounds %i, %len, trap 1
+        \\  %sum = add.i64 %acc, %i
+        \\  %next = add.i64 %i, %one
+        \\  br head(%next, %sum)
+        \\out:
+        \\  %r = mul.i64 %acc, %i
+        \\  br last
+        \\last:
+        \\  %s = add.i64 %r, %acc
+        \\  ret %s
+        \\}
+    ;
+    var ctx = try ir.Context.init(alloc);
+    defer ctx.deinit();
+    const module = try parseModule(&ctx, program);
+    const func = module.findFunction("after").?;
+    try std.testing.expect(try check_version.versionLoops(alloc, func));
+    try verifier.verifyModule(alloc, module);
+    try std.testing.expectEqual(@as(usize, 1), countBlocksWithPrefix(func, check_version.fast_prefix));
+
+    const result = try evalInt(&ctx, module, "after", &.{ 5, 5 });
+    defer result.deinit(alloc);
+    try std.testing.expectEqual(@as(u128, 60), result.bits);
+    try std.testing.expectError(error.Trapped, evalInt(&ctx, module, "after", &.{ 5, 4 }));
+}

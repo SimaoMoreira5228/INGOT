@@ -27,6 +27,7 @@ const Match = struct {
     initial_iv: *Value,
     enter_pred: CmpPred,
     checks: []Check,
+    exit: *Block,
 };
 
 // NOTE: a removable check of `iv + offset` against an invariant length.
@@ -223,7 +224,7 @@ fn matchLoop(
     if (!matchesIncrement(back_iv, iv)) return null;
     if (back_iv.block == null or !loops_mod.contains(loop, back_iv.block.?.id)) return null;
 
-    if (unroll.hasOutsideUses(func, loop)) return null;
+    if (!closable(func, loop, header, exit_edge.block)) return null;
 
     var checks: std.ArrayList(Check) = .empty;
     defer checks.deinit(temp);
@@ -266,6 +267,7 @@ fn matchLoop(
         .initial_iv = initial_iv,
         .enter_pred = enter_pred,
         .checks = try temp.dupe(Check, checks.items),
+        .exit = exit_edge.block,
     };
 }
 
@@ -282,6 +284,74 @@ fn matchesIncrement(next: *Value, iv: *Value) bool {
     if (next.operands[0] == iv and isOne(next.operands[1], iv.ty)) return true;
     if (next.operands[1] == iv and isOne(next.operands[0], iv.ty)) return true;
     return false;
+}
+
+// NOTE: two copies of the loop can only both feed later code through the exit block's parameters. That
+// takes an exit reached from the header alone, using nothing but what the header defines.
+fn closable(func: *Function, loop: *const Loop, header: *Block, exit: *Block) bool {
+    if (!unroll.hasOutsideUses(func, loop)) return true;
+    if (exit.preds.items.len != 1 or exit.preds.items[0].block != header) return false;
+    for (func.blocks.items) |block| {
+        if (loops_mod.contains(loop, block.id)) continue;
+        var cur = block.first;
+        while (cur) |value| : (cur = value.next) {
+            for (value.frame_state) |used| {
+                if (unroll.definedInLoop(used, loop)) return false;
+            }
+            for (value.operands) |used| {
+                if (unroll.definedInLoop(used, loop) and used.block != header) return false;
+            }
+            var edges = value.edges();
+            while (edges.next()) |edge| {
+                for (edge.args) |maybe| {
+                    const used = maybe orelse continue;
+                    if (unroll.definedInLoop(used, loop) and used.block != header) return false;
+                }
+            }
+        }
+    }
+    return true;
+}
+
+// NOTE: the exit block's parameter standing for `value`, made on its first use.
+fn exitParam(
+    temp: std.mem.Allocator,
+    matched: Match,
+    params: *std.AutoHashMapUnmanaged(*Value, *Value),
+    value: *Value,
+) !*Value {
+    const entry = try params.getOrPut(temp, value);
+    if (entry.found_existing) return entry.value_ptr.*;
+
+    const param = try matched.exit.addParam(value.ty, null);
+    entry.value_ptr.* = param;
+    var edges = matched.header.last.?.edges();
+    while (edges.next()) |edge| {
+        if (edge.block == matched.exit) edge.args[param.param_index] = value;
+    }
+    return param;
+}
+
+fn closeLoop(temp: std.mem.Allocator, func: *Function, loop: *const Loop, matched: Match) !void {
+    var params: std.AutoHashMapUnmanaged(*Value, *Value) = .empty;
+    defer params.deinit(temp);
+
+    for (func.blocks.items) |block| {
+        if (loops_mod.contains(loop, block.id)) continue;
+        var cur = block.first;
+        while (cur) |value| : (cur = value.next) {
+            for (value.operands) |*used| {
+                if (unroll.definedInLoop(used.*, loop)) used.* = try exitParam(temp, matched, &params, used.*);
+            }
+            var edges = value.edges();
+            while (edges.next()) |edge| {
+                for (edge.args) |*maybe| {
+                    const used = maybe.* orelse continue;
+                    if (unroll.definedInLoop(used, loop)) maybe.* = try exitParam(temp, matched, &params, used);
+                }
+            }
+        }
+    }
 }
 
 // NOTE: the constant that `index` adds to `iv`, or null when it is not such a sum.
@@ -543,6 +613,7 @@ fn performVersion(
     blocks_by_id: []?*Block,
 ) !void {
     const ctx_alloc = func.module.ctx.alloc;
+    try closeLoop(temp, func, loop, matched);
     const fast_header = try copyWithChecksRemoved(temp, func, loop, blocks_by_id, matched.checks);
     fast_header.name = try std.fmt.allocPrint(ctx_alloc, "{s}_{d}", .{ fast_prefix, fast_header.id });
 
