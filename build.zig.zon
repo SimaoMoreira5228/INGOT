@@ -13,6 +13,5 @@
         "tools",
         "tests",
         "bench",
-        "crucible",
     },
 }
