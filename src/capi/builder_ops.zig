@@ -151,6 +151,21 @@ fn trapExport(builder: ?*Builder, op: ir.Op, a: ?*Value, c: ?*Value, trap_code: 
     return b.fb.trapBinary(op, lhs, rhs, trap_code) catch null;
 }
 
+fn unaryExport(b: ?*Builder, op: ir.Op, a: ?*Value) ?*Value {
+    const builder = b orelse return null;
+    const x = a orelse return null;
+    if (x.ty.kind != .int) return null;
+    return builder.fb.unary(op, x, .{}) catch null;
+}
+
+pub export fn ig_popcount(b: ?*Builder, a: ?*Value) ?*Value {
+    return unaryExport(b, .popcount, a);
+}
+
+pub export fn ig_byteswap(b: ?*Builder, a: ?*Value) ?*Value {
+    return unaryExport(b, .byteswap, a);
+}
+
 pub export fn ig_add_ovf_s(b: ?*Builder, a: ?*Value, c: ?*Value) ?*Value {
     return ovfExport(b, .add_ovf_s, a, c);
 }

@@ -7,34 +7,53 @@ pub fn definitionsFirst(gpa: std.mem.Allocator, func: *const ir.Function) ![]*ir
     const blocks = func.blocks.items;
     if (try ordered(gpa, blocks)) return gpa.dupe(*ir.Block, blocks);
 
-    var result: std.ArrayList(*ir.Block) = .empty;
-    errdefer result.deinit(gpa);
-    var seen: std.AutoHashMapUnmanaged(*ir.Block, void) = .empty;
-    defer seen.deinit(gpa);
-    const Visit = struct { block: *ir.Block, next: usize };
-    var stack: std.ArrayList(Visit) = .empty;
-    defer stack.deinit(gpa);
+    var walk = Walk{ .gpa = gpa };
+    defer walk.deinit();
+    errdefer walk.result.deinit(gpa);
 
-    const entry = func.entry orelse blocks[0];
-    try seen.put(gpa, entry, {});
-    try stack.append(gpa, .{ .block = entry, .next = 0 });
-    while (stack.items.len > 0) {
-        const top = &stack.items[stack.items.len - 1];
-        const successor = successorAt(top.block, top.next) orelse {
-            try result.append(gpa, top.block);
-            _ = stack.pop();
-            continue;
-        };
-        top.next += 1;
-        if ((try seen.getOrPut(gpa, successor)).found_existing) continue;
-        try stack.append(gpa, .{ .block = successor, .next = 0 });
-    }
-    std.mem.reverse(*ir.Block, result.items);
+    try walk.from(func.entry orelse blocks[0]);
+    // NOTE: dead code has an order of its own, starting at the blocks nothing jumps to.
     for (blocks) |block| {
-        if (!seen.contains(block)) try result.append(gpa, block);
+        if (block.preds.items.len == 0) try walk.from(block);
     }
-    return result.toOwnedSlice(gpa);
+    for (blocks) |block| {
+        try walk.from(block);
+    }
+    return walk.result.toOwnedSlice(gpa);
 }
+
+const Walk = struct {
+    gpa: std.mem.Allocator,
+    result: std.ArrayList(*ir.Block) = .empty,
+    seen: std.AutoHashMapUnmanaged(*ir.Block, void) = .empty,
+    stack: std.ArrayList(Visit) = .empty,
+
+    const Visit = struct { block: *ir.Block, next: usize };
+
+    fn deinit(self: *Walk) void {
+        self.seen.deinit(self.gpa);
+        self.stack.deinit(self.gpa);
+    }
+
+    // NOTE: appends what is newly reachable from `root` in reverse postorder.
+    fn from(self: *Walk, root: *ir.Block) !void {
+        if ((try self.seen.getOrPut(self.gpa, root)).found_existing) return;
+        const start = self.result.items.len;
+        try self.stack.append(self.gpa, .{ .block = root, .next = 0 });
+        while (self.stack.items.len > 0) {
+            const top = &self.stack.items[self.stack.items.len - 1];
+            const successor = successorAt(top.block, top.next) orelse {
+                try self.result.append(self.gpa, top.block);
+                _ = self.stack.pop();
+                continue;
+            };
+            top.next += 1;
+            if ((try self.seen.getOrPut(self.gpa, successor)).found_existing) continue;
+            try self.stack.append(self.gpa, .{ .block = successor, .next = 0 });
+        }
+        std.mem.reverse(*ir.Block, self.result.items[start..]);
+    }
+};
 
 fn successorAt(block: *ir.Block, index: usize) ?*ir.Block {
     const term = block.last orelse return null;

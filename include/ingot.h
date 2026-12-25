@@ -495,6 +495,8 @@ IG_API ig_value *ig_shuffle(
     const uint32_t *mask,
     size_t mask_count
 );
+IG_API ig_value *ig_popcount(ig_builder *b, ig_value *a);
+IG_API ig_value *ig_byteswap(ig_builder *b, ig_value *a);
 IG_API ig_value *ig_add_ovf_s(ig_builder *b, ig_value *a, ig_value *c);
 IG_API ig_value *ig_add_ovf_u(ig_builder *b, ig_value *a, ig_value *c);
 IG_API ig_value *ig_sub_ovf_s(ig_builder *b, ig_value *a, ig_value *c);
