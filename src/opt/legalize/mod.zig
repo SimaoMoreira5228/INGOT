@@ -1,5 +1,7 @@
 const std = @import("std");
 const ir = @import("../../ir/mod.zig");
+const redundant_masks = @import("redundant_masks.zig");
+const dce = @import("../passes/dce.zig");
 const builtin_callconv = @import("builtin_callconv.zig");
 const types = @import("../../ir/types.zig");
 const edit = @import("../../ir/edit.zig");
@@ -115,6 +117,14 @@ fn functionNeedsLegalization(func: *const Function, config: Config) bool {
     return false;
 }
 
+fn dropRedundantMasks(gpa: std.mem.Allocator, func: *Function) Error!bool {
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    defer arena.deinit();
+    if (!try redundant_masks.removeRedundantMasks(arena.allocator(), func)) return false;
+    _ = try dce.deadCodeElimination(arena.allocator(), func);
+    return true;
+}
+
 pub fn legalizeModule(
     gpa: std.mem.Allocator,
     module: *ir.Module,
@@ -123,6 +133,7 @@ pub fn legalizeModule(
     var changed = try builtin_callconv.lowerBuiltinConventions(module);
     for (module.functions.items) |func| {
         if (try legalizeFunction(gpa, func, config)) changed = true;
+        if (try dropRedundantMasks(gpa, func)) changed = true;
     }
     return changed;
 }

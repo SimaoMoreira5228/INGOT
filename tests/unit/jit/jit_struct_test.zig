@@ -224,3 +224,41 @@ test "a variadic function reads structs passed by a C caller" {
         try std.testing.expectEqual(@as(f64, 42.5), result);
     }
 }
+
+test "narrow bitwise operations stay zero extended with negative immediates" {
+    if (builtin.cpu.arch != .x86_64 or builtin.os.tag == .windows) return error.SkipZigTest;
+
+    for ([_]u2{ 0, 2 }) |level| {
+        var ctx = try ir.Context.init(gpa);
+        defer ctx.deinit();
+        const module = try text.parseModule(gpa, &ctx,
+            \\func @mix(%a: i8, %b: i8) -> i64 {
+            \\entry:
+            \\  %ones = const.i8 -1
+            \\  %top = const.i8 -128
+            \\  %three = const.i8 3
+            \\  %x = xor.i8 %a, %ones
+            \\  %y = or.i8 %x, %top
+            \\  %z = and.i8 %y, %b
+            \\  %s = lshr.i8 %z, %three
+            \\  %w = zext.i64 %s
+            \\  %v = zext.i64 %x
+            \\  %eight = const.i64 8
+            \\  %h = shl.i64 %v, %eight
+            \\  %r = or.i64 %h, %w
+            \\  ret %r
+            \\}
+        );
+        var jit = Jit.init(gpa);
+        defer jit.deinit();
+        try jit.addModule(module, .{ .opt_level = level });
+        const mix: *const fn (u8, u8) callconv(.c) u64 = @ptrCast(@alignCast(jit.lookup("mix").?));
+        for (0..256) |a| {
+            for (0..256) |b| {
+                const x = ~@as(u8, @intCast(a));
+                const expected = (@as(u64, x) << 8) | (((x | 0x80) & @as(u8, @intCast(b))) >> 3);
+                try std.testing.expectEqual(expected, mix(@intCast(a), @intCast(b)));
+            }
+        }
+    }
+}

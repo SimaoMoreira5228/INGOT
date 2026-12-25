@@ -300,10 +300,22 @@ fn emitRotate(ctx: anytype, inst: mir.Inst) !void {
     try ctx.storeRaw(dst, .rax);
 }
 
+// NOTE: narrow values are kept zero extended in registers, which these operations cannot undo.
+fn needsCanonical(inst: mir.Inst) bool {
+    if (inst.ty.bits >= 32) return inst.ty.bits != 32;
+    return switch (inst.op) {
+        .and_, .lshr, .udiv, .urem, .udiv_safe, .urem_safe => false,
+        // NOTE: a sign extended immediate would set the upper bits.
+        .or_, .xor => inst.imm_operand == .rhs and imm32Of(inst.imm) >> @intCast(inst.ty.bits) != 0,
+        else => true,
+    };
+}
+
 fn emitIntBinary(ctx: anytype, inst: mir.Inst) !void {
     const dst = inst.dst orelse return error.MissingSlot;
     const bits = inst.ty.bits;
     const is32 = bits == 32;
+    const canonicalize = needsCanonical(inst);
 
     if (inst.imm_operand == .rhs) {
         const lhs_imm = inst.operands[0];
@@ -312,21 +324,21 @@ fn emitIntBinary(ctx: anytype, inst: mir.Inst) !void {
             if (inst.op == .add) {
                 if (try ctx.gprLocation(lhs_imm)) |lreg| {
                     try emitLea(ctx, bits, dreg, .{ .base = lreg, .disp = imm });
-                    if (!is32) try ctx.canonicalizeReg(dreg, bits);
+                    if (canonicalize) try ctx.canonicalizeReg(dreg, bits);
                     return;
                 }
             }
             if (inst.op == .sub and imm != std.math.minInt(i32)) {
                 if (try ctx.gprLocation(lhs_imm)) |lreg| {
                     try emitLea(ctx, bits, dreg, .{ .base = lreg, .disp = -imm });
-                    if (!is32) try ctx.canonicalizeReg(dreg, bits);
+                    if (canonicalize) try ctx.canonicalizeReg(dreg, bits);
                     return;
                 }
             }
             if (inst.op == .mul) {
                 if (try ctx.gprLocation(lhs_imm)) |lreg| {
                     try emitMulImm(ctx, bits, dreg, lreg, imm);
-                    if (!is32) try ctx.canonicalizeReg(dreg, bits);
+                    if (canonicalize) try ctx.canonicalizeReg(dreg, bits);
                     return;
                 }
             }
@@ -340,7 +352,7 @@ fn emitIntBinary(ctx: anytype, inst: mir.Inst) !void {
                 },
                 else => return error.Unsupported,
             }
-            if (!is32) try ctx.canonicalizeReg(dreg, bits);
+            if (canonicalize) try ctx.canonicalizeReg(dreg, bits);
             return;
         }
 
@@ -354,7 +366,7 @@ fn emitIntBinary(ctx: anytype, inst: mir.Inst) !void {
             },
             else => return error.Unsupported,
         }
-        if (!is32) try ctx.canonicalizeRax(bits);
+        if (canonicalize) try ctx.canonicalizeRax(bits);
         try ctx.storeRaw(dst, .rax);
         return;
     }
@@ -369,7 +381,7 @@ fn emitIntBinary(ctx: anytype, inst: mir.Inst) !void {
                 const rhs_reg = try ctx.gprLocation(rhs);
                 if (inst.op == .add and lhs_reg != null and rhs_reg != null) {
                     try emitLea(ctx, bits, dreg, .{ .base = lhs_reg.?, .index = rhs_reg.?, .scale = 1, .disp = 0 });
-                    if (!is32) try ctx.canonicalizeReg(dreg, bits);
+                    if (canonicalize) try ctx.canonicalizeReg(dreg, bits);
                     return;
                 }
                 if (rhs_reg != null and rhs_reg.? == dreg) {
@@ -404,7 +416,7 @@ fn emitIntBinary(ctx: anytype, inst: mir.Inst) !void {
                         try ctx.loadRaw(lhs, .rcx);
                         try emitRegBinOp(ctx, inst.op, dreg, .rcx, bits);
                     }
-                    if (!is32) try ctx.canonicalizeReg(dreg, bits);
+                    if (canonicalize) try ctx.canonicalizeReg(dreg, bits);
                     return;
                 }
                 try ctx.loadRaw(lhs, dreg);
@@ -414,7 +426,7 @@ fn emitIntBinary(ctx: anytype, inst: mir.Inst) !void {
                     try ctx.loadRaw(rhs, .rcx);
                     try emitRegBinOp(ctx, inst.op, dreg, .rcx, bits);
                 }
-                if (!is32) try ctx.canonicalizeReg(dreg, bits);
+                if (canonicalize) try ctx.canonicalizeReg(dreg, bits);
                 return;
             },
             .shl, .lshr, .ashr => {
@@ -422,7 +434,7 @@ fn emitIntBinary(ctx: anytype, inst: mir.Inst) !void {
                 try ctx.loadRaw(lhs, dreg);
                 if (inst.op == .ashr and !is32) try ctx.signExtend64(dreg, bits);
                 try emitShiftReg(ctx, inst.op, dreg, bits);
-                if (!is32) try ctx.canonicalizeReg(dreg, bits);
+                if (canonicalize) try ctx.canonicalizeReg(dreg, bits);
                 return;
             },
             else => {},
@@ -439,13 +451,13 @@ fn emitIntBinary(ctx: anytype, inst: mir.Inst) !void {
                 try ctx.loadRaw(rhs, .rcx);
                 try emitRegBinOp(ctx, inst.op, .rax, .rcx, bits);
             }
-            if (!is32) try ctx.canonicalizeRax(bits);
+            if (canonicalize) try ctx.canonicalizeRax(bits);
         },
         .shl, .lshr, .ashr => {
             if (inst.op == .ashr and !is32) try ctx.signExtend64(.rax, bits);
             try ctx.loadRaw(rhs, .rcx);
             try emitShiftReg(ctx, inst.op, .rax, bits);
-            if (!is32) try ctx.canonicalizeRax(bits);
+            if (canonicalize) try ctx.canonicalizeRax(bits);
         },
         .udiv, .urem, .udiv_safe, .urem_safe => {
             const expected: []const encode.InstId = if (is32) &.{.DIV32r} else &.{.DIV64r};
@@ -461,7 +473,7 @@ fn emitIntBinary(ctx: anytype, inst: mir.Inst) !void {
                     _ = try mir_isel.requireInst(.MOV64rr);
                     try encode.encode_MOV64rr(ctx.enc, .rax, .rdx);
                 }
-                try ctx.canonicalizeRax(bits);
+                if (canonicalize) try ctx.canonicalizeRax(bits);
             } else {
                 const do_div = try ctx.newLabel();
                 const done = try ctx.newLabel();
@@ -479,7 +491,7 @@ fn emitIntBinary(ctx: anytype, inst: mir.Inst) !void {
                     _ = try mir_isel.requireInst(.MOV64rr);
                     try encode.encode_MOV64rr(ctx.enc, .rax, .rdx);
                 }
-                try ctx.canonicalizeRax(bits);
+                if (canonicalize) try ctx.canonicalizeRax(bits);
                 try ctx.bindLabel(done);
             }
         },
