@@ -218,27 +218,6 @@ test "jit unsupported constructs return errors" {
     const i64_ty = try ctx.typeInt(64);
 
     {
-        const mod = try ctx.createModule("too_many_int");
-        const params = [_]*const Type{ i64_ty, i64_ty, i64_ty, i64_ty, i64_ty, i64_ty, i64_ty };
-        const func = try mod.createFunction("f", .c, &params, i64_ty);
-        var fb = try FunctionBuilder.init(func);
-        const zero = try fb.constInt(i64_ty, 0);
-        _ = try fb.ret(zero);
-        try std.testing.expectError(error.Unsupported, codegen.compileModule(std.testing.allocator, mod, .{}));
-    }
-
-    {
-        const mod = try ctx.createModule("too_many_float");
-        const f64_ty = try ctx.typeFloat(64);
-        const params = [_]*const Type{ f64_ty, f64_ty, f64_ty, f64_ty, f64_ty, f64_ty, f64_ty, f64_ty, f64_ty };
-        const func = try mod.createFunction("f", .c, &params, f64_ty);
-        var fb = try FunctionBuilder.init(func);
-        const zero = try fb.constFloat(f64_ty, 0);
-        _ = try fb.ret(zero);
-        try std.testing.expectError(error.Unsupported, codegen.compileModule(std.testing.allocator, mod, .{}));
-    }
-
-    {
         const mod = try ctx.createModule("dynamic_alloca");
         const params = [_]*const Type{i64_ty};
         const func = try mod.createFunction("f", .c, &params, i64_ty);

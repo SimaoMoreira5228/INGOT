@@ -239,3 +239,47 @@ entry:
   %sum = fadd.f64 %ld, %out
   ret %sum
 }
+
+func @many_args(%i0: i64, %f0: f64, %i1: i64, %f1: f64, %i2: i64, %f2: f64, %i3: i64, %f3: f64, %i4: i64, %f4: f64, %i5: i64, %f5: f64, %i6: i64, %f6: f64, %i7: i64, %f7: f64, %i8: i64, %f8: f64, %i9: i64, %f9: f64) -> f64 {
+entry:
+  %wi0 = sitofp.f64 %i0
+  %wi1 = sitofp.f64 %i1
+  %wi2 = sitofp.f64 %i2
+  %wi3 = sitofp.f64 %i3
+  %wi4 = sitofp.f64 %i4
+  %wi5 = sitofp.f64 %i5
+  %wi6 = sitofp.f64 %i6
+  %wi7 = sitofp.f64 %i7
+  %wi8 = sitofp.f64 %i8
+  %wi9 = sitofp.f64 %i9
+  %ten = const.f64 10.0
+  %a0 = fadd.f64 %wi0, %f0
+  %m1 = fmul.f64 %a0, %ten
+  %b1 = fadd.f64 %m1, %wi1
+  %a1 = fsub.f64 %b1, %f1
+  %m2 = fmul.f64 %a1, %ten
+  %b2 = fadd.f64 %m2, %wi2
+  %a2 = fsub.f64 %b2, %f2
+  %m3 = fmul.f64 %a2, %ten
+  %b3 = fadd.f64 %m3, %wi3
+  %a3 = fsub.f64 %b3, %f3
+  %m4 = fmul.f64 %a3, %ten
+  %b4 = fadd.f64 %m4, %wi4
+  %a4 = fsub.f64 %b4, %f4
+  %m5 = fmul.f64 %a4, %ten
+  %b5 = fadd.f64 %m5, %wi5
+  %a5 = fsub.f64 %b5, %f5
+  %m6 = fmul.f64 %a5, %ten
+  %b6 = fadd.f64 %m6, %wi6
+  %a6 = fsub.f64 %b6, %f6
+  %m7 = fmul.f64 %a6, %ten
+  %b7 = fadd.f64 %m7, %wi7
+  %a7 = fsub.f64 %b7, %f7
+  %m8 = fmul.f64 %a7, %ten
+  %b8 = fadd.f64 %m8, %wi8
+  %a8 = fsub.f64 %b8, %f8
+  %m9 = fmul.f64 %a8, %ten
+  %b9 = fadd.f64 %m9, %wi9
+  %a9 = fsub.f64 %b9, %f9
+  ret %a9
+}

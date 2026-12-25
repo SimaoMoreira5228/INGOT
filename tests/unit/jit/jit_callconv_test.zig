@@ -576,3 +576,34 @@ test "jit mutual indirect custom tail calls keep live values" {
     const n: i64 = 1_000_000;
     try std.testing.expectEqual(@divExact(n * (n + 1), 2) + 2 * n + n * n, sum(n, even, even));
 }
+
+test "jit calls pass the arguments that do not fit in registers on the stack" {
+    if (builtin.cpu.arch != .x86_64) return error.SkipZigTest;
+
+    var ctx = try ir.Context.init(std.testing.allocator);
+    defer ctx.deinit();
+    const source =
+        \\func @sum(%a: i64, %b: i64, %c: i64, %d: i64, %e: i64, %f: i64, %g: i64, %h: i32) -> i64 {
+        \\entry:
+        \\  %k = const.i64 10
+        \\  %wide = sext.i64 %h
+        \\  %hi = mul.i64 %g, %k
+        \\  %r = add.i64 %hi, %wide
+        \\  ret %r
+        \\}
+        \\func @call_sum(%x: i64) -> i64 {
+        \\entry:
+        \\  %seven = const.i64 7
+        \\  %last = const.i32 -3
+        \\  %r = call.i64 @sum(%x, %x, %x, %x, %x, %x, %seven, %last)
+        \\  %s = add.i64 %r, %x
+        \\  ret %s
+        \\}
+    ;
+    const module = try text.parseModule(std.testing.allocator, &ctx, source);
+    var jit = Jit.init(std.testing.allocator);
+    defer jit.deinit();
+    try jit.addModule(module, .{ .opt_level = 2 });
+    const entry: *const fn (i64) callconv(.c) i64 = @ptrCast(@alignCast(jit.lookup("call_sum").?));
+    try std.testing.expectEqual(@as(i64, 167), entry(100));
+}

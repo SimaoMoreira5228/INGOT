@@ -12,8 +12,6 @@ pub const VectorGate = struct {
 };
 
 pub const LowerConfig = struct {
-    max_int_args: usize,
-    max_float_args: usize,
     int_widths: []const u16 = &.{ 1, 8, 16, 32, 64 },
     float_widths: []const u16 = &.{ 32, 64 },
     max_alloca_alignment: u32 = 16,
@@ -87,20 +85,14 @@ fn customArgsSupported(args: []const *Value, config: *const LowerConfig) bool {
     return true;
 }
 
+const max_scalar_args = 256;
+
 pub fn callArgsSupported(args: []const *Value, config: *const LowerConfig) bool {
-    var int_count: usize = 0;
-    var float_count: usize = 0;
+    if (args.len > max_scalar_args) return false;
     for (args) |arg| {
         const mt = mirTypeOf(arg.ty, config) orelse return false;
         switch (mt.kind) {
-            .float => {
-                float_count += 1;
-                if (float_count > config.max_float_args) return false;
-            },
-            .int, .ptr, .ref => {
-                int_count += 1;
-                if (int_count > config.max_int_args) return false;
-            },
+            .float, .int, .ptr, .ref => {},
             else => return false,
         }
     }
@@ -501,21 +493,12 @@ pub fn supports(func: *const Function, config: *const LowerConfig) bool {
     if (func.entry == null) return false;
     if (func.next_block_id == 0) return false;
 
-    const custom = func.cc == .custom;
-    var int_params: usize = 0;
-    var float_params: usize = 0;
+    if (func.params.items.len > max_scalar_args) return false;
     for (func.params.items) |param| {
         if (param.op != .param or param.block != null) return false;
         if (!scalarTypeSupported(param.ty, config)) return false;
         switch (param.ty.kind) {
-            .float => {
-                float_params += 1;
-                if (!custom and float_params > config.max_float_args) return false;
-            },
-            .int, .ptr, .ref => {
-                int_params += 1;
-                if (!custom and int_params > config.max_int_args) return false;
-            },
+            .float, .int, .ptr, .ref => {},
             else => return false,
         }
     }

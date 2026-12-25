@@ -201,7 +201,6 @@ test "aarch64 compile rejects unsupported signatures and constructs" {
     var ctx = try ir.Context.init(std.testing.allocator);
     defer ctx.deinit();
     const i64_ty = try ctx.typeInt(64);
-    const f64_ty = try ctx.typeFloat(64);
     const void_ty = try ctx.typeVoid();
 
     {
@@ -209,26 +208,6 @@ test "aarch64 compile rejects unsupported signatures and constructs" {
         const func = try mod.createFunction("f", .preserve_most, &.{}, void_ty);
         var fb = try FunctionBuilder.init(func);
         _ = try fb.ret(null);
-        try expectUnsupported(mod);
-    }
-
-    {
-        const mod = try ctx.createModule("nine_int");
-        const params = [_]*const Type{ i64_ty, i64_ty, i64_ty, i64_ty, i64_ty, i64_ty, i64_ty, i64_ty, i64_ty };
-        const func = try mod.createFunction("f", .c, &params, i64_ty);
-        var fb = try FunctionBuilder.init(func);
-        const zero = try fb.constInt(i64_ty, 0);
-        _ = try fb.ret(zero);
-        try expectUnsupported(mod);
-    }
-
-    {
-        const mod = try ctx.createModule("nine_float");
-        const params = [_]*const Type{ f64_ty, f64_ty, f64_ty, f64_ty, f64_ty, f64_ty, f64_ty, f64_ty, f64_ty };
-        const func = try mod.createFunction("f", .c, &params, f64_ty);
-        var fb = try FunctionBuilder.init(func);
-        const zero = try fb.constFloat(f64_ty, 0);
-        _ = try fb.ret(zero);
         try expectUnsupported(mod);
     }
 
@@ -543,35 +522,4 @@ test "aarch64 compile rejects invalid custom conventions and tail call cases" {
         \\    ret %r
         \\}
     );
-}
-
-test "aarch64 compile rejects calls with stack-passed arguments" {
-    var ctx = try ir.Context.init(std.testing.allocator);
-    defer ctx.deinit();
-    const i64_ty = try ctx.typeInt(64);
-    const f64_ty = try ctx.typeFloat(64);
-
-    {
-        const mod = try ctx.createModule("nine_call_int_args");
-        const func = try mod.createFunction("f", .c, &.{i64_ty}, i64_ty);
-        var fb = try FunctionBuilder.init(func);
-        const x = try fb.paramVar(0, "x");
-        const xv = try fb.use(x);
-        const args = [_]*ir.Value{ xv, xv, xv, xv, xv, xv, xv, xv, xv };
-        const result = try fb.call(.{ .symbol = "external_fn" }, &args, i64_ty, .c);
-        _ = try fb.ret(result);
-        try expectUnsupported(mod);
-    }
-
-    {
-        const mod = try ctx.createModule("nine_call_float_args");
-        const func = try mod.createFunction("f", .c, &.{f64_ty}, f64_ty);
-        var fb = try FunctionBuilder.init(func);
-        const x = try fb.paramVar(0, "x");
-        const xv = try fb.use(x);
-        const args = [_]*ir.Value{ xv, xv, xv, xv, xv, xv, xv, xv, xv };
-        const result = try fb.call(.{ .symbol = "external_fn" }, &args, f64_ty, .c);
-        _ = try fb.ret(result);
-        try expectUnsupported(mod);
-    }
 }

@@ -26,6 +26,7 @@ const hardening_mod = @import("../../../mir/frame/hardening.zig");
 const frame_emit = @import("frame_emit.zig");
 const conventions_emit = @import("conventions.zig");
 const ir_escape = @import("../../../ir/escape.zig");
+const arg_places = @import("../../../mir/arg_places.zig");
 const mir_convention = @import("../../../mir/convention.zig");
 const branch_emit = @import("branch.zig");
 
@@ -670,7 +671,8 @@ pub fn compileFunction(
         alloc.locations,
     );
     const use_counts = try mir_analysis.computeUseCounts(arena, mir_func);
-    const plan: shrink.Plan = if (conventions.needsFullFrame())
+    const stack_params = arg_places.hasStackParams(mir_func, target_config);
+    const plan: shrink.Plan = if (conventions.needsFullFrame() or stack_params)
         .{}
     else
         try shrink.analyze(arena, mir_func, &alloc, &frame, target_config);

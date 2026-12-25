@@ -25,6 +25,8 @@ const synthetic_target = target.Config{
     .fpr_pool = &synthetic_fpr_pool,
     .callee_gprs = &synthetic_callee_gprs,
     .callee_fprs = &synthetic_callee_fprs,
+    .int_arg_count = 6,
+    .float_arg_count = 8,
     .gpr_caller_count = 2,
     .leaf_gpr_caller_count = 4,
     .fpr_caller_count = 2,
@@ -33,34 +35,6 @@ const synthetic_target = target.Config{
     .word_size = 8,
     .entry_stack_offset = 8,
 };
-
-test "shared lower uses configured call argument limits" {
-    var ctx = try ir.Context.init(std.testing.allocator);
-    defer ctx.deinit();
-    const mod = try ctx.createModule("shared_lower_limits_mod");
-    const i64_ty = try ctx.typeInt(64);
-
-    const params = [_]*const Type{ i64_ty, i64_ty, i64_ty, i64_ty, i64_ty, i64_ty, i64_ty, i64_ty };
-    const fn_ty = try mod.createFunction("eight_args", .c, &params, i64_ty);
-    {
-        var fb = try FunctionBuilder.init(fn_ty);
-        const first = try fb.use(try fb.paramVar(0, "a0"));
-        for (1..8) |i| {
-            _ = try fb.use(try fb.paramVar(@intCast(i), "a"));
-        }
-        _ = try fb.ret(first);
-    }
-
-    const narrow = lower.LowerConfig{ .max_int_args = 6, .max_float_args = 8 };
-    const wide = lower.LowerConfig{ .max_int_args = 8, .max_float_args = 8 };
-    try std.testing.expect(!lower.supports(fn_ty, &narrow));
-    try std.testing.expect(lower.supports(fn_ty, &wide));
-
-    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena_state.deinit();
-    const lowered = try lower.lower(arena_state.allocator(), fn_ty, &wide);
-    try std.testing.expectEqual(@as(usize, 8), lowered.params.len);
-}
 
 test "shared regalloc and frame use configured register pools" {
     var ctx = try ir.Context.init(std.testing.allocator);
@@ -85,7 +59,7 @@ test "shared regalloc and frame use configured register pools" {
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
-    const lower_config = lower.LowerConfig{ .max_int_args = 8, .max_float_args = 8 };
+    const lower_config = lower.LowerConfig{};
     const opt_config = opt.Config{ .immediate_bits = 32 };
     const mir_func = try lower.lower(arena, fn_ty, &lower_config);
     try opt.optimize(arena, mir_func, &opt_config);

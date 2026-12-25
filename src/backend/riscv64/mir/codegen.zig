@@ -21,6 +21,7 @@ const hardening_mod = @import("../../../mir/frame/hardening.zig");
 const mir_debug = @import("../../../mir/debug.zig");
 const debug_info = @import("../../../emit/dwarf/debug_info.zig");
 const runtime_stackmap = @import("../../../runtime/stackmap.zig");
+const arg_places = @import("../../../mir/arg_places.zig");
 const ir_escape = @import("../../../ir/escape.zig");
 const mir_stackmap = @import("../../../mir/stackmap.zig");
 const hardening_emit = @import("../hardening.zig");
@@ -33,64 +34,92 @@ const Emitter = mir_emit.Emitter;
 const R = encode.Regs;
 
 fn spillParams(self: *Emitter) Error!void {
-    const conv = self.customPtr();
-    const gpr_args: []const encode.Reg = if (conv) |custom| custom.args else &abi.int_arg_regs;
-    const fpr_args: []const encode.FReg = if (conv) |custom| custom.fp_args else &abi.float_arg_regs;
+    if (self.customPtr()) |conv| {
+        try spillParamsFrom(self, conv.args, conv.fp_args);
+    } else {
+        try spillCParams(self);
+    }
+}
 
+fn spillCParams(self: *Emitter) Error!void {
+    var assigner = arg_places.Assigner.init(&mir_config.target_config);
+    for (self.func.params) |vreg| {
+        const ty = self.func.vregs[vreg].ty;
+        switch (assigner.next(ty.kind == .float)) {
+            .fpr => |index| try spillFloatParam(self, vreg, abi.float_arg_regs[index]),
+            .gpr => |index| if (ty.kind == .float) {
+                try self.storeRaw(vreg, abi.int_arg_regs[index]);
+            } else {
+                try spillIntParam(self, vreg, abi.int_arg_regs[index]);
+            },
+            .stack => {},
+        }
+    }
+
+    // NOTE: register parameters move first, since loading a stack one may overwrite an argument register.
+    var stack_pass = arg_places.Assigner.init(&mir_config.target_config);
+    for (self.func.params) |vreg| {
+        const place = stack_pass.next(self.func.vregs[vreg].ty.kind == .float);
+        if (place == .stack) try loadStackParam(self, vreg, place.stack);
+    }
+}
+
+fn loadStackParam(self: *Emitter, vreg: mir.VReg, index: usize) Error!void {
+    const disp: i32 = @intCast(self.total_frame + index * arg_places.stack_slot_size);
+    const ty = self.func.vregs[vreg].ty;
+    try self.loadSlotGprUsing(self.spill_scratch, disp, self.spill_addr_scratch);
+    if (ty.kind == .int) try self.canonicalizeReg(self.spill_scratch, ty.bits);
+    try self.storeRaw(vreg, self.spill_scratch);
+}
+
+fn spillFloatParam(self: *Emitter, vreg: mir.VReg, src: encode.FReg) Error!void {
+    const ty = self.func.vregs[vreg].ty;
+    if (ty.bits != 32 and ty.bits != 64) return error.Unsupported;
+    switch (try self.locationOf(vreg)) {
+        .fpr => |id| try self.moveFprBits(try mir_config.fprFromId(id), src, ty.bits),
+        .slot => try self.storeSlotFprUsing(src, try self.valueDisp(vreg), ty.bits, self.spill_addr_scratch),
+        .gpr, .unused => return error.Unsupported,
+    }
+}
+
+fn spillIntParam(self: *Emitter, vreg: mir.VReg, src: encode.Reg) Error!void {
+    const ty = self.func.vregs[vreg].ty;
+    const narrow = ty.kind == .int and ty.bits != 64;
+    if (ty.kind == .int and ty.bits != 1 and ty.bits != 8 and ty.bits != 16 and ty.bits != 32 and ty.bits != 64) {
+        return error.Unsupported;
+    }
+    switch (try self.locationOf(vreg)) {
+        .gpr => |id| {
+            const dst = try mir_config.regFromId(id);
+            try self.emitMoveGpr(dst, src);
+            if (narrow) try self.canonicalizeReg(dst, ty.bits);
+        },
+        .slot => {
+            const disp = try self.valueDisp(vreg);
+            if (!narrow) return self.storeSlotGprUsing(src, disp, self.spill_addr_scratch);
+            try self.emitMoveGpr(self.spill_scratch, src);
+            try self.canonicalizeReg(self.spill_scratch, ty.bits);
+            try self.storeSlotGprUsing(self.spill_scratch, disp, self.spill_addr_scratch);
+        },
+        .fpr, .unused => return error.Unsupported,
+    }
+}
+
+fn spillParamsFrom(self: *Emitter, gpr_args: []const encode.Reg, fpr_args: []const encode.FReg) Error!void {
     var int_index: usize = 0;
     var float_index: usize = 0;
     for (self.func.params) |vreg| {
         if (vreg >= self.func.vregs.len) return error.MissingSlot;
-        const ty = self.func.vregs[vreg].ty;
-        const location = try self.locationOf(vreg);
-        switch (ty.kind) {
+        switch (self.func.vregs[vreg].ty.kind) {
             .float => {
-                if (ty.bits != 32 and ty.bits != 64) return error.Unsupported;
                 if (float_index >= fpr_args.len) return error.Unsupported;
-                const src = fpr_args[float_index];
+                try spillFloatParam(self, vreg, fpr_args[float_index]);
                 float_index += 1;
-                switch (location) {
-                    .fpr => |id| {
-                        const dst = try mir_config.fprFromId(id);
-                        try self.moveFprBits(dst, src, ty.bits);
-                    },
-                    .slot => try self.storeSlotFprUsing(src, try self.valueDisp(vreg), ty.bits, self.spill_addr_scratch),
-                    .gpr, .unused => return error.Unsupported,
-                }
             },
-            .ptr, .ref => {
+            .int, .ptr, .ref => {
                 if (int_index >= gpr_args.len) return error.Unsupported;
-                const src = gpr_args[int_index];
+                try spillIntParam(self, vreg, gpr_args[int_index]);
                 int_index += 1;
-                switch (location) {
-                    .gpr => |id| {
-                        const dst = try mir_config.regFromId(id);
-                        try self.emitMoveGpr(dst, src);
-                    },
-                    .slot => try self.storeSlotGprUsing(src, try self.valueDisp(vreg), self.spill_addr_scratch),
-                    .fpr, .unused => return error.Unsupported,
-                }
-            },
-            .int => {
-                if (ty.bits != 1 and ty.bits != 8 and ty.bits != 16 and ty.bits != 32 and ty.bits != 64) {
-                    return error.Unsupported;
-                }
-                if (int_index >= gpr_args.len) return error.Unsupported;
-                const src = gpr_args[int_index];
-                int_index += 1;
-                switch (location) {
-                    .gpr => |id| {
-                        const dst = try mir_config.regFromId(id);
-                        try self.emitMoveGpr(dst, src);
-                        try self.canonicalizeReg(dst, ty.bits);
-                    },
-                    .slot => {
-                        try self.emitMoveGpr(self.spill_scratch, src);
-                        try self.canonicalizeReg(self.spill_scratch, ty.bits);
-                        try self.storeSlotGprUsing(self.spill_scratch, try self.valueDisp(vreg), self.spill_addr_scratch);
-                    },
-                    .fpr, .unused => return error.Unsupported,
-                }
             },
             else => return error.Unsupported,
         }
@@ -578,7 +607,10 @@ pub fn compileFunction(
     const total_frame = alignUp(cursor, frame_align);
     if (total_frame > ct.max_frame_size) return error.OutputTooLarge;
 
-    const plan = try shrink.analyze(arena, mir_func, &alloc, &frame, target_config);
+    const plan: shrink.Plan = if (arg_places.hasStackParams(mir_func, target_config))
+        .{}
+    else
+        try shrink.analyze(arena, mir_func, &alloc, &frame, target_config);
 
     try encode.padTo(enc, 16);
     const start = enc.len();

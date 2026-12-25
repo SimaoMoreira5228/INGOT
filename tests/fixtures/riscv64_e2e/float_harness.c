@@ -38,6 +38,8 @@ extern double float_mem(uint8_t *p, double a, float b);
 
 #define CHECK(cond, code) do { if (!(cond)) { printf("FAIL %d: %s\n", (code), #cond); return (code); } } while (0)
 
+extern double many_args(int64_t, double, int64_t, double, int64_t, double, int64_t, double, int64_t, double, int64_t, double, int64_t, double, int64_t, double, int64_t, double, int64_t, double);
+
 int main(void) {
     CHECK(f64ops(3.0, 2.0) == 2.0, 1);
     CHECK(f64ops(1.5, 0.5) == 0.5, 2);
@@ -115,6 +117,7 @@ int main(void) {
     float savedf;
     memcpy(&savedf, fbuf + 8, 4);
     CHECK(saved == 2.5 && savedf == 0.5f, 57);
+    if (many_args(1, 0.5, 2, 1.5, 3, 2.5, 4, 3.5, 5, 4.5, 6, 5.5, 7, 6.5, 8, 7.5, 9, 8.5, 10, 9.5) != 1555555555.5) return 90;
     printf("ok\n");
     return 0;
 }

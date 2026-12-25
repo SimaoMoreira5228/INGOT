@@ -1,8 +1,10 @@
 const mir = @import("../../../mir/mod.zig");
+const arg_places = @import("../../../mir/arg_places.zig");
 const encode = @import("aarch64_gen");
 const custom_calls = @import("../custom_calls.zig");
 const mir_isel = @import("isel.zig");
 const conventions = @import("conventions.zig");
+const mir_config = @import("config.zig");
 const codegen = @import("codegen.zig");
 const abi = @import("../abi.zig");
 
@@ -25,26 +27,31 @@ pub fn emitCall(ctx: anytype, inst: mir.Inst) !void {
         try codegen.prepareTailCall(ctx);
     }
 
-    var int_count: usize = 0;
-    var float_count: usize = 0;
+    var stack_pass = arg_places.Assigner.init(&mir_config.target_config);
+    for (inst.operands) |arg| {
+        const place = stack_pass.next(ctx.func.vregs[arg].ty.kind == .float);
+        if (place != .stack) continue;
+        // NOTE: a tail call would have to write into the caller's own incoming area.
+        if (inst.tail) return error.Unsupported;
+        try storeStackArgument(ctx, arg, place.stack);
+    }
+
+    var assigner = arg_places.Assigner.init(&mir_config.target_config);
     for (inst.operands) |arg| {
         const ty = ctx.func.vregs[arg].ty;
         switch (ty.kind) {
-            .float => {
-                if (ty.bits != 32 and ty.bits != 64) return error.Unsupported;
-                if (float_count >= 8) return error.Unsupported;
-                const fpr: encode.FReg = @intCast(float_count);
-                float_count += 1;
-                try ctx.loadFloat(arg, fpr);
-            },
-            .int, .ptr, .ref => {
-                if (int_count >= int_arg_regs.len) return error.Unsupported;
-                const reg = int_arg_regs[int_count];
-                int_count += 1;
+            .float => if (ty.bits != 32 and ty.bits != 64) return error.Unsupported,
+            .int, .ptr, .ref => {},
+            else => return error.Unsupported,
+        }
+        switch (assigner.next(ty.kind == .float)) {
+            .fpr => |index| try ctx.loadFloat(arg, @intCast(index)),
+            .gpr => |index| {
+                const reg = int_arg_regs[index];
                 if (inst.tail and abi.preservedHasGpr(ctx.conventions.saved, reg)) return error.Unsupported;
                 try ctx.loadRaw(arg, reg);
             },
-            else => return error.Unsupported,
+            .stack => {},
         }
     }
 
@@ -76,6 +83,20 @@ pub fn emitCall(ctx: anytype, inst: mir.Inst) !void {
         },
         .ptr, .ref => try ctx.storeRaw(dst, R.x0),
         else => return error.Unsupported,
+    }
+}
+
+fn storeStackArgument(ctx: anytype, vreg: mir.VReg, index: usize) !void {
+    const disp: i32 = @intCast(index * arg_places.stack_slot_size);
+    switch (try ctx.locationOf(vreg)) {
+        .fpr => |id| {
+            const src = try mir_config.fprFromId(id);
+            try ctx.storeSlotFprUsing(src, disp, ctx.func.vregs[vreg].ty.bits, R.x17);
+        },
+        else => {
+            try ctx.loadRaw(vreg, R.x16);
+            try ctx.storeSlotGpr(R.x16, disp);
+        },
     }
 }
 

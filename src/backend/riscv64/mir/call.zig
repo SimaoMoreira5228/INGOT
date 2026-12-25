@@ -1,4 +1,5 @@
 const std = @import("std");
+const arg_places = @import("../../../mir/arg_places.zig");
 const ir = @import("../../../ir/mod.zig");
 const mir = @import("../../../mir/mod.zig");
 const encode = @import("riscv64_gen");
@@ -293,25 +294,26 @@ pub fn emitCall(ctx: anytype, inst: mir.Inst) !void {
         else => return error.Unsupported,
     };
 
-    var int_count: usize = 0;
-    var float_count: usize = 0;
+    var stack_pass = arg_places.Assigner.init(&mir_config.target_config);
+    for (inst.operands) |arg| {
+        const place = stack_pass.next(ctx.func.vregs[arg].ty.kind == .float);
+        if (place != .stack) continue;
+        try ctx.loadRaw(arg, R.t0);
+        try ctx.storeSlotGpr(R.t0, @intCast(place.stack * arg_places.stack_slot_size));
+    }
+
+    var assigner = arg_places.Assigner.init(&mir_config.target_config);
     for (inst.operands) |arg| {
         const ty = ctx.func.vregs[arg].ty;
         switch (ty.kind) {
-            .float => {
-                if (ty.bits != 32 and ty.bits != 64) return error.Unsupported;
-                if (float_count >= 8) return error.Unsupported;
-                const fpr: encode.FReg = encode.FRegs.fa0 + @as(encode.FReg, @intCast(float_count));
-                float_count += 1;
-                try ctx.loadFloat(arg, fpr);
-            },
-            .int, .ptr, .ref => {
-                if (int_count >= 8) return error.Unsupported;
-                const reg: encode.Reg = R.a0 + @as(encode.Reg, @intCast(int_count));
-                int_count += 1;
-                try ctx.loadRaw(arg, reg);
-            },
+            .float => if (ty.bits != 32 and ty.bits != 64) return error.Unsupported,
+            .int, .ptr, .ref => {},
             else => return error.Unsupported,
+        }
+        switch (assigner.next(ty.kind == .float)) {
+            .fpr => |index| try ctx.loadFloat(arg, encode.FRegs.fa0 + @as(encode.FReg, @intCast(index))),
+            .gpr => |index| try ctx.loadRaw(arg, R.a0 + @as(encode.Reg, @intCast(index))),
+            .stack => {},
         }
     }
 

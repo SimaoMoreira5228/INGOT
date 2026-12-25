@@ -1,4 +1,5 @@
 const std = @import("std");
+const arg_places = @import("../../../mir/arg_places.zig");
 const mir = @import("../../../mir/mod.zig");
 const encode = @import("x86_64_gen");
 const mir_config = @import("config.zig");
@@ -23,28 +24,34 @@ pub fn emitCall(ctx: anytype, inst: mir.Inst) !void {
         try frame_emit.prepareTailCall(ctx);
     }
 
-    var int_count: usize = 0;
-    var float_count: usize = 0;
+    var stack_pass = arg_places.Assigner.init(&mir_config.target_config);
+    for (inst.operands) |arg| {
+        const place = stack_pass.next(ctx.func.vregs[arg].ty.kind == .float);
+        if (place != .stack) continue;
+        // NOTE: a tail call would have to write into the caller's own incoming area.
+        if (inst.tail) return error.Unsupported;
+        try storeStackArgument(ctx, arg, place.stack);
+    }
+
+    var assigner = arg_places.Assigner.init(&mir_config.target_config);
     for (inst.operands) |arg| {
         const ty = ctx.func.vregs[arg].ty;
         switch (ty.kind) {
-            .float => {
-                if (ty.bits != 32 and ty.bits != 64) return error.Unsupported;
-                if (float_count >= 8) return error.Unsupported;
-                const xmm: u8 = @intCast(float_count);
-                float_count += 1;
-                try ctx.loadFloat(arg, xmm);
-            },
-            .int, .ptr, .ref => {
-                if (int_count >= 6) return error.Unsupported;
-                const reg = int_arg_regs[int_count];
-                int_count += 1;
+            .float => if (ty.bits != 32 and ty.bits != 64) return error.Unsupported,
+            .int, .ptr, .ref => {},
+            else => return error.Unsupported,
+        }
+        switch (assigner.next(ty.kind == .float)) {
+            .fpr => |index| try ctx.loadFloat(arg, @intCast(index)),
+            .gpr => |index| {
+                const reg = int_arg_regs[index];
                 if (inst.tail and custom_calls.preservedHasGpr(ctx.conventions.saved, reg)) return error.Unsupported;
                 try ctx.loadRaw(arg, reg);
             },
-            else => return error.Unsupported,
+            .stack => {},
         }
     }
+    const float_count = assigner.float_used;
 
     if (float_count == 0) {
         _ = try mir_isel.requireInst(.XOR32rr);
@@ -103,18 +110,17 @@ fn emitTailJump(ctx: anytype, target: mir.CallTarget) !void {
 }
 
 pub fn storeParams(ctx: anytype) !void {
-    var int_index: usize = 0;
-    var float_index: usize = 0;
+    var assigner = arg_places.Assigner.init(&mir_config.target_config);
     for (ctx.func.params) |vreg| {
         if (vreg >= ctx.func.vregs.len) return error.MissingSlot;
         const ty = ctx.func.vregs[vreg].ty;
         const location = try ctx.locationOf(vreg);
+        const place = assigner.next(ty.kind == .float);
+        if (place == .stack) continue;
         switch (ty.kind) {
             .float => {
                 if (ty.bits != 32 and ty.bits != 64) return error.Unsupported;
-                if (float_index >= 8) return error.Unsupported;
-                const xmm: u8 = @intCast(float_index);
-                float_index += 1;
+                const xmm: u8 = @intCast(place.fpr);
                 const is_f32 = ty.bits == 32;
                 switch (location) {
                     .fpr => |dst| if (dst != xmm) {
@@ -137,9 +143,7 @@ pub fn storeParams(ctx: anytype) !void {
                 }
             },
             .ptr, .ref => {
-                if (int_index >= int_arg_regs.len) return error.Unsupported;
-                const src = int_arg_regs[int_index];
-                int_index += 1;
+                const src = int_arg_regs[place.gpr];
                 switch (location) {
                     .gpr => |id| {
                         const dst = try mir_config.regFromId(id);
@@ -154,9 +158,7 @@ pub fn storeParams(ctx: anytype) !void {
                 }
             },
             .int => {
-                if (int_index >= int_arg_regs.len) return error.Unsupported;
-                const src = int_arg_regs[int_index];
-                int_index += 1;
+                const src = int_arg_regs[place.gpr];
                 switch (location) {
                     .gpr => |id| {
                         const dst = try mir_config.regFromId(id);
@@ -179,6 +181,56 @@ pub fn storeParams(ctx: anytype) !void {
             },
             else => return error.Unsupported,
         }
+    }
+
+    // NOTE: register parameters move first, since loading a stack one may overwrite an argument register.
+    var stack_pass = arg_places.Assigner.init(&mir_config.target_config);
+    for (ctx.func.params) |vreg| {
+        const place = stack_pass.next(ctx.func.vregs[vreg].ty.kind == .float);
+        if (place == .stack) try loadStackParam(ctx, vreg, place.stack);
+    }
+}
+
+fn storeStackArgument(ctx: anytype, vreg: mir.VReg, index: usize) !void {
+    const address = encode.AddrMode{ .base = .rsp, .disp = @intCast(index * arg_places.stack_slot_size) };
+    switch (try ctx.locationOf(vreg)) {
+        .fpr => |src| if (ctx.func.vregs[vreg].ty.bits == 32) {
+            try encode.encode_MOVSSmr(ctx.enc, src, address);
+        } else {
+            try encode.encode_MOVSDmr(ctx.enc, src, address);
+        },
+        else => {
+            try ctx.loadRaw(vreg, .rax);
+            try encode.encode_MOV64mr(ctx.enc, .rax, address);
+        },
+    }
+}
+
+fn loadStackParam(ctx: anytype, vreg: mir.VReg, index: usize) !void {
+    var pushed: usize = 0;
+    for (ctx.alloc.callee_used) |used| {
+        if (used) pushed += 1;
+    }
+    const above_frame = (pushed + 1 + index) * arg_places.stack_slot_size;
+    const address = encode.AddrMode{ .base = .rsp, .disp = @intCast(ctx.frame.frame_size + above_frame) };
+    const ty = ctx.func.vregs[vreg].ty;
+    switch (try ctx.locationOf(vreg)) {
+        .gpr => |id| {
+            const dst = try mir_config.regFromId(id);
+            try encode.encode_MOV64rm(ctx.enc, dst, address);
+            if (ty.kind == .int) try ctx.canonicalizeReg(dst, ty.bits);
+        },
+        .fpr => |dst| if (ty.bits == 32) {
+            try encode.encode_MOVSSrm(ctx.enc, dst, address);
+        } else {
+            try encode.encode_MOVSDrm(ctx.enc, dst, address);
+        },
+        .slot => {
+            try encode.encode_MOV64rm(ctx.enc, .rax, address);
+            if (ty.kind == .int) try ctx.canonicalizeRax(ty.bits);
+            try encode.encode_MOV64mr(ctx.enc, .rax, .{ .base = .rsp, .disp = try ctx.valueDisp(vreg) });
+        },
+        .unused => return error.MissingSlot,
     }
 }
 

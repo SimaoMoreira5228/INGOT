@@ -19,4 +19,7 @@ pub const Config = struct {
     entry_stack_offset: u64 = 8,
     sched_model: ?*const sched_mod.Model = null,
     sched_pressure_slack: u16 = 0,
+    int_arg_count: usize,
+    float_arg_count: usize,
+    float_overflow_uses_gpr: bool = false,
 };

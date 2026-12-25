@@ -211,6 +211,8 @@ pub const schedule_model = sched_mod.Model{
 };
 
 pub const target_config = mir_target.Config{
+    .int_arg_count = 8,
+    .float_arg_count = 8,
     .gpr_pool = &gpr_pool,
     .leaf_gpr_pool = &leaf_gpr_pool,
     .fpr_pool = &fpr_pool,
@@ -227,8 +229,6 @@ pub const target_config = mir_target.Config{
 };
 
 pub const lower_config = mir_lower.LowerConfig{
-    .max_int_args = 8,
-    .max_float_args = 8,
     .tail_calls = true,
     .custom_conventions = true,
 };

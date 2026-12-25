@@ -23,8 +23,6 @@ test "riscv64 mir config exposes generated register pools and isel forms" {
     try std.testing.expectEqual(@as(u64, 8), target.word_size);
     try std.testing.expectEqual(@as(u64, 8), target.frame_alignment);
     try std.testing.expectEqual(@as(u64, 16), target.entry_stack_offset);
-    try std.testing.expectEqual(@as(usize, 32), mir_config.lower_config.max_int_args);
-    try std.testing.expectEqual(@as(usize, 32), mir_config.lower_config.max_float_args);
     try std.testing.expect(mir_config.lower_config.custom_conventions);
     try std.testing.expect(mir_config.lower_config.tail_calls);
     try std.testing.expectEqual(@as(u32, 16), mir_config.lower_config.max_alloca_alignment);

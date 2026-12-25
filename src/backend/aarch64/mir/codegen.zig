@@ -31,24 +31,24 @@ const Emitter = mir_emit.Emitter;
 const R = encode.Regs;
 const conventions_emit = @import("conventions.zig");
 const ir_escape = @import("../../../ir/escape.zig");
+const arg_places = @import("../../../mir/arg_places.zig");
 const mir_convention = @import("../../../mir/convention.zig");
 const int_arg_regs = [_]encode.Reg{
     R.x0, R.x1, R.x2, R.x3, R.x4, R.x5, R.x6, R.x7,
 };
 
 fn spillParams(self: *Emitter) Error!void {
-    var int_index: usize = 0;
-    var float_index: usize = 0;
+    var assigner = arg_places.Assigner.init(&mir_config.target_config);
     for (self.func.params) |vreg| {
         if (vreg >= self.func.vregs.len) return error.MissingSlot;
         const ty = self.func.vregs[vreg].ty;
         const location = try self.locationOf(vreg);
+        const place = assigner.next(ty.kind == .float);
+        if (place == .stack) continue;
         switch (ty.kind) {
             .float => {
                 if (ty.bits != 32 and ty.bits != 64) return error.Unsupported;
-                if (float_index >= 8) return error.Unsupported;
-                const src: encode.FReg = @intCast(float_index);
-                float_index += 1;
+                const src: encode.FReg = @intCast(place.fpr);
                 switch (location) {
                     .fpr => |id| {
                         const dst = try mir_config.fprFromId(id);
@@ -59,9 +59,7 @@ fn spillParams(self: *Emitter) Error!void {
                 }
             },
             .ptr, .ref => {
-                if (int_index >= int_arg_regs.len) return error.Unsupported;
-                const src = int_arg_regs[int_index];
-                int_index += 1;
+                const src = int_arg_regs[place.gpr];
                 switch (location) {
                     .gpr => |id| {
                         const dst = try mir_config.regFromId(id);
@@ -75,9 +73,7 @@ fn spillParams(self: *Emitter) Error!void {
                 if (ty.bits != 1 and ty.bits != 8 and ty.bits != 16 and ty.bits != 32 and ty.bits != 64) {
                     return error.Unsupported;
                 }
-                if (int_index >= int_arg_regs.len) return error.Unsupported;
-                const src = int_arg_regs[int_index];
-                int_index += 1;
+                const src = int_arg_regs[place.gpr];
                 switch (location) {
                     .gpr => |id| {
                         const dst = try mir_config.regFromId(id);
@@ -94,6 +90,37 @@ fn spillParams(self: *Emitter) Error!void {
             },
             else => return error.Unsupported,
         }
+    }
+
+    // NOTE: register parameters move first, since loading a stack one may overwrite an argument register.
+    var stack_pass = arg_places.Assigner.init(&mir_config.target_config);
+    for (self.func.params) |vreg| {
+        const place = stack_pass.next(self.func.vregs[vreg].ty.kind == .float);
+        if (place == .stack) try loadStackParam(self, vreg, place.stack);
+    }
+}
+
+fn loadStackParam(self: *Emitter, vreg: mir.VReg, index: usize) Error!void {
+    const frame_linkage = 16;
+    const above = frame_linkage + index * arg_places.stack_slot_size;
+    const disp: i32 = @intCast(self.total_frame + above);
+    const ty = self.func.vregs[vreg].ty;
+    switch (try self.locationOf(vreg)) {
+        .gpr => |id| {
+            const dst = try mir_config.regFromId(id);
+            try self.loadSlotGpr(dst, disp);
+            if (ty.kind == .int) try self.canonicalizeReg(dst, ty.bits);
+        },
+        .fpr => |id| {
+            const dst = try mir_config.fprFromId(id);
+            try self.loadSlotFprUsing(dst, disp, ty.bits, R.x17);
+        },
+        .slot => {
+            try self.loadSlotGpr(R.x16, disp);
+            if (ty.kind == .int) try self.canonicalizeReg(R.x16, ty.bits);
+            try self.storeSlotGpr(R.x16, try self.valueDisp(vreg));
+        },
+        .unused => return error.MissingSlot,
     }
 }
 
@@ -519,7 +546,8 @@ pub fn compileFunction(
 
     try conventions_emit.validateFrame(conventions, total_frame);
 
-    const plan: shrink.Plan = if (conventions.needsFullFrame())
+    const stack_params = arg_places.hasStackParams(mir_func, target_config);
+    const plan: shrink.Plan = if (conventions.needsFullFrame() or stack_params)
         .{}
     else
         try shrink.analyze(arena, mir_func, &alloc, &frame, target_config);

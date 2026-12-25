@@ -1,4 +1,5 @@
 const std = @import("std");
+const arg_places = @import("../arg_places.zig");
 const mir = @import("../mod.zig");
 const regalloc = @import("../../regalloc/mod.zig");
 const edges = @import("../edges.zig");
@@ -53,7 +54,7 @@ pub fn layoutFrameWithCanary(
         }
     }
 
-    var cursor: u64 = 0;
+    var cursor: u64 = arg_places.outgoingBytes(func, config);
     for (func.vregs, 0..) |info, vreg| {
         if (info.ty.kind == .void) continue;
         switch (alloc.locations[vreg]) {

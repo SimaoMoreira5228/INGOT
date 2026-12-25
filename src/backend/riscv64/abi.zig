@@ -311,19 +311,11 @@ pub fn validateFunctionSignature(func: *const ir.Function, custom: ?*const Conve
         return error.Unsupported;
     }
 
-    var int_params: usize = 0;
-    var float_params: usize = 0;
     for (func.params.items) |param| {
         if (!ct.typeSupported(param.ty) or param.ty.isVoid()) return error.Unsupported;
         switch (param.ty.kind) {
-            .float => {
-                float_params += 1;
-                if (float_params > max_float_args) return error.Unsupported;
-            },
-            .int, .ptr, .ref => {
-                int_params += 1;
-                if (int_params > max_int_args) return error.Unsupported;
-            },
+            .float => if (param.ty.bits != 32 and param.ty.bits != 64) return error.Unsupported,
+            .int, .ptr, .ref => {},
             else => return error.Unsupported,
         }
     }
