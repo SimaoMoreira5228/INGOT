@@ -214,6 +214,22 @@ fn decodeRaw(arch: object_types.Arch, bytes: []const u8) !RawInsn {
     };
 }
 
+// NOTE: the generated decoder does not know the multi byte forms of `nop` used to align loops.
+fn paddingLength(bytes: []const u8) usize {
+    var prefix: usize = 0;
+    while (prefix < bytes.len and bytes[prefix] == 0x66) : (prefix += 1) {}
+    if (bytes.len < prefix + 3 or bytes[prefix] != 0x0f or bytes[prefix + 1] != 0x1f) return 0;
+
+    const modrm = bytes[prefix + 2];
+    const displacement: usize = switch (modrm >> 6) {
+        1 => 1,
+        2 => 4,
+        else => 0,
+    };
+    const sib: usize = if (modrm & 7 == 4) 1 else 0;
+    return prefix + 3 + sib + displacement;
+}
+
 fn disassembleFunction(
     arena: std.mem.Allocator,
     arch: object_types.Arch,
@@ -223,6 +239,11 @@ fn disassembleFunction(
     var offset: usize = 0;
     while (offset < bytes.len) {
         const rest = bytes[offset..];
+        const padding = if (arch == .x86_64) paddingLength(rest) else 0;
+        if (padding > 0) {
+            offset += padding;
+            continue;
+        }
         const raw = try decodeRaw(arch, rest);
         const text_opt = switch (arch) {
             .x86_64 => try x86_encode.disassemble(arena, rest),

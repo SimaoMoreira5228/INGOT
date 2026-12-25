@@ -3,6 +3,7 @@ const ir = @import("../../../ir/mod.zig");
 const mir = @import("../../../mir/mod.zig");
 const ct = @import("../types.zig");
 const encode = @import("x86_64_gen");
+const loop_align = @import("loop_align.zig");
 const mir_config = @import("config.zig");
 const mir_ops = @import("ops.zig");
 const mir_call = @import("call.zig");
@@ -581,7 +582,9 @@ pub const Emitter = struct {
         self.jump_targets = threading.targets;
 
         const order = threading.order;
+        const loop_headers = try loop_align.smallLoopHeaders(self.arena, self.func, order, threading.targets);
         for (order, 0..) |block_index, order_index| {
+            if (loop_headers[block_index]) try loop_align.padToLine(self.enc);
             self.fallthrough_block = if (order_index + 1 < order.len) order[order_index + 1] else null;
             try self.emitBlock(block_index);
         }

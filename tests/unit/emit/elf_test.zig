@@ -163,7 +163,7 @@ test "ELF object sections, symbols, strings, and relocations" {
     try std.testing.expectEqualStrings(".text", sectionName(bytes, shoff, 8, 1));
     try std.testing.expectEqual(@as(u32, 1), text_section.section_type);
     try std.testing.expectEqual(@as(u64, 0x6), text_section.flags);
-    try std.testing.expectEqual(@as(u64, 16), text_section.addralign);
+    try std.testing.expectEqual(@as(u64, 64), text_section.addralign);
     try std.testing.expectEqual(@as(u64, 0), text_section.offset % 16);
     try std.testing.expectEqual(@as(u64, text.len), text_section.size);
     const text_offset: usize = @intCast(text_section.offset);

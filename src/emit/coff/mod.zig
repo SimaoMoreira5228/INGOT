@@ -50,12 +50,13 @@ const image_scn_mem_write: u32 = 0x80000000;
 const image_scn_align_4bytes: u32 = 0x00300000;
 const image_scn_align_8bytes: u32 = 0x00400000;
 const image_scn_align_16bytes: u32 = 0x00500000;
+const image_scn_align_64bytes: u32 = 0x00700000;
 
 const characteristics_text_x86_64: u32 =
     image_scn_cnt_code |
     image_scn_mem_execute |
     image_scn_mem_read |
-    image_scn_align_16bytes;
+    image_scn_align_64bytes;
 
 const characteristics_text_aarch64: u32 =
     image_scn_cnt_code |

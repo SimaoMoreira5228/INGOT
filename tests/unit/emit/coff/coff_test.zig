@@ -187,7 +187,7 @@ test "COFF object header, sections, symbols, relocations, and trap table" {
     try std.testing.expect(text_section.pointer_to_relocations != 0);
     try std.testing.expectEqual(@as(u32, 0), text_section.pointer_to_linenumbers);
     try std.testing.expectEqual(@as(u16, 0), text_section.number_of_linenumbers);
-    try std.testing.expectEqual(@as(u32, 0x60500020), text_section.characteristics);
+    try std.testing.expectEqual(@as(u32, 0x60700020), text_section.characteristics);
     try std.testing.expectEqualSlices(u8, &text, bytes[text_section.pointer_to_raw_data..][0..text.len]);
 
     const data_section = parseSection(bytes, 1);
@@ -296,7 +296,7 @@ test "COFF empty object has fixed layout" {
     try std.testing.expectEqual(@as(u32, 144), text_section.pointer_to_raw_data);
     try std.testing.expectEqual(@as(u32, 0), text_section.pointer_to_relocations);
     try std.testing.expectEqual(@as(u16, 0), text_section.number_of_relocations);
-    try std.testing.expectEqual(@as(u32, 0x60500020), text_section.characteristics);
+    try std.testing.expectEqual(@as(u32, 0x60700020), text_section.characteristics);
 
     const data_section = parseSection(bytes, 1);
     try std.testing.expectEqualStrings(".data", sectionName(bytes, data_section));
