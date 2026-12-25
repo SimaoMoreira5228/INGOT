@@ -51,7 +51,7 @@ fn foldBranches(func: *ir.Function) bool {
     return changed;
 }
 
-fn removeUnreachable(temp: std.mem.Allocator, func: *ir.Function) !bool {
+pub fn removeUnreachable(temp: std.mem.Allocator, func: *ir.Function) !bool {
     const entry = func.entry orelse return false;
     const reachable = try temp.alloc(bool, func.next_block_id);
     @memset(reachable, false);

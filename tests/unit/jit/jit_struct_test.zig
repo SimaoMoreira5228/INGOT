@@ -318,3 +318,72 @@ test "switch survives text and binary round trips and picks the right arm" {
     );
     try std.testing.expectError(error.DuplicateCase, repeated);
 }
+
+test "a join block whose values are used later survives jump threading" {
+    if (builtin.cpu.arch != .x86_64 or builtin.os.tag == .windows) return error.SkipZigTest;
+
+    for ([_]u2{ 0, 2 }) |level| {
+        var ctx = try ir.Context.init(gpa);
+        defer ctx.deinit();
+        const module = try text.parseModule(gpa, &ctx,
+            \\func @f(%x: i64, %y: i64) -> i64 {
+            \\entry:
+            \\  %zero = const.i64 0
+            \\  %c = icmp.eq.i64 %x, %zero
+            \\  brif %c, left, right
+            \\left:
+            \\  %one = const.i64 1
+            \\  br join(%one)
+            \\right:
+            \\  br join(%y)
+            \\join(%p: i64):
+            \\  %d = icmp.sgt.i64 %p, %zero
+            \\  brif %d, yes, no
+            \\yes:
+            \\  %a = add.i64 %p, %x
+            \\  ret %a
+            \\no:
+            \\  %b = sub.i64 %p, %x
+            \\  ret %b
+            \\}
+        );
+        var jit = Jit.init(gpa);
+        defer jit.deinit();
+        try jit.addModule(module, .{ .opt_level = level });
+        const f: *const fn (i64, i64) callconv(.c) i64 = @ptrCast(@alignCast(jit.lookup("f").?));
+        try std.testing.expectEqual(@as(i64, 14), f(5, 9));
+        try std.testing.expectEqual(@as(i64, 1), f(0, 9));
+        try std.testing.expectEqual(@as(i64, -12), f(5, -7));
+    }
+}
+
+test "an unreachable use does not disturb register allocation" {
+    if (builtin.cpu.arch != .x86_64 or builtin.os.tag == .windows) return error.SkipZigTest;
+
+    var ctx = try ir.Context.init(gpa);
+    defer ctx.deinit();
+    const module = try text.parseModule(gpa, &ctx,
+        \\func @f(%x: i64, %unused: i64) -> i64 {
+        \\entry:
+        \\  %k = const.i64 -594675071
+        \\  %s = sub.i64 %k, %x
+        \\  br next(%s)
+        \\next(%p: i64):
+        \\  br low
+        \\dead:
+        \\  %m = mul.i64 %x, %unused
+        \\  br out(%m)
+        \\low:
+        \\  %a = and.i64 %p, %x
+        \\  br out(%a)
+        \\out(%r: i64):
+        \\  %t = add.i64 %p, %k
+        \\  ret %t
+        \\}
+    );
+    var jit = Jit.init(gpa);
+    defer jit.deinit();
+    try jit.addModule(module, .{ .opt_level = 0 });
+    const f: *const fn (i64, i64) callconv(.c) i64 = @ptrCast(@alignCast(jit.lookup("f").?));
+    try std.testing.expectEqual(@as(i64, -1189351142), f(1000, 3));
+}

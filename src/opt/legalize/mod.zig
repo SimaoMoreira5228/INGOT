@@ -3,6 +3,7 @@ const ir = @import("../../ir/mod.zig");
 const redundant_masks = @import("redundant_masks.zig");
 const switch_lowering = @import("switch.zig");
 const dce = @import("../passes/dce.zig");
+const cfg = @import("../passes/cfg.zig");
 const builtin_callconv = @import("builtin_callconv.zig");
 const types = @import("../../ir/types.zig");
 const edit = @import("../../ir/edit.zig");
@@ -118,6 +119,14 @@ fn functionNeedsLegalization(func: *const Function, config: Config) bool {
     return false;
 }
 
+fn dropUnreachableBlocks(gpa: std.mem.Allocator, func: *Function) Error!bool {
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    defer arena.deinit();
+    if (!try cfg.removeUnreachable(arena.allocator(), func)) return false;
+    try edit.rebuildPreds(func);
+    return true;
+}
+
 fn dropRedundantMasks(gpa: std.mem.Allocator, func: *Function) Error!bool {
     var arena = std.heap.ArenaAllocator.init(gpa);
     defer arena.deinit();
@@ -134,6 +143,8 @@ pub fn legalizeModule(
     var changed = try builtin_callconv.lowerBuiltinConventions(module);
     for (module.functions.items) |func| {
         if (try switch_lowering.lowerSwitches(func)) changed = true;
+        // NOTE: register allocation assumes every block can be reached, also at -O0.
+        if (try dropUnreachableBlocks(gpa, func)) changed = true;
         if (try legalizeFunction(gpa, func, config)) changed = true;
         if (try dropRedundantMasks(gpa, func)) changed = true;
     }
