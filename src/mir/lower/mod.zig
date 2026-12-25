@@ -38,6 +38,8 @@ fn mirOpFor(op: ir.Op) ?mir.Op {
     return switch (op) {
         .add => .add,
         .va_area => .va_area,
+        .stack_save => .stack_save,
+        .stack_restore => .stack_restore,
         .sub => .sub,
         .mul => .mul,
         .umulh => .umulh,
@@ -457,6 +459,17 @@ fn lowerInst(
                 return error.Unsupported;
             }
             const elem_size = info.elem_ty.sizeBytes();
+            if (v.operands.len == 1 and v.operands[0].op != .const_int) {
+                if (v.operands[0].ty.bits != 64 or elem_size == 0) return error.Unsupported;
+                return .{
+                    .op = .alloca_dynamic,
+                    .dst = dst,
+                    .ty = ty,
+                    .operands = try mapOperands(arena, v.operands, map),
+                    .extra = .{ .alloca = .{ .alignment = info.alignment, .bytes = elem_size } },
+                    .source_loc = v.source_loc,
+                };
+            }
             var count: u64 = 1;
             if (v.operands.len == 1) {
                 const count_value = v.operands[0];

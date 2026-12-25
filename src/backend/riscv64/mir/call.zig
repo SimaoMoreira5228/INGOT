@@ -249,7 +249,7 @@ fn emitTailCall(ctx: anytype, inst: mir.Inst) !void {
     var frame_excluded = arg_excluded;
     if (indirect_reg) |reg| frame_excluded[reg] = true;
     const frame_scratch = abi.pickScratch(&frame_excluded, &.{}, null) orelse return error.Unsupported;
-    if (ctx.realignment() != null) {
+    if (ctx.realignment() != null or ctx.dynamic) {
         try ctx.emitMoveGpr(R.sp, R.s0);
         try ctx.loadSavedRegsWithScratch(frame_scratch);
     }
@@ -305,6 +305,10 @@ pub fn emitCall(ctx: anytype, inst: mir.Inst) !void {
         const place = stack_pass.next(ctx.func.vregs[arg].ty.kind == .float, arg_places.markOf(inst.arg_places, i));
         if (place != .stack) continue;
         try ctx.loadRaw(arg, R.t0);
+        // NOTE: the argument is read from the frame, then written relative to `sp` itself.
+        const base = ctx.base;
+        ctx.base = R.sp;
+        defer ctx.base = base;
         try ctx.storeSlotGpr(R.t0, @intCast(place.stack * arg_places.stack_slot_size));
     }
 

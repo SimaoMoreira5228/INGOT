@@ -215,6 +215,15 @@ fn parseInstructionBody(
     if (eq(root, "atomic")) return parseAtomic(p, func, block, lhs, rest);
     if (eq(root, "fence")) return parseFence(p, func, block, lhs, rest);
     if (eq(root, "call")) return parseCall(p, func, block, lhs, rest);
+    if (eq(root, "stack_save")) {
+        const saved_ty = try p.ctx.typePtr(0);
+        return p.finishValue(func, block, lhs, .stack_save, saved_ty, &.{}, .{}, .none);
+    }
+    if (eq(root, "stack_restore")) {
+        const saved = try p.parseOperand();
+        const void_ty = try p.ctx.typeVoid();
+        return p.finishValue(func, block, lhs, .stack_restore, void_ty, &.{saved}, .{}, .none);
+    }
     if (eq(root, "va_start")) {
         const list = try p.parseOperand();
         const void_ty = try p.ctx.typeVoid();

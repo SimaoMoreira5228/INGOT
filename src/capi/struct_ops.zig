@@ -120,6 +120,19 @@ pub export fn ig_func_set_variadic(func: ?*ir.Function) Status {
     return .ok;
 }
 
+pub export fn ig_stack_save(builder: ?*capi.Builder) ?*ir.Value {
+    const b = builder orelse return null;
+    return b.fb.stackSave() catch null;
+}
+
+pub export fn ig_stack_restore(builder: ?*capi.Builder, saved: ?*ir.Value) Status {
+    const b = builder orelse return .invalid_argument;
+    const value = saved orelse return .invalid_argument;
+    if (!value.ty.isPtr()) return .invalid_argument;
+    _ = b.fb.stackRestore(value) catch return .invalid_argument;
+    return .ok;
+}
+
 pub export fn ig_va_start(builder: ?*capi.Builder, list: ?*ir.Value) Status {
     const b = builder orelse return .invalid_argument;
     const value = list orelse return .invalid_argument;

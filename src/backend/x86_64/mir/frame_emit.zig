@@ -12,13 +12,13 @@ const anchor_size = 16;
 pub fn emitCanaryInit(ctx: anytype) !void {
     if (ctx.frame.canary_disp == no_disp) return;
     const guard = ctx.guard orelse return error.MissingSlot;
-    try hardening.emitCanaryInit(ctx, guard, .rsp, ctx.frame.canary_disp);
+    try hardening.emitCanaryInit(ctx, guard, ctx.base, ctx.frame.canary_disp);
 }
 
 pub fn emitCanaryCheck(ctx: anytype) !void {
     if (ctx.frame.canary_disp == no_disp) return;
     const guard = ctx.guard orelse return error.MissingSlot;
-    try hardening.emitCanaryCheck(ctx, guard, .rsp, ctx.frame.canary_disp);
+    try hardening.emitCanaryCheck(ctx, guard, ctx.base, ctx.frame.canary_disp);
 }
 
 pub fn prepareTailCall(ctx: anytype) !void {
@@ -128,11 +128,13 @@ pub fn emitPrologue(ctx: anytype) !void {
     try emitFramePrologue(ctx);
     try conventions.saveRegisters(ctx);
     try realignFrame(ctx);
+    if (ctx.base != .rsp) try encode.encode_MOV64rr(ctx.enc, ctx.base, .rsp);
     try storeParams(ctx);
     try emitCanaryInit(ctx);
 }
 
 pub fn emitEpilogue(ctx: anytype) !void {
+    if (ctx.base != .rsp) try encode.encode_MOV64rr(ctx.enc, .rsp, ctx.base);
     if (ctx.conventions.realignment() != null) {
         try returnToSaveArea(ctx);
         try conventions.restoreSaved(ctx);

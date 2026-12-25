@@ -42,7 +42,7 @@ fn scaleIndex(ctx: anytype, reg: encode.Reg, scale: u8) !void {
 pub fn computeAddress(ctx: anytype, inst: mir.Inst, base_vreg: ?mir.VReg, out_reg: encode.Reg) !void {
     if (inst.addr_alloca) |alloca_vreg| {
         const alloca_disp = try ctx.allocaDisp(alloca_vreg);
-        try encode.encode_ADD64ri(ctx.enc, out_reg, R.sp, 0);
+        try encode.encode_ADD64ri(ctx.enc, out_reg, ctx.base, 0);
         const disp = @as(i64, alloca_disp) + @as(i64, inst.addr_disp);
         try addDisp(ctx, out_reg, disp);
     } else {
@@ -82,11 +82,11 @@ fn storeName(buf: []u8, ty: mir.MirType, bits: u16) ![]const u8 {
 // NOTE: in a register add, number 31 names the zero register, so the stack pointer is copied out first.
 fn emitStackAddress(ctx: anytype, dst: encode.Reg, offset: u64) !void {
     if (offset <= 4095) {
-        try encode.encode_ADD64ri(ctx.enc, dst, R.sp, @intCast(offset));
+        try encode.encode_ADD64ri(ctx.enc, dst, ctx.base, @intCast(offset));
         return;
     }
     const scratch = if (dst == R.x17) R.x16 else R.x17;
-    try encode.encode_ADD64ri(ctx.enc, dst, R.sp, 0);
+    try encode.encode_ADD64ri(ctx.enc, dst, ctx.base, 0);
     move_imm.emit(ctx.enc, scratch, offset) catch return error.InvalidImmediate;
     try encode.encode_ADD64rr(ctx.enc, dst, dst, scratch);
 }
@@ -314,4 +314,69 @@ pub fn emitGlobalAddr(ctx: anytype, inst: mir.Inst) !void {
     if (dst_gpr == null) {
         try ctx.storeRaw(dst, target_reg);
     }
+}
+
+// NOTE: the size in bytes, rounded up to a multiple of 16, which keeps `sp` aligned.
+fn emitDynamicSize(ctx: anytype, inst: mir.Inst, element: u64) !void {
+    try ctx.loadRaw(inst.operands[0], R.x16);
+    if (element != 1) {
+        move_imm.emit(ctx.enc, R.x17, element) catch return error.InvalidImmediate;
+        try encode.encode_MUL64rr(ctx.enc, R.x16, R.x16, R.x17);
+    }
+    try encode.encode_ADD64ri(ctx.enc, R.x16, R.x16, 15);
+    move_imm.emit(ctx.enc, R.x17, ~@as(u64, 15)) catch return error.InvalidImmediate;
+    try encode.encode_AND64rr(ctx.enc, R.x16, R.x16, R.x17);
+}
+
+// NOTE: the new block starts above the room for outgoing arguments, which moves down with `sp`. Each page is
+// touched on the way, so that the guard page cannot be jumped over.
+pub fn emitDynamicAlloca(ctx: anytype, inst: mir.Inst) !void {
+    const dst = inst.dst orelse return error.MissingSlot;
+    const info = switch (inst.extra) {
+        .alloca => |a| a,
+        else => return error.Unsupported,
+    };
+    try emitDynamicSize(ctx, inst, info.bytes);
+
+    const loop = try ctx.newLabel();
+    const tail = try ctx.newLabel();
+    move_imm.emit(ctx.enc, R.x17, 12) catch return error.InvalidImmediate;
+    try encode.encode_LSR64rr(ctx.enc, R.x17, R.x16, R.x17);
+    try ctx.emitCbz(R.x17, tail);
+    try ctx.bindLabel(loop);
+    try encode.encode_SUB64riLsl12(ctx.enc, R.sp, R.sp, 1);
+    try encode.encode_LDR64rt(ctx.enc, R.xzr, R.sp, 0);
+    try encode.encode_SUB64ri(ctx.enc, R.x17, R.x17, 1);
+    try ctx.emitCbnz(R.x17, loop);
+    try ctx.bindLabel(tail);
+    move_imm.emit(ctx.enc, R.x17, 4095) catch return error.InvalidImmediate;
+    try encode.encode_AND64rr(ctx.enc, R.x16, R.x16, R.x17);
+    try encode.encode_ADD64ri(ctx.enc, R.x17, R.sp, 0);
+    try encode.encode_SUB64rr(ctx.enc, R.x17, R.x17, R.x16);
+    try encode.encode_ADD64ri(ctx.enc, R.sp, R.x17, 0);
+    try encode.encode_LDR64rt(ctx.enc, R.x17, R.sp, 0);
+
+    const outgoing: u64 = ctx.frame.outgoing;
+    try emitBlockAddress(ctx, R.x17, outgoing);
+    if (ctx.hardening.init_locals_zero) {
+        const zero = try ctx.newLabel();
+        const done = try ctx.newLabel();
+        try emitDynamicSize(ctx, inst, info.bytes);
+        try ctx.emitCbz(R.x16, done);
+        try emitBlockAddress(ctx, R.x17, outgoing);
+        try ctx.bindLabel(zero);
+        try encode.encode_SUB64ri(ctx.enc, R.x16, R.x16, 8);
+        try encode.encode_ADD64rr(ctx.enc, R.x17, R.x17, R.x16);
+        try encode.encode_STR64rt(ctx.enc, R.xzr, R.x17, 0);
+        try encode.encode_SUB64rr(ctx.enc, R.x17, R.x17, R.x16);
+        try ctx.emitCbnz(R.x16, zero);
+        try ctx.bindLabel(done);
+        try emitBlockAddress(ctx, R.x17, outgoing);
+    }
+    try ctx.storeRaw(dst, R.x17);
+}
+
+fn emitBlockAddress(ctx: anytype, dst: encode.Reg, outgoing: u64) !void {
+    try encode.encode_ADD64ri(ctx.enc, dst, R.sp, 0);
+    try ctx.emitAddConstant(dst, outgoing);
 }

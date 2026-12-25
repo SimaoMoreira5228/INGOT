@@ -15,6 +15,7 @@ const op_breg0: u8 = 0x70;
 const op_deref: u8 = 0x06;
 const op_plus_uconst: u8 = 0x23;
 const cfa_offset: u8 = 0x0e;
+const def_cfa: u8 = 0x0c;
 const offset_extended: u8 = 0x05;
 const advance_loc1: u8 = 0x02;
 const advance_loc2: u8 = 0x03;
@@ -196,7 +197,11 @@ pub fn build(
         if (func.unwind.prologue_end > signed_from) {
             try emitAdvanceLoc(out, alloc, func.unwind.prologue_end - signed_from);
         }
-        if (func.unwind.anchor_slot) |slot| {
+        if (func.unwind.cfa_register) |register| {
+            try appendU8(out, alloc, def_cfa);
+            try appendUleb(out, alloc, register);
+            try appendUleb(out, alloc, func.unwind.cfa_offset);
+        } else if (func.unwind.anchor_slot) |slot| {
             try appendAnchoredCfa(out, alloc, arch, slot, func.unwind.anchor_bias);
         } else if (func.unwind.cfa_offset != entry_offset) {
             try appendU8(out, alloc, cfa_offset);

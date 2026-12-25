@@ -215,20 +215,6 @@ test "compile rejects invalid IR before emission" {
 test "jit unsupported constructs return errors" {
     var ctx = try ir.Context.init(std.testing.allocator);
     defer ctx.deinit();
-    const i64_ty = try ctx.typeInt(64);
-
-    {
-        const mod = try ctx.createModule("dynamic_alloca");
-        const params = [_]*const Type{i64_ty};
-        const func = try mod.createFunction("f", .c, &params, i64_ty);
-        var fb = try FunctionBuilder.init(func);
-        const n = try fb.paramVar(0, "n");
-        const buf = try fb.alloca(i64_ty, try fb.use(n), 8);
-        const one = try fb.constInt(i64_ty, 1);
-        _ = try fb.ret(one);
-        _ = buf;
-        try std.testing.expectError(error.Unsupported, codegen.compileModule(std.testing.allocator, mod, .{}));
-    }
 
     {
         const mod = try ctx.createModule("f16_op");

@@ -37,10 +37,10 @@ fn computeAddress(ctx: anytype, inst: mir.Inst, base_vreg: ?mir.VReg, out_reg: e
         const alloca_disp = try ctx.allocaDisp(alloca_vreg);
         const disp = @as(i64, alloca_disp) + @as(i64, inst.addr_disp);
         if (fitsImm12(disp)) {
-            try encode.encode_ADDI(ctx.enc, out_reg, R.sp, @intCast(disp));
+            try encode.encode_ADDI(ctx.enc, out_reg, ctx.base, @intCast(disp));
         } else {
             try ctx.loadImm(R.t1, @bitCast(disp));
-            try encode.encode_ADD(ctx.enc, out_reg, R.sp, R.t1);
+            try encode.encode_ADD(ctx.enc, out_reg, ctx.base, R.t1);
         }
     } else {
         const base = base_vreg orelse return error.MissingSlot;
@@ -81,7 +81,7 @@ pub fn emitVaArea(ctx: anytype, inst: mir.Inst) !void {
     // NOTE: the save area is rounded to 16 bytes, so its first register may sit above the rounding.
     const offset: u64 = ctx.total_frame + ctx.va_save_bytes - mir_varargs.unnamedBytes(ctx.func);
     try ctx.loadImm(R.t0, offset);
-    try encode.encode_ADD(ctx.enc, R.t0, R.sp, R.t0);
+    try encode.encode_ADD(ctx.enc, R.t0, ctx.base, R.t0);
     try ctx.storeRaw(dst, R.t0);
 }
 
@@ -90,10 +90,10 @@ pub fn emitAlloca(ctx: anytype, inst: mir.Inst) !void {
     const disp = try ctx.allocaDisp(dst);
     const out_reg: encode.Reg = (try ctx.gprLocation(dst)) orelse R.t0;
     if (fitsImm12(disp)) {
-        try encode.encode_ADDI(ctx.enc, out_reg, R.sp, @intCast(disp));
+        try encode.encode_ADDI(ctx.enc, out_reg, ctx.base, @intCast(disp));
     } else {
         try ctx.loadImm(out_reg, @bitCast(@as(i64, disp)));
-        try encode.encode_ADD(ctx.enc, out_reg, R.sp, out_reg);
+        try encode.encode_ADD(ctx.enc, out_reg, ctx.base, out_reg);
     }
     if (try ctx.gprLocation(dst) == null) {
         try ctx.storeRaw(dst, out_reg);
@@ -292,4 +292,57 @@ pub fn emitGlobalAddr(ctx: anytype, inst: mir.Inst) !void {
     if (dst_gpr == null) {
         try ctx.storeRaw(dst, target_reg);
     }
+}
+
+// NOTE: the size in bytes, rounded up to a multiple of 16, which keeps `sp` aligned.
+fn emitDynamicSize(ctx: anytype, inst: mir.Inst, element: u64) !void {
+    try ctx.loadRaw(inst.operands[0], R.t0);
+    if (element != 1) {
+        try ctx.loadImm(R.t1, element);
+        try encode.encode_MUL(ctx.enc, R.t0, R.t0, R.t1);
+    }
+    try encode.encode_ADDI(ctx.enc, R.t0, R.t0, 15);
+    try encode.encode_ANDI(ctx.enc, R.t0, R.t0, -16);
+}
+
+// NOTE: the new block starts above the room for outgoing arguments, which moves down with `sp`. Each page is
+// touched on the way, so that the guard page cannot be jumped over.
+pub fn emitDynamicAlloca(ctx: anytype, inst: mir.Inst) !void {
+    const dst = inst.dst orelse return error.MissingSlot;
+    const info = switch (inst.extra) {
+        .alloca => |a| a,
+        else => return error.Unsupported,
+    };
+    try emitDynamicSize(ctx, inst, info.bytes);
+    try ctx.loadImm(R.t1, 4096);
+    const loop = try ctx.newLabel();
+    const final = try ctx.newLabel();
+    try ctx.bindLabel(loop);
+    try ctx.emitBranch(.geu, R.t1, R.t0, final);
+    try encode.encode_SUB(ctx.enc, R.sp, R.sp, R.t1);
+    try encode.encode_LD(ctx.enc, R.zero, R.sp, 0);
+    try encode.encode_SUB(ctx.enc, R.t0, R.t0, R.t1);
+    try ctx.emitJmp(loop);
+    try ctx.bindLabel(final);
+    try encode.encode_SUB(ctx.enc, R.sp, R.sp, R.t0);
+    try encode.encode_LD(ctx.enc, R.zero, R.sp, 0);
+
+    const outgoing: u64 = ctx.frame.outgoing;
+    if (ctx.hardening.init_locals_zero) {
+        const zero = try ctx.newLabel();
+        const done = try ctx.newLabel();
+        try emitDynamicSize(ctx, inst, info.bytes);
+        try ctx.emitBranch(.eq, R.t0, R.zero, done);
+        try ctx.bindLabel(zero);
+        try encode.encode_ADDI(ctx.enc, R.t0, R.t0, -8);
+        try ctx.loadImm(R.t1, outgoing);
+        try encode.encode_ADD(ctx.enc, R.t1, R.t1, R.t0);
+        try encode.encode_ADD(ctx.enc, R.t1, R.t1, R.sp);
+        try encode.encode_SD(ctx.enc, R.zero, R.t1, 0);
+        try ctx.emitBranch(.ne, R.t0, R.zero, zero);
+        try ctx.bindLabel(done);
+    }
+    try ctx.loadImm(R.t0, outgoing);
+    try encode.encode_ADD(ctx.enc, R.t0, R.sp, R.t0);
+    try ctx.storeRaw(dst, R.t0);
 }

@@ -22,4 +22,17 @@ pub const Config = struct {
     int_arg_count: usize,
     float_arg_count: usize,
     float_overflow_uses_gpr: bool = false,
+
+    // NOTE: for a function that keeps the last callee saved register for itself. Every target lists it last in
+    // each of its pools.
+    pub fn withoutLastCalleeGpr(self: Config) Config {
+        var result = self;
+        const reserved = self.callee_gprs[self.callee_gprs.len - 1];
+        std.debug.assert(self.gpr_pool[self.gpr_pool.len - 1] == reserved);
+        std.debug.assert(self.leaf_gpr_pool[self.leaf_gpr_pool.len - 1] == reserved);
+        result.callee_gprs = self.callee_gprs[0 .. self.callee_gprs.len - 1];
+        result.gpr_pool = self.gpr_pool[0 .. self.gpr_pool.len - 1];
+        result.leaf_gpr_pool = self.leaf_gpr_pool[0 .. self.leaf_gpr_pool.len - 1];
+        return result;
+    }
 };

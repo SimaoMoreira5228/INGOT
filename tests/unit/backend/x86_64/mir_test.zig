@@ -74,17 +74,6 @@ test "mir supports scalar C functions and rejects fallback features" {
     }
     try std.testing.expect(mir_codegen.supports(secret));
 
-    const dynamic = try mod.createFunction("dynamic", .c, &.{i64_ty}, i64_ty);
-    {
-        var fb = try FunctionBuilder.init(dynamic);
-        const n = try fb.paramVar(0, "n");
-        const buf = try fb.alloca(i64_ty, try fb.use(n), 8);
-        const one = try fb.constInt(i64_ty, 1);
-        _ = try fb.ret(one);
-        _ = buf;
-    }
-    try std.testing.expect(!mir_codegen.supports(dynamic));
-
     const null_ptr = try mod.createFunction("null_ptr", .c, &.{ptr_ty}, ptr_ty);
     {
         var fb = try FunctionBuilder.init(null_ptr);

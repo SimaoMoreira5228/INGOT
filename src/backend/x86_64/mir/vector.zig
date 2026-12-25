@@ -5,7 +5,7 @@ const mir_isel = @import("isel.zig");
 
 fn scratchAddr(ctx: anytype, offset: i32) !encode.AddrMode {
     const disp = try ctx.scratchDisp(offset);
-    return .{ .base = .rsp, .disp = disp };
+    return .{ .base = ctx.base, .disp = disp };
 }
 
 fn storeVectorToScratch(ctx: anytype, vreg: mir.VReg, offset: i32) !void {

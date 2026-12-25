@@ -17,20 +17,20 @@ fn emitVectorMove(ctx: anytype, src: LocRef, dst: LocRef) !void {
             },
             .disp => |dest| {
                 _ = try mir_isel.requireInst(.MOVDQUmr);
-                try encode.encode_MOVDQUmr(ctx.enc, source, .{ .base = .rsp, .disp = dest });
+                try encode.encode_MOVDQUmr(ctx.enc, source, .{ .base = ctx.base, .disp = dest });
             },
             .gpr => return error.Unsupported,
         },
         .disp => |source| switch (dst) {
             .fpr => |dest| {
                 _ = try mir_isel.requireInst(.MOVDQUrm);
-                try encode.encode_MOVDQUrm(ctx.enc, dest, .{ .base = .rsp, .disp = source });
+                try encode.encode_MOVDQUrm(ctx.enc, dest, .{ .base = ctx.base, .disp = source });
             },
             .disp => |dest| {
                 _ = try mir_isel.requireInst(.MOVDQUrm);
-                try encode.encode_MOVDQUrm(ctx.enc, 0, .{ .base = .rsp, .disp = source });
+                try encode.encode_MOVDQUrm(ctx.enc, 0, .{ .base = ctx.base, .disp = source });
                 _ = try mir_isel.requireInst(.MOVDQUmr);
-                try encode.encode_MOVDQUmr(ctx.enc, 0, .{ .base = .rsp, .disp = dest });
+                try encode.encode_MOVDQUmr(ctx.enc, 0, .{ .base = ctx.base, .disp = dest });
             },
             .gpr => return error.Unsupported,
         },
@@ -57,9 +57,9 @@ fn emitLocMove(ctx: anytype, src: LocRef, dst: LocRef, ty: mir.MirType) !void {
                 },
                 .disp => |dest| {
                     if (is_f32) {
-                        try encode.encode_MOVSSmr(ctx.enc, source, .{ .base = .rsp, .disp = dest });
+                        try encode.encode_MOVSSmr(ctx.enc, source, .{ .base = ctx.base, .disp = dest });
                     } else {
-                        try encode.encode_MOVSDmr(ctx.enc, source, .{ .base = .rsp, .disp = dest });
+                        try encode.encode_MOVSDmr(ctx.enc, source, .{ .base = ctx.base, .disp = dest });
                     }
                 },
                 .gpr => return error.Unsupported,
@@ -67,18 +67,18 @@ fn emitLocMove(ctx: anytype, src: LocRef, dst: LocRef, ty: mir.MirType) !void {
             .disp => |source| switch (dst) {
                 .fpr => |dest| {
                     if (is_f32) {
-                        try encode.encode_MOVSSrm(ctx.enc, dest, .{ .base = .rsp, .disp = source });
+                        try encode.encode_MOVSSrm(ctx.enc, dest, .{ .base = ctx.base, .disp = source });
                     } else {
-                        try encode.encode_MOVSDrm(ctx.enc, dest, .{ .base = .rsp, .disp = source });
+                        try encode.encode_MOVSDrm(ctx.enc, dest, .{ .base = ctx.base, .disp = source });
                     }
                 },
                 .disp => |dest| {
                     if (is_f32) {
-                        try encode.encode_MOVSSrm(ctx.enc, 0, .{ .base = .rsp, .disp = source });
-                        try encode.encode_MOVSSmr(ctx.enc, 0, .{ .base = .rsp, .disp = dest });
+                        try encode.encode_MOVSSrm(ctx.enc, 0, .{ .base = ctx.base, .disp = source });
+                        try encode.encode_MOVSSmr(ctx.enc, 0, .{ .base = ctx.base, .disp = dest });
                     } else {
-                        try encode.encode_MOVSDrm(ctx.enc, 0, .{ .base = .rsp, .disp = source });
-                        try encode.encode_MOVSDmr(ctx.enc, 0, .{ .base = .rsp, .disp = dest });
+                        try encode.encode_MOVSDrm(ctx.enc, 0, .{ .base = ctx.base, .disp = source });
+                        try encode.encode_MOVSDmr(ctx.enc, 0, .{ .base = ctx.base, .disp = dest });
                     }
                 },
                 .gpr => return error.Unsupported,
@@ -96,18 +96,18 @@ fn emitLocMove(ctx: anytype, src: LocRef, dst: LocRef, ty: mir.MirType) !void {
                     const dest = try mir_config.regFromId(dest_id);
                     try encode.encode_MOV64rr(ctx.enc, dest, source);
                 },
-                .disp => |dest| try encode.encode_MOV64mr(ctx.enc, source, .{ .base = .rsp, .disp = dest }),
+                .disp => |dest| try encode.encode_MOV64mr(ctx.enc, source, .{ .base = ctx.base, .disp = dest }),
                 .fpr => return error.Unsupported,
             }
         },
         .disp => |source| switch (dst) {
             .gpr => |dest_id| {
                 const dest = try mir_config.regFromId(dest_id);
-                try encode.encode_MOV64rm(ctx.enc, dest, .{ .base = .rsp, .disp = source });
+                try encode.encode_MOV64rm(ctx.enc, dest, .{ .base = ctx.base, .disp = source });
             },
             .disp => |dest| {
-                try encode.encode_MOV64rm(ctx.enc, .rax, .{ .base = .rsp, .disp = source });
-                try encode.encode_MOV64mr(ctx.enc, .rax, .{ .base = .rsp, .disp = dest });
+                try encode.encode_MOV64rm(ctx.enc, .rax, .{ .base = ctx.base, .disp = source });
+                try encode.encode_MOV64mr(ctx.enc, .rax, .{ .base = ctx.base, .disp = dest });
             },
             .fpr => return error.Unsupported,
         },

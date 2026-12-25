@@ -128,11 +128,22 @@ pub const Op = enum {
     atomic_cmpxchg,
     va_area,
     fence,
+    // NOTE: an `alloca` whose size is only known when it runs. `extra.alloca.bytes` is the element size.
+    alloca_dynamic,
+    stack_save,
+    stack_restore,
 
     br,
     brif,
     ret,
     unreachable_,
+
+    pub fn movesStack(self: Op) bool {
+        return switch (self) {
+            .alloca_dynamic, .stack_restore => true,
+            else => false,
+        };
+    }
 
     pub fn isCallLike(self: Op) bool {
         return switch (self) {
@@ -249,4 +260,14 @@ pub const Function = struct {
     blocks: []Block,
     vregs: []VRegInfo,
     value_vregs: []const VReg = &.{},
+
+    // NOTE: whether the stack pointer moves in the body, so the frame has to be addressed some other way.
+    pub fn hasDynamicFrame(self: *const Function) bool {
+        for (self.blocks) |block| {
+            for (block.insts) |inst| {
+                if (inst.op.movesStack()) return true;
+            }
+        }
+        return false;
+    }
 };

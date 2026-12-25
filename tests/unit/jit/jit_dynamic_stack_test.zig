@@ -1,0 +1,58 @@
+const std = @import("std");
+const ir = @import("../../../src/ir/mod.zig");
+const text = @import("../../../src/ir/text/mod.zig");
+const Jit = @import("../../../src/jit/mod.zig").Jit;
+
+const alloc = std.testing.allocator;
+
+test "arrays sized at run time are filled, passed on and freed in a loop" {
+    var ctx = try ir.Context.init(alloc);
+    defer ctx.deinit();
+    const module = try text.parseModule(alloc, &ctx,
+        \\func @last(%p: ptr, %n: i64, %a: i64, %b: i64, %c: i64, %d: i64, %e: i64, %f: i64) -> i64 {
+        \\entry:
+        \\  %one = const.i64 1
+        \\  %index = sub.i64 %n, %one
+        \\  %three = const.i64 3
+        \\  %bytes = shl.i64 %index, %three
+        \\  %at = ptradd %p, %bytes
+        \\  %x = load.i64 %at
+        \\  %s = add.i64 %x, %f
+        \\  ret %s
+        \\}
+        \\func @f(%n: i64) -> i64 {
+        \\entry:
+        \\  %zero = const.i64 0
+        \\  br loop(%n, %zero)
+        \\loop(%left: i64, %sum: i64):
+        \\  %more = icmp.ne.i64 %left, %zero
+        \\  brif %more, body, done
+        \\body:
+        \\  %saved = stack_save.ptr
+        \\  %buf = alloca.i64 %left, align 16
+        \\  %one = const.i64 1
+        \\  %index = sub.i64 %left, %one
+        \\  %three = const.i64 3
+        \\  %bytes = shl.i64 %index, %three
+        \\  %at = ptradd %buf, %bytes
+        \\  store.i64 %at, %left
+        \\  %got = call.i64 @last(%buf, %left, %zero, %zero, %zero, %zero, %zero, %one)
+        \\  %next = add.i64 %sum, %got
+        \\  stack_restore %saved
+        \\  br loop(%index, %next)
+        \\done:
+        \\  ret %sum
+        \\}
+        \\
+    );
+
+    for ([_]u8{ 0, 2 }) |optimization| {
+        var jit = Jit.init(alloc);
+        defer jit.deinit();
+        try jit.addModule(module, .{ .opt_level = optimization });
+        const F = *const fn (i64) callconv(.c) i64;
+        const f: F = @ptrCast(@alignCast(jit.lookup("f") orelse return error.TestUnexpectedResult));
+        // NOTE: without the restores this would take more than any stack holds.
+        try std.testing.expectEqual(@as(i64, 4000 * 4001 / 2 + 4000), f(4000));
+    }
+}

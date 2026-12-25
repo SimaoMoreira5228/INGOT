@@ -164,8 +164,8 @@ pub fn saveRegisters(ctx: anytype) !void {
     for (ctx.conventions.saved, 0..) |item, index| {
         const disp = try saveAddress(ctx, index);
         switch (item) {
-            .gpr => |reg| try encode.encode_MOV64mr(ctx.enc, reg, .{ .base = .rsp, .disp = disp }),
-            .xmm => |xmm| try encode.encode_MOVDQUmr(ctx.enc, xmm, .{ .base = .rsp, .disp = disp }),
+            .gpr => |reg| try encode.encode_MOV64mr(ctx.enc, reg, .{ .base = ctx.base, .disp = disp }),
+            .xmm => |xmm| try encode.encode_MOVDQUmr(ctx.enc, xmm, .{ .base = ctx.base, .disp = disp }),
         }
         ctx.marks.save(ctx.enc.len());
     }
@@ -181,8 +181,8 @@ pub fn restoreSaved(ctx: anytype) !void {
     for (ctx.conventions.saved, 0..) |item, index| {
         const disp = try saveAddress(ctx, index);
         switch (item) {
-            .gpr => |reg| try encode.encode_MOV64rm(ctx.enc, reg, .{ .base = .rsp, .disp = disp }),
-            .xmm => |xmm| try encode.encode_MOVDQUrm(ctx.enc, xmm, .{ .base = .rsp, .disp = disp }),
+            .gpr => |reg| try encode.encode_MOV64rm(ctx.enc, reg, .{ .base = ctx.base, .disp = disp }),
+            .xmm => |xmm| try encode.encode_MOVDQUrm(ctx.enc, xmm, .{ .base = ctx.base, .disp = disp }),
         }
     }
 }
@@ -196,9 +196,9 @@ fn storeStackParams(ctx: anytype, first: usize) !void {
     if (ctx.func.params.len <= first) return;
     for (ctx.func.params[first..], first..) |vreg, index| {
         const above_frame = (pushed + 1 + index) * arg_places.stack_slot_size;
-        const incoming = encode.AddrMode{ .base = .rsp, .disp = @intCast(ctx.frame.frame_size + above_frame) };
+        const incoming = encode.AddrMode{ .base = ctx.base, .disp = @intCast(ctx.frame.frame_size + above_frame) };
         try encode.encode_MOV64rm(ctx.enc, .rax, incoming);
-        try encode.encode_MOV64mr(ctx.enc, .rax, .{ .base = .rsp, .disp = try ctx.valueDisp(vreg) });
+        try encode.encode_MOV64mr(ctx.enc, .rax, .{ .base = ctx.base, .disp = try ctx.valueDisp(vreg) });
     }
 }
 
@@ -213,7 +213,7 @@ pub fn storeParams(ctx: anytype, own: abi.Convention) !void {
         }
         const ty = ctx.func.vregs[vreg].ty;
         const disp = try ctx.valueDisp(vreg);
-        const slot = encode.AddrMode{ .base = .rsp, .disp = disp };
+        const slot = encode.AddrMode{ .base = ctx.base, .disp = disp };
         if (ty.kind == .float) {
             if (float_index >= own.fp_args.len) return error.Unsupported;
             const xmm = own.fp_args[float_index];
@@ -234,7 +234,7 @@ pub fn storeParams(ctx: anytype, own: abi.Convention) !void {
     for (ctx.func.params) |vreg| {
         const ty = ctx.func.vregs[vreg].ty;
         if (ty.kind != .int or ty.bits == 64) continue;
-        const slot = encode.AddrMode{ .base = .rsp, .disp = try ctx.valueDisp(vreg) };
+        const slot = encode.AddrMode{ .base = ctx.base, .disp = try ctx.valueDisp(vreg) };
         try encode.encode_MOV64rm(ctx.enc, .rax, slot);
         try ctx.canonicalizeRax(ty.bits);
         try encode.encode_MOV64mr(ctx.enc, .rax, slot);

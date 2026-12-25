@@ -203,18 +203,6 @@ test "aarch64 compile rejects unsupported signatures and constructs" {
     const i64_ty = try ctx.typeInt(64);
 
     {
-        const mod = try ctx.createModule("dynamic_alloca");
-        const params = [_]*const Type{i64_ty};
-        const func = try mod.createFunction("f", .c, &params, i64_ty);
-        var fb = try FunctionBuilder.init(func);
-        const n = try fb.paramVar(0, "n");
-        _ = try fb.alloca(i64_ty, try fb.use(n), 8);
-        const one = try fb.constInt(i64_ty, 1);
-        _ = try fb.ret(one);
-        try expectUnsupported(mod);
-    }
-
-    {
         const mod = try ctx.createModule("non_c_call");
         const helper = try mod.createFunction("helper", .c, &.{i64_ty}, i64_ty);
         {

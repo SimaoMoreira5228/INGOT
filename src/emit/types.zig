@@ -113,6 +113,8 @@ pub const UnwindInfo = struct {
     // plus this offset. The canonical frame address is that pointer plus `anchor_bias`.
     anchor_slot: ?u32 = null,
     anchor_bias: u32 = 16,
+    // NOTE: set where `sp` moves in the body. The canonical frame address is this register plus `cfa_offset`.
+    cfa_register: ?u16 = null,
     saved_regs: [max_saved_regs]SavedReg = std.mem.zeroes([max_saved_regs]SavedReg),
     saved_count: u8 = 0,
 

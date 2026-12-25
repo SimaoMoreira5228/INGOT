@@ -256,6 +256,9 @@ pub fn calleeAllowed(func: *const Function) bool {
     for (func.values.items) |v| {
         if (v.secret) return false;
         if (v.frame_state.len != 0) return false;
+        // NOTE: a callee's stack allocations are freed when it returns, which inlining would put off.
+        if (v.op == .stack_restore) return false;
+        if (v.op == .alloca and v.operands.len == 1 and v.operands[0].op != .const_int) return false;
         if (v.op == .call and v.extra == .call) {
             if (v.extra.call.tail) return false;
         }

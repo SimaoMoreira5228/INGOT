@@ -133,7 +133,6 @@ test "aarch64 mir support gate rejects unsupported constructs" {
     try expectSupported(sourceCustom);
     try expectUnsupported(sourceTrap);
     try expectUnsupported(sourceChecked);
-    try expectUnsupported(sourceDynamicAlloca);
     try expectUnsupported(sourceOveralignedAlloca);
     try expectUnsupported(sourceWide);
     try expectUnsupported(sourceHalf);
@@ -184,15 +183,6 @@ const sourceTuple =
     \\func @pair(%a: i64, %b: i64) -> (i64, i64) {
     \\entry:
     \\  ret %a, %b
-    \\}
-;
-
-const sourceDynamicAlloca =
-    \\func @dyn(%n: i64) -> i64 {
-    \\entry:
-    \\  %p = alloca.i64 %n, align 8
-    \\  %one = const.i64 1
-    \\  ret %one
     \\}
 ;
 

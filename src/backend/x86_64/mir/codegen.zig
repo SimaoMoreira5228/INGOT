@@ -45,6 +45,8 @@ const Fixup = struct {
     base: ?usize = null,
 };
 
+const frame_register = mir_config.regFromId(mir_config.callee_gprs[mir_config.callee_gprs.len - 1]) catch unreachable;
+
 pub const Emitter = struct {
     gpa: std.mem.Allocator,
     arena: std.mem.Allocator,
@@ -66,6 +68,8 @@ pub const Emitter = struct {
     stackmap: runtime_stackmap.Builder,
     root_sites: []const mir_stackmap.RootSite,
     hardening: ct.HardeningOptions,
+    // NOTE: what the frame is addressed from: `sp`, or `frame_register` where `sp` moves.
+    base: encode.Reg = .rsp,
     guard: ?hardening_mod.Guard = null,
     conventions: conventions_emit.Conventions,
     return_type: *const ir.Type,
@@ -154,9 +158,9 @@ pub const Emitter = struct {
                 const float32 = ty.isFloat() and ty.bits == 32;
                 try mir_isel.requireSlotRawLoad(float32);
                 if (float32) {
-                    try encode.encode_MOV32rm(self.enc, dst, .{ .base = .rsp, .disp = disp });
+                    try encode.encode_MOV32rm(self.enc, dst, .{ .base = self.base, .disp = disp });
                 } else {
-                    try encode.encode_MOV64rm(self.enc, dst, .{ .base = .rsp, .disp = disp });
+                    try encode.encode_MOV64rm(self.enc, dst, .{ .base = self.base, .disp = disp });
                 }
             },
             .unused => return error.MissingSlot,
@@ -183,7 +187,7 @@ pub const Emitter = struct {
             .slot => {
                 const disp = try self.valueDisp(vreg);
                 try mir_isel.requireSlotRawStore();
-                try encode.encode_MOV64mr(self.enc, src, .{ .base = .rsp, .disp = disp });
+                try encode.encode_MOV64mr(self.enc, src, .{ .base = self.base, .disp = disp });
             },
             .unused => return error.MissingSlot,
         }
@@ -206,9 +210,9 @@ pub const Emitter = struct {
                 const disp = try self.valueDisp(vreg);
                 try mir_isel.requireFloatMove(true, true, ty.bits);
                 if (is_f32) {
-                    try encode.encode_MOVSSrm(self.enc, dst_xmm, .{ .base = .rsp, .disp = disp });
+                    try encode.encode_MOVSSrm(self.enc, dst_xmm, .{ .base = self.base, .disp = disp });
                 } else {
-                    try encode.encode_MOVSDrm(self.enc, dst_xmm, .{ .base = .rsp, .disp = disp });
+                    try encode.encode_MOVSDrm(self.enc, dst_xmm, .{ .base = self.base, .disp = disp });
                 }
             },
             .gpr => return error.Unsupported,
@@ -233,9 +237,9 @@ pub const Emitter = struct {
                 const disp = try self.valueDisp(vreg);
                 try mir_isel.requireFloatMove(false, true, ty.bits);
                 if (is_f32) {
-                    try encode.encode_MOVSSmr(self.enc, src_xmm, .{ .base = .rsp, .disp = disp });
+                    try encode.encode_MOVSSmr(self.enc, src_xmm, .{ .base = self.base, .disp = disp });
                 } else {
-                    try encode.encode_MOVSDmr(self.enc, src_xmm, .{ .base = .rsp, .disp = disp });
+                    try encode.encode_MOVSDmr(self.enc, src_xmm, .{ .base = self.base, .disp = disp });
                 }
             },
             .gpr => return error.Unsupported,
@@ -258,7 +262,7 @@ pub const Emitter = struct {
             .slot => {
                 const disp = try self.valueDisp(vreg);
                 _ = try mir_isel.requireInst(.MOVDQUrm);
-                try encode.encode_MOVDQUrm(self.enc, dst_xmm, .{ .base = .rsp, .disp = disp });
+                try encode.encode_MOVDQUrm(self.enc, dst_xmm, .{ .base = self.base, .disp = disp });
             },
             .gpr => return error.Unsupported,
             .unused => return error.MissingSlot,
@@ -275,7 +279,7 @@ pub const Emitter = struct {
             .slot => {
                 const disp = try self.valueDisp(vreg);
                 _ = try mir_isel.requireInst(.MOVDQUmr);
-                try encode.encode_MOVDQUmr(self.enc, src_xmm, .{ .base = .rsp, .disp = disp });
+                try encode.encode_MOVDQUmr(self.enc, src_xmm, .{ .base = self.base, .disp = disp });
             },
             .gpr => return error.Unsupported,
             .unused => return error.MissingSlot,
@@ -662,12 +666,25 @@ pub fn compileFunction(
         };
         try mir_convention.forceSlots(arena, mir_func, shape, stackmap_pre.forced);
     }
+    // NOTE: the frame register is the last callee saved one, which such a function keeps for itself.
+    const dynamic = mir_func.hasDynamicFrame();
+    var registers = target_config.*;
+    if (dynamic) {
+        if (conventions.needsFullFrame() or mir_func.gc_strategy != null) return error.Unsupported;
+        registers = registers.withoutLastCalleeGpr();
+    }
     var alloc = try regalloc.allocateWithOptions(
         arena,
         mir_func,
-        target_config,
+        &registers,
         .{ .opt_level = opt_level, .force_slots = stackmap_pre.forced },
     );
+    if (dynamic) {
+        const used = try arena.alloc(bool, target_config.callee_gprs.len);
+        @memcpy(used[0..alloc.callee_used.len], alloc.callee_used);
+        used[used.len - 1] = true;
+        alloc.callee_used = used;
+    }
     try conventions_emit.narrowSaved(arena, &conventions, mir_func, &alloc);
     try conventions_emit.releaseOutgoingRegisters(
         arena,
@@ -708,7 +725,7 @@ pub fn compileFunction(
     );
     const use_counts = try mir_analysis.computeUseCounts(arena, mir_func);
     const stack_params = arg_places.hasStackParams(mir_func, target_config);
-    const plan: shrink.Plan = if (conventions.needsFullFrame() or stack_params or mir_func.variadic)
+    const plan: shrink.Plan = if (conventions.needsFullFrame() or stack_params or mir_func.variadic or dynamic)
         .{}
     else
         try shrink.analyze(arena, mir_func, &alloc, &frame, target_config);
@@ -743,6 +760,7 @@ pub fn compileFunction(
         .hardening = hardening,
         .guard = guard,
         .conventions = conventions,
+        .base = if (dynamic) frame_register else .rsp,
         .return_type = func.ret_type,
     };
     for (mir_func.blocks) |_| {
@@ -759,6 +777,7 @@ pub fn compileFunction(
     if (size > std.math.maxInt(u32)) return error.OutputTooLarge;
     const realigned = conventions.realignment() != null;
     var unwind = try unwind_mod.buildMirUnwind(&alloc, frame.frame_size, self.prologue_end, realigned);
+    if (dynamic) unwind.cfa_register = unwind_mod.dwarfReg(frame_register);
     for (conventions.saved, 0..) |item, index| {
         if (realigned and item == .gpr and item.gpr == .rbp) continue;
         const slot: u32 = @intCast(frame.save_disp + @as(i32, @intCast(index * conventions_emit.save_slot_size)));

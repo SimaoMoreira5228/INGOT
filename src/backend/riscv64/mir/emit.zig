@@ -97,6 +97,10 @@ pub const Emitter = struct {
     jump_targets: []const u32 = &.{},
     func_cc: ir.CallingConvention = .c,
     custom: ?abi.Convention = null,
+    // NOTE: what the frame is addressed from: `sp`, or `s0` once the prologue of a function that moves `sp` has
+    // copied it there, as it does in every function.
+    base: encode.Reg = R.sp,
+    dynamic: bool = false,
     module: *ir.Module = undefined,
     slot_mode: bool = false,
     saved_regs: []const abi.Preserved = &.{},
@@ -256,11 +260,11 @@ pub const Emitter = struct {
     ) Error!void {
         const offset: i64 = disp;
         if (fitsImm12(offset)) {
-            try encode.encode_LD(self.enc, dst, R.sp, @intCast(offset));
+            try encode.encode_LD(self.enc, dst, self.base, @intCast(offset));
             return;
         }
         try self.loadImm(scratch, @bitCast(offset));
-        try encode.encode_ADD(self.enc, scratch, R.sp, scratch);
+        try encode.encode_ADD(self.enc, scratch, self.base, scratch);
         try encode.encode_LD(self.enc, dst, scratch, 0);
     }
 
@@ -277,12 +281,12 @@ pub const Emitter = struct {
     ) Error!void {
         const offset: i64 = disp;
         if (fitsImm12(offset)) {
-            try encode.encode_SD(self.enc, src, R.sp, @intCast(offset));
+            try encode.encode_SD(self.enc, src, self.base, @intCast(offset));
             return;
         }
         const sc = if (scratch == src) scratchNot(src) else scratch;
         try self.loadImm(sc, @bitCast(offset));
-        try encode.encode_ADD(self.enc, sc, R.sp, sc);
+        try encode.encode_ADD(self.enc, sc, self.base, sc);
         try encode.encode_SD(self.enc, src, sc, 0);
     }
 
@@ -298,11 +302,11 @@ pub const Emitter = struct {
     ) Error!void {
         const offset: i64 = disp;
         if (fitsImm12(offset)) {
-            try encode.encode_LWU(self.enc, dst, R.sp, @intCast(offset));
+            try encode.encode_LWU(self.enc, dst, self.base, @intCast(offset));
             return;
         }
         try self.loadImm(scratch, @bitCast(offset));
-        try encode.encode_ADD(self.enc, scratch, R.sp, scratch);
+        try encode.encode_ADD(self.enc, scratch, self.base, scratch);
         try encode.encode_LWU(self.enc, dst, scratch, 0);
     }
 
@@ -320,21 +324,21 @@ pub const Emitter = struct {
         const offset: i64 = disp;
         if (bits == 32) {
             if (fitsImm12(offset)) {
-                try encode.encode_FLW(self.enc, dst, R.sp, @intCast(offset));
+                try encode.encode_FLW(self.enc, dst, self.base, @intCast(offset));
                 return;
             }
             try self.loadImm(scratch, @bitCast(offset));
-            try encode.encode_ADD(self.enc, scratch, R.sp, scratch);
+            try encode.encode_ADD(self.enc, scratch, self.base, scratch);
             try encode.encode_FLW(self.enc, dst, scratch, 0);
             return;
         }
         if (bits != 64) return error.Unsupported;
         if (fitsImm12(offset)) {
-            try encode.encode_FLD(self.enc, dst, R.sp, @intCast(offset));
+            try encode.encode_FLD(self.enc, dst, self.base, @intCast(offset));
             return;
         }
         try self.loadImm(scratch, @bitCast(offset));
-        try encode.encode_ADD(self.enc, scratch, R.sp, scratch);
+        try encode.encode_ADD(self.enc, scratch, self.base, scratch);
         try encode.encode_FLD(self.enc, dst, scratch, 0);
     }
 
@@ -352,21 +356,21 @@ pub const Emitter = struct {
         const offset: i64 = disp;
         if (bits == 32) {
             if (fitsImm12(offset)) {
-                try encode.encode_FSW(self.enc, src, R.sp, @intCast(offset));
+                try encode.encode_FSW(self.enc, src, self.base, @intCast(offset));
                 return;
             }
             try self.loadImm(scratch, @bitCast(offset));
-            try encode.encode_ADD(self.enc, scratch, R.sp, scratch);
+            try encode.encode_ADD(self.enc, scratch, self.base, scratch);
             try encode.encode_FSW(self.enc, src, scratch, 0);
             return;
         }
         if (bits != 64) return error.Unsupported;
         if (fitsImm12(offset)) {
-            try encode.encode_FSD(self.enc, src, R.sp, @intCast(offset));
+            try encode.encode_FSD(self.enc, src, self.base, @intCast(offset));
             return;
         }
         try self.loadImm(scratch, @bitCast(offset));
-        try encode.encode_ADD(self.enc, scratch, R.sp, scratch);
+        try encode.encode_ADD(self.enc, scratch, self.base, scratch);
         try encode.encode_FSD(self.enc, src, scratch, 0);
     }
 

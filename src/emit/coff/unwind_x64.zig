@@ -95,6 +95,8 @@ const Codes = struct {
 
 // NOTE: codes are listed from the last prologue instruction back to the first.
 fn appendInfo(arena: Allocator, xdata: *std.ArrayList(u8), unwind: *const ct.UnwindInfo) !void {
+    // TODO: a frame register, for functions that allocate on the stack as they run.
+    if (unwind.cfa_register != null) return error.Unsupported;
     var codes = Codes{ .arena = arena };
     const saved = unwind.saved();
 

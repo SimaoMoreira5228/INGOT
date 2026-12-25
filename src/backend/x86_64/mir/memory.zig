@@ -19,7 +19,7 @@ fn resolveAddress(ctx: anytype, inst: mir.Inst, base_vreg: ?mir.VReg) !AddrOpera
             return error.OutputTooLarge;
         }
         disp = @intCast(combined);
-        base = .rsp;
+        base = ctx.base;
     } else {
         const vreg = base_vreg orelse return error.MissingSlot;
         const location = try ctx.locationOf(vreg);
@@ -193,7 +193,7 @@ pub fn emitVaArea(ctx: anytype, inst: mir.Inst) !void {
         if (used) pushed += 1;
     }
     const disp: i32 = @intCast(ctx.frame.frame_size + (pushed + 1) * 8);
-    try encode.encode_LEA64rm(ctx.enc, .rax, .{ .base = .rsp, .disp = disp });
+    try encode.encode_LEA64rm(ctx.enc, .rax, .{ .base = ctx.base, .disp = disp });
     try ctx.storeRaw(dst, .rax);
 }
 
@@ -208,13 +208,13 @@ pub fn emitAlloca(ctx: anytype, inst: mir.Inst) !void {
     if (size > std.math.maxInt(u32)) return error.OutputTooLarge;
     const bytes: u32 = @intCast(size);
     if (try ctx.gprLocation(dst)) |dreg| {
-        try encode.encode_LEA64rm(ctx.enc, dreg, .{ .base = .rsp, .disp = disp });
+        try encode.encode_LEA64rm(ctx.enc, dreg, .{ .base = ctx.base, .disp = disp });
         if (ctx.hardening.init_locals_zero) {
             try hardening.emitZeroMemoryPreserve(ctx, dreg, bytes);
         }
         return;
     }
-    try encode.encode_LEA64rm(ctx.enc, .rax, .{ .base = .rsp, .disp = disp });
+    try encode.encode_LEA64rm(ctx.enc, .rax, .{ .base = ctx.base, .disp = disp });
     try ctx.storeRaw(dst, .rax);
     if (ctx.hardening.init_locals_zero) {
         try hardening.emitZeroMemoryFromRax(ctx, bytes);
@@ -406,4 +406,57 @@ pub fn emitGlobalAddr(ctx: anytype, inst: mir.Inst) !void {
     if (dst_gpr == null) {
         try ctx.storeRaw(dst, .rax);
     }
+}
+
+// NOTE: the size rounded up to a multiple of 16, which keeps `sp` aligned.
+fn emitDynamicSize(ctx: anytype, inst: mir.Inst, element: u64, dst: encode.Reg) !void {
+    try ctx.loadRaw(inst.operands[0], dst);
+    if (element != 1) {
+        const factor = std.math.cast(i32, element) orelse return error.OutputTooLarge;
+        try encode.encode_IMUL64rri(ctx.enc, dst, dst, factor);
+    }
+    try encode.encode_ADD64ri32(ctx.enc, dst, 15);
+    try encode.encode_AND64ri32(ctx.enc, dst, -16);
+}
+
+// NOTE: the new block starts above the room for outgoing arguments, which moves down with `sp`. Each page is
+// touched on the way, so that the guard page cannot be jumped over.
+pub fn emitDynamicAlloca(ctx: anytype, inst: mir.Inst) !void {
+    const dst = inst.dst orelse return error.MissingSlot;
+    const info = switch (inst.extra) {
+        .alloca => |a| a,
+        else => return error.Unsupported,
+    };
+    try emitDynamicSize(ctx, inst, info.bytes, .rdx);
+
+    const loop = try ctx.newLabel();
+    const final = try ctx.newLabel();
+    try ctx.bindLabel(loop);
+    try encode.encode_CMP64ri32(ctx.enc, .rdx, 4096);
+    try ctx.emitJcc(.be, final);
+    try encode.encode_SUB64ri32(ctx.enc, .rsp, 4096);
+    try encode.encode_MOV64rm(ctx.enc, .rax, .{ .base = .rsp, .disp = 0 });
+    try encode.encode_SUB64ri32(ctx.enc, .rdx, 4096);
+    try ctx.emitJmp(loop);
+    try ctx.bindLabel(final);
+    try encode.encode_SUB64rr(ctx.enc, .rsp, .rdx);
+    try encode.encode_MOV64rm(ctx.enc, .rax, .{ .base = .rsp, .disp = 0 });
+
+    const outgoing: i32 = @intCast(ctx.frame.outgoing);
+    if (ctx.hardening.init_locals_zero) {
+        const zero = try ctx.newLabel();
+        const done = try ctx.newLabel();
+        try emitDynamicSize(ctx, inst, info.bytes, .rdx);
+        try encode.encode_TEST64rr(ctx.enc, .rdx, .rdx);
+        try ctx.emitJcc(.e, done);
+        try encode.encode_XOR32rr(ctx.enc, .rax, .rax);
+        try ctx.bindLabel(zero);
+        const at = encode.AddrMode{ .base = .rsp, .index = .rdx, .scale = 1, .disp = outgoing - 8 };
+        try encode.encode_MOV64mr(ctx.enc, .rax, at);
+        try encode.encode_SUB64ri32(ctx.enc, .rdx, 8);
+        try ctx.emitJcc(.ne, zero);
+        try ctx.bindLabel(done);
+    }
+    try encode.encode_LEA64rm(ctx.enc, .rax, .{ .base = .rsp, .disp = outgoing });
+    try ctx.storeRaw(dst, .rax);
 }

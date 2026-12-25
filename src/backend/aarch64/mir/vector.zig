@@ -32,7 +32,7 @@ pub fn move(ctx: anytype, dst: encode.FReg, src: encode.FReg) !void {
 
 pub fn loadSlot(ctx: anytype, dst: encode.FReg, disp: i32) !void {
     if (disp >= 0 and disp <= max_direct_offset and @rem(disp, vector_bytes) == 0) {
-        try encode.encode_LDRQrt(ctx.enc, dst, R.sp, @intCast(disp));
+        try encode.encode_LDRQrt(ctx.enc, dst, ctx.base, @intCast(disp));
         return;
     }
     try ctx.emitSpOffset(R.x16, disp);
@@ -41,7 +41,7 @@ pub fn loadSlot(ctx: anytype, dst: encode.FReg, disp: i32) !void {
 
 pub fn storeSlot(ctx: anytype, src: encode.FReg, disp: i32) !void {
     if (disp >= 0 and disp <= max_direct_offset and @rem(disp, vector_bytes) == 0) {
-        try encode.encode_STRQrt(ctx.enc, src, R.sp, @intCast(disp));
+        try encode.encode_STRQrt(ctx.enc, src, ctx.base, @intCast(disp));
         return;
     }
     try ctx.emitSpOffset(R.x16, disp);

@@ -213,7 +213,7 @@ fn loadStackParam(ctx: anytype, vreg: mir.VReg, index: usize) !void {
         if (used) pushed += 1;
     }
     const above_frame = (pushed + 1 + index) * arg_places.stack_slot_size;
-    const address = encode.AddrMode{ .base = .rsp, .disp = @intCast(ctx.frame.frame_size + above_frame) };
+    const address = encode.AddrMode{ .base = ctx.base, .disp = @intCast(ctx.frame.frame_size + above_frame) };
     const ty = ctx.func.vregs[vreg].ty;
     switch (try ctx.locationOf(vreg)) {
         .gpr => |id| {
@@ -229,7 +229,7 @@ fn loadStackParam(ctx: anytype, vreg: mir.VReg, index: usize) !void {
         .slot => {
             try encode.encode_MOV64rm(ctx.enc, .rax, address);
             if (ty.kind == .int) try ctx.canonicalizeRax(ty.bits);
-            try encode.encode_MOV64mr(ctx.enc, .rax, .{ .base = .rsp, .disp = try ctx.valueDisp(vreg) });
+            try encode.encode_MOV64mr(ctx.enc, .rax, .{ .base = ctx.base, .disp = try ctx.valueDisp(vreg) });
         },
         .unused => return error.MissingSlot,
     }

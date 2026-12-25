@@ -436,6 +436,17 @@ pub const FunctionBuilder = struct {
         }
     }
 
+    // NOTE: the stack as it is now, for `stackRestore` to free what is allocated afterwards.
+    pub fn stackSave(self: *FunctionBuilder) !*Value {
+        const ptr_ty = try self.func.module.ctx.typePtr(0);
+        return self.emit(.stack_save, ptr_ty, &.{}, .{}, .none);
+    }
+
+    pub fn stackRestore(self: *FunctionBuilder, saved: *Value) !*Value {
+        const void_ty = try self.func.module.ctx.typeVoid();
+        return self.emit(.stack_restore, void_ty, &.{saved}, .{}, .none);
+    }
+
     pub fn vaStart(self: *FunctionBuilder, list: *Value) !*Value {
         const void_ty = try self.func.module.ctx.typeVoid();
         return self.emit(.va_start, void_ty, &.{list}, .{}, .none);

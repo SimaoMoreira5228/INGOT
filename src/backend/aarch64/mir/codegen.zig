@@ -31,6 +31,7 @@ const FunctionInfo = ct.FunctionInfo;
 const no_disp = mir_frame.no_disp;
 const Emitter = mir_emit.Emitter;
 const R = encode.Regs;
+const frame_register = R.x28;
 const conventions_emit = @import("conventions.zig");
 const ir_escape = @import("../../../ir/escape.zig");
 const arg_places = @import("../../../mir/arg_places.zig");
@@ -179,6 +180,10 @@ fn emitParams(self: *Emitter) Error!void {
 
 fn emitPrologue(self: *Emitter) Error!void {
     try emitFramePrologue(self);
+    if (self.dynamic) {
+        try encode.encode_ADD64ri(self.enc, frame_register, R.sp, 0);
+        self.base = frame_register;
+    }
     try conventions_emit.saveRegisters(self);
     try conventions_emit.realignFrame(self);
     try emitParams(self);
@@ -186,6 +191,13 @@ fn emitPrologue(self: *Emitter) Error!void {
 }
 
 fn emitFrameEpilogue(self: *Emitter) Error!void {
+    // NOTE: the frame register is among those restored here, so they are read relative to `sp`.
+    const base = self.base;
+    defer self.base = base;
+    if (self.dynamic) {
+        try encode.encode_ADD64ri(self.enc, R.sp, self.base, 0);
+        self.base = R.sp;
+    }
     if (self.conventions.realignment() != null) {
         try conventions_emit.returnToSaveArea(self);
         try conventions_emit.restoreSaved(self);
@@ -489,12 +501,24 @@ pub fn compileFunction(
     if (mir_vector.usesVectors(mir_func)) {
         allocation_config.fpr_pool = allocation_config.fpr_pool[0..allocation_config.fpr_caller_count];
     }
+    // NOTE: the frame register is the last callee saved one, which such a function keeps for itself.
+    const dynamic = mir_func.hasDynamicFrame();
+    if (dynamic) {
+        if (conventions.needsFullFrame() or mir_func.gc_strategy != null) return error.Unsupported;
+        allocation_config = allocation_config.withoutLastCalleeGpr();
+    }
     var alloc = try regalloc.allocateWithOptions(
         arena,
         mir_func,
         &allocation_config,
         .{ .opt_level = opt_level, .force_slots = stackmap_pre.forced },
     );
+    if (dynamic) {
+        const used = try arena.alloc(bool, target_config.callee_gprs.len);
+        @memcpy(used[0..alloc.callee_used.len], alloc.callee_used);
+        used[used.len - 1] = true;
+        alloc.callee_used = used;
+    }
     try conventions_emit.releaseOutgoingRegisters(
         arena,
         conventions,
@@ -559,7 +583,7 @@ pub fn compileFunction(
     try conventions_emit.validateFrame(conventions, total_frame);
 
     const stack_params = arg_places.hasStackParams(mir_func, target_config);
-    const plan: shrink.Plan = if (conventions.needsFullFrame() or stack_params or mir_func.variadic)
+    const plan: shrink.Plan = if (conventions.needsFullFrame() or stack_params or mir_func.variadic or dynamic)
         .{}
     else
         try shrink.analyze(arena, mir_func, &alloc, &frame, target_config);
@@ -597,6 +621,7 @@ pub fn compileFunction(
         .hardening = hardening,
         .guard = guard,
         .conventions = conventions,
+        .dynamic = dynamic,
         .return_type = func.ret_type,
     };
     for (mir_func.blocks) |_| {
@@ -642,6 +667,7 @@ pub fn compileFunction(
         };
         try unwind.addSavedReg(register, offset);
     }
+    if (dynamic) unwind.cfa_register = frame_register;
     if (hardening.pac) {
         unwind.ra_signed_from = hardening.signedPrologueBytes();
     }

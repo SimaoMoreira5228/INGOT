@@ -89,15 +89,18 @@ pub fn emitCall(ctx: anytype, inst: mir.Inst) !void {
 
 fn storeStackArgument(ctx: anytype, vreg: mir.VReg, index: usize) !void {
     const disp: i32 = @intCast(index * arg_places.stack_slot_size);
-    switch (try ctx.locationOf(vreg)) {
+    // NOTE: the argument is read from the frame first, then written relative to `sp` itself.
+    const location = try ctx.locationOf(vreg);
+    if (location != .fpr) try ctx.loadRaw(vreg, R.x16);
+    const base = ctx.base;
+    ctx.base = R.sp;
+    defer ctx.base = base;
+    switch (location) {
         .fpr => |id| {
             const src = try mir_config.fprFromId(id);
             try ctx.storeSlotFprUsing(src, disp, ctx.func.vregs[vreg].ty.bits, R.x17);
         },
-        else => {
-            try ctx.loadRaw(vreg, R.x16);
-            try ctx.storeSlotGpr(R.x16, disp);
-        },
+        else => try ctx.storeSlotGpr(R.x16, disp),
     }
 }
 

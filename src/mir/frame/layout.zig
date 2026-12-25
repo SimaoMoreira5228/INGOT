@@ -15,6 +15,8 @@ pub const FrameInfo = struct {
     canary_disp: i32 = no_disp,
     save_disp: i32 = no_disp,
     frame_size: u32,
+    // NOTE: the bytes above `sp` that calls write their arguments to.
+    outgoing: u32 = 0,
 };
 
 fn alignUp(value: u64, alignment: u64) u64 {
@@ -103,7 +105,7 @@ pub fn layoutFrameWithCanary(
     var max_align: u64 = if (has_vector) 16 else config.word_size;
     for (func.blocks) |block| {
         for (block.insts) |inst| {
-            if (inst.op.isCallLike()) has_call = true;
+            if (inst.op.isCallLike() or inst.op.movesStack()) has_call = true;
             if (inst.op != .alloca) continue;
             const dst = inst.dst orelse return error.MissingSlot;
             if (dst >= alloca_disp.len) return error.MissingSlot;
@@ -165,5 +167,6 @@ pub fn layoutFrameWithCanary(
         .canary_disp = canary_disp,
         .save_disp = save_disp,
         .frame_size = @intCast(frame),
+        .outgoing = @intCast(alignUp(arg_places.outgoingBytes(func, config), 16)),
     };
 }

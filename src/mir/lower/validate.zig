@@ -124,6 +124,8 @@ pub fn valueSupported(v: *const Value, config: *const LowerConfig) bool {
 
     switch (v.op) {
         .va_area => return v.operands.len == 0 and v.ty.isPtr(),
+        .stack_save => return v.operands.len == 0 and v.ty.isPtr(),
+        .stack_restore => return v.operands.len == 1 and v.operands[0].ty.isPtr(),
         .param => {
             if (scalarTypeSupported(v.ty, config)) return true;
             if (v.block == null) return false;
@@ -332,7 +334,7 @@ pub fn valueSupported(v: *const Value, config: *const LowerConfig) bool {
             if (v.operands.len == 0) return true;
             if (v.operands.len != 1) return false;
             const count = v.operands[0];
-            if (count.op != .const_int) return false;
+            if (count.op != .const_int) return count.ty.isInt() and count.ty.bits == 64 and info.elem_ty.sizeBytes() > 0;
             if (!scalarTypeSupported(count.ty, config) or count.ty.bits > 64) return false;
             const bytes = switch (count.extra) {
                 .int_const => |b| b,

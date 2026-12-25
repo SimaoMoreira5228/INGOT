@@ -65,6 +65,10 @@ pub const Emitter = struct {
     hardening: ct.HardeningOptions,
     guard: ?hardening_mod.Guard = null,
     conventions: conventions_emit.Conventions,
+    // NOTE: what the frame is addressed from: `sp`, or `frame_register` once the prologue of a function that
+    // moves `sp` has copied it there.
+    base: encode.Reg = R.sp,
+    dynamic: bool = false,
     return_type: *const ir.Type,
     current_block: u32 = 0,
     prologue_end: usize = 0,
@@ -166,7 +170,7 @@ pub const Emitter = struct {
     }
 
     pub fn emitSpOffset(self: *Emitter, scratch: encode.Reg, offset: i64) Error!void {
-        try encode.encode_ADD64ri(self.enc, scratch, R.sp, 0);
+        try encode.encode_ADD64ri(self.enc, scratch, self.base, 0);
         if (offset >= 0) {
             const value: u64 = @intCast(offset);
             try self.emitAddConstant(scratch, value);
@@ -179,7 +183,7 @@ pub const Emitter = struct {
     pub fn loadSlotGprUsing(self: *Emitter, dst: encode.Reg, disp: i32, scratch: encode.Reg) Error!void {
         const offset: i64 = disp;
         if (offset >= 0 and offset <= 32760 and @rem(offset, 8) == 0) {
-            try encode.encode_LDR64rt(self.enc, dst, R.sp, @intCast(offset));
+            try encode.encode_LDR64rt(self.enc, dst, self.base, @intCast(offset));
             return;
         }
         try self.emitSpOffset(scratch, offset);
@@ -194,7 +198,7 @@ pub const Emitter = struct {
     pub fn storeSlotGprUsing(self: *Emitter, src: encode.Reg, disp: i32, scratch: encode.Reg) Error!void {
         const offset: i64 = disp;
         if (offset >= 0 and offset <= 32760 and @rem(offset, 8) == 0) {
-            try encode.encode_STR64rt(self.enc, src, R.sp, @intCast(offset));
+            try encode.encode_STR64rt(self.enc, src, self.base, @intCast(offset));
             return;
         }
         try self.emitSpOffset(scratch, offset);
@@ -213,7 +217,7 @@ pub const Emitter = struct {
     ) Error!void {
         const offset: i64 = disp;
         if (offset >= 0 and offset <= 16380 and @rem(offset, 4) == 0) {
-            try encode.encode_LDR32rt(self.enc, dst, R.sp, @intCast(offset));
+            try encode.encode_LDR32rt(self.enc, dst, self.base, @intCast(offset));
             return;
         }
         try self.emitSpOffset(scratch, offset);
@@ -234,7 +238,7 @@ pub const Emitter = struct {
         const offset: i64 = disp;
         if (bits == 32) {
             if (offset >= 0 and offset <= 16380 and @rem(offset, 4) == 0) {
-                try encode.encode_LDRSrt(self.enc, dst, R.sp, @intCast(offset));
+                try encode.encode_LDRSrt(self.enc, dst, self.base, @intCast(offset));
                 return;
             }
             try self.emitSpOffset(scratch, offset);
@@ -243,7 +247,7 @@ pub const Emitter = struct {
         }
         if (bits != 64) return error.Unsupported;
         if (offset >= 0 and offset <= 32760 and @rem(offset, 8) == 0) {
-            try encode.encode_LDRDrt(self.enc, dst, R.sp, @intCast(offset));
+            try encode.encode_LDRDrt(self.enc, dst, self.base, @intCast(offset));
             return;
         }
         try self.emitSpOffset(scratch, offset);
@@ -264,7 +268,7 @@ pub const Emitter = struct {
         const offset: i64 = disp;
         if (bits == 32) {
             if (offset >= 0 and offset <= 16380 and @rem(offset, 4) == 0) {
-                try encode.encode_STRSrt(self.enc, src, R.sp, @intCast(offset));
+                try encode.encode_STRSrt(self.enc, src, self.base, @intCast(offset));
                 return;
             }
             try self.emitSpOffset(scratch, offset);
@@ -273,7 +277,7 @@ pub const Emitter = struct {
         }
         if (bits != 64) return error.Unsupported;
         if (offset >= 0 and offset <= 32760 and @rem(offset, 8) == 0) {
-            try encode.encode_STRDrt(self.enc, src, R.sp, @intCast(offset));
+            try encode.encode_STRDrt(self.enc, src, self.base, @intCast(offset));
             return;
         }
         try self.emitSpOffset(scratch, offset);

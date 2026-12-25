@@ -542,6 +542,11 @@ pub const Printer = struct {
                 try self.write(orderingName(value.extra.fence));
             },
             .call => try call_printer_mod.writeCall(self, value),
+            .stack_save => try self.write("stack_save.ptr"),
+            .stack_restore => {
+                try self.write("stack_restore ");
+                try self.writeOperand(value.operands[0]);
+            },
             .va_start => {
                 try self.write("va_start ");
                 try self.writeOperand(value.operands[0]);

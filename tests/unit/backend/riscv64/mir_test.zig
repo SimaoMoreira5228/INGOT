@@ -145,7 +145,6 @@ test "riscv64 mir support gate rejects unsupported constructs" {
     }
 
     try expectUnsupported(sourceChecked);
-    try expectUnsupported(sourceDynamicAlloca);
     try expectUnsupported(sourceWide);
     try expectUnsupported(sourceHalf);
     try expectUnsupported(sourceBf16);
@@ -198,15 +197,6 @@ const sourceTuple =
     \\func @pair(%a: i64, %b: i64) -> (i64, i64) {
     \\entry:
     \\  ret %a, %b
-    \\}
-;
-
-const sourceDynamicAlloca =
-    \\func @dyn(%n: i64) -> i64 {
-    \\entry:
-    \\  %p = alloca.i64 %n, align 8
-    \\  %one = const.i64 1
-    \\  ret %one
     \\}
 ;
 
@@ -359,16 +349,6 @@ test "riscv64 mir emits prologue, relocations, and records unreachable traps" {
             try std.testing.expectEqual(@as(u32, 0x00008067), last);
         }
     }
-}
-
-test "riscv64 codegen rejects unsupported functions instead of falling back" {
-    var ctx = try ir.Context.init(std.testing.allocator);
-    defer ctx.deinit();
-    const mod = try text.parseModule(std.testing.allocator, &ctx, sourceDynamicAlloca);
-    try std.testing.expectError(
-        error.Unsupported,
-        codegen.compileModule(std.testing.allocator, mod, .{}),
-    );
 }
 
 test "riscv64 codegen reaches far conditional branch targets" {

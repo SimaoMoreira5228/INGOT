@@ -114,6 +114,8 @@ pub const Op = enum {
     va_start,
     va_arg,
     va_area,
+    stack_save,
+    stack_restore,
     fence,
 
     // NOTE: appended, since the binary format stores operations by number.
@@ -156,6 +158,8 @@ pub const Op = enum {
             .fence,
             .va_start,
             .va_arg,
+            .stack_save,
+            .stack_restore,
             => false,
             else => true,
         };

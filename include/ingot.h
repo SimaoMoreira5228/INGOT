@@ -433,6 +433,10 @@ IG_API ig_status ig_value_set_alias_scope(ig_value *access, uint32_t scope, ig_s
 
 /* NOTE: Variadic definitions. The list is the target's va_list, so it can be handed to C. */
 IG_API ig_status ig_func_set_variadic(ig_func *func);
+/* A count that is not a constant makes ig_alloca take from the stack when it runs. ig_stack_restore frees what
+   was taken since the ig_stack_save that gave `saved`. */
+IG_API ig_value *ig_stack_save(ig_builder *b);
+IG_API ig_status ig_stack_restore(ig_builder *b, ig_value *saved);
 IG_API ig_status ig_va_start(ig_builder *b, ig_value *list);
 IG_API ig_value *ig_va_arg(ig_builder *b, const ig_type *type, ig_value *list);
 /* NOTE: The result points at a copy that lasts until this instruction runs again. */

@@ -43,7 +43,7 @@ pub fn allocaBytes(v: *const ir.Value) !u32 {
 pub fn mirNeedsCanary(func: *const mir.Function) bool {
     for (func.blocks) |block| {
         for (block.insts) |inst| {
-            if (inst.op == .alloca) return true;
+            if (inst.op == .alloca or inst.op == .alloca_dynamic) return true;
         }
     }
     return false;

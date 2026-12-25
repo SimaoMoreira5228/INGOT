@@ -209,6 +209,7 @@ fn emitFramePrologue(self: *Emitter) Error!void {
     try self.storeSlotGprUsing(R.ra, self.ra_disp, self.prologue_scratch);
     try self.storeSlotGprUsing(R.s0, self.s0_disp, self.prologue_scratch);
     try self.emitMoveGpr(R.s0, R.sp);
+    if (self.dynamic) self.base = R.s0;
 
     for (mir_config.callee_gprs, 0..) |id, i| {
         if (!self.alloc.callee_used[i]) continue;
@@ -246,7 +247,11 @@ fn emitPrologue(self: *Emitter) Error!void {
 }
 
 fn emitFrameEpilogue(self: *Emitter) Error!void {
-    if (self.realignment() != null) try self.emitMoveGpr(R.sp, R.s0);
+    if (self.realignment() != null or self.dynamic) try self.emitMoveGpr(R.sp, R.s0);
+    // NOTE: `s0` is among the registers restored here, so they are read relative to `sp`.
+    const base = self.base;
+    defer self.base = base;
+    self.base = R.sp;
     for (mir_config.callee_gprs, 0..) |id, i| {
         if (!self.alloc.callee_used[i]) continue;
         const reg = try mir_config.regFromId(id);
@@ -616,8 +621,10 @@ pub fn compileFunction(
     if (total_frame > ct.max_frame_size) return error.OutputTooLarge;
 
     const realigned = custom_conv != null and custom_conv.?.stack_align > 16;
+    const dynamic = mir_func.hasDynamicFrame();
+    if (dynamic and (custom_conv != null or mir_func.gc_strategy != null)) return error.Unsupported;
     if (realigned and custom_conv.?.stack_align > max_realignment) return error.Unsupported;
-    const plan: shrink.Plan = if (arg_places.hasStackParams(mir_func, target_config) or mir_func.variadic or realigned)
+    const plan: shrink.Plan = if (arg_places.hasStackParams(mir_func, target_config) or mir_func.variadic or realigned or dynamic)
         .{}
     else
         try shrink.analyze(arena, mir_func, &alloc, &frame, target_config);
@@ -671,6 +678,7 @@ pub fn compileFunction(
             .guard = guard,
             .func_cc = func.cc,
             .custom = custom_conv,
+            .dynamic = dynamic,
             .module = func.module,
             .slot_mode = slot_mode,
             .saved_regs = saved_regs,
@@ -723,6 +731,7 @@ pub fn compileFunction(
         unwind.anchor_slot = @intCast(total_frame);
         unwind.anchor_bias = @intCast(total_frame + self.va_save_bytes);
     }
+    if (dynamic) unwind.cfa_register = R.s0;
     // NOTE: locations are relative to the entry `sp`, which a realigned frame has no fixed distance to.
     if (recorder.locations) |locations| if (!realigned) {
         locations.* = .{
