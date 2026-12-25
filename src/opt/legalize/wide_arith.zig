@@ -88,31 +88,9 @@ pub fn wideSub(l: anytype, a: []*Value, b: []*Value, bits: u16, loc: ?ir.SourceL
 
 pub fn mulHilo(l: anytype, x: *Value, y: *Value, loc: ?ir.SourceLoc) Error![2]*Value {
     const limb_ty = try l.limbType();
-    const mask32 = try l.limbConst(0xffffffff, loc);
-    const shift32 = try l.limbConst(32, loc);
-    const x0 = try l.emit(.and_, limb_ty, &.{ x, mask32 }, .{}, .none, loc, false);
-    const x1 = try l.emit(.lshr, limb_ty, &.{ x, shift32 }, .{}, .none, loc, false);
-    const y0 = try l.emit(.and_, limb_ty, &.{ y, mask32 }, .{}, .none, loc, false);
-    const y1 = try l.emit(.lshr, limb_ty, &.{ y, shift32 }, .{}, .none, loc, false);
-    const p00 = try l.emit(.mul, limb_ty, &.{ x0, y0 }, .{}, .none, loc, false);
-    const p01 = try l.emit(.mul, limb_ty, &.{ x0, y1 }, .{}, .none, loc, false);
-    const p10 = try l.emit(.mul, limb_ty, &.{ x1, y0 }, .{}, .none, loc, false);
-    const p11 = try l.emit(.mul, limb_ty, &.{ x1, y1 }, .{}, .none, loc, false);
-    const p00_hi = try l.emit(.lshr, limb_ty, &.{ p00, shift32 }, .{}, .none, loc, false);
-    const p01_lo = try l.emit(.and_, limb_ty, &.{ p01, mask32 }, .{}, .none, loc, false);
-    const p10_lo = try l.emit(.and_, limb_ty, &.{ p10, mask32 }, .{}, .none, loc, false);
-    const mid1 = try l.emit(.add, limb_ty, &.{ p00_hi, p01_lo }, .{}, .none, loc, false);
-    const mid = try l.emit(.add, limb_ty, &.{ mid1, p10_lo }, .{}, .none, loc, false);
-    const p00_lo = try l.emit(.and_, limb_ty, &.{ p00, mask32 }, .{}, .none, loc, false);
-    const mid_lo = try l.emit(.and_, limb_ty, &.{ mid, mask32 }, .{}, .none, loc, false);
-    const mid_lo_shifted = try l.emit(.shl, limb_ty, &.{ mid_lo, shift32 }, .{}, .none, loc, false);
-    const low = try l.emit(.or_, limb_ty, &.{ p00_lo, mid_lo_shifted }, .{}, .none, loc, false);
-    const p01_hi = try l.emit(.lshr, limb_ty, &.{ p01, shift32 }, .{}, .none, loc, false);
-    const p10_hi = try l.emit(.lshr, limb_ty, &.{ p10, shift32 }, .{}, .none, loc, false);
-    const mid_hi = try l.emit(.lshr, limb_ty, &.{ mid, shift32 }, .{}, .none, loc, false);
-    const h1 = try l.emit(.add, limb_ty, &.{ p11, p01_hi }, .{}, .none, loc, false);
-    const h2 = try l.emit(.add, limb_ty, &.{ h1, p10_hi }, .{}, .none, loc, false);
-    const high = try l.emit(.add, limb_ty, &.{ h2, mid_hi }, .{}, .none, loc, false);
+    if (limb_ty.bits != 64) return error.Unsupported;
+    const low = try l.emit(.mul, limb_ty, &.{ x, y }, .{}, .none, loc, false);
+    const high = try l.emit(.umulh, limb_ty, &.{ x, y }, .{}, .none, loc, false);
     return .{ low, high };
 }
 

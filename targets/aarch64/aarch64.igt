@@ -198,6 +198,11 @@ target aarch64 {
     semantics: (xor.i32 rn rm)
     asm: "eor {rd:zreg}, {rn:zreg}, {rm:zreg}"
   }
+  inst UMULH(rd: gpr, rn: gpr, rm: gpr) {
+    encode: 0x9BC07C00 | rd@0:5 | rn@5:5 | rm@16:5
+    sched: alu, lat 4
+    asm: "umulh {rd:zreg}, {rn:zreg}, {rm:zreg}"
+  }
   inst MUL64rr(rd: gpr, rn: gpr, rm: gpr) {
     encode: 0x9B007C00 | rd@0:5 | rn@5:5 | rm@16:5
     sched: alu, lat 3

@@ -40,6 +40,7 @@ fn mirOpFor(op: ir.Op) ?mir.Op {
         .va_area => .va_area,
         .sub => .sub,
         .mul => .mul,
+        .umulh => .umulh,
         .udiv => .udiv,
         .sdiv => .sdiv,
         .urem => .urem,

@@ -43,7 +43,7 @@ test "binary corrupt header and truncation" {
 }
 
 test "binary rejects unknown tags and invalid types" {
-    const unknown_op = @as(u8, @intCast(@backingInt(ir.Op.fence) + 1));
+    const unknown_op: u8 = @intCast(std.enums.values(ir.Op).len);
     try expectRawError(error.InvalidOpTag, .{ .values = &.{.{ .op_tag = unknown_op }} });
     try expectRawError(error.InvalidExtraTag, .{ .values = &.{.{ .extra_tag = 200 }} });
 

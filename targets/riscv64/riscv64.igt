@@ -264,6 +264,11 @@ target riscv64 {
     semantics: (mul.i64 rs1 rs2)
     asm: "mul {rd}, {rs1}, {rs2}"
   }
+  inst MULHU(rd: gpr64, rs1: gpr64, rs2: gpr64) {
+    encode: 0x02003033 | rd@7:5 | rs1@15:5 | rs2@20:5
+    sched: mul, lat 4
+    asm: "mulhu {rd}, {rs1}, {rs2}"
+  }
   inst MULW(rd: gpr32, rs1: gpr32, rs2: gpr32) {
     encode: 0x0200003B | rd@7:5 | rs1@15:5 | rs2@20:5
     sched: mul, lat 3

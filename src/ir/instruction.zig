@@ -116,6 +116,9 @@ pub const Op = enum {
     va_area,
     fence,
 
+    // NOTE: appended, since the binary format stores operations by number.
+    umulh,
+
     pub fn isTerminator(self: Op) bool {
         return switch (self) {
             .br, .brif, .switch_, .ret, .unreachable_, .trap => true,
@@ -177,6 +180,7 @@ pub const Op = enum {
             .sdiv_safe,
             .urem_safe,
             .srem_safe,
+            .umulh,
             .add_ovf_s,
             .add_ovf_u,
             .sub_ovf_s,

@@ -379,6 +379,9 @@ pub export fn ig_sub(b: ?*Builder, a: ?*Value, c: ?*Value, flags: u32) ?*Value {
 pub export fn ig_mul(b: ?*Builder, a: ?*Value, c: ?*Value, flags: u32) ?*Value {
     return binaryExport(b, .mul, a, c, flags);
 }
+pub export fn ig_umulh(b: ?*Builder, a: ?*Value, c: ?*Value, flags: u32) ?*Value {
+    return binaryExport(b, .umulh, a, c, flags);
+}
 pub export fn ig_udiv(b: ?*Builder, a: ?*Value, c: ?*Value, flags: u32) ?*Value {
     return binaryExport(b, .udiv, a, c, flags);
 }

@@ -26,6 +26,7 @@ const all_ops_source =
     \\      %add = add.i64 %a, %b, nsw, nuw
     \\      %sub = sub.i64 %a, %b, nsw
     \\      %mul = mul.i64 %a, %b, nuw
+    \\      %mh = umulh.i64 %a, %b
     \\      %ud = udiv.i64 %a, %b, exact
     \\      %sd = sdiv.i64 %a, %b, exact
     \\      %ur = urem.i64 %a, %b
@@ -192,7 +193,7 @@ test "binary round-trip empty module" {
     defer alloc.free(bytes);
     try std.testing.expect(bytes.len > 12);
     try std.testing.expectEqualSlices(u8, bytes[0..4], &format.magic);
-    try std.testing.expectEqual(@as(u8, 21), bytes[4]);
+    try std.testing.expectEqual(@as(u8, 22), bytes[4]);
     try std.testing.expectEqual(@as(u8, 0), bytes[5]);
     try std.testing.expectEqual(@as(u8, 0), bytes[6]);
     try std.testing.expectEqual(@as(u8, 0), bytes[7]);

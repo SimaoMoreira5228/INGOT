@@ -273,6 +273,7 @@ fn evalScalarOp(alloc: std.mem.Allocator, results: []?Result, v: *ir.Value) Erro
             }
             break :blk try val.evalIntBinary(results, v);
         },
+        .umulh => try val.evalHighProduct(results, v),
         .udiv, .sdiv, .urem, .srem => blk: {
             if (wide_mod.isWideInt(v.ty)) {
                 break :blk try wide_mod.evalIntDiv(alloc, results, v);

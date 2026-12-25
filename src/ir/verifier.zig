@@ -312,6 +312,12 @@ fn verifyValue(func: *Function, v: *Value) Error!void {
         .urem_safe,
         .srem_safe,
         => try vector_verify.intBinary(v),
+        .umulh => {
+            try expectOperands(v, 2);
+            if (!v.ty.isInt() or v.ty.bits != 64) return error.TypeMismatch;
+            try expectOperandType(v, 0, v.ty);
+            try expectOperandType(v, 1, v.ty);
+        },
         .add_ovf_s,
         .add_ovf_u,
         .sub_ovf_s,

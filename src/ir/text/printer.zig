@@ -282,7 +282,7 @@ pub const Printer = struct {
                 try self.write("const.null ");
                 try self.writeType(value.ty);
             },
-            .add, .sub, .mul, .udiv, .sdiv, .urem, .srem, .and_, .or_, .xor, .shl, .lshr, .ashr, .fadd, .fsub, .fmul, .fdiv => {
+            .add, .sub, .mul, .umulh, .udiv, .sdiv, .urem, .srem, .and_, .or_, .xor, .shl, .lshr, .ashr, .fadd, .fsub, .fmul, .fdiv => {
                 try self.write(opName(value.op));
                 try self.write(".");
                 try self.writeType(value.ty);

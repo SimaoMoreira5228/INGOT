@@ -62,6 +62,7 @@ pub const Op = enum {
     add,
     sub,
     mul,
+    umulh,
     udiv,
     sdiv,
     urem,

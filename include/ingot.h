@@ -239,6 +239,7 @@ IG_API ig_value *ig_const_null(ig_builder *builder, ig_type *ty);
 IG_API ig_value *ig_add(ig_builder *b, ig_value *a, ig_value *c, uint32_t flags);
 IG_API ig_value *ig_sub(ig_builder *b, ig_value *a, ig_value *c, uint32_t flags);
 IG_API ig_value *ig_mul(ig_builder *b, ig_value *a, ig_value *c, uint32_t flags);
+IG_API ig_value *ig_umulh(ig_builder *b, ig_value *a, ig_value *c, uint32_t flags);
 IG_API ig_value *ig_udiv(ig_builder *b, ig_value *a, ig_value *c, uint32_t flags);
 IG_API ig_value *ig_sdiv(ig_builder *b, ig_value *a, ig_value *c, uint32_t flags);
 IG_API ig_value *ig_urem(ig_builder *b, ig_value *a, ig_value *c, uint32_t flags);

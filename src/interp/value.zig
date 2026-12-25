@@ -244,6 +244,14 @@ pub fn evalIntDiv(results: []?Result, v: *ir.Value) Error!Result {
     return makeResult(v.ty, a % b, false);
 }
 
+pub fn evalHighProduct(results: []?Result, v: *ir.Value) Error!Result {
+    const lhs = results[v.operands[0].id] orelse return error.TypeMismatch;
+    const rhs = results[v.operands[1].id] orelse return error.TypeMismatch;
+    if (lhs.poison or rhs.poison) return poisonResult(v.ty);
+    const product = @as(u128, @as(u64, @truncate(lhs.bits))) * @as(u64, @truncate(rhs.bits));
+    return makeResult(v.ty, product >> 64, false);
+}
+
 pub fn evalIntShift(results: []?Result, v: *ir.Value) Error!Result {
     if (!v.ty.isInt()) return error.TypeMismatch;
     if (v.ty.bits == 0 or v.ty.bits > 128) return error.UnsupportedType;

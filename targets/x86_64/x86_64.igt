@@ -610,6 +610,12 @@ target x86_64 {
     semantics: (xor.i32 src1 imm)
     asm: "xorl {imm}, {dst}"
   }
+  inst MUL64r(multiplicand: gpr64?, multiplier: gpr64) {
+    encode: REX.W F7 /4(multiplier)
+    flags: reads [RAX], writes [RAX RDX CF OF SF ZF PF AF]
+    sched: mul, lat 4
+    asm: "mulq {multiplier}"
+  }
   inst DIV64r(dividend: gpr64?, divisor: gpr64) {
     encode: REX.W F7 /6(divisor)
     flags: reads [RAX RDX], writes [RAX RDX CF OF SF ZF PF AF]

@@ -130,6 +130,7 @@ pub fn emitInst(ctx: anytype, inst: mir.Inst) !void {
         .const_int, .const_null => try emitConstInt(ctx, inst),
         .const_float => try emitConstFloat(ctx, inst),
         .rotl => try emitRotate(ctx, inst),
+        .umulh => try emitHighProduct(ctx, inst),
         .popcount, .byteswap => try mir_bit.emitInst(ctx, inst),
         .add,
         .sub,
@@ -299,6 +300,16 @@ fn emitRotate(ctx: anytype, inst: mir.Inst) !void {
         try encode.encode_ROL64ri8(ctx.enc, .rax, amount);
     }
     try ctx.storeRaw(dst, .rax);
+}
+
+// NOTE: `rdx` is never allocated, so the high half can be taken from it directly.
+fn emitHighProduct(ctx: anytype, inst: mir.Inst) !void {
+    const dst = inst.dst orelse return error.MissingSlot;
+    try ctx.loadRaw(inst.operands[0], .rax);
+    try ctx.loadRaw(inst.operands[1], .rcx);
+    _ = try mir_isel.requireInst(.MUL64r);
+    try encode.encode_MUL64r(ctx.enc, .rax, .rcx);
+    try ctx.storeRaw(dst, .rdx);
 }
 
 fn emitIntBinary(ctx: anytype, inst: mir.Inst) !void {

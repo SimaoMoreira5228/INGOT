@@ -160,6 +160,10 @@ pub fn valueSupported(v: *const Value, config: *const LowerConfig) bool {
             if (v.ty.isVector()) return vectorElemSupported(v.ty, config, false) and vectorOpSupported(v.op, v.ty, config);
             return v.ty.isInt();
         },
+        .umulh => {
+            if (v.operands.len != 2 or !v.ty.isInt() or v.ty.bits != 64) return false;
+            return v.ty.eql(v.operands[0].ty) and v.ty.eql(v.operands[1].ty);
+        },
         .udiv,
         .sdiv,
         .urem,

@@ -246,6 +246,15 @@ fn emitRotate(ctx: anytype, inst: mir.Inst) !void {
     }
 }
 
+fn emitHighProduct(ctx: anytype, inst: mir.Inst) !void {
+    const dst = inst.dst orelse return error.MissingSlot;
+    try ctx.loadRaw(inst.operands[0], R.x16);
+    try ctx.loadRaw(inst.operands[1], R.x17);
+    _ = try mir_isel.requireInst(.UMULH);
+    try encode.encode_UMULH(ctx.enc, R.x16, R.x16, R.x17);
+    try ctx.storeRaw(dst, R.x16);
+}
+
 fn emitIntBinary(ctx: anytype, inst: mir.Inst) !void {
     if (inst.op == .udiv or inst.op == .sdiv or inst.op == .urem or inst.op == .srem or
         inst.op == .udiv_safe or inst.op == .sdiv_safe or inst.op == .urem_safe or inst.op == .srem_safe)
@@ -493,6 +502,7 @@ pub fn emitInst(ctx: anytype, inst: mir.Inst) !void {
         .const_int, .const_null => try emitConstInt(ctx, inst),
         .const_float => try emitConstFloat(ctx, inst),
         .rotl => try emitRotate(ctx, inst),
+        .umulh => try emitHighProduct(ctx, inst),
         .popcount, .byteswap => try mir_bit.emitInst(ctx, inst),
         .add, .sub, .mul, .and_, .or_, .xor, .shl, .lshr, .ashr => try emitIntBinary(ctx, inst),
         .udiv, .sdiv, .urem, .srem, .udiv_safe, .sdiv_safe, .urem_safe, .srem_safe => try emitIntBinary(ctx, inst),

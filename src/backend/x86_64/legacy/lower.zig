@@ -20,6 +20,7 @@ pub fn lowerScalar(ctx: anytype, v: *Value) !void {
         .add,
         .sub,
         .mul,
+        .umulh,
         .udiv,
         .sdiv,
         .urem,
@@ -110,6 +111,11 @@ fn lowerIntBinary(ctx: anytype, v: *Value) !void {
                 else => return error.Unsupported,
             }
             try ctx.canonicalizeRax(bits);
+        },
+        .umulh => {
+            try ctx.loadValueToReg(rhs, .rcx);
+            try encode.encode_MUL64r(ctx.enc, .rax, .rcx);
+            try encode.encode_MOV64rr(ctx.enc, .rax, .rdx);
         },
         .udiv, .urem => {
             try ctx.loadValueToReg(rhs, .rcx);

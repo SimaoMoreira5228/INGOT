@@ -112,6 +112,7 @@ pub fn binaryIntOp(text: []const u8) ?ir.Op {
     if (eq(text, "add")) return .add;
     if (eq(text, "sub")) return .sub;
     if (eq(text, "mul")) return .mul;
+    if (eq(text, "umulh")) return .umulh;
     if (eq(text, "udiv")) return .udiv;
     if (eq(text, "sdiv")) return .sdiv;
     if (eq(text, "urem")) return .urem;

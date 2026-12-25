@@ -584,6 +584,7 @@ pub const FnCompiler = struct {
             .add,
             .sub,
             .mul,
+            .umulh,
             .udiv,
             .sdiv,
             .urem,

@@ -495,6 +495,5 @@ fn setEntry(
 }
 
 fn decodeOp(tag: u8) !ir.Op {
-    if (tag > @backingInt(ir.Op.fence)) return error.InvalidOpTag;
-    return @fromBackingInt(@intCast(tag));
+    return std.enums.fromInt(ir.Op, tag) orelse error.InvalidOpTag;
 }

@@ -19,6 +19,7 @@ pub fn lowerScalar(ctx: anytype, v: *Value) !void {
         .add,
         .sub,
         .mul,
+        .umulh,
         .udiv,
         .sdiv,
         .urem,
@@ -106,6 +107,7 @@ fn lowerIntBinary(ctx: anytype, v: *Value) !void {
                 try encode.encode_SUB32rr(ctx.enc, R.x9, R.x9, R.x10);
             }
         },
+        .umulh => try encode.encode_UMULH(ctx.enc, R.x9, R.x9, R.x10),
         .mul => {
             if (use_x) {
                 try encode.encode_MUL64rr(ctx.enc, R.x9, R.x9, R.x10);
