@@ -130,14 +130,14 @@ fn emitAdvanceLoc(out: *std.ArrayList(u8), alloc: std.mem.Allocator, delta: u32)
 }
 
 // NOTE: a DWARF expression for `*(sp + slot) + bias`.
-fn appendAnchoredCfa(out: *std.ArrayList(u8), alloc: std.mem.Allocator, arch: Arch, slot: u32) !void {
+fn appendAnchoredCfa(out: *std.ArrayList(u8), alloc: std.mem.Allocator, arch: Arch, slot: u32, bias: u32) !void {
     var expression: std.ArrayList(u8) = .empty;
     defer expression.deinit(alloc);
     try appendU8(&expression, alloc, op_breg0 + @as(u8, @intCast(cfaRegister(arch))));
     try appendSleb(&expression, alloc, std.math.cast(i32, slot) orelse return error.OutputTooLarge);
     try appendU8(&expression, alloc, op_deref);
     try appendU8(&expression, alloc, op_plus_uconst);
-    try appendUleb(&expression, alloc, object_types.UnwindInfo.anchor_bias);
+    try appendUleb(&expression, alloc, bias);
 
     try appendU8(out, alloc, cfa_def_expression);
     try appendUleb(out, alloc, @intCast(expression.items.len));
@@ -197,7 +197,7 @@ pub fn build(
             try emitAdvanceLoc(out, alloc, func.unwind.prologue_end - signed_from);
         }
         if (func.unwind.anchor_slot) |slot| {
-            try appendAnchoredCfa(out, alloc, arch, slot);
+            try appendAnchoredCfa(out, alloc, arch, slot, func.unwind.anchor_bias);
         } else if (func.unwind.cfa_offset != entry_offset) {
             try appendU8(out, alloc, cfa_offset);
             try appendUleb(out, alloc, func.unwind.cfa_offset);

@@ -16,6 +16,9 @@ const no_disp = @import("../../../mir/frame/layout.zig").no_disp;
 
 pub const save_slot_size = 16;
 
+// NOTE: aligning by more than a page could step over the guard page.
+const max_realignment = 4096;
+
 pub const Conventions = struct {
     module: *const ir.Module,
     own: ?abi.Convention = null,
@@ -56,6 +59,7 @@ pub fn analyze(arena: std.mem.Allocator, func: *const ir.Function) !Conventions 
         const own = try resolve(arena, func.module, func.cc);
         result.own = own;
         result.saved = own.preserved;
+        if (own.stack_align > max_realignment) return error.Unsupported;
         if (result.realignment() != null and passesScratch(own)) return error.Unsupported;
         return result;
     }

@@ -104,8 +104,6 @@ pub const SavedReg = struct {
 pub const max_saved_regs: usize = 64;
 
 pub const UnwindInfo = struct {
-    pub const anchor_bias = 16;
-
     ra_signed_from: u32 = 0,
     prologue_end: u32 = 0,
     cfa_offset: u32 = 8,
@@ -114,6 +112,7 @@ pub const UnwindInfo = struct {
     // NOTE: set on a realigned frame, where the entry `sp` is only known through the pointer stored at `sp`
     // plus this offset. The canonical frame address is that pointer plus `anchor_bias`.
     anchor_slot: ?u32 = null,
+    anchor_bias: u32 = 16,
     saved_regs: [max_saved_regs]SavedReg = std.mem.zeroes([max_saved_regs]SavedReg),
     saved_count: u8 = 0,
 

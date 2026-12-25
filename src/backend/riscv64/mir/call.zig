@@ -210,7 +210,8 @@ fn emitTailCall(ctx: anytype, inst: mir.Inst) !void {
     collectPreservedGprs(ctx.obligations, &obligation_gprs);
 
     const restore_scratch = abi.pickScratch(&obligation_gprs, &.{}, null) orelse return error.Unsupported;
-    try ctx.loadSavedRegsWithScratch(restore_scratch);
+    // NOTE: a realigned frame reads its arguments first, since restoring needs `sp` moved off the working frame.
+    if (ctx.realignment() == null) try ctx.loadSavedRegsWithScratch(restore_scratch);
 
     var arg_excluded = obligation_gprs;
     for (target_gprs) |reg| arg_excluded[reg] = true;
@@ -248,6 +249,10 @@ fn emitTailCall(ctx: anytype, inst: mir.Inst) !void {
     var frame_excluded = arg_excluded;
     if (indirect_reg) |reg| frame_excluded[reg] = true;
     const frame_scratch = abi.pickScratch(&frame_excluded, &.{}, null) orelse return error.Unsupported;
+    if (ctx.realignment() != null) {
+        try ctx.emitMoveGpr(R.sp, R.s0);
+        try ctx.loadSavedRegsWithScratch(frame_scratch);
+    }
     try ctx.loadSlotGprUsing(R.ra, ctx.ra_disp, frame_scratch);
     try ctx.loadSlotGprUsing(R.s0, ctx.s0_disp, frame_scratch);
     try ctx.adjustSpWithScratch(@intCast(ctx.total_frame), frame_scratch);

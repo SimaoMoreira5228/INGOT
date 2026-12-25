@@ -209,6 +209,11 @@ pub const Emitter = struct {
         }
     }
 
+    pub fn realignment(self: *const Emitter) ?u32 {
+        const conv = self.custom orelse return null;
+        return if (conv.stack_align > 16) conv.stack_align else null;
+    }
+
     pub fn adjustSp(self: *Emitter, delta: i64) Error!void {
         try self.adjustSpWithScratch(delta, R.t0);
     }

@@ -35,6 +35,7 @@ const architectures = [_]Arch{
 
 const argument_count = 5;
 const max_registers = 14;
+const stack_alignments = [_]u32{ 16, 32, 64, 256 };
 
 // NOTE: arguments come from the front of a shuffled list, and preserved registers from the rest.
 pub fn write(alloc: Allocator, out: *std.ArrayList(u8), rng: *Rng) !void {
@@ -60,6 +61,7 @@ pub fn write(alloc: Allocator, out: *std.ArrayList(u8), rng: *Rng) !void {
             preserved += 1;
         }
         if (preserved == 0) try out.appendSlice(alloc, " none");
-        try out.appendSlice(alloc, "\n    stack: align 16, no red zone\n}\n");
+        const alignment = stack_alignments[rng.below(stack_alignments.len)];
+        try out.print(alloc, "\n    stack: align {d}, no red zone\n}}\n", .{alignment});
     }
 }

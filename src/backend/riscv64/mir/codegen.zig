@@ -194,6 +194,10 @@ pub fn emitCanaryCheck(self: *Emitter) Error!void {
     try self.bindLabel(ok);
 }
 
+const anchor_size = 16;
+// NOTE: aligning by more than a page could step over the guard page.
+const max_realignment = 4096;
+
 fn emitFramePrologue(self: *Emitter) Error!void {
     try mir_varargs.emitSaveArea(self);
     if (self.hardening.stack_clash and self.total_frame > 4096) {
@@ -218,13 +222,30 @@ fn emitFramePrologue(self: *Emitter) Error!void {
     try self.storeSavedRegsWithScratch(self.prologue_scratch);
 }
 
+// NOTE: the registers are saved at fixed distances from `s0`, the entry `sp` after the first allocation.
+// The aligned frame the body uses goes below it, with one more slot that the unwind entry reads `s0` from.
+fn realignFrame(self: *Emitter) Error!void {
+    const alignment = self.realignment() orelse return;
+    const bytes = self.total_frame + anchor_size;
+    if (self.hardening.stack_clash and bytes > 4096) {
+        try emitStackProbe(self, bytes);
+    } else {
+        try self.adjustSpWithScratch(-@as(i64, bytes), self.prologue_scratch);
+    }
+    try self.loadImm(self.prologue_scratch, @bitCast(-@as(i64, alignment)));
+    try encode.encode_AND(self.enc, R.sp, R.sp, self.prologue_scratch);
+    try self.storeSlotGprUsing(R.s0, @intCast(self.total_frame), self.prologue_scratch);
+}
+
 fn emitPrologue(self: *Emitter) Error!void {
     try emitFramePrologue(self);
+    try realignFrame(self);
     try spillParams(self);
     try emitCanaryInit(self);
 }
 
 fn emitFrameEpilogue(self: *Emitter) Error!void {
+    if (self.realignment() != null) try self.emitMoveGpr(R.sp, R.s0);
     for (mir_config.callee_gprs, 0..) |id, i| {
         if (!self.alloc.callee_used[i]) continue;
         const reg = try mir_config.regFromId(id);
@@ -585,7 +606,9 @@ pub fn compileFunction(
     const total_frame = alignUp(cursor, frame_align);
     if (total_frame > ct.max_frame_size) return error.OutputTooLarge;
 
-    const plan: shrink.Plan = if (arg_places.hasStackParams(mir_func, target_config) or mir_func.variadic)
+    const realigned = custom_conv != null and custom_conv.?.stack_align > 16;
+    if (realigned and custom_conv.?.stack_align > max_realignment) return error.Unsupported;
+    const plan: shrink.Plan = if (arg_places.hasStackParams(mir_func, target_config) or mir_func.variadic or realigned)
         .{}
     else
         try shrink.analyze(arena, mir_func, &alloc, &frame, target_config);
@@ -674,7 +697,7 @@ pub fn compileFunction(
     const end = enc.len();
     const size = end - start;
     if (size > std.math.maxInt(u32)) return error.OutputTooLarge;
-    const unwind = try buildUnwind(
+    var unwind = try buildUnwind(
         &alloc,
         callee_gpr_disp,
         callee_fpr_disp,
@@ -687,7 +710,12 @@ pub fn compileFunction(
         saved_regs,
         saved_disps,
     );
-    if (recorder.locations) |locations| {
+    if (realigned) {
+        unwind.anchor_slot = @intCast(total_frame);
+        unwind.anchor_bias = @intCast(total_frame + self.va_save_bytes);
+    }
+    // NOTE: locations are relative to the entry `sp`, which a realigned frame has no fixed distance to.
+    if (recorder.locations) |locations| if (!realigned) {
         locations.* = .{
             .values = try mir_debug.collectMirLocations(
                 arena,
@@ -699,7 +727,7 @@ pub fn compileFunction(
                 mir_config,
             ),
         };
-    }
+    };
     return .{
         .name = func.name,
         .offset = @intCast(start),

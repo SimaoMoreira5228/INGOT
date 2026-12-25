@@ -440,3 +440,32 @@ test "riscv64 selects a secret value without branching" {
         try std.testing.expect(opcode != branch_opcode and opcode != jal_opcode);
     }
 }
+
+test "riscv64 realigns the frame of an over-aligned convention, up to a page" {
+    var ctx = try ir.Context.init(std.testing.allocator);
+    defer ctx.deinit();
+    const source =
+        \\callconv @wide on riscv64 {{
+        \\  args: a0
+        \\  returns: a0
+        \\  preserved: none
+        \\  stack: align {d}, no red zone
+        \\}}
+        \\func callconv @wide @f(%a: i64) -> i64 {{
+        \\entry:
+        \\  ret %a
+        \\}}
+    ;
+    for ([_]u32{ 64, 8192 }) |alignment| {
+        const sized = try std.fmt.allocPrint(std.testing.allocator, source, .{alignment});
+        defer std.testing.allocator.free(sized);
+        const mod = try text.parseModule(std.testing.allocator, &ctx, sized);
+        if (alignment > 4096) {
+            try std.testing.expectError(error.Unsupported, codegen.compileModule(std.testing.allocator, mod, .{}));
+            continue;
+        }
+        const compiled = try codegen.compileModule(std.testing.allocator, mod, .{});
+        defer freeCompiled(compiled);
+        try std.testing.expect(compiled.functions[0].unwind.anchor_slot != null);
+    }
+}
