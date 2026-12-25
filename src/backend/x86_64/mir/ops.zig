@@ -9,6 +9,11 @@ const mir_vector = @import("vector.zig");
 const mir_gc = @import("gc.zig");
 const mir_atomic = @import("atomic.zig");
 const mir_bit = @import("bit.zig");
+const compare_mod = @import("compare.zig");
+pub const emitIcmpFlags = compare_mod.emitIcmpFlags;
+const emitIcmp = compare_mod.emitIcmp;
+const emitIntCast = compare_mod.emitIntCast;
+const emitBitcast = compare_mod.emitBitcast;
 
 fn loadImmToReg(ctx: anytype, reg: encode.Reg, value: u64) !void {
     if (value == 0) {
@@ -108,7 +113,7 @@ fn shiftAmount(value: u64) u8 {
     return @truncate(value);
 }
 
-fn imm32Of(value: u64) i32 {
+pub fn imm32Of(value: u64) i32 {
     return @bitCast(@as(u32, @truncate(value)));
 }
 
@@ -533,167 +538,6 @@ fn emitIntBinary(ctx: anytype, inst: mir.Inst) !void {
         else => return error.Unsupported,
     }
 
-    try ctx.storeRaw(dst, .rax);
-}
-
-pub fn emitIcmpFlags(ctx: anytype, inst: mir.Inst) !encode.Condition {
-    const pred = switch (inst.extra) {
-        .cmp => |p| p,
-        else => return error.Unsupported,
-    };
-    const lhs = inst.operands[0];
-    const signed = pred == .slt or pred == .sle or pred == .sgt or pred == .sge;
-    const lhs_ty = ctx.func.vregs[lhs].ty;
-    const narrow_signed = signed and lhs_ty.kind == .int and lhs_ty.bits < 64;
-
-    if (inst.imm_operand == .rhs) {
-        _ = try mir_isel.requirePattern(.icmp, 64, pred, &.{.CMP64ri32});
-        if (narrow_signed) {
-            try ctx.loadRaw(lhs, .rax);
-            try ctx.signExtend64(.rax, lhs_ty.bits);
-            try encode.encode_CMP64ri32(ctx.enc, .rax, imm32Of(inst.imm));
-        } else if (try ctx.gprLocation(lhs)) |lreg| {
-            try encode.encode_CMP64ri32(ctx.enc, lreg, imm32Of(inst.imm));
-        } else {
-            try ctx.loadRaw(lhs, .rax);
-            try encode.encode_CMP64ri32(ctx.enc, .rax, imm32Of(inst.imm));
-        }
-    } else {
-        _ = try mir_isel.requirePattern(.icmp, 64, pred, &.{.CMP64rr});
-        const rhs = inst.operands[1];
-        if (narrow_signed) {
-            try ctx.loadRaw(lhs, .rax);
-            try ctx.loadRaw(rhs, .rcx);
-            try ctx.signExtend64(.rax, lhs_ty.bits);
-            try ctx.signExtend64(.rcx, lhs_ty.bits);
-            try encode.encode_CMP64rr(ctx.enc, .rax, .rcx);
-        } else if (try ctx.gprLocation(lhs)) |lreg| {
-            if (try ctx.gprLocation(rhs)) |rreg| {
-                try encode.encode_CMP64rr(ctx.enc, lreg, rreg);
-            } else {
-                try ctx.loadRaw(rhs, .rcx);
-                try encode.encode_CMP64rr(ctx.enc, lreg, .rcx);
-            }
-        } else if (try ctx.gprLocation(rhs)) |rreg| {
-            try ctx.loadRaw(lhs, .rax);
-            try encode.encode_CMP64rr(ctx.enc, .rax, rreg);
-        } else {
-            try ctx.loadRaw(lhs, .rax);
-            try ctx.loadRaw(rhs, .rcx);
-            try encode.encode_CMP64rr(ctx.enc, .rax, .rcx);
-        }
-    }
-
-    return switch (pred) {
-        .eq => .e,
-        .ne => .ne,
-        .ult => .b,
-        .ule => .be,
-        .ugt => .a,
-        .uge => .ae,
-        .slt => .l,
-        .sle => .le,
-        .sgt => .g,
-        .sge => .ge,
-        else => error.Unsupported,
-    };
-}
-
-fn emitIcmp(ctx: anytype, inst: mir.Inst) !void {
-    const dst = inst.dst orelse return error.MissingSlot;
-    const cond = try emitIcmpFlags(ctx, inst);
-    _ = try mir_isel.requireInst(.SETccReg);
-    _ = try mir_isel.requireCast(.zext, 8, 32, &.{.MOVZX32r8});
-
-    if (try ctx.gprLocation(dst)) |dreg| {
-        try encode.encode_SETccReg(ctx.enc, cond, dreg);
-        try encode.encode_MOVZX32r8(ctx.enc, dreg, dreg);
-        return;
-    }
-
-    try encode.encode_SETccReg(ctx.enc, cond, .rax);
-    try encode.encode_MOVZX32r8(ctx.enc, .rax, .rax);
-    try ctx.storeRaw(dst, .rax);
-}
-
-fn emitIntCast(ctx: anytype, inst: mir.Inst) !void {
-    const dst = inst.dst orelse return error.MissingSlot;
-    const src = inst.operands[0];
-    const src_ty = ctx.func.vregs[src].ty;
-    const src_bits = src_ty.bits;
-    const dst_bits = inst.ty.bits;
-    const expected: []const encode.InstId = switch (inst.op) {
-        .sext => switch (src_bits) {
-            1 => &.{.SHL64ri8},
-            8 => &.{.MOVSX64r8},
-            16 => &.{.MOVSX64r16},
-            32 => &.{.MOVSXD64},
-            else => return error.Unsupported,
-        },
-        .zext => switch (src_bits) {
-            1 => &.{.AND32ri8},
-            8 => &.{.MOVZX32r8},
-            16 => &.{.MOVZX32r16},
-            32 => &.{.MOV32rr},
-            64 => &.{.MOV64rr},
-            else => return error.Unsupported,
-        },
-        .trunc => switch (dst_bits) {
-            1 => &.{.AND32ri8},
-            8 => &.{.MOVZX32r8},
-            16 => &.{.MOVZX32r16},
-            32 => &.{.MOV32rr},
-            else => return error.Unsupported,
-        },
-        else => return error.Unsupported,
-    };
-    _ = try mir_isel.requireCast(inst.op, src_bits, dst_bits, expected);
-
-    if (try ctx.gprLocation(dst)) |dreg| {
-        try ctx.loadRaw(src, dreg);
-        switch (inst.op) {
-            .sext => try ctx.signExtend64(dreg, src_ty.bits),
-            .zext, .trunc => {},
-            else => return error.Unsupported,
-        }
-        if (inst.op != .zext) {
-            try ctx.canonicalizeReg(dreg, inst.ty.bits);
-        }
-        return;
-    }
-
-    try ctx.loadRaw(src, .rax);
-    switch (inst.op) {
-        .sext => try ctx.signExtend64(.rax, src_ty.bits),
-        .zext, .trunc => {},
-        else => return error.Unsupported,
-    }
-    if (inst.op != .zext) {
-        try ctx.canonicalizeRax(inst.ty.bits);
-    }
-    try ctx.storeRaw(dst, .rax);
-}
-
-fn emitBitcast(ctx: anytype, inst: mir.Inst) !void {
-    const dst = inst.dst orelse return error.MissingSlot;
-    const src = inst.operands[0];
-    const src_ty = ctx.func.vregs[src].ty;
-    const bits: u16 = if (inst.ty.isPointer()) 64 else inst.ty.bits;
-    if (src_ty.isFloat()) {
-        const expected: []const encode.InstId = if (bits == 32) &.{.MOVDXmmGpr32} else &.{.MOVQXmmGpr64};
-        _ = try mir_isel.requireBitcast(false, bits, expected);
-    } else {
-        _ = try mir_isel.requireInst(.MOV64rr);
-    }
-    if (inst.ty.isFloat()) {
-        const expected: []const encode.InstId = if (bits == 32) &.{.MOVDGprXmm32} else &.{.MOVQGprXmm64};
-        _ = try mir_isel.requireBitcast(true, bits, expected);
-    }
-    if (try ctx.gprLocation(dst)) |dreg| {
-        try ctx.loadRaw(src, dreg);
-        return;
-    }
-    try ctx.loadRaw(src, .rax);
     try ctx.storeRaw(dst, .rax);
 }
 

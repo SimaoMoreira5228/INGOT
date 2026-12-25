@@ -3,6 +3,7 @@ test {
     _ = @import("tests/integration/differential_test.zig");
     _ = @import("tests/integration/integration_test.zig");
     _ = @import("tests/integration/qbe_test.zig");
+    _ = @import("tests/integration/qbe_data_test.zig");
     _ = @import("tests/integration/riscv64_e2e_test.zig");
     _ = @import("tests/unit/analysis/dominators_test.zig");
     _ = @import("tests/unit/analysis/loops_test.zig");
@@ -29,6 +30,7 @@ test {
     _ = @import("tests/unit/backend/x86_64/mir_ssa_alloc_test.zig");
     _ = @import("tests/unit/backend/x86_64/mir_test.zig");
     _ = @import("tests/unit/backend/x86_64/vector_codegen_test.zig");
+    _ = @import("tests/unit/backend/x86_64/vector_output_test.zig");
     _ = @import("tests/unit/backend/x86_64/vector_meta_test.zig");
     _ = @import("tests/unit/cache/content_cache_test.zig");
     _ = @import("tests/unit/diagnostics/remarks_test.zig");
@@ -50,6 +52,7 @@ test {
     _ = @import("tests/unit/interp/vector_test.zig");
     _ = @import("tests/unit/interp/wide_test.zig");
     _ = @import("tests/unit/ir/binary/binary_test.zig");
+    _ = @import("tests/unit/ir/binary/binary_reject_test.zig");
     _ = @import("tests/unit/ir/callconv_test.zig");
     _ = @import("tests/unit/ir/features_test.zig");
     _ = @import("tests/unit/ir/gc_test.zig");
@@ -102,6 +105,7 @@ test {
     _ = @import("tests/unit/opt/passes/threading_test.zig");
     _ = @import("tests/unit/opt/vector_test.zig");
     _ = @import("tests/unit/regalloc/ssa_alloc_test.zig");
+    _ = @import("tests/unit/regalloc/ssa_coalesce_test.zig");
     _ = @import("tests/unit/regalloc/ssa_rewrite_test.zig");
     _ = @import("tests/unit/sched/model_test.zig");
     _ = @import("tests/unit/sched/sched_test.zig");

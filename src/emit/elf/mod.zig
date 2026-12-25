@@ -1,5 +1,4 @@
 const std = @import("std");
-const ir = @import("../../ir/mod.zig");
 const object_types = @import("../types.zig");
 const eh_frame = @import("../dwarf/eh_frame.zig");
 const debug_line_builder = @import("../dwarf/debug_line.zig");
@@ -9,6 +8,11 @@ const gnu_property = @import("gnu_property.zig");
 const elf_stackmaps = @import("stackmaps.zig");
 const elf_data_relocs = @import("data_relocs.zig");
 const target = @import("target.zig");
+const symbols_mod = @import("symbols.zig");
+const ElfSym = symbols_mod.ElfSym;
+const appendDefinedSymbols = symbols_mod.appendDefinedSymbols;
+const appendName = symbols_mod.appendName;
+const appendSectionSymbol = symbols_mod.appendSectionSymbol;
 
 const Arch = object_types.Arch;
 const FunctionInfo = object_types.FunctionInfo;
@@ -24,75 +28,12 @@ pub const Error = error{
     RelocationArchMismatch,
 } || std.mem.Allocator.Error;
 
-const ElfSym = struct {
-    name: []const u8,
-    name_off: u32 = 0,
-    info: u8,
-    shndx: u16,
-    value: u64,
-    size: u64,
-};
-
 const elf_header_size: usize = 64;
 const section_header_size: usize = elf_sections.section_header_size;
 const symbol_size: usize = 24;
 const rela_size: usize = 24;
 const trap_entry_size: usize = 24;
 const text_section_symbol: u32 = 1;
-
-const SymbolPass = enum { locals, non_locals };
-
-fn symbolInfo(linkage: ir.Linkage, symbol_type: u8) u8 {
-    const binding: u8 = switch (linkage) {
-        .local => 0,
-        .exported => 1,
-        .weak => 2,
-    };
-    return (binding << 4) | symbol_type;
-}
-
-fn appendDefinedSymbol(
-    symbols: *std.ArrayList(ElfSym),
-    defined: *std.StringHashMap(u32),
-    arena: std.mem.Allocator,
-    symbol: ElfSym,
-) !void {
-    if (defined.contains(symbol.name)) return error.DuplicateSymbol;
-    if (symbols.items.len >= std.math.maxInt(u32)) return error.OutputTooLarge;
-    const index: u32 = @intCast(symbols.items.len);
-    try symbols.append(arena, symbol);
-    try defined.put(symbol.name, index);
-}
-
-fn appendDefinedSymbols(
-    symbols: *std.ArrayList(ElfSym),
-    defined: *std.StringHashMap(u32),
-    arena: std.mem.Allocator,
-    functions: []const FunctionInfo,
-    globals: []const GlobalInfo,
-    pass: SymbolPass,
-) !void {
-    for (functions) |func| {
-        if ((func.linkage == .local) != (pass == .locals)) continue;
-        try appendDefinedSymbol(symbols, defined, arena, .{
-            .name = func.name,
-            .info = symbolInfo(func.linkage, 2),
-            .shndx = section_index.text,
-            .value = func.offset,
-            .size = func.size,
-        });
-    }
-    for (globals) |global| {
-        if ((global.linkage == .local) != (pass == .locals)) continue;
-        try appendDefinedSymbol(symbols, defined, arena, .{
-            .name = global.name,
-            .info = symbolInfo(global.linkage, 1),
-            .shndx = section_index.data,
-            .value = global.offset,
-            .size = global.size,
-        });
-    }
-}
 
 const section_index = elf_sections.section_index;
 
@@ -135,31 +76,6 @@ fn putI64(buf: []u8, offset: usize, value: i64) void {
     var bytes: [8]u8 = undefined;
     std.mem.writeInt(i64, &bytes, value, .little);
     @memcpy(buf[offset..][0..8], &bytes);
-}
-
-fn appendName(list: *std.ArrayList(u8), alloc: std.mem.Allocator, name: []const u8) Error!u32 {
-    if (list.items.len > std.math.maxInt(u32)) return error.OutputTooLarge;
-    const offset: u32 = @intCast(list.items.len);
-    try list.appendSlice(alloc, name);
-    try list.append(alloc, 0);
-    return offset;
-}
-
-fn appendSectionSymbol(
-    symbols: *std.ArrayList(ElfSym),
-    alloc: std.mem.Allocator,
-    shndx: u16,
-) Error!u32 {
-    if (symbols.items.len >= std.math.maxInt(u32)) return error.OutputTooLarge;
-    const index: u32 = @intCast(symbols.items.len);
-    try symbols.append(alloc, .{
-        .name = "",
-        .info = 0x03,
-        .shndx = shndx,
-        .value = 0,
-        .size = 0,
-    });
-    return index;
 }
 
 pub fn emitElf64(

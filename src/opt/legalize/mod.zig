@@ -5,6 +5,7 @@ const types = @import("../../ir/types.zig");
 const edit = @import("../../ir/edit.zig");
 const promote = @import("promote.zig");
 const wide_return = @import("wide_return.zig");
+const control_mod = @import("control.zig");
 
 const Value = ir.Value;
 const Block = ir.Block;
@@ -42,7 +43,7 @@ pub fn isLegalWidth(bits: u16, config: Config) bool {
     return false;
 }
 
-fn nextLegalWidth(bits: u16, config: Config) ?u16 {
+pub fn nextLegalWidth(bits: u16, config: Config) ?u16 {
     var best: ?u16 = null;
     for (config.legal_widths) |width| {
         if (width < bits) continue;
@@ -60,7 +61,7 @@ fn maxLegalWidth(config: Config) ?u16 {
     return best;
 }
 
-fn typeNeedsLegalization(ty: *const Type, config: Config) bool {
+pub fn typeNeedsLegalization(ty: *const Type, config: Config) bool {
     if (ty.isInt()) return !isLegalWidth(ty.bits, config);
     if (ty.isTuple()) {
         for (ty.elems) |elem| {
@@ -70,7 +71,7 @@ fn typeNeedsLegalization(ty: *const Type, config: Config) bool {
     return false;
 }
 
-fn returnUsesHiddenBuffer(ty: *const Type, config: Config) bool {
+pub fn returnUsesHiddenBuffer(ty: *const Type, config: Config) bool {
     return wide_return.usesHiddenBuffer(ty, maxLegalWidth(config) orelse 0);
 }
 
@@ -125,7 +126,7 @@ pub fn legalizeModule(
     return changed;
 }
 
-const Legalizer = struct {
+pub const Legalizer = struct {
     gpa: std.mem.Allocator,
     alloc: std.mem.Allocator,
     func: *Function,
@@ -398,191 +399,8 @@ const Legalizer = struct {
         _ = loc;
     }
 
-    pub fn rewriteTerminator(self: *Legalizer, v: *Value) !void {
-        const orig_ty = v.ty;
-        switch (v.op) {
-            .br => {
-                var edge = switch (v.extra) {
-                    .br => |e| e,
-                    else => return error.Unsupported,
-                };
-                edge = try self.rewriteEdge(edge);
-                v.extra = .{ .br = edge };
-                try self.func.appendInst(self.block, v);
-                try self.setSingle(v.id, v, orig_ty);
-            },
-            .brif => {
-                var cond = v.operands[0];
-                if (!cond.ty.isTuple()) {
-                    const rep = try self.repOf(cond);
-                    if (rep.vals.len != 1) return error.Unsupported;
-                    cond = rep.vals[0];
-                }
-                var info = switch (v.extra) {
-                    .brif => |b| b,
-                    else => return error.Unsupported,
-                };
-                info.then_edge = try self.rewriteEdge(info.then_edge);
-                info.else_edge = try self.rewriteEdge(info.else_edge);
-                v.operands = try self.ctx().alloc.dupe(*Value, &.{cond});
-                v.extra = .{ .brif = info };
-                try self.func.appendInst(self.block, v);
-                try self.setSingle(v.id, v, orig_ty);
-            },
-            .ret => {
-                var flat: std.ArrayList(*Value) = .empty;
-                defer flat.deinit(self.alloc);
-                for (v.operands) |operand| {
-                    if (operand.ty.isTuple()) {
-                        try flat.append(self.alloc, operand);
-                        continue;
-                    }
-                    const rep = try self.repOf(operand);
-                    for (rep.vals) |value| try flat.append(self.alloc, value);
-                }
-                if (self.hidden_ret_buf != null) {
-                    try wide_return.rewriteRet(self, v, flat.items);
-                    return;
-                }
-                v.operands = try self.ctx().alloc.dupe(*Value, flat.items);
-                try self.func.appendInst(self.block, v);
-                try self.setSingle(v.id, v, orig_ty);
-            },
-            .trap, .unreachable_, .safepoint_poll => {
-                try self.defaultValue(v, orig_ty, v.source_loc, v.secret);
-            },
-            else => return error.Unsupported,
-        }
-    }
-
     pub fn emitExtract(self: *Legalizer, tuple_value: *Value, ty: *const Type, index: u32, loc: ?ir.SourceLoc, secret: bool) Error!*Value {
         return self.emit(.extract, ty, &.{tuple_value}, .{}, .{ .extract_index = index }, loc, secret);
-    }
-
-    pub fn rewriteCall(self: *Legalizer, v: *Value) !void {
-        const orig_ty = v.ty;
-        const loc = v.source_loc;
-        const secret = v.secret;
-        const info = switch (v.extra) {
-            .call => |c| c,
-            else => return error.Unsupported,
-        };
-
-        var needs_rewrite = typeNeedsLegalization(orig_ty, self.config);
-        if (returnUsesHiddenBuffer(orig_ty, self.config)) needs_rewrite = true;
-        for (v.operands) |operand| {
-            if (typeNeedsLegalization(self.origType(operand.id), self.config)) needs_rewrite = true;
-        }
-        if (!needs_rewrite) {
-            try self.defaultValue(v, orig_ty, loc, secret);
-            return;
-        }
-
-        var flat: std.ArrayList(*Value) = .empty;
-        defer flat.deinit(self.alloc);
-        for (v.operands) |operand| {
-            if (operand.ty.isTuple()) {
-                try flat.append(self.alloc, operand);
-                continue;
-            }
-            const rep = try self.repOf(operand);
-            for (rep.vals) |value| try flat.append(self.alloc, value);
-        }
-        const flat_ops = try self.ctx().alloc.dupe(*Value, flat.items);
-
-        if (returnUsesHiddenBuffer(orig_ty, self.config)) {
-            try wide_return.rewriteCall(self, v, orig_ty, info, flat_ops, loc, secret);
-            return;
-        }
-
-        if (orig_ty.isVoid()) {
-            v.operands = flat_ops;
-            v.flags = .{};
-            v.extra = .{ .call = info };
-            try self.func.appendInst(self.block, v);
-            try self.setSingle(v.id, v, orig_ty);
-            return;
-        }
-
-        if (orig_ty.isInt()) {
-            if (self.isWideBits(orig_ty.bits)) {
-                const limb_ty = try self.limbType();
-                const count = self.wideSlotCount(orig_ty.bits);
-                const elems = try self.alloc.alloc(*const Type, count);
-                for (elems) |*slot| slot.* = limb_ty;
-                const tuple_ty = try self.tupleType(elems);
-                if (info.tail) return error.Unsupported;
-                const call_value = try self.emit(.call, tuple_ty, flat_ops, .{}, .{ .call = info }, loc, secret);
-                const leaves = try self.alloc.alloc(*Value, count);
-                for (0..count) |i| {
-                    leaves[i] = try self.emitExtract(call_value, limb_ty, @intCast(i), loc, secret);
-                }
-                self.reps[v.id] = .{
-                    .ty = self.origType(v.id),
-                    .bits = orig_ty.bits,
-                    .vals = leaves,
-                };
-                return;
-            }
-            if (!isLegalWidth(orig_ty.bits, self.config)) {
-                const w = nextLegalWidth(orig_ty.bits, self.config) orelse return error.Unsupported;
-                if (w > self.limbBits()) return error.Unsupported;
-                const new_ty = try self.intType(w);
-                v.op = .call;
-                v.ty = new_ty;
-                v.operands = flat_ops;
-                v.flags = .{};
-                v.extra = .{ .call = info };
-                try self.func.appendInst(self.block, v);
-                try self.setSingle(v.id, v, orig_ty);
-                return;
-            }
-            v.op = .call;
-            v.ty = orig_ty;
-            v.operands = flat_ops;
-            v.flags = .{};
-            v.extra = .{ .call = info };
-            try self.func.appendInst(self.block, v);
-            try self.setSingle(v.id, v, orig_ty);
-            return;
-        }
-
-        if (orig_ty.isTuple()) {
-            var needs_tuple = false;
-            for (orig_ty.elems) |elem| {
-                if (typeNeedsLegalization(elem, self.config)) needs_tuple = true;
-            }
-            if (!needs_tuple) {
-                v.op = .call;
-                v.ty = orig_ty;
-                v.operands = flat_ops;
-                v.flags = .{};
-                v.extra = .{ .call = info };
-                try self.func.appendInst(self.block, v);
-                return;
-            }
-            if (info.tail) return error.Unsupported;
-            const flattened = try self.flattenTupleType(orig_ty);
-            const call_value = try self.emit(.call, flattened.ty, flat_ops, .{}, .{ .call = info }, loc, secret);
-            const leaf_count = flattened.ty.elems.len;
-            const leaves = try self.alloc.alloc(*Value, leaf_count);
-            for (0..leaf_count) |i| {
-                leaves[i] = try self.emitExtract(call_value, flattened.ty.elems[i], @intCast(i), loc, secret);
-            }
-            self.tuple_reps[v.id] = .{
-                .flat = leaves,
-                .ranges = flattened.ranges,
-            };
-            return;
-        }
-
-        v.op = .call;
-        v.ty = orig_ty;
-        v.operands = flat_ops;
-        v.flags = .{};
-        v.extra = .{ .call = info };
-        try self.func.appendInst(self.block, v);
-        try self.setSingle(v.id, v, orig_ty);
     }
 
     pub fn newParam(self: *Legalizer, original: *Value, ty: *const Type, block: ?*Block) Error!*Value {
@@ -722,7 +540,7 @@ const Legalizer = struct {
                     continue;
                 }
                 if (v.op == .call) {
-                    try self.rewriteCall(v);
+                    try control_mod.rewriteCall(self, v);
                 } else {
                     try promote.rewriteValue(self, v);
                 }
@@ -731,7 +549,7 @@ const Legalizer = struct {
 
         for (pending.items) |entry| {
             self.block = entry.block;
-            try self.rewriteTerminator(entry.value);
+            try control_mod.rewriteTerminator(self, entry.value);
         }
 
         if (self.entry_consts.items.len > 0) {
