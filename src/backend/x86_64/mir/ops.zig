@@ -1,5 +1,6 @@
 const std = @import("std");
 const mir = @import("../../../mir/mod.zig");
+const narrow = @import("../../../mir/narrow.zig");
 const encode = @import("x86_64_gen");
 const mir_memory = @import("memory.zig");
 const mir_call = @import("call.zig");
@@ -300,22 +301,11 @@ fn emitRotate(ctx: anytype, inst: mir.Inst) !void {
     try ctx.storeRaw(dst, .rax);
 }
 
-// NOTE: narrow values are kept zero extended in registers, which these operations cannot undo.
-fn needsCanonical(inst: mir.Inst) bool {
-    if (inst.ty.bits >= 32) return inst.ty.bits != 32;
-    return switch (inst.op) {
-        .and_, .lshr, .udiv, .urem, .udiv_safe, .urem_safe => false,
-        // NOTE: a sign extended immediate would set the upper bits.
-        .or_, .xor => inst.imm_operand == .rhs and imm32Of(inst.imm) >> @intCast(inst.ty.bits) != 0,
-        else => true,
-    };
-}
-
 fn emitIntBinary(ctx: anytype, inst: mir.Inst) !void {
     const dst = inst.dst orelse return error.MissingSlot;
     const bits = inst.ty.bits;
     const is32 = bits == 32;
-    const canonicalize = needsCanonical(inst);
+    const canonicalize = !is32 and !narrow.keepsZeroExtension(inst);
 
     if (inst.imm_operand == .rhs) {
         const lhs_imm = inst.operands[0];

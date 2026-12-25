@@ -1,5 +1,6 @@
 const std = @import("std");
 const mir = @import("../../../mir/mod.zig");
+const narrow = @import("../../../mir/narrow.zig");
 const encode = @import("riscv64_gen");
 const mir_isel = @import("isel.zig");
 const mir_memory = @import("memory.zig");
@@ -62,6 +63,12 @@ fn intOpId(op: mir.Op, bits: u16) !encode.InstId {
     return mir_isel.requirePattern(op, sel_bits, null, expected);
 }
 
+// NOTE: `SRLW` sign extends its result, unlike the other instructions used here.
+fn keepsZeroExtension(inst: mir.Inst) bool {
+    if (inst.op == .lshr and inst.ty.bits == 32) return false;
+    return narrow.keepsZeroExtension(inst);
+}
+
 fn finishIntResult(ctx: anytype, dst: mir.VReg, bits: u16, out_reg: encode.Reg) !void {
     if (bits < 64) {
         try ctx.canonicalizeReg(out_reg, bits);
@@ -91,7 +98,8 @@ fn emitIntImmediate(ctx: anytype, inst: mir.Inst, id: encode.InstId) !void {
 
     try ctx.loadImm(R.t1, inst.imm);
     try emitIntOp(ctx, id, out_reg, rn, R.t1);
-    try finishIntResult(ctx, dst, bits, out_reg);
+    const result_bits: u16 = if (keepsZeroExtension(inst)) 64 else bits;
+    try finishIntResult(ctx, dst, result_bits, out_reg);
 }
 
 fn emitIntRegister(ctx: anytype, inst: mir.Inst, id: encode.InstId) !void {
@@ -129,7 +137,8 @@ fn emitIntRegister(ctx: anytype, inst: mir.Inst, id: encode.InstId) !void {
     }
 
     try emitIntOp(ctx, id, out_reg, lreg, rreg);
-    try finishIntResult(ctx, dst, bits, out_reg);
+    const result_bits: u16 = if (keepsZeroExtension(inst)) 64 else bits;
+    try finishIntResult(ctx, dst, result_bits, out_reg);
 }
 
 fn minSigned64(bits: u16) u64 {
@@ -199,7 +208,7 @@ fn emitDiv(ctx: anytype, inst: mir.Inst) !void {
         try ctx.bindLabel(done);
     }
 
-    try ctx.canonicalizeReg(result, bits);
+    if (!narrow.keepsZeroExtension(inst)) try ctx.canonicalizeReg(result, bits);
     if (try ctx.gprLocation(dst)) |dreg| {
         try ctx.emitMoveGpr(dreg, result);
     } else {

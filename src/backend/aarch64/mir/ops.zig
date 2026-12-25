@@ -1,5 +1,6 @@
 const std = @import("std");
 const mir = @import("../../../mir/mod.zig");
+const narrow = @import("../../../mir/narrow.zig");
 const encode = @import("aarch64_gen");
 const move_imm = @import("../move_imm.zig");
 const mir_isel = @import("isel.zig");
@@ -100,7 +101,8 @@ fn emitIntImmediate(ctx: anytype, inst: mir.Inst, id: encode.InstId) !void {
 
     move_imm.emit(ctx.enc, R.x17, immediateValue(bits, inst.imm)) catch return error.InvalidImmediate;
     try emitIntOp(ctx, id, out_reg, rn, R.x17);
-    try finishIntResult(ctx, dst, bits, out_reg);
+    const result_bits: u16 = if (narrow.keepsZeroExtension(inst)) 64 else bits;
+    try finishIntResult(ctx, dst, result_bits, out_reg);
 }
 
 fn emitIntRegister(ctx: anytype, inst: mir.Inst, id: encode.InstId) !void {
@@ -138,7 +140,8 @@ fn emitIntRegister(ctx: anytype, inst: mir.Inst, id: encode.InstId) !void {
     }
 
     try emitIntOp(ctx, id, out_reg, lreg, rreg);
-    try finishIntResult(ctx, dst, bits, out_reg);
+    const result_bits: u16 = if (narrow.keepsZeroExtension(inst)) 64 else bits;
+    try finishIntResult(ctx, dst, result_bits, out_reg);
 }
 
 fn minSigned64(bits: u16) u64 {
@@ -204,7 +207,7 @@ fn emitDiv(ctx: anytype, inst: mir.Inst) !void {
         try ctx.bindLabel(done);
     }
 
-    try ctx.canonicalizeReg(R.x8, bits);
+    if (!narrow.keepsZeroExtension(inst)) try ctx.canonicalizeReg(R.x8, bits);
     if (try ctx.gprLocation(dst)) |dreg| {
         try ctx.emitMoveGpr(dreg, R.x8);
     } else {

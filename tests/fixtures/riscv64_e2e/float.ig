@@ -378,3 +378,11 @@ entry:
   %r = fadd.f32 %s, %zf
   ret %r
 }
+
+func @shift_by_zero(%x: i32) -> i64 {
+entry:
+  %zero = const.i32 0
+  %s = lshr.i32 %x, %zero
+  %r = zext.i64 %s
+  ret %r
+}
