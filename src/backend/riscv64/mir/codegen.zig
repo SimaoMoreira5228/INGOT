@@ -14,9 +14,10 @@ const mir_target = @import("../../../mir/target.zig");
 const regalloc = @import("../../../regalloc/mod.zig");
 const mir_frame = @import("../../../mir/frame/layout.zig");
 const mir_analysis = @import("../../../mir/analysis.zig");
-const mir_edges = @import("edges.zig");
 const shared_edges = @import("../../../mir/edges.zig");
 const shrink = @import("../../../mir/frame/shrink.zig");
+const jump_table = @import("../../../mir/jump_table.zig");
+const switch_dispatch = @import("switch_dispatch.zig");
 const mir_emit = @import("emit.zig");
 const hardening_mod = @import("../../../mir/frame/hardening.zig");
 const mir_debug = @import("../../../mir/debug.zig");
@@ -265,10 +266,6 @@ fn emitFrameEpilogue(self: *Emitter) Error!void {
     }
 }
 
-fn emitEdgeCopies(self: *Emitter, edge: mir.Edge) Error!void {
-    return mir_edges.emitEdgeCopies(self, edge);
-}
-
 fn loadReturnGpr(self: *Emitter, vreg: mir.VReg, dst: encode.Reg) Error!void {
     const location = try self.locationOf(vreg);
     switch (location) {
@@ -352,7 +349,7 @@ fn emitTerminator(self: *Emitter, inst: mir.Inst) Error!void {
             };
             if (edge.target >= self.func.blocks.len) return error.InvalidBlock;
             const label = self.jump_targets[edge.target];
-            try emitEdgeCopies(self, edge);
+            try self.emitEdgeCopies(edge);
             if (self.fallthrough_block == null or self.fallthrough_block.? != label) {
                 try self.emitJmp(label);
             }
@@ -378,9 +375,20 @@ fn emitBlock(self: *Emitter, block_index: u32) Error!void {
         }
     }
 
+    if (self.switches.skipped[block_index]) return;
+
     var terminated = false;
     var index: usize = 0;
     while (index < block.insts.len) {
+        if (index + 2 == block.insts.len) {
+            if (self.switches.tables[block_index]) |table| {
+                try self.recordLine(block.insts[index].source_loc);
+                try switch_dispatch.emit(self, table);
+                terminated = true;
+                break;
+            }
+        }
+
         const inst = block.insts[index];
         try self.recordLine(inst.source_loc);
         if (inst.op.isTerminator()) {
@@ -434,6 +442,7 @@ fn emitBlocks(self: *Emitter) Error!void {
         self.plan.prologue_block,
     );
     self.jump_targets = threading.targets;
+    self.switches = try jump_table.plan(self.arena, self.func, self.use_counts, self.plan.prologue_block);
 
     const order = threading.order;
     for (order, 0..) |block_index, order_index| {

@@ -498,6 +498,11 @@ target aarch64 {
     pattern: (brif rt imm) unverified
     asm: "cbnz {rt:zreg}, {imm:branch}"
   }
+  inst ADR28(rd: gpr) {
+    encode: 0x100000E0 | rd@0:5
+    sched: alu, lat 1
+    asm: "adr {rd:zreg}, #28"
+  }
   inst ADRP(rd: gpr, imm_lo: u32, imm_hi: u32) {
     encode: 0x90000000 | rd@0:5 | imm_hi@5:19 | imm_lo@29:2
     sched: agu, lat 1

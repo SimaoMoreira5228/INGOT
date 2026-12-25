@@ -17,6 +17,8 @@ const mir_analysis = @import("../../../mir/analysis.zig");
 const mir_edges = @import("edges.zig");
 const shared_edges = @import("../../../mir/edges.zig");
 const shrink = @import("../../../mir/frame/shrink.zig");
+const jump_table = @import("../../../mir/jump_table.zig");
+const switch_dispatch = @import("switch_dispatch.zig");
 const unwind_mod = @import("../unwind.zig");
 const mir_debug = @import("../../../mir/debug.zig");
 const debug_info = @import("../../../emit/dwarf/debug_info.zig");
@@ -39,6 +41,8 @@ const int_arg_regs = [_]encode.Reg{ .rdi, .rsi, .rdx, .rcx, .r8, .r9 };
 const Fixup = struct {
     patch: usize,
     label: u32,
+    // NOTE: what the displacement counts from, when not the end of its own field.
+    base: ?usize = null,
 };
 
 pub const Emitter = struct {
@@ -54,6 +58,7 @@ pub const Emitter = struct {
     start: usize,
     labels: std.ArrayList(usize),
     fixups: std.ArrayList(Fixup),
+    switches: jump_table.Plan = undefined,
     use_counts: []const u32,
     recorder: debug_info.Recorder,
     // NOTE: where the instruction being emitted came from, for its trap entries.
@@ -369,6 +374,10 @@ pub const Emitter = struct {
         try self.fixups.append(self.arena, .{ .patch = patch, .label = label });
     }
 
+    pub fn addFixup(self: *Emitter, patch: usize, label: u32, base: ?usize) Error!void {
+        try self.fixups.append(self.arena, .{ .patch = patch, .label = label, .base = base });
+    }
+
     pub fn emitJcc(self: *Emitter, cond: encode.Condition, label: u32) Error!void {
         _ = try mir_isel.requireOpName("brif", 2, &.{.JCCrel32});
         try encode.encode_JCCrel32(self.enc, cond, 0);
@@ -385,7 +394,8 @@ pub const Emitter = struct {
             const target = self.labels.items[fixup.label];
             const patch_i64: i64 = @intCast(fixup.patch);
             const target_i64: i64 = @intCast(target);
-            const disp = target_i64 - (patch_i64 + 4);
+            const origin: i64 = if (fixup.base) |base| @intCast(base) else patch_i64 + 4;
+            const disp = target_i64 - origin;
             if (disp < std.math.minInt(i32) or disp > std.math.maxInt(i32)) {
                 return error.OutputTooLarge;
             }
@@ -393,7 +403,7 @@ pub const Emitter = struct {
         }
     }
 
-    fn emitEdgeCopies(self: *Emitter, edge: mir.Edge) Error!void {
+    pub fn emitEdgeCopies(self: *Emitter, edge: mir.Edge) Error!void {
         return mir_edges.emitEdgeCopies(self, edge);
     }
 
@@ -518,9 +528,20 @@ pub const Emitter = struct {
             }
         }
 
+        if (self.switches.skipped[block_index]) return;
+
         var terminated = false;
         var index: usize = 0;
         while (index < block.insts.len) {
+            if (index + 2 == block.insts.len) {
+                if (self.switches.tables[block_index]) |table| {
+                    try self.recordLine(block.insts[index].source_loc);
+                    try switch_dispatch.emit(self, table);
+                    terminated = true;
+                    break;
+                }
+            }
+
             const inst = block.insts[index];
             try self.recordLine(inst.source_loc);
             if (inst.op.isTerminator()) {
@@ -587,6 +608,7 @@ pub const Emitter = struct {
             self.plan.prologue_block,
         );
         self.jump_targets = threading.targets;
+        self.switches = try jump_table.plan(self.arena, self.func, self.use_counts, self.plan.prologue_block);
 
         const order = threading.order;
         const loop_headers = try loop_align.smallLoopHeaders(self.arena, self.func, order, threading.targets);

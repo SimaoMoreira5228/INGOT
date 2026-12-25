@@ -42,7 +42,10 @@ pub fn emitSwitch(f: *Fn, values: *std.ArrayList(Val)) !void {
     if (f.rng.chance(1, 2)) return emitConstantSwitch(f, values);
     const kind = arithmetic_kinds[f.rng.below(arithmetic_kinds.len)];
     const selector = try f.pickVal(values, kind);
-    const arm_count = 1 + f.rng.below(4);
+    // NOTE: enough close cases that run code are what becomes a jump table.
+    const dense = f.rng.chance(1, 3);
+    const arm_count = 1 + f.rng.below(if (dense) 8 else 4);
+    const first = f.rng.signed(-20, 20);
     var labels: std.ArrayList([]const u8) = .empty;
     for (0..arm_count + 1) |_| {
         try labels.append(f.alloc, try f.newLabel());
@@ -51,8 +54,14 @@ pub fn emitSwitch(f: *Fn, values: *std.ArrayList(Val)) !void {
 
     try f.print("    switch {s}, {s}", .{ selector.name, labels.items[arm_count] });
     var used: std.ArrayList(i64) = .empty;
-    for (0..f.rng.below(max_switch_cases)) |_| {
-        const number = if (f.rng.chance(1, 2)) f.rng.signed(-4, 8) else randomScalarValue(f.rng, kind);
+    const case_count = if (dense) 8 + f.rng.below(24) else f.rng.below(max_switch_cases);
+    for (0..case_count) |index| {
+        const number = if (dense)
+            first + @as(i64, @intCast(index))
+        else if (f.rng.chance(1, 2))
+            f.rng.signed(-4, 8)
+        else
+            randomScalarValue(f.rng, kind);
         if (std.mem.findScalar(i64, used.items, number) != null) continue;
         try used.append(f.alloc, number);
         try f.print(", {d} {s}", .{ number, labels.items[f.rng.below(arm_count)] });

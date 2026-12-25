@@ -7,6 +7,8 @@ const mir_config = @import("config.zig");
 const regalloc = @import("../../../regalloc/mod.zig");
 const mir_frame = @import("../../../mir/frame/layout.zig");
 const shrink = @import("../../../mir/frame/shrink.zig");
+const jump_table = @import("../../../mir/jump_table.zig");
+const mir_edges = @import("edges.zig");
 const debug_info = @import("../../../emit/dwarf/debug_info.zig");
 const conventions_emit = @import("conventions.zig");
 const hardening_mod = @import("../../../mir/frame/hardening.zig");
@@ -26,6 +28,8 @@ const FixupKind = enum {
     cond,
     cbz,
     cbnz,
+    // NOTE: a jump table entry, holding the distance in bytes to its label.
+    word,
 };
 
 const Fixup = struct {
@@ -52,6 +56,7 @@ pub const Emitter = struct {
     total_frame: u32,
     labels: std.ArrayList(usize),
     fixups: std.ArrayList(Fixup),
+    switches: jump_table.Plan = undefined,
     use_counts: []const u32,
     recorder: debug_info.Recorder,
     // NOTE: where the instruction being emitted came from, for its trap entries.
@@ -479,6 +484,20 @@ pub const Emitter = struct {
         });
     }
 
+    pub fn edgeHasCopies(self: *const Emitter, edge: mir.Edge) Error!bool {
+        return mir_edges.edgeHasCopies(self, edge);
+    }
+
+    pub fn emitEdgeCopies(self: *Emitter, edge: mir.Edge) Error!void {
+        return mir_edges.emitEdgeCopies(self, edge);
+    }
+
+    pub fn emitTableEntry(self: *Emitter, label: u32) Error!void {
+        const patch = self.enc.len();
+        try self.enc.code.appendNTimes(self.enc.gpa, 0, 4);
+        try self.fixups.append(self.arena, .{ .patch = patch, .label = label, .kind = .word });
+    }
+
     pub fn resolveFixups(self: *Emitter) Error!void {
         for (self.labels.items) |target| {
             if (target == ct.no_label) return error.UnboundLabel;
@@ -491,6 +510,7 @@ pub const Emitter = struct {
             const word_offset: i64 = @divTrunc(delta, 4);
             const encoded: u32 = @bitCast(@as(i32, @intCast(word_offset)));
             const word = switch (fixup.kind) {
+                .word => @as(u32, @bitCast(@as(i32, @intCast(delta)))),
                 .branch => blk: {
                     if (word_offset < -(1 << 25) or word_offset > (1 << 25) - 1) {
                         return error.OutputTooLarge;

@@ -11,6 +11,7 @@ const shared_edges = @import("../../../mir/edges.zig");
 const regalloc = @import("../../../regalloc/mod.zig");
 const mir_frame = @import("../../../mir/frame/layout.zig");
 const shrink = @import("../../../mir/frame/shrink.zig");
+const jump_table = @import("../../../mir/jump_table.zig");
 const debug_info = @import("../../../emit/dwarf/debug_info.zig");
 const hardening_mod = @import("../../../mir/frame/hardening.zig");
 const runtime_stackmap = @import("../../../runtime/stackmap.zig");
@@ -44,6 +45,8 @@ pub fn invertBranch(cond: BranchCond) BranchCond {
 const FixupKind = enum {
     jal,
     branch,
+    // NOTE: a jump table entry, holding the distance in bytes to its label.
+    word,
 };
 
 const Fixup = struct {
@@ -80,6 +83,7 @@ pub const Emitter = struct {
     total_frame: u32,
     labels: std.ArrayList(usize),
     fixups: std.ArrayList(Fixup),
+    switches: jump_table.Plan = undefined,
     use_counts: []const u32,
     recorder: debug_info.Recorder,
     // NOTE: where the instruction being emitted came from, for its trap entries.
@@ -600,11 +604,11 @@ pub const Emitter = struct {
         }
     }
 
-    fn edgeHasCopies(self: *const Emitter, edge: mir.Edge) Error!bool {
+    pub fn edgeHasCopies(self: *const Emitter, edge: mir.Edge) Error!bool {
         return mir_edges.edgeHasCopies(self, edge);
     }
 
-    fn emitEdgeCopies(self: *Emitter, edge: mir.Edge) Error!void {
+    pub fn emitEdgeCopies(self: *Emitter, edge: mir.Edge) Error!void {
         return mir_edges.emitEdgeCopies(self, edge);
     }
 
@@ -653,6 +657,12 @@ pub const Emitter = struct {
         }
     }
 
+    pub fn emitTableEntry(self: *Emitter, label: u32) Error!void {
+        const patch = self.enc.len();
+        try self.enc.code.appendNTimes(self.enc.gpa, 0, 4);
+        try self.fixups.append(self.arena, .{ .patch = patch, .label = label, .kind = .word });
+    }
+
     pub fn resolveFixups(self: *Emitter) Error!void {
         for (self.labels.items) |target| {
             if (target == ct.no_label) return error.UnboundLabel;
@@ -666,6 +676,11 @@ pub const Emitter = struct {
             if (@rem(delta, 2) != 0) return error.OutputTooLarge;
             tmp.code.clearRetainingCapacity();
             switch (fixup.kind) {
+                .word => {
+                    const distance = std.math.cast(i32, delta) orelse return error.OutputTooLarge;
+                    encode.patchWord(self.enc, fixup.patch, @bitCast(distance));
+                    continue;
+                },
                 .jal => {
                     if (delta < -1048576 or delta > 1048574) return error.OutputTooLarge;
                     encode.encode_JAL(&tmp, R.zero, @intCast(delta)) catch return error.OutputTooLarge;
