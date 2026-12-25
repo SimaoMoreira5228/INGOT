@@ -26,7 +26,13 @@ const Match = struct {
     bound: *Value,
     initial_iv: *Value,
     enter_pred: CmpPred,
-    checks: []*Value,
+    checks: []Check,
+};
+
+// NOTE: a removable check of `iv + offset` against an invariant length.
+const Check = struct {
+    value: *Value,
+    offset: u64,
 };
 
 pub fn versionLoops(temp: std.mem.Allocator, func: *Function) !bool {
@@ -78,6 +84,7 @@ fn versionOnce(temp: std.mem.Allocator, func: *Function) !bool {
 
     for (loops.loops) |*loop| {
         const matched = try matchLoop(temp, func, loop, &dom, blocks_by_id) orelse continue;
+        defer temp.free(matched.checks);
         try performVersion(temp, func, loop, matched, blocks_by_id);
         try edit.rebuildPreds(func);
         return true;
@@ -189,7 +196,10 @@ fn matchLoop(
         iv_on_left = false;
     } else return null;
     if (!iv_on_left) enter_pred = loop_legality.flipPred(enter_pred);
-    if (enter_pred != .slt and enter_pred != .ult) return null;
+    switch (enter_pred) {
+        .slt, .ult, .sle, .ule => {},
+        else => return null,
+    }
     if (!iv.ty.isInt() or !bound.ty.eql(iv.ty)) return null;
     const width = iv.ty.bits;
     if (width != 8 and width != 16 and width != 32 and width != 64) return null;
@@ -204,7 +214,7 @@ fn matchLoop(
     if (!valueAvailableBeforeGuard(initial_iv, source, dom)) return null;
     const start_bytes = unroll.constBytes(initial_iv) orelse return null;
     const start_raw = ir.intConstToU64(start_bytes) orelse return null;
-    if (enter_pred == .slt and width > 0) {
+    if (enter_pred == .slt or enter_pred == .sle) {
         const sign_bit: u64 = @as(u64, 1) << @intCast(width - 1);
         if ((start_raw & sign_bit) != 0) return null;
     }
@@ -215,7 +225,7 @@ fn matchLoop(
 
     if (unroll.hasOutsideUses(func, loop)) return null;
 
-    var checks: std.ArrayList(*Value) = .empty;
+    var checks: std.ArrayList(Check) = .empty;
     defer checks.deinit(temp);
     for (loop.blocks) |block_id| {
         const block = blocks_by_id[block_id] orelse continue;
@@ -229,11 +239,12 @@ fn matchLoop(
                 const len = value.operands[1];
                 if (!index_value.ty.isInt() or !len.ty.eql(index_value.ty)) return null;
                 if (index_value.secret or len.secret) return null;
-                if (index_value == iv and len.ty.eql(iv.ty) and !unroll.definedInLoop(len, loop) and
+                const offset = offsetFrom(index_value, iv);
+                if (offset != null and len.ty.eql(iv.ty) and !unroll.definedInLoop(len, loop) and
                     loop_legality.cleanValue(len) and safeInvariant(len, loop, 0) and
                     valueAvailableBeforeGuard(len, source, dom))
                 {
-                    try checks.append(temp, value);
+                    try checks.append(temp, .{ .value = value, .offset = offset.? });
                 } else {
                     if (index_value != iv and !unroll.definedInLoop(index_value, loop)) {
                         if (!valueAvailableBeforeGuard(index_value, source, dom)) return null;
@@ -254,7 +265,7 @@ fn matchLoop(
         .bound = bound,
         .initial_iv = initial_iv,
         .enter_pred = enter_pred,
-        .checks = try temp.dupe(*Value, checks.items),
+        .checks = try temp.dupe(Check, checks.items),
     };
 }
 
@@ -271,6 +282,21 @@ fn matchesIncrement(next: *Value, iv: *Value) bool {
     if (next.operands[0] == iv and isOne(next.operands[1], iv.ty)) return true;
     if (next.operands[1] == iv and isOne(next.operands[0], iv.ty)) return true;
     return false;
+}
+
+// NOTE: the constant that `index` adds to `iv`, or null when it is not such a sum.
+fn offsetFrom(index: *Value, iv: *Value) ?u64 {
+    if (index == iv) return 0;
+    if (index.op != .add or !index.ty.eql(iv.ty) or !loop_legality.cleanValue(index)) return null;
+    if (index.operands.len != 2) return null;
+    const other = if (index.operands[0] == iv)
+        index.operands[1]
+    else if (index.operands[1] == iv)
+        index.operands[0]
+    else
+        return null;
+    if (!unroll.isConstOp(other) or !other.ty.eql(iv.ty)) return null;
+    return ir.intConstToU64(unroll.constBytes(other) orelse return null);
 }
 
 fn isOne(value: *const Value, ty: *const ir.Type) bool {
@@ -309,9 +335,9 @@ fn safeInvariant(value: *const Value, loop: *const Loop, depth: usize) bool {
     };
 }
 
-fn isRemovedCheck(value: *Value, checks: []const *Value) bool {
+fn isRemovedCheck(value: *Value, checks: []const Check) bool {
     for (checks) |check| {
-        if (value == check) return true;
+        if (value == check.value) return true;
     }
     return false;
 }
@@ -351,7 +377,7 @@ fn copyWithChecksRemoved(
     func: *Function,
     loop: *const Loop,
     blocks_by_id: []?*Block,
-    checks: []const *Value,
+    checks: []const Check,
 ) !*Block {
     const ctx_alloc = func.module.ctx.alloc;
     const old_value_count: usize = @intCast(func.next_value_id);
@@ -465,6 +491,50 @@ fn copyEdgeArgs(alloc: std.mem.Allocator, args: []const ?*Value) ![]?*Value {
     return copy;
 }
 
+fn emitConstant(func: *Function, block: *Block, ty: *const ir.Type, number: u64, loc: ?ir.SourceLoc) !*Value {
+    const bytes = try func.module.ctx.alloc.alloc(u8, ty.bits / 8);
+    for (bytes, 0..) |*byte, index| byte.* = @truncate(number >> @intCast(index * 8));
+    const result = try func.newValue(.const_int, ty, &.{}, .{}, .{ .int_const = bytes });
+    result.source_loc = loc;
+    try func.appendInst(block, result);
+    return result;
+}
+
+// NOTE: true when `iv + offset` stays below the length on every iteration the loop can make.
+fn emitCovered(
+    func: *Function,
+    guard: *Block,
+    matched: Match,
+    check: Check,
+    loc: ?ir.SourceLoc,
+) !*Value {
+    const bound = matched.bound;
+    const len = check.value.operands[1];
+    const inclusive = matched.enter_pred == .sle or matched.enter_pred == .ule;
+    const below: CmpPred = if (inclusive) .ult else .ule;
+
+    var covered = if (check.offset == 0)
+        try emitICmp(func, guard, below, bound, len, loc)
+    else blk: {
+        const offset = try emitConstant(func, guard, bound.ty, check.offset, loc);
+        const room = try func.newValue(.sub, bound.ty, &.{ len, offset }, .{}, .none);
+        room.source_loc = loc;
+        try func.appendInst(guard, room);
+        const fits = try emitICmp(func, guard, .ule, offset, len, loc);
+        const within = try emitICmp(func, guard, below, bound, room, loc);
+        break :blk try emitBoolBinary(func, guard, .and_, fits, within, loc);
+    };
+
+    // NOTE: `iv <= max` never ends, and the wrapped `iv` has to keep trapping.
+    if (matched.enter_pred == .sle) {
+        const largest = (@as(u64, 1) << @intCast(bound.ty.bits - 1)) - 1;
+        const limit = try emitConstant(func, guard, bound.ty, largest, loc);
+        const ends = try emitICmp(func, guard, .ne, bound, limit, loc);
+        covered = try emitBoolBinary(func, guard, .and_, covered, ends, loc);
+    }
+    return covered;
+}
+
 fn performVersion(
     temp: std.mem.Allocator,
     func: *Function,
@@ -478,7 +548,7 @@ fn performVersion(
 
     const guard = try func.createBlock(null);
     guard.name = try std.fmt.allocPrint(ctx_alloc, "{s}_{d}", .{ guard_prefix, guard.id });
-    const loc = matched.checks[0].source_loc orelse matched.header.last.?.source_loc;
+    const loc = matched.checks[0].value.source_loc orelse matched.header.last.?.source_loc;
 
     const skip = try emitICmp(
         func,
@@ -490,14 +560,8 @@ fn performVersion(
     );
     var all_ok: ?*Value = null;
     for (matched.checks) |check| {
-        if (check.operands.len != 2) unreachable;
-        const len = check.operands[1];
-        const ok = try emitICmp(func, guard, .ule, matched.bound, len, loc);
-        if (all_ok) |previous| {
-            all_ok = try emitBoolBinary(func, guard, .and_, previous, ok, loc);
-        } else {
-            all_ok = ok;
-        }
+        const ok = try emitCovered(func, guard, matched, check, loc);
+        all_ok = if (all_ok) |previous| try emitBoolBinary(func, guard, .and_, previous, ok, loc) else ok;
     }
     const fast_ok = try emitBoolBinary(func, guard, .or_, skip, all_ok.?, loc);
 

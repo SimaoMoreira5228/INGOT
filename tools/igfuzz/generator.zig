@@ -635,7 +635,16 @@ fn generateMain(
     try f.print("    brif {s}, {s}, {s}({s})\n", .{ loop_condition, body_label, exit_label, acc_param });
 
     try f.print("  {s}:\n", .{body_label});
-    if (rng.chance(1, 2)) try f.print("    check.bounds {s}, {s}, trap 3\n", .{ index_param, limit.name });
+    if (rng.chance(1, 2)) {
+        const shift = rng.below(4);
+        const amount = try f.newName();
+        const shifted = try f.newName();
+        const length = try f.newName();
+        try f.print("    {s} = const.i64 {d}\n", .{ amount, shift });
+        try f.print("    {s} = add.i64 {s}, {s}\n", .{ shifted, index_param, amount });
+        try f.print("    {s} = add.i64 {s}, {s}\n", .{ length, limit.name, amount });
+        try f.print("    check.bounds {s}, {s}, trap 3\n", .{ shifted, length });
+    }
     const offset_value = try f.newName();
     try f.print("    {s} = shl.i64 {s}, 3\n", .{ offset_value, index_param });
     const element_pointer = try f.newName();

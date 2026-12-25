@@ -196,10 +196,18 @@ test "versions counted loops with hoisted full-range bounds guards" {
     try std.testing.expectEqual(@as(usize, 2), countCheckBounds(two_func));
 
     const offset_func = opt.findFunction("checked_offset").?;
-    try std.testing.expectEqual(@as(usize, 0), countBlocksWithPrefix(offset_func, check_version.guard_prefix));
-    try std.testing.expectEqual(@as(usize, 0), countBlocksWithPrefix(offset_func, check_version.fast_prefix));
+    try std.testing.expectEqual(@as(usize, 1), countBlocksWithPrefix(offset_func, check_version.guard_prefix));
+    try std.testing.expectEqual(@as(usize, 1), countBlocksWithPrefix(offset_func, check_version.fast_prefix));
     const nonstrict_func = opt.findFunction("checked_nonstrict").?;
-    try std.testing.expectEqual(@as(usize, 0), countBlocksWithPrefix(nonstrict_func, check_version.guard_prefix));
+    try std.testing.expectEqual(@as(usize, 1), countBlocksWithPrefix(nonstrict_func, check_version.guard_prefix));
+
+    const offset_args = [_][]const i64{ &.{ 0, 0 }, &.{ 4, 5 }, &.{ 4, 9 }, &.{ -1, 0 } };
+    try expectSameCalls(&orig_ctx, orig, &opt_ctx, opt, "checked_offset", &offset_args);
+    try std.testing.expectError(error.Trapped, evalInt(&opt_ctx, opt, "checked_offset", &.{ 4, 4 }));
+
+    const nonstrict_args = [_][]const i64{ &.{ 4, 5 }, &.{ 4, 9 }, &.{ -1, 0 } };
+    try expectSameCalls(&orig_ctx, orig, &opt_ctx, opt, "checked_nonstrict", &nonstrict_args);
+    try std.testing.expectError(error.Trapped, evalInt(&opt_ctx, opt, "checked_nonstrict", &.{ 4, 4 }));
 
     const sum_args = [_][]const i64{
         &.{ 0, 0 },
@@ -336,4 +344,39 @@ test "bounds check versioning is gated to O2 and jit matches interpreter" {
         const got = try evalJit2(jit_module, "checked_sum", args);
         try std.testing.expectEqual(@as(i64, @bitCast(@as(u64, @truncate(expected.bits)))), got);
     }
+}
+
+test "offset indices and inclusive bounds are versioned too" {
+    const program =
+        \\func @offset(%n: i64, %len: i64) -> i64 {
+        \\entry:
+        \\  %z = const.i64 0
+        \\  br head(%z)
+        \\head(%i: i64):
+        \\  %c = icmp.sle.i64 %i, %n
+        \\  brif %c, body, out(%i)
+        \\body:
+        \\  %k = const.i64 3
+        \\  %j = add.i64 %i, %k
+        \\  check.bounds %j, %len, trap 1
+        \\  %one = const.i64 1
+        \\  %next = add.i64 %i, %one
+        \\  br head(%next)
+        \\out(%r: i64):
+        \\  ret %r
+        \\}
+    ;
+    var ctx = try ir.Context.init(alloc);
+    defer ctx.deinit();
+    const module = try parseModule(&ctx, program);
+    const func = module.findFunction("offset").?;
+    try std.testing.expect(try check_version.versionLoops(alloc, func));
+    try verifier.verifyModule(alloc, module);
+    try std.testing.expectEqual(@as(usize, 1), countBlocksWithPrefix(func, check_version.fast_prefix));
+
+    // NOTE: the last length that fits takes the unchecked copy, and one less still traps.
+    const fits = try evalInt(&ctx, module, "offset", &.{ 10, 14 });
+    defer fits.deinit(alloc);
+    try std.testing.expectEqual(@as(u128, 11), fits.bits);
+    try std.testing.expectError(error.Trapped, evalInt(&ctx, module, "offset", &.{ 10, 13 }));
 }
