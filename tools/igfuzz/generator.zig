@@ -102,7 +102,6 @@ fn kindBits(kind: Kind) usize {
     };
 }
 
-// NOTE: the extremes are where extension, overflow and sign bugs show.
 fn boundaryValue(rng: *Rng, bits: u7) i64 {
     const unused: u6 = @intCast(64 - bits);
     const lowest = @as(i64, std.math.minInt(i64)) >> unused;
@@ -434,7 +433,6 @@ pub const Fn = struct {
     }
 };
 
-// NOTE: arms join in a block parameter, so each path feeds the result.
 // NOTE: a value that never reaches the result hides whatever was wrong with it. Observing every value also
 // demands every bit, which hides bugs that need unread bits, so only half of the functions do it.
 fn mixAll(f: *Fn, values: []const Val, start: []const u8) ![]const u8 {
@@ -684,7 +682,7 @@ fn generateMain(
 }
 
 pub const Features = struct {
-    // NOTE: only the x86-64 backend compiles vector operations.
+    // NOTE: the RISC-V backend compiles no vector operations.
     vectors: bool = true,
     // NOTE: likewise `win64`.
     win64: bool = false,

@@ -14,7 +14,6 @@ pub const Table = struct {
 };
 
 pub const Plan = struct {
-    // NOTE: indexed by the block that roots a tree.
     tables: []const ?Table,
     // NOTE: blocks only a table's root can reach, which need no code.
     skipped: []const bool,
@@ -52,7 +51,6 @@ const Analysis = struct {
     constants: []const ?u64,
     preds: []const u32,
 
-    // NOTE: the compare and branch ending a block, when the pair can be evaluated ahead of time.
     fn node(self: *const Analysis, block_index: u32) ?Node {
         const insts = self.func.blocks[block_index].insts;
         if (insts.len < 2) return null;

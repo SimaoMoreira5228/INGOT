@@ -11,7 +11,6 @@ const Error = std.mem.Allocator.Error;
 const min_cases = 4;
 const max_entries = 1024;
 
-// NOTE: where an edge ends up when all it does is pass one constant on to `join`.
 const Choice = struct {
     join: *Block,
     number: u64,
@@ -115,7 +114,6 @@ fn createTable(func: *Function, result: *const ir.Type, entries: []const u64) Er
     return global;
 }
 
-// NOTE: the switch block becomes a range check, and a new block loads the chosen constant.
 fn rewrite(func: *Function, block: *Block, terminator: *Value, table: Table) Error!void {
     const ctx = func.module.ctx;
     const selector = terminator.operands[0];
@@ -160,7 +158,6 @@ fn rewrite(func: *Function, block: *Block, terminator: *Value, table: Table) Err
     _ = try builder.emit(.br, void_ty, &.{}, .{ .br = .{ .block = table.join, .args = args } }, loc);
 }
 
-// NOTE: turns a `switch` that only picks a constant into a table load.
 pub fn buildSwitchTables(temp: std.mem.Allocator, func: *Function) Error!bool {
     var changed = false;
     var index: usize = 0;

@@ -374,7 +374,6 @@ test "offset indices and inclusive bounds are versioned too" {
     try verifier.verifyModule(alloc, module);
     try std.testing.expectEqual(@as(usize, 1), countBlocksWithPrefix(func, check_version.fast_prefix));
 
-    // NOTE: the last length that fits takes the unchecked copy, and one less still traps.
     const fits = try evalInt(&ctx, module, "offset", &.{ 10, 14 });
     defer fits.deinit(alloc);
     try std.testing.expectEqual(@as(u128, 11), fits.bits);

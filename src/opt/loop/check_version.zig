@@ -30,7 +30,6 @@ const Match = struct {
     exit: *Block,
 };
 
-// NOTE: a removable check of `iv + offset` against an invariant length.
 const Check = struct {
     value: *Value,
     offset: u64,
@@ -313,7 +312,6 @@ fn closable(func: *Function, loop: *const Loop, header: *Block, exit: *Block) bo
     return true;
 }
 
-// NOTE: the exit block's parameter standing for `value`, made on its first use.
 fn exitParam(
     temp: std.mem.Allocator,
     matched: Match,
@@ -354,7 +352,6 @@ fn closeLoop(temp: std.mem.Allocator, func: *Function, loop: *const Loop, matche
     }
 }
 
-// NOTE: the constant that `index` adds to `iv`, or null when it is not such a sum.
 fn offsetFrom(index: *Value, iv: *Value) ?u64 {
     if (index == iv) return 0;
     if (index.op != .add or !index.ty.eql(iv.ty) or !loop_legality.cleanValue(index)) return null;
@@ -570,7 +567,6 @@ fn emitConstant(func: *Function, block: *Block, ty: *const ir.Type, number: u64,
     return result;
 }
 
-// NOTE: true when `iv + offset` stays below the length on every iteration the loop can make.
 fn emitCovered(
     func: *Function,
     guard: *Block,

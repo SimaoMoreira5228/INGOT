@@ -376,7 +376,6 @@ pub const Global = struct {
     ty: *const Type,
     is_extern: bool = false,
     is_const: bool = false,
-    // NOTE: each thread has its own copy, and its address differs between threads.
     thread_local: bool = false,
     linkage: Linkage = .exported,
     visibility: Visibility = .default,

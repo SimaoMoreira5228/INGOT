@@ -48,7 +48,6 @@ pub fn storeSlot(ctx: anytype, src: encode.FReg, disp: i32) !void {
     try encode.encode_STRQrt(ctx.enc, src, R.x16, 0);
 }
 
-// NOTE: the register holding a vector, loading it into `scratch` when it lives in a slot.
 fn read(ctx: anytype, vreg: mir.VReg, scratch: encode.FReg) !encode.FReg {
     switch (try ctx.locationOf(vreg)) {
         .fpr => |id| return mir_config.fprFromId(id),
@@ -75,7 +74,6 @@ fn write(ctx: anytype, vreg: mir.VReg, src: encode.FReg) !void {
     }
 }
 
-// NOTE: the integer operations that come in every lane size.
 const Sized = enum { add, sub, neg, ushl, sshl };
 
 fn emitSized(enc: anytype, op: Sized, bits: u16, out: encode.FReg, lhs: encode.FReg, rhs: encode.FReg) !void {

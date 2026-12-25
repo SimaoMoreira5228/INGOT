@@ -14,7 +14,6 @@ static int64_t invoke_inc(void *addr) {
     return fn();
 }
 
-/* Adds up in one cell what every atomic operation returns or leaves behind. */
 static void build_atomics(ig_context *ctx, ig_module *m) {
     ig_type *i64 = ig_type_int(ctx, 64);
     ig_func *f = ig_func_new(m, "atomics", IG_CC_C, NULL, 0, i64);
@@ -267,7 +266,6 @@ int main(void) {
 
     void *atomics_addr = ig_jit_lookup(jit, "atomics");
     assert(atomics_addr != NULL);
-    /* 5 before the add, 12 twice from the exchanges, 40 left behind. */
     assert(invoke_inc(atomics_addr) == 5 + 12 + 12 + 40);
 
     ig_jit_free(jit);

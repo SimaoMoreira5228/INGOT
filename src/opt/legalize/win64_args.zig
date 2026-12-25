@@ -36,7 +36,6 @@ fn lanesType(cursor: *Cursor) Error!*const ir.Type {
     return cursor.ctx().typeVector(2, lane, false) catch return error.OutOfMemory;
 }
 
-// NOTE: stores a value in one shape and reads it back in another.
 fn reshape(cursor: *Cursor, value: *Value, ty: *const ir.Type) Error!*Value {
     const slot = try newCopy(cursor.func, &int128_layout);
     const void_ty = cursor.ctx().typeVoid() catch return error.OutOfMemory;
@@ -177,7 +176,6 @@ pub fn lowerCall(func: *ir.Function, call: *Value) Error!void {
     edit.removeValue(func, call);
 }
 
-// NOTE: writes the results into one struct, which the struct return then takes over.
 fn gatherResults(func: *ir.Function) Error!void {
     const gpa = func.module.ctx.alloc;
     const elems = func.ret_type.elems;

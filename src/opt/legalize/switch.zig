@@ -91,7 +91,7 @@ fn lessThan(_: void, a: ir.SwitchCase, b: ir.SwitchCase) bool {
     return a.value < b.value;
 }
 
-// NOTE: runs before every other pass, so none of them has to know about `switch`.
+// NOTE: runs ahead of the optimizer, so no pass there has to know about `switch`.
 pub fn lowerSwitches(func: *Function) Error!bool {
     var changed = false;
     var index: usize = 0;

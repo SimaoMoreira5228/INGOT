@@ -61,7 +61,6 @@ pub const Emitter = struct {
     switches: jump_table.Plan = undefined,
     use_counts: []const u32,
     recorder: debug_info.Recorder,
-    // NOTE: where the instruction being emitted came from, for its trap entries.
     location: ir.SourceLoc = .{},
     pic: bool = false,
     stackmap: runtime_stackmap.Builder,

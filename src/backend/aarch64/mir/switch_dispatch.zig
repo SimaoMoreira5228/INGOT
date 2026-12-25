@@ -24,7 +24,6 @@ pub fn emit(ctx: anytype, table: jump_table.Table) !void {
     try encode.encode_CMP64rr(ctx.enc, R.x16, R.x17);
     try ctx.emitBcc(.hi, labels[0]);
 
-    // NOTE: the table starts 28 bytes past this instruction.
     try encode.encode_ADR28(ctx.enc, R.x17);
     try encode.encode_ADD64rr(ctx.enc, R.x16, R.x16, R.x16);
     try encode.encode_ADD64rr(ctx.enc, R.x16, R.x16, R.x16);

@@ -37,7 +37,6 @@ const argument_count = 5;
 const max_registers = 14;
 const stack_alignments = [_]u32{ 16, 32, 64, 256 };
 
-// NOTE: arguments come from the front of a shuffled list, and preserved registers from the rest.
 pub fn write(alloc: Allocator, out: *std.ArrayList(u8), rng: *Rng) !void {
     for (architectures) |arch| {
         var order: [max_registers][]const u8 = undefined;

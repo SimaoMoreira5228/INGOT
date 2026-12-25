@@ -6,7 +6,6 @@ const Jit = @import("../../../src/jit/mod.zig").Jit;
 const alloc = std.testing.allocator;
 
 test "a switch dispatched through a jump table picks the right case" {
-    // NOTE: eight bits wide, with a hole at 5 and edges that need register moves.
     var ctx = try ir.Context.init(alloc);
     defer ctx.deinit();
     const module = try text.parseModule(alloc, &ctx,

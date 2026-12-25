@@ -149,7 +149,7 @@ typedef enum ig_linkage {
     IG_LINKAGE_EXPORTED = 0,
     IG_LINKAGE_LOCAL = 1,
     IG_LINKAGE_WEAK = 2,
-    /* The body may be inlined here; the symbol is defined elsewhere. */
+    /* NOTE: The body may be inlined here; the symbol is defined elsewhere. */
     IG_LINKAGE_AVAILABLE = 3
 } ig_linkage;
 
@@ -202,7 +202,7 @@ IG_API ig_status ig_builder_brif(
     ig_block *then_block,
     ig_block *else_block
 );
-/* values are the selector's bits, zero extended, and must be distinct. Blocks with parameters get their
+/* NOTE: values are the selector's bits, zero extended, and must be distinct. Blocks with parameters get their
    arguments from the variables live at this point, as with every other branch. */
 IG_API ig_status ig_builder_switch(
     ig_builder *builder,
@@ -364,7 +364,7 @@ IG_API ig_value *ig_call_indirect_custom(
 );
 
 IG_API ig_status ig_call_set_nogc(ig_builder *b, ig_value *call);
-/* Type-based alias analysis. A class may alias its ancestors and descendants, and nothing else with a class.
+/* NOTE: Type-based alias analysis. A class may alias its ancestors and descendants, and nothing else with a class.
    0 means no class, and is returned when the class cannot be added. */
 typedef enum ig_scope_kind {
     IG_SCOPE_ALIAS = 1,
@@ -389,7 +389,7 @@ typedef enum ig_rmw_op {
     IG_RMW_XOR = 5
 } ig_rmw_op;
 
-/* Atomic accesses are 8 to 64 bits wide and naturally aligned; an alignment of 0 means natural. There is no
+/* NOTE: Atomic accesses are 8 to 64 bits wide and naturally aligned; an alignment of 0 means natural. There is no
    volatile form. ig_module_verify rejects an ordering the operation does not allow. */
 IG_API ig_value *ig_atomic_load(
     ig_builder *b,
@@ -405,7 +405,6 @@ IG_API ig_value *ig_atomic_store(
     ig_ordering ordering,
     uint32_t alignment
 );
-/* Returns the value that was there before. */
 IG_API ig_value *ig_atomic_rmw(
     ig_builder *b,
     ig_rmw_op op,
@@ -414,7 +413,7 @@ IG_API ig_value *ig_atomic_rmw(
     ig_ordering ordering,
     uint32_t alignment
 );
-/* Returns the value found, which equals `expected` when `desired` was stored. */
+/* NOTE: Returns the value found, which equals `expected` when `desired` was stored. */
 IG_API ig_value *ig_atomic_cmpxchg(
     ig_builder *b,
     ig_value *ptr,
@@ -429,16 +428,16 @@ IG_API ig_value *ig_fence(ig_builder *b, ig_ordering ordering);
 IG_API ig_status ig_value_set_alias_class(ig_value *access, uint32_t alias_class);
 IG_API ig_status ig_value_set_alias_scope(ig_value *access, uint32_t scope, ig_scope_kind kind);
 
-/* Variadic definitions. The list is the target's va_list, so it can be handed to C. */
+/* NOTE: Variadic definitions. The list is the target's va_list, so it can be handed to C. */
 IG_API ig_status ig_func_set_variadic(ig_func *func);
 IG_API ig_status ig_va_start(ig_builder *b, ig_value *list);
 IG_API ig_value *ig_va_arg(ig_builder *b, const ig_type *type, ig_value *list);
-/* The result points at a copy that lasts until this instruction runs again. */
+/* NOTE: The result points at a copy that lasts until this instruction runs again. */
 IG_API ig_value *ig_va_arg_struct(ig_builder *b, const ig_struct *layout, ig_value *list);
-/* Marks a call to a variadic function. named_count is how many parameters the callee names. */
+/* NOTE: Marks a call to a variadic function. named_count is how many parameters the callee names. */
 IG_API ig_status ig_call_set_variadic(ig_builder *b, ig_value *call, uint32_t named_count);
 
-/* C record layout for a target. bit_width is -1 for an ordinary member. A bitfield's size and alignment are those
+/* NOTE: C record layout for a target. bit_width is -1 for an ordinary member. A bitfield's size and alignment are those
    of its declared type. explicit_alignment is from _Alignas or an aligned attribute, or 0.
    max_alignment is the #pragma pack value, or 0. offsets receives one bit offset per member. */
 typedef struct ig_member {
@@ -463,7 +462,7 @@ IG_API ig_status ig_layout_compute(
     uint64_t *size,
     uint32_t *alignment);
 
-/* A struct passed by value is declared once per module. The values that carry it stay pointers. */
+/* NOTE: A struct passed by value is declared once per module. The values that carry it stay pointers. */
 typedef struct ig_field {
     const ig_type *type;
     uint32_t offset;
@@ -523,7 +522,7 @@ typedef enum ig_object_format {
     IG_FORMAT_RDI = 2
 } ig_object_format;
 
-/* Compiling rewrites the module for its target, so a module is compiled once. The JIT takes only the host. */
+/* NOTE: Compiling rewrites the module for its target, so a module is compiled once. The JIT takes only the host. */
 IG_API ig_target *ig_target_new(ig_context *ctx, ig_target_arch arch, ig_object_format format);
 IG_API void ig_target_free(ig_target *target);
 IG_API ig_status ig_compile_object(
