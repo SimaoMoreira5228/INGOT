@@ -158,6 +158,18 @@ fn wideMulOverflow(
     return .{ .result = result, .overflow = overflow };
 }
 
+// NOTE: reads the low `bits` of `value` as a signed or unsigned number filling all 64.
+fn extendFrom(l: anytype, value: *Value, bits: u16, signed: bool, loc: ?ir.SourceLoc) Error!*Value {
+    const i64_ty = try l.intType(64);
+    if (!signed) {
+        const mask = try l.limbConst(maskBits(bits), loc);
+        return l.emit(.and_, i64_ty, &.{ value, mask }, .{}, .none, loc, false);
+    }
+    const shift = try l.limbConst(64 - bits, loc);
+    const raised = try l.emit(.shl, i64_ty, &.{ value, shift }, .{}, .none, loc, false);
+    return l.emit(.ashr, i64_ty, &.{ raised, shift }, .{}, .none, loc, false);
+}
+
 fn promotedMulOverflow(
     l: anytype,
     lhs: *Value,
@@ -175,6 +187,21 @@ fn promotedMulOverflow(
     const mask = maskBits(bits);
     const mask_const = try l.limbConst(mask, loc);
     const zero = try l.limbConst(0, loc);
+
+    // NOTE: the product of two values this narrow is exact in 64 bits, so no high half is needed.
+    if (bits <= 32) {
+        const x = try extendFrom(l, a64, bits, signed, loc);
+        const y = try extendFrom(l, b64, bits, signed, loc);
+        const product = try l.emit(.mul, i64_ty, &.{ x, y }, .{}, .none, loc, false);
+        const overflow = if (signed)
+            try l.emit(.icmp, i1_ty, &.{ try extendFrom(l, product, bits, true, loc), product }, .{}, .{ .cmp = .ne }, loc, false)
+        else
+            try l.emit(.icmp, i1_ty, &.{ product, mask_const }, .{}, .{ .cmp = .ugt }, loc, false);
+        const masked = try l.emit(.and_, i64_ty, &.{ product, mask_const }, .{}, .none, loc, false);
+        const narrowed = try fromI64(l, masked, target_ty, loc);
+        const result = try maskValue(l, narrowed, target_ty, bits, loc);
+        return .{ .result = result, .overflow = overflow };
+    }
 
     if (!signed) {
         const product = try wide_arith.mulHilo(l, a64, b64, loc);
