@@ -1,12 +1,13 @@
 const std = @import("std");
 const ir = @import("../mod.zig");
 const gc_text = @import("gc.zig");
+const struct_text = @import("struct_text.zig");
 const types = @import("../types.zig");
 const bigint = @import("../bigint.zig");
 
 const Type = types.Type;
 
-const Printer = struct {
+pub const Printer = struct {
     gpa: std.mem.Allocator,
     module: *ir.Module,
     out: std.ArrayList(u8) = .empty,
@@ -41,7 +42,7 @@ const Printer = struct {
         return std.fmt.bufPrint(buf, "block{d}", .{block.id}) catch "block?";
     }
 
-    fn writeType(self: *Printer, ty: *const Type) !void {
+    pub fn writeType(self: *Printer, ty: *const Type) !void {
         var buf: [512]u8 = undefined;
         try self.write(ty.name(&buf));
     }
@@ -127,6 +128,9 @@ const Printer = struct {
         for (self.module.gc_strategies.items) |strategy| {
             try gc_text.writeStrategy(self, strategy, indent);
         }
+        for (self.module.layouts.items) |layout| {
+            try struct_text.writeLayout(self, layout, indent);
+        }
         for (self.module.functions.items) |func| {
             try self.writeFunction(func, indent);
         }
@@ -203,9 +207,11 @@ const Printer = struct {
             var buf: [16]u8 = undefined;
             try self.print("%{s}: ", .{self.valueName(param, &buf)});
             try self.writeType(param.ty);
+            if (param.extra == .param_abi) try struct_text.writeArgAbi(self, param.extra.param_abi);
         }
         try self.write(") -> ");
         try self.writeType(func.ret_type);
+        try struct_text.writeArgAbi(self, .{ .layout = func.ret_layout });
         if (func.gc_strategy) |strategy| {
             try self.print(" gc \"{s}\"", .{strategy});
         }
@@ -589,6 +595,7 @@ const Printer = struct {
         try self.writeType(value.ty);
 
         const info = value.extra.call;
+        try struct_text.writeArgAbi(self, .{ .layout = info.result_layout });
         try self.writeCallingConvention(info.cc);
         if (info.tail) try self.write(" tail");
         if (info.nogc) try self.write(" nogc");
@@ -610,6 +617,7 @@ const Printer = struct {
         for (args, 0..) |arg, i| {
             if (i > 0) try self.write(", ");
             try self.writeOperand(arg);
+            if (i < info.args_abi.len) try struct_text.writeArgAbi(self, info.args_abi[i]);
         }
         try self.write(")");
     }

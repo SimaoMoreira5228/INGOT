@@ -1,0 +1,93 @@
+const std = @import("std");
+const builtin = @import("builtin");
+const ir = @import("../../../src/ir/mod.zig");
+const text = @import("../../../src/ir/text/mod.zig");
+const binary = @import("../../../src/ir/binary/mod.zig");
+const jit_mod = @import("../../../src/jit/mod.zig");
+
+const Jit = jit_mod.Jit;
+const gpa = std.testing.allocator;
+
+const source =
+    \\struct @mixed size 16 align 8 { i64 0, f64 8 }
+    \\struct @bytes size 3 align 1 { i8 0, i8 1, i8 2 }
+    \\struct @large size 24 align 8 { i64 0, i64 8, i64 16 }
+    \\func @keep_mixed(%s: ptr byval @mixed) -> ptr byval @mixed {
+    \\entry:
+    \\  ret %s
+    \\}
+    \\func @keep_bytes(%s: ptr byval @bytes) -> ptr byval @bytes {
+    \\entry:
+    \\  ret %s
+    \\}
+    \\func @keep_large(%x: i64, %s: ptr byval @large) -> ptr byval @large {
+    \\entry:
+    \\  ret %s
+    \\}
+    \\func @through(%s: ptr byval @large) -> ptr byval @large {
+    \\entry:
+    \\  %zero = const.i64 0
+    \\  %r = call.ptr byval @large @keep_large(%zero, %s byval @large)
+    \\  ret %r
+    \\}
+;
+
+const Mixed = extern struct { a: i64, b: f64 };
+const Bytes = extern struct { a: i8, b: i8, c: i8 };
+const Large = extern struct { a: i64, b: i64, c: i64 };
+
+test "jit passes and returns structs the way the C ABI does" {
+    if (builtin.cpu.arch != .x86_64 or builtin.os.tag == .windows) return error.SkipZigTest;
+
+    for ([_]u2{ 0, 2 }) |level| {
+        var ctx = try ir.Context.init(gpa);
+        defer ctx.deinit();
+        const module = try text.parseModule(gpa, &ctx, source);
+        var jit = Jit.init(gpa);
+        defer jit.deinit();
+        try jit.addModule(module, .{ .opt_level = level });
+
+        const mixed: *const fn (Mixed) callconv(.c) Mixed = @ptrCast(@alignCast(jit.lookup("keep_mixed").?));
+        const bytes: *const fn (Bytes) callconv(.c) Bytes = @ptrCast(@alignCast(jit.lookup("keep_bytes").?));
+        const large: *const fn (Large) callconv(.c) Large = @ptrCast(@alignCast(jit.lookup("through").?));
+
+        try std.testing.expectEqual(Mixed{ .a = 7, .b = 2.5 }, mixed(.{ .a = 7, .b = 2.5 }));
+        try std.testing.expectEqual(Bytes{ .a = 1, .b = -2, .c = 3 }, bytes(.{ .a = 1, .b = -2, .c = 3 }));
+        try std.testing.expectEqual(Large{ .a = 4, .b = 5, .c = 6 }, large(.{ .a = 4, .b = 5, .c = 6 }));
+    }
+}
+
+test "struct arguments survive the text form and are refused where unsupported" {
+    var ctx = try ir.Context.init(gpa);
+    defer ctx.deinit();
+    const module = try text.parseModule(gpa, &ctx, source);
+
+    const printed = try text.printModule(gpa, module);
+    defer gpa.free(printed);
+    try std.testing.expect(std.mem.indexOf(u8, printed, "struct @bytes size 3 align 1 { i8 0, i8 1, i8 2 }") != null);
+    try std.testing.expect(std.mem.indexOf(u8, printed, "byval @large @keep_large(") != null);
+
+    var second = try ir.Context.init(gpa);
+    defer second.deinit();
+    _ = try text.parseModule(gpa, &second, printed);
+
+    try std.testing.expectError(error.Unsupported, binary.encodeModule(gpa, module));
+}
+
+test "a call that disagrees with its callee about a struct is rejected" {
+    var ctx = try ir.Context.init(gpa);
+    defer ctx.deinit();
+    const result = text.parseModule(gpa, &ctx,
+        \\struct @large size 24 align 8 { i64 0, i64 8, i64 16 }
+        \\func @take(%s: ptr byval @large) -> void {
+        \\entry:
+        \\  ret
+        \\}
+        \\func @give(%p: ptr) -> void {
+        \\entry:
+        \\  call.void @take(%p)
+        \\  ret
+        \\}
+    );
+    try std.testing.expectError(error.InvalidCall, result);
+}

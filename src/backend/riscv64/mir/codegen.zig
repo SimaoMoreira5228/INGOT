@@ -44,9 +44,9 @@ fn spillParams(self: *Emitter) Error!void {
 
 fn spillCParams(self: *Emitter) Error!void {
     var assigner = arg_places.Assigner.init(&mir_config.target_config);
-    for (self.func.params) |vreg| {
+    for (self.func.params, 0..) |vreg, i| {
         const ty = self.func.vregs[vreg].ty;
-        switch (assigner.next(ty.kind == .float)) {
+        switch (assigner.next(ty.kind == .float, arg_places.forced(self.func.stack_params, i))) {
             .fpr => |index| try spillFloatParam(self, vreg, abi.float_arg_regs[index]),
             .gpr => |index| if (ty.kind == .float) {
                 try self.storeRaw(vreg, abi.int_arg_regs[index]);
@@ -59,8 +59,8 @@ fn spillCParams(self: *Emitter) Error!void {
 
     // NOTE: register parameters move first, since loading a stack one may overwrite an argument register.
     var stack_pass = arg_places.Assigner.init(&mir_config.target_config);
-    for (self.func.params) |vreg| {
-        const place = stack_pass.next(self.func.vregs[vreg].ty.kind == .float);
+    for (self.func.params, 0..) |vreg, i| {
+        const place = stack_pass.next(self.func.vregs[vreg].ty.kind == .float, arg_places.forced(self.func.stack_params, i));
         if (place == .stack) try loadStackParam(self, vreg, place.stack);
     }
 }

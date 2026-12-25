@@ -26,7 +26,11 @@ pub const Assigner = struct {
         };
     }
 
-    pub fn next(self: *Assigner, is_float: bool) Place {
+    pub fn next(self: *Assigner, is_float: bool, on_stack: bool) Place {
+        if (on_stack) {
+            self.stack_used += 1;
+            return .{ .stack = self.stack_used - 1 };
+        }
         if (is_float and self.float_used < self.float_registers) {
             self.float_used += 1;
             return .{ .fpr = self.float_used - 1 };
@@ -40,16 +44,20 @@ pub const Assigner = struct {
     }
 };
 
-fn stackCount(func: *const mir.Function, vregs: []const mir.VReg, config: *const target.Config) usize {
+pub fn forced(marks: []const bool, index: usize) bool {
+    return index < marks.len and marks[index];
+}
+
+fn stackCount(func: *const mir.Function, vregs: []const mir.VReg, marks: []const bool, config: *const target.Config) usize {
     var assigner = Assigner.init(config);
-    for (vregs) |vreg| {
-        _ = assigner.next(func.vregs[vreg].ty.kind == .float);
+    for (vregs, 0..) |vreg, i| {
+        _ = assigner.next(func.vregs[vreg].ty.kind == .float, forced(marks, i));
     }
     return assigner.stack_used;
 }
 
 pub fn hasStackParams(func: *const mir.Function, config: *const target.Config) bool {
-    return stackCount(func, func.params, config) > 0;
+    return stackCount(func, func.params, func.stack_params, config) > 0;
 }
 
 // NOTE: calls find their stack arguments at the stack pointer, so this area sits at the bottom of the frame.
@@ -58,7 +66,7 @@ pub fn outgoingBytes(func: *const mir.Function, config: *const target.Config) u6
     for (func.blocks) |block| {
         for (block.insts) |inst| {
             if (inst.op != .call or inst.call_cc != .c) continue;
-            slots = @max(slots, stackCount(func, inst.operands, config));
+            slots = @max(slots, stackCount(func, inst.operands, inst.stack_args, config));
         }
     }
     return std.mem.alignForward(u64, slots * stack_slot_size, 16);

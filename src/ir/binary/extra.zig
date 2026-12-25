@@ -13,7 +13,11 @@ pub fn encodeExtra(
     extra: ir.Extra,
     tables: *const EncodeTables,
 ) !void {
+    if (extra == .call and (extra.call.args_abi.len != 0 or extra.call.result_layout != null)) {
+        return error.Unsupported;
+    }
     switch (extra) {
+        .param_abi => return error.Unsupported,
         .none => try writer.writeU8(0),
         .int_const => |bytes| {
             try writer.writeU8(1);

@@ -86,6 +86,8 @@ pub fn rewriteCall(self: *Legalizer, v: *Value) !void {
         try self.defaultValue(v, orig_ty, loc, secret);
         return;
     }
+    // NOTE: splitting an argument here would shift the stack marks off the arguments they describe.
+    if (info.args_abi.len != 0) return error.Unsupported;
 
     var flat: std.ArrayList(*Value) = .empty;
     defer flat.deinit(self.alloc);

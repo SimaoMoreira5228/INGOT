@@ -214,6 +214,7 @@ pub const Parser = struct {
         if (eq(tok.text, "local")) return self.parseLinked(.local);
         if (eq(tok.text, "weak")) return self.parseLinked(.weak);
         if (eq(tok.text, "func")) return self.parseFunction();
+        if (eq(tok.text, "struct")) return self.parseLayout();
         if (eq(tok.text, "alias")) return self.parseAlias();
         if (eq(tok.text, "callconv")) return self.parseCallConv();
         if (eq(tok.text, "gcstrategy")) return gc_text.parseStrategy(self);
@@ -389,6 +390,47 @@ pub const Parser = struct {
         if (id != index) return error.InvalidSourceFile;
     }
 
+    pub fn parseArgAbi(self: *Parser) Error!ir.ArgAbi {
+        var abi = ir.ArgAbi{};
+        if (self.matchIdent("byval")) {
+            const name = try self.expect(.global);
+            abi.layout = self.module.findLayout(name.text) orelse return error.InvalidType;
+        }
+        abi.on_stack = self.matchIdent("onstack");
+        return abi;
+    }
+
+    // NOTE: `struct @name size N align N { type offset, ... }`
+    fn parseLayout(self: *Parser) Error!void {
+        try self.expectWord("struct");
+        const name = try self.expect(.global);
+        try self.expectWord("size");
+        const size = try self.expect(.int);
+        try self.expectWord("align");
+        const alignment = try self.expect(.int);
+        _ = try self.expect(.lbrace);
+
+        var fields: std.ArrayList(ir.StructField) = .empty;
+        defer fields.deinit(self.gpa);
+        while (!self.check(.rbrace)) {
+            const ty = try self.parseType();
+            const offset = try self.expect(.int);
+            try fields.append(self.gpa, .{
+                .ty = ty,
+                .offset = std.fmt.parseInt(u32, offset.text, 10) catch return error.InvalidType,
+            });
+            if (!self.match(.comma)) break;
+        }
+        _ = try self.expect(.rbrace);
+
+        _ = self.module.addLayout(.{
+            .name = name.text,
+            .size = std.fmt.parseInt(u32, size.text, 10) catch return error.InvalidType,
+            .alignment = std.fmt.parseInt(u32, alignment.text, 10) catch return error.InvalidType,
+            .fields = fields.items,
+        }) catch return error.InvalidType;
+    }
+
     fn parseFunction(self: *Parser) Error!void {
         try self.expectWord("func");
 
@@ -412,12 +454,15 @@ pub const Parser = struct {
         defer param_types.deinit(self.gpa);
         var param_names: std.ArrayList([]const u8) = .empty;
         defer param_names.deinit(self.gpa);
+        var param_abis: std.ArrayList(ir.ArgAbi) = .empty;
+        defer param_abis.deinit(self.gpa);
 
         if (!self.check(.rparen)) {
             while (true) {
                 const pname = try self.expect(.value);
                 _ = try self.expect(.colon);
                 const pty = try self.parseType();
+                try param_abis.append(self.gpa, try self.parseArgAbi());
                 try param_types.append(self.gpa, pty);
                 try param_names.append(self.gpa, pname.text);
                 if (!self.match(.comma)) break;
@@ -426,6 +471,7 @@ pub const Parser = struct {
         _ = try self.expect(.rparen);
         _ = try self.expect(.arrow);
         const ret_ty = try self.parseType();
+        const ret_abi = try self.parseArgAbi();
         var gc_strategy: ?[]const u8 = null;
         if (self.peek().kind == .ident and eq(self.peek().text, "gc")) {
             self.pos += 1;
@@ -437,6 +483,10 @@ pub const Parser = struct {
 
         const func = try self.module.createFunction(name_tok.text, cc, param_types.items, ret_ty);
         func.gc_strategy = gc_strategy;
+        func.ret_layout = ret_abi.layout;
+        for (func.params.items, param_abis.items) |param, abi| {
+            if (abi.layout != null or abi.on_stack) param.extra = .{ .param_abi = abi };
+        }
         self.value_map = std.StringHashMap(*ir.Value).init(self.gpa);
         defer self.value_map.deinit();
         self.block_map = std.StringHashMap(*ir.Block).init(self.gpa);

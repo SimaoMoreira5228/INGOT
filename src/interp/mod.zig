@@ -531,6 +531,8 @@ fn evalCall(state: *State, results: []?Result, v: *ir.Value, depth: u32) Error!R
         .call => |c| c,
         else => return error.InvalidOperand,
     };
+    // NOTE: the interpreter has no memory model for struct copies.
+    if (info.args_abi.len != 0 or info.result_layout != null) return error.UnsupportedType;
 
     switch (info.callee) {
         .function => |callee| {

@@ -39,11 +39,11 @@ const int_arg_regs = [_]encode.Reg{
 
 fn spillParams(self: *Emitter) Error!void {
     var assigner = arg_places.Assigner.init(&mir_config.target_config);
-    for (self.func.params) |vreg| {
+    for (self.func.params, 0..) |vreg, i| {
         if (vreg >= self.func.vregs.len) return error.MissingSlot;
         const ty = self.func.vregs[vreg].ty;
         const location = try self.locationOf(vreg);
-        const place = assigner.next(ty.kind == .float);
+        const place = assigner.next(ty.kind == .float, arg_places.forced(self.func.stack_params, i));
         if (place == .stack) continue;
         switch (ty.kind) {
             .float => {
@@ -94,8 +94,8 @@ fn spillParams(self: *Emitter) Error!void {
 
     // NOTE: register parameters move first, since loading a stack one may overwrite an argument register.
     var stack_pass = arg_places.Assigner.init(&mir_config.target_config);
-    for (self.func.params) |vreg| {
-        const place = stack_pass.next(self.func.vregs[vreg].ty.kind == .float);
+    for (self.func.params, 0..) |vreg, i| {
+        const place = stack_pass.next(self.func.vregs[vreg].ty.kind == .float, arg_places.forced(self.func.stack_params, i));
         if (place == .stack) try loadStackParam(self, vreg, place.stack);
     }
 }

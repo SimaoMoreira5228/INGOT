@@ -1,4 +1,5 @@
 const std = @import("std");
+const struct_args = @import("../../opt/legalize/struct_args.zig");
 const ir = @import("../../ir/mod.zig");
 const verifier = @import("../../ir/verifier.zig");
 const opt = @import("../../opt/mod.zig");
@@ -33,6 +34,7 @@ fn targetVecUnit() ?*const vec_unit.VecUnit {
 
 pub fn compileModule(gpa: std.mem.Allocator, module: *ir.Module, options: CompileOptions) Error!CompiledModule {
     try verifier.verifyModule(gpa, module);
+    try struct_args.lowerModule(module, .riscv64);
     if (options.opt_level > 0) {
         try opt.optimizeModuleWithVecUnit(gpa, module, options.opt_level, targetVecUnit());
     }

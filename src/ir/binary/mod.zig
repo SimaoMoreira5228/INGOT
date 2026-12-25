@@ -6,6 +6,7 @@ const gc_binary = @import("gc.zig");
 const fn_codec = @import("function.zig");
 
 pub fn encodeModule(gpa: std.mem.Allocator, module: *ir.Module) ![]u8 {
+    if (module.layouts.items.len != 0) return error.Unsupported;
     if (module.functions.items.len > std.math.maxInt(u32)) return error.ModuleTooLarge;
     if (module.globals.items.len > std.math.maxInt(u32)) return error.ModuleTooLarge;
     if (module.alias_names.items.len > std.math.maxInt(u32)) return error.ModuleTooLarge;

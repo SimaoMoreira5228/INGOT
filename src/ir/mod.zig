@@ -5,6 +5,10 @@ const callconv_mod = @import("callconv.zig");
 pub const Type = types.Type;
 pub const TypeKey = types.TypeKey;
 pub const TargetArch = callconv_mod.TargetArch;
+const struct_abi = @import("struct_abi.zig");
+pub const StructLayout = struct_abi.StructLayout;
+pub const StructField = struct_abi.StructField;
+pub const ArgAbi = struct_abi.ArgAbi;
 pub const CallingConvention = callconv_mod.CallingConvention;
 pub const CallConvDesc = callconv_mod.CallConvDesc;
 pub const gc = @import("gc.zig");
@@ -60,6 +64,9 @@ pub const CallInfo = struct {
     callee: Callee,
     tail: bool = false,
     nogc: bool = false,
+    // NOTE: either empty or one entry per argument, not counting an indirect callee.
+    args_abi: []const ArgAbi = &.{},
+    result_layout: ?*const StructLayout = null,
 };
 
 pub const Extra = union(enum) {
@@ -78,6 +85,7 @@ pub const Extra = union(enum) {
     shuffle: []const u32,
     atomic: AtomicInfo,
     fence: MemoryOrdering,
+    param_abi: ArgAbi,
 };
 
 pub const Value = struct {
@@ -154,6 +162,7 @@ pub const Function = struct {
     linkage: Linkage = .exported,
     gc_strategy: ?[]const u8 = null,
     ret_type: *const Type,
+    ret_layout: ?*const StructLayout = null,
     params: std.ArrayList(*Value) = .empty,
     blocks: std.ArrayList(*Block) = .empty,
     values: std.ArrayList(*Value) = .empty,
@@ -275,6 +284,14 @@ fn replaceInArgs(args: []?*Value, old: *Value, new: *Value) void {
     }
 }
 
+pub fn hasAbiMarks(func: *const Function) bool {
+    if (func.ret_layout != null) return true;
+    for (func.params.items) |param| {
+        if (param.extra == .param_abi) return true;
+    }
+    return false;
+}
+
 pub const Linkage = enum(u8) {
     exported,
     local,
@@ -319,6 +336,7 @@ pub const Module = struct {
     functions: std.ArrayList(*Function) = .empty,
     globals: std.ArrayList(*Global) = .empty,
     callconvs: std.ArrayList(*CallConvDesc) = .empty,
+    layouts: std.ArrayList(*const StructLayout) = .empty,
     gc_strategies: std.ArrayList(*gc.Strategy) = .empty,
     func_map: std.StringHashMap(*Function),
     global_map: std.StringHashMap(*Global),
@@ -374,6 +392,33 @@ pub const Module = struct {
         try self.globals.append(alloc, g);
         try self.global_map.put(g.name, g);
         return g;
+    }
+
+    pub fn findLayout(self: *const Module, name: []const u8) ?*const StructLayout {
+        for (self.layouts.items) |layout| {
+            if (std.mem.eql(u8, layout.name, name)) return layout;
+        }
+        return null;
+    }
+
+    pub fn addLayout(self: *Module, layout: StructLayout) !*const StructLayout {
+        if (self.findLayout(layout.name) != null) return error.DuplicateLayout;
+        if (layout.size == 0 or !std.math.isPowerOfTwo(layout.alignment) or layout.fields.len == 0) {
+            return error.InvalidLayout;
+        }
+        for (layout.fields) |field| {
+            const scalar = field.ty.isInt() or field.ty.isFloat() or field.ty.isPtr() or field.ty.isRef();
+            const width: u32 = if (field.ty.isPtr() or field.ty.isRef()) 8 else (@as(u32, field.ty.bits) + 7) / 8;
+            if (!scalar or width > 8 or @as(u64, field.offset) + width > layout.size) return error.InvalidLayout;
+        }
+
+        const alloc = self.ctx.alloc;
+        const owned = try alloc.create(StructLayout);
+        owned.* = layout;
+        owned.name = try alloc.dupe(u8, layout.name);
+        owned.fields = try alloc.dupe(StructField, layout.fields);
+        try self.layouts.append(alloc, owned);
+        return owned;
     }
 
     pub fn findCallConv(self: *const Module, name: []const u8, target: TargetArch) ?*const CallConvDesc {

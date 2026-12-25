@@ -28,8 +28,8 @@ pub fn emitCall(ctx: anytype, inst: mir.Inst) !void {
     }
 
     var stack_pass = arg_places.Assigner.init(&mir_config.target_config);
-    for (inst.operands) |arg| {
-        const place = stack_pass.next(ctx.func.vregs[arg].ty.kind == .float);
+    for (inst.operands, 0..) |arg, i| {
+        const place = stack_pass.next(ctx.func.vregs[arg].ty.kind == .float, arg_places.forced(inst.stack_args, i));
         if (place != .stack) continue;
         // NOTE: a tail call would have to write into the caller's own incoming area.
         if (inst.tail) return error.Unsupported;
@@ -37,14 +37,14 @@ pub fn emitCall(ctx: anytype, inst: mir.Inst) !void {
     }
 
     var assigner = arg_places.Assigner.init(&mir_config.target_config);
-    for (inst.operands) |arg| {
+    for (inst.operands, 0..) |arg, i| {
         const ty = ctx.func.vregs[arg].ty;
         switch (ty.kind) {
             .float => if (ty.bits != 32 and ty.bits != 64) return error.Unsupported,
             .int, .ptr, .ref => {},
             else => return error.Unsupported,
         }
-        switch (assigner.next(ty.kind == .float)) {
+        switch (assigner.next(ty.kind == .float, arg_places.forced(inst.stack_args, i))) {
             .fpr => |index| try ctx.loadFloat(arg, @intCast(index)),
             .gpr => |index| {
                 const reg = int_arg_regs[index];

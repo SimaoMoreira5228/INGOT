@@ -607,6 +607,7 @@ fn parseCall(p: *Parser, func: *ir.Function, block: *ir.Block, lhs: ?[]const u8,
         explicit_ret = try p.parseType();
     }
 
+    const result_abi = try p.parseArgAbi();
     var cc: ir.CallingConvention = .c;
     if (p.peek().kind == .ident) {
         if (eq(p.peek().text, "callconv")) {
@@ -643,11 +644,17 @@ fn parseCall(p: *Parser, func: *ir.Function, block: *ir.Block, lhs: ?[]const u8,
         return error.UnexpectedToken;
     }
 
+    var args_abi: std.ArrayList(ir.ArgAbi) = .empty;
+    defer args_abi.deinit(p.gpa);
+    var marked = false;
     _ = try p.expect(.lparen);
     if (!p.check(.rparen)) {
         while (true) {
             const arg = try p.parseOperand();
             try operands.append(p.gpa, arg);
+            const abi = try p.parseArgAbi();
+            marked = marked or abi.layout != null or abi.on_stack;
+            try args_abi.append(p.gpa, abi);
             if (!p.match(.comma)) break;
         }
     }
@@ -670,7 +677,14 @@ fn parseCall(p: *Parser, func: *ir.Function, block: *ir.Block, lhs: ?[]const u8,
         }
     }
 
-    const extra: ir.Extra = .{ .call = .{ .cc = cc, .callee = callee, .tail = tail, .nogc = nogc } };
+    const extra: ir.Extra = .{ .call = .{
+        .cc = cc,
+        .callee = callee,
+        .tail = tail,
+        .nogc = nogc,
+        .args_abi = if (marked) try p.ctx.alloc.dupe(ir.ArgAbi, args_abi.items) else &.{},
+        .result_layout = result_abi.layout,
+    } };
     return p.finishValue(func, block, lhs, .call, ret_ty.?, operands.items, .{}, extra);
 }
 

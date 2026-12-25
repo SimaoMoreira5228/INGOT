@@ -123,7 +123,49 @@ fn verifyGlobalRelocs(global: *const ir.Global) Error!void {
     }
 }
 
+fn verifyStructArgs(func: *const Function) !void {
+    if (func.ret_layout != null and !func.ret_type.isPtr()) return error.TypeMismatch;
+    for (func.params.items) |param| {
+        if (param.extra != .param_abi) continue;
+        if (param.extra.param_abi.layout != null and !param.ty.isPtr()) return error.TypeMismatch;
+    }
+
+    for (func.blocks.items) |block| {
+        var current = block.first;
+        while (current) |value| : (current = value.next) {
+            if (value.op != .call or value.extra != .call) continue;
+            try verifyCallStructs(func.module, value);
+        }
+    }
+}
+
+fn verifyCallStructs(module: *const ir.Module, call: *const Value) !void {
+    const info = call.extra.call;
+    const first_arg: usize = if (info.callee == .indirect) 1 else 0;
+    const args = call.operands[first_arg..];
+    if (info.args_abi.len != 0 and info.args_abi.len != args.len) return error.InvalidCall;
+    if (info.result_layout != null and !call.ty.isPtr()) return error.TypeMismatch;
+    for (info.args_abi, 0..) |abi, i| {
+        if (abi.layout != null and !args[i].ty.isPtr()) return error.TypeMismatch;
+    }
+
+    const target = switch (info.callee) {
+        .function => |function| function,
+        .symbol => |name| module.func_map.get(name) orelse return,
+        .indirect => return,
+    };
+    // NOTE: a caller and callee that disagree would pass the struct in different places.
+    if (target.ret_layout != info.result_layout) return error.InvalidCall;
+    for (target.params.items, 0..) |param, i| {
+        if (i >= args.len) break;
+        const expected: ir.ArgAbi = if (param.extra == .param_abi) param.extra.param_abi else .{};
+        const actual: ir.ArgAbi = if (info.args_abi.len != 0) info.args_abi[i] else .{};
+        if (expected.layout != actual.layout or expected.on_stack != actual.on_stack) return error.InvalidCall;
+    }
+}
+
 pub fn verifyFunction(gpa: std.mem.Allocator, func: *Function) Error!void {
+    try verifyStructArgs(func);
     try verifyCallingConvention(func.module, func.cc);
     if (func.gc_strategy) |name| {
         if (func.module.findGcStrategy(name) == null) return error.UndefinedGcStrategy;

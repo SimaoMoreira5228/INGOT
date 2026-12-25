@@ -198,8 +198,14 @@ pub fn lower(arena: std.mem.Allocator, func: *const Function, config: *const Low
     } else {
         ret_ty = mirTypeOf(func.ret_type, config) orelse return error.Unsupported;
     }
+    const stack_params = try arena.alloc(bool, func.params.items.len);
+    for (func.params.items, stack_params) |param, *mark| {
+        mark.* = param.extra == .param_abi and param.extra.param_abi.on_stack;
+    }
+
     out.* = .{
         .name = func.name,
+        .stack_params = stack_params,
         .gc_strategy = strategy,
         .ret_ty = ret_ty,
         .ret_arity = ret_arity,
@@ -264,6 +270,14 @@ fn appendCallResults(
         try earlier.append(arena, dst);
         used.* += 1;
     }
+}
+
+fn stackMarks(arena: std.mem.Allocator, args_abi: []const ir.ArgAbi) Error![]const bool {
+    const marks = try arena.alloc(bool, args_abi.len);
+    for (args_abi, marks) |abi, *mark| {
+        mark.* = abi.on_stack;
+    }
+    return marks;
 }
 
 fn addExtraVReg(
@@ -499,6 +513,7 @@ fn lowerInst(
                 .ty = ty,
                 .operands = operands,
                 .extra = .{ .call = target },
+                .stack_args = try stackMarks(arena, info.args_abi),
                 .tail = info.tail,
                 .nogc = info.nogc,
                 .call_cc = info.cc,

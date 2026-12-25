@@ -198,6 +198,11 @@ pub fn specializeModule(temp: Allocator, module: *Module, opt_level: u8) !bool {
                 continue;
             }
 
+            if (ir.hasAbiMarks(callee) or info.args_abi.len != 0 or info.result_layout != null) {
+                temp.free(constants);
+                continue;
+            }
+
             const clone_name = try uniqueCloneName(temp, module, callee.name);
             const clone = try module.createFunction(clone_name, callee.cc, &.{}, callee.ret_type);
             try ir_clone.cloneInto(clone, callee);

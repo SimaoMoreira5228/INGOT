@@ -296,22 +296,22 @@ pub fn emitCall(ctx: anytype, inst: mir.Inst) !void {
     };
 
     var stack_pass = arg_places.Assigner.init(&mir_config.target_config);
-    for (inst.operands) |arg| {
-        const place = stack_pass.next(ctx.func.vregs[arg].ty.kind == .float);
+    for (inst.operands, 0..) |arg, i| {
+        const place = stack_pass.next(ctx.func.vregs[arg].ty.kind == .float, arg_places.forced(inst.stack_args, i));
         if (place != .stack) continue;
         try ctx.loadRaw(arg, R.t0);
         try ctx.storeSlotGpr(R.t0, @intCast(place.stack * arg_places.stack_slot_size));
     }
 
     var assigner = arg_places.Assigner.init(&mir_config.target_config);
-    for (inst.operands) |arg| {
+    for (inst.operands, 0..) |arg, i| {
         const ty = ctx.func.vregs[arg].ty;
         switch (ty.kind) {
             .float => if (ty.bits != 32 and ty.bits != 64) return error.Unsupported,
             .int, .ptr, .ref => {},
             else => return error.Unsupported,
         }
-        switch (assigner.next(ty.kind == .float)) {
+        switch (assigner.next(ty.kind == .float, arg_places.forced(inst.stack_args, i))) {
             .fpr => |index| try ctx.loadFloat(arg, encode.FRegs.fa0 + @as(encode.FReg, @intCast(index))),
             .gpr => |index| try ctx.loadRaw(arg, R.a0 + @as(encode.Reg, @intCast(index))),
             .stack => {},
