@@ -220,9 +220,10 @@ pub fn emitVector(f: *Fn, values: *std.ArrayList(Val)) !void {
     }
 }
 
-pub fn writeHelper(f: *Fn) !void {
+pub fn writeHelper(f: *Fn, clause: []const u8) !void {
+    try f.print("func {s}", .{clause});
     try f.write(
-        \\func @float_helper(%a: i64, %x: f64, %b: i64, %y: f32, %c: i64, %z: f64) -> f64 {
+        \\@float_helper(%a: i64, %x: f64, %b: i64, %y: f32, %c: i64, %z: f64) -> f64 {
         \\  entry:
         \\    %fa = sitofp.f64 %a
         \\    %fb = sitofp.f64 %b
@@ -239,7 +240,7 @@ pub fn writeHelper(f: *Fn) !void {
     );
 }
 
-pub fn emitHelperCall(f: *Fn, values: *std.ArrayList(Val)) !void {
+pub fn emitHelperCall(f: *Fn, values: *std.ArrayList(Val), clause: []const u8) !void {
     const a = try f.pickVal(values, .i64);
     const x = try pickFloat(f, values, .f64);
     const b = try f.pickVal(values, .i64);
@@ -248,8 +249,8 @@ pub fn emitHelperCall(f: *Fn, values: *std.ArrayList(Val)) !void {
     const z = try pickFloat(f, values, .f64);
     const name = try f.newName();
     try f.print(
-        "    {s} = call.f64 @float_helper({s}, {s}, {s}, {s}, {s}, {s})\n",
-        .{ name, a.name, x.name, b.name, y.name, c.name, z.name },
+        "    {s} = call.f64 {s}@float_helper({s}, {s}, {s}, {s}, {s}, {s})\n",
+        .{ name, clause, a.name, x.name, b.name, y.name, c.name, z.name },
     );
     try append(f, values, name, .f64);
 }

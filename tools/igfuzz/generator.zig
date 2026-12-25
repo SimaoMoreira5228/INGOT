@@ -60,7 +60,7 @@ pub const Val = struct {
 const Helper = struct {
     name: []const u8,
     param_count: usize,
-    custom: bool,
+    clause: []const u8,
 };
 
 pub const arithmetic_kinds = [_]Kind{ .i7, .i8, .i16, .i24, .i32, .i64 };
@@ -459,12 +459,21 @@ fn mixAll(f: *Fn, values: []const Val, start: []const u8) ![]const u8 {
     return total;
 }
 
-fn generateHelper(alloc: Allocator, out: *std.ArrayList(u8), rng: *Rng, index: usize) !Helper {
+// NOTE: a call repeats the clause of the definition it names.
+fn chooseClause(rng: *Rng, features: Features) []const u8 {
+    return switch (rng.below(if (features.win64) 3 else 2)) {
+        0 => "",
+        1 => conventions.clause,
+        else => "win64 ",
+    };
+}
+
+fn generateHelper(alloc: Allocator, out: *std.ArrayList(u8), rng: *Rng, index: usize, features: Features) !Helper {
     var f = Fn{ .alloc = alloc, .out = out, .rng = rng };
     const param_count = 1 + rng.below(3);
     const function_name = try std.fmt.allocPrint(alloc, "@helper{d}", .{index});
-    const custom = rng.chance(1, 2);
-    try f.print("func {s}{s}(", .{ if (custom) conventions.clause else "", function_name });
+    const clause = chooseClause(rng, features);
+    try f.print("func {s}{s}(", .{ clause, function_name });
 
     var values: std.ArrayList(Val) = .empty;
     for (0..param_count) |param_index| {
@@ -512,7 +521,7 @@ fn generateHelper(alloc: Allocator, out: *std.ArrayList(u8), rng: *Rng, index: u
     return .{
         .name = function_name,
         .param_count = param_count,
-        .custom = custom,
+        .clause = clause,
     };
 }
 
@@ -521,6 +530,7 @@ fn generateMain(
     out: *std.ArrayList(u8),
     rng: *Rng,
     helpers: []const Helper,
+    float_clause: []const u8,
     features: Features,
 ) !void {
     var f = Fn{ .alloc = alloc, .out = out, .rng = rng };
@@ -563,8 +573,7 @@ fn generateMain(
 
     for (helpers) |helper| {
         const name = try f.newName();
-        const clause = if (helper.custom) conventions.clause else "";
-        try f.print("    {s} = call.i64 {s}{s}(", .{ name, clause, helper.name });
+        try f.print("    {s} = call.i64 {s}{s}(", .{ name, helper.clause, helper.name });
         for (0..helper.param_count) |arg_index| {
             if (arg_index > 0) try f.write(", ");
             const argument = try f.pickVal(&values, .i64);
@@ -574,7 +583,7 @@ fn generateMain(
         try values.append(alloc, .{ .name = name, .kind = .i64 });
     }
 
-    try floats.emitHelperCall(&f, &values);
+    try floats.emitHelperCall(&f, &values, float_clause);
     try floats.emitObserve(&f, &values);
     try f.emitScalarOps(&values, rng.between(2, 4));
     if (features.vectors) {
@@ -664,6 +673,8 @@ fn generateMain(
 pub const Features = struct {
     // NOTE: only the x86-64 backend compiles vector operations.
     vectors: bool = true,
+    // NOTE: likewise `win64`.
+    win64: bool = false,
 };
 
 fn generateText(alloc: Allocator, seed: u64, features: Features) ![]u8 {
@@ -672,13 +683,15 @@ fn generateText(alloc: Allocator, seed: u64, features: Features) ![]u8 {
     var helpers: std.ArrayList(Helper) = .empty;
     try conventions.write(alloc, &out, &rng);
     var float_helper = Fn{ .alloc = alloc, .out = &out, .rng = &rng };
-    try floats.writeHelper(&float_helper);
+    // NOTE: its mixed and numerous parameters reach the positional and stack paths of `win64`.
+    const float_clause = if (features.win64 and rng.chance(1, 2)) "win64 " else "";
+    try floats.writeHelper(&float_helper, float_clause);
     const helper_count = 1 + rng.below(3);
     for (0..helper_count) |index| {
-        const helper = try generateHelper(alloc, &out, &rng, index);
+        const helper = try generateHelper(alloc, &out, &rng, index, features);
         try helpers.append(alloc, helper);
     }
-    try generateMain(alloc, &out, &rng, helpers.items, features);
+    try generateMain(alloc, &out, &rng, helpers.items, float_clause, features);
     return try out.toOwnedSlice(alloc);
 }
 
