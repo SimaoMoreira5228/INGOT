@@ -1,4 +1,5 @@
 const std = @import("std");
+const constant_time = @import("../../analysis/constant_time.zig");
 const abi_args = @import("../../opt/legalize/abi_args.zig");
 const ir = @import("../../ir/mod.zig");
 const verifier = @import("../../ir/verifier.zig");
@@ -34,6 +35,7 @@ fn targetVecUnit() ?*const vec_unit.VecUnit {
 
 pub fn compileModule(gpa: std.mem.Allocator, module: *ir.Module, options: CompileOptions) Error!CompiledModule {
     try verifier.verifyModule(gpa, module);
+    try constant_time.enforce(gpa, module);
     try abi_args.lowerModule(module, .riscv64);
     if (options.opt_level > 0) {
         try opt.optimizeModuleWithVecUnit(gpa, module, options.opt_level, targetVecUnit());

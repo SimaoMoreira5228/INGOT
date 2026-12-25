@@ -208,6 +208,7 @@ pub const Printer = struct {
             if (i > 0) try self.write(", ");
             var buf: [16]u8 = undefined;
             try self.print("%{s}: ", .{self.valueName(param, &buf)});
+            if (param.secret) try self.write("secret ");
             try self.writeType(param.ty);
             if (param.extra == .param_abi) try struct_text.writeArgAbi(self, param.extra.param_abi);
         }

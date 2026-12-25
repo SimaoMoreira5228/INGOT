@@ -1,3 +1,4 @@
+pub const analysis = @import("analysis/mod.zig");
 pub const ir = @import("ir/mod.zig");
 pub const types = @import("ir/types.zig");
 pub const builder = @import("ir/builder.zig");

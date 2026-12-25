@@ -1,5 +1,6 @@
 const std = @import("std");
 const ingot = @import("ingot");
+const constant_time = ingot.analysis.constant_time;
 const ir = ingot.ir;
 const types = ingot.types;
 const verifier = ingot.verifier;
@@ -29,6 +30,7 @@ const Command = enum {
     from_qbe,
     dump,
     explain,
+    check_ct,
 };
 
 pub fn main(init: std.process.Init) !void {
@@ -63,6 +65,7 @@ fn run(init: std.process.Init) !void {
         .from_qbe => try cmdFromQbe(init, args[2..]),
         .dump => try cmdDump(init, args[2..]),
         .explain => try cmdExplain(init, args[2..]),
+        .check_ct => try cmdCheckConstantTime(init, args[2..]),
     }
 }
 
@@ -78,6 +81,7 @@ fn parseCommand(s: []const u8) ?Command {
     if (std.mem.eql(u8, s, "from-qbe")) return .from_qbe;
     if (std.mem.eql(u8, s, "dump")) return .dump;
     if (std.mem.eql(u8, s, "explain")) return .explain;
+    if (std.mem.eql(u8, s, "check-ct")) return .check_ct;
     return null;
 }
 
@@ -96,6 +100,7 @@ fn printUsage(io: Io) !void {
         \\    rdi output requires an x86_64 target
         \\    --pic builds ELF objects for shared libraries
         \\    hardening defaults: --no-hardening, --no-cet, --no-bti, --no-pac, --no-stack-protector, --no-stack-clash; enable: --init-locals=zero, --clear-call-clobbered
+        \\  check-ct <file.ig|.igb>
         \\  encode <file.ig> -o <out.igb>
         \\  from-qbe <file.ssa> -o <out.ig|out.igb>
         \\  dump <file.ig|.igb>
@@ -180,6 +185,32 @@ fn cmdVerify(init: std.process.Init, args: []const []const u8) !void {
     const module = try loadModule(init, args[0]);
     defer destroyModuleContext(moduleContext(module));
     try writeStdout(init.io, "ok\n");
+}
+
+fn cmdCheckConstantTime(init: std.process.Init, args: []const []const u8) !void {
+    if (args.len < 1) return error.MissingInput;
+    const module = try loadModule(init, args[0]);
+    defer destroyModuleContext(moduleContext(module));
+
+    var violations: std.ArrayList(constant_time.Violation) = .empty;
+    defer violations.deinit(init.gpa);
+    try constant_time.check(init.gpa, module, &violations);
+    if (violations.items.len == 0) return writeStdout(init.io, "ok\n");
+
+    for (violations.items) |violation| {
+        const loc = violation.loc orelse ir.SourceLoc{};
+        const file = if (loc.file < module.source_files.items.len) module.source_files.items[loc.file] else args[0];
+        var buf: [1024]u8 = undefined;
+        const line = try std.fmt.bufPrint(&buf, "{s}:{d}:{d}: @{s}: {s}\n", .{
+            file,
+            loc.line,
+            loc.column,
+            violation.function.name,
+            violation.rule.message(),
+        });
+        try writeStdout(init.io, line);
+    }
+    return error.SecretLeak;
 }
 
 fn cmdEncode(init: std.process.Init, args: []const []const u8) !void {

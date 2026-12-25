@@ -443,6 +443,8 @@ pub const Parser = struct {
         defer param_names.deinit(self.gpa);
         var param_abis: std.ArrayList(ir.ArgAbi) = .empty;
         defer param_abis.deinit(self.gpa);
+        var secret_params: std.ArrayList(usize) = .empty;
+        defer secret_params.deinit(self.gpa);
         var variadic = false;
 
         if (!self.check(.rparen)) {
@@ -453,6 +455,10 @@ pub const Parser = struct {
                 }
                 const pname = try self.expect(.value);
                 _ = try self.expect(.colon);
+                if (self.peek().kind == .ident and eq(self.peek().text, "secret")) {
+                    self.pos += 1;
+                    try secret_params.append(self.gpa, param_types.items.len);
+                }
                 const pty = try self.parseType();
                 try param_abis.append(self.gpa, try struct_parser_mod.parseArgAbi(self));
                 try param_types.append(self.gpa, pty);
@@ -477,6 +483,7 @@ pub const Parser = struct {
         func.gc_strategy = gc_strategy;
         func.ret_layout = ret_abi.layout;
         func.variadic = variadic;
+        for (secret_params.items) |index| func.params.items[index].secret = true;
         for (func.params.items, param_abis.items) |param, abi| {
             if (abi.layout != null or abi.place != .assigned) param.extra = .{ .param_abi = abi };
         }

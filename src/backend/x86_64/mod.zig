@@ -1,4 +1,5 @@
 const std = @import("std");
+const constant_time = @import("../../analysis/constant_time.zig");
 const abi_args = @import("../../opt/legalize/abi_args.zig");
 const windows_convention = @import("../../opt/legalize/windows_convention.zig");
 const ir = @import("../../ir/mod.zig");
@@ -45,6 +46,7 @@ fn targetVecUnit() ?*const vec_unit.VecUnit {
 
 pub fn compileModule(gpa: std.mem.Allocator, module: *ir.Module, options: CompileOptions) Error!CompiledModule {
     try verifier.verifyModule(gpa, module);
+    try constant_time.enforce(gpa, module);
     const windows = options.hardening.runtime == .windows;
     if (module.lowered_for_windows) |previous| {
         if (previous != windows) return error.Unsupported;

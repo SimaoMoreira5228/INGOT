@@ -5,6 +5,7 @@ test {
     _ = @import("tests/integration/qbe_test.zig");
     _ = @import("tests/integration/qbe_data_test.zig");
     _ = @import("tests/integration/riscv64_e2e_test.zig");
+    _ = @import("tests/unit/analysis/constant_time_test.zig");
     _ = @import("tests/unit/analysis/dominators_test.zig");
     _ = @import("tests/unit/analysis/loops_test.zig");
     _ = @import("tests/unit/analysis/ranges_test.zig");

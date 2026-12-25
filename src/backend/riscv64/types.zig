@@ -19,6 +19,7 @@ pub const DebugLine = object_types.DebugLine;
 pub const CompiledModule = object_types.CompiledModule;
 
 pub const Error = error{
+    SecretLeak,
     Unsupported,
     OutputTooLarge,
     MissingSlot,
