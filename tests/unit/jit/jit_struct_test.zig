@@ -387,3 +387,30 @@ test "an unreachable use does not disturb register allocation" {
     const f: *const fn (i64, i64) callconv(.c) i64 = @ptrCast(@alignCast(jit.lookup("f").?));
     try std.testing.expectEqual(@as(i64, -1189351142), f(1000, 3));
 }
+
+test "a mask goes only when nothing reads the bits it clears" {
+    var ctx = try ir.Context.init(gpa);
+    defer ctx.deinit();
+    const module = try text.parseModule(gpa, &ctx,
+        \\func @unread(%x: i32) -> i8 {
+        \\entry:
+        \\  %m = const.i32 255
+        \\  %a = and.i32 %x, %m
+        \\  %r = trunc.i8 %a
+        \\  ret %r
+        \\}
+        \\func @flagged(%x: i32) -> i8 {
+        \\entry:
+        \\  %m = const.i32 255
+        \\  %a = and.i32 %x, %m
+        \\  %b = add.i32 %a, %a, nsw
+        \\  %r = trunc.i8 %b
+        \\  ret %r
+        \\}
+    );
+    try @import("../../../src/opt/mod.zig").optimizeModule(gpa, module, 2);
+
+    const printed = try text.printModule(gpa, module);
+    defer gpa.free(printed);
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, printed, "and.i32"));
+}
