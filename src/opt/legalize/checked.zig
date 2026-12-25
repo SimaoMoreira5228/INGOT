@@ -223,6 +223,33 @@ fn promotedMulOverflow(
     return .{ .result = result, .overflow = overflow };
 }
 
+// NOTE: an addition overflows when the result's sign differs from both operands' signs, a subtraction when the
+// operands' signs differ and the result's differs from the first.
+fn signedOverflow(
+    l: anytype,
+    op: ir.Op,
+    lhs: *Value,
+    rhs: *Value,
+    result: *Value,
+    bits: u16,
+    loc: ?ir.SourceLoc,
+) Error!*Value {
+    const ty = result.ty;
+    const i1_ty = try l.intType(1);
+    const first = try l.emit(.xor, ty, &.{ lhs, result }, .{}, .none, loc, false);
+    const other = if (op == .add) result else lhs;
+    const second = try l.emit(.xor, ty, &.{ rhs, other }, .{}, .none, loc, false);
+    var both = try l.emit(.and_, ty, &.{ first, second }, .{}, .none, loc, false);
+    const zero = try l.emitConstInt(ty, 0, loc);
+    if (bits == ty.bits) {
+        return l.emit(.icmp, i1_ty, &.{ both, zero }, .{}, .{ .cmp = .slt }, loc, false);
+    }
+
+    const sign = try l.emitConstInt(ty, @as(i128, 1) << @intCast(bits - 1), loc);
+    both = try l.emit(.and_, ty, &.{ both, sign }, .{}, .none, loc, false);
+    return l.emit(.icmp, i1_ty, &.{ both, zero }, .{}, .{ .cmp = .ne }, loc, false);
+}
+
 fn compute(
     l: anytype,
     v: *Value,
@@ -276,21 +303,7 @@ fn compute(
                 overflow = try l.emit(.icmp, i1_ty, &.{ lhs, rhs }, .{}, .{ .cmp = .ult }, loc, false);
             }
         } else {
-            const i64_ty = try l.intType(64);
-            const zero = try l.limbConst(0, loc);
-            const sign_mask = try l.limbConst(@as(u64, 1) << @intCast(bits - 1), loc);
-            const sa_num = try l.emit(.and_, i64_ty, &.{ try toI64(l, lhs, loc), sign_mask }, .{}, .none, loc, false);
-            const sb_num = try l.emit(.and_, i64_ty, &.{ try toI64(l, rhs, loc), sign_mask }, .{}, .none, loc, false);
-            const sr_num = try l.emit(.and_, i64_ty, &.{ try toI64(l, result, loc), sign_mask }, .{}, .none, loc, false);
-            const sa = try l.emit(.icmp, i1_ty, &.{ sa_num, zero }, .{}, .{ .cmp = .ne }, loc, false);
-            const sb = try l.emit(.icmp, i1_ty, &.{ sb_num, zero }, .{}, .{ .cmp = .ne }, loc, false);
-            const sr = try l.emit(.icmp, i1_ty, &.{ sr_num, zero }, .{}, .{ .cmp = .ne }, loc, false);
-            const same = try boolNot(l, try boolXor(l, sa, sb, loc), loc);
-            const changed = try boolXor(l, sr, sa, loc);
-            overflow = if (op == .add)
-                try boolAnd(l, same, changed, loc)
-            else
-                try boolAnd(l, try boolXor(l, sa, sb, loc), changed, loc);
+            overflow = try signedOverflow(l, op, lhs, rhs, result, bits, loc);
         }
         return .{
             .result = try l.alloc.dupe(*Value, &.{result}),
