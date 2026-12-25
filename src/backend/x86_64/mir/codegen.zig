@@ -613,7 +613,7 @@ pub fn compileFunction(
     target_config: *const mir_target.Config,
     hardening: ct.HardeningOptions,
 ) Error!FunctionInfo {
-    const conventions = try conventions_emit.analyze(arena, func);
+    var conventions = try conventions_emit.analyze(arena, func);
     const mir_func = try mir_lower.lower(arena, func, &mir_config.lower_config);
     try mir_opt.optimize(arena, mir_func, &mir_config.opt_config);
     if (opt_level >= 1) {
@@ -637,6 +637,7 @@ pub fn compileFunction(
         target_config,
         .{ .opt_level = opt_level, .force_slots = stackmap_pre.forced },
     );
+    try conventions_emit.narrowSaved(arena, &conventions, mir_func, &alloc);
     try conventions_emit.releaseOutgoingRegisters(
         arena,
         conventions,

@@ -69,7 +69,8 @@ fn storeParams(ctx: anytype) !void {
 }
 
 pub fn emitClearCallClobbered(ctx: anytype, preserve_gpr: ?encode.Reg, preserve_xmm: ?u8) !void {
-    const preserved = ctx.conventions.saved;
+    // NOTE: a register left unsaved because it is untouched still belongs to the caller.
+    const preserved = if (ctx.conventions.own) |own| own.preserved else ctx.conventions.saved;
     try hardening.emitClearCallClobbered(ctx, hardening.registerBit(preserve_gpr), hardening.registerBit(preserve_xmm), preserved);
 }
 

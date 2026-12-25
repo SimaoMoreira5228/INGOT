@@ -2,6 +2,7 @@ const std = @import("std");
 const arg_places = @import("../../../mir/arg_places.zig");
 const ir = @import("../../../ir/mod.zig");
 const mir = @import("../../../mir/mod.zig");
+const regalloc = @import("../../../regalloc/mod.zig");
 const encode = @import("x86_64_gen");
 const abi = @import("../abi.zig");
 const custom_calls = @import("../custom_calls.zig");
@@ -30,6 +31,47 @@ const c_saved = [_]abi.Preserved{
     .{ .gpr = .r14 },
     .{ .gpr = .r15 },
 };
+
+// NOTE: only `rsi`, `rdi` and vector registers need a save slot, the others are pushed when allocated.
+fn writesOnlyWhatItAllocates(func: *const mir.Function) bool {
+    if (func.gc_strategy != null) return false;
+    for (func.blocks) |block| {
+        for (block.insts) |inst| {
+            if (inst.op == .call and inst.call_cc != .win64) return false;
+        }
+    }
+    return true;
+}
+
+pub fn narrowSaved(
+    arena: std.mem.Allocator,
+    conventions: *Conventions,
+    func: *const mir.Function,
+    alloc: *const regalloc.Alloc,
+) !void {
+    const own = conventions.own orelse return;
+    if (!own.positional or !writesOnlyWhatItAllocates(func)) return;
+
+    var used_gprs: u32 = 0;
+    var used_fprs: u32 = 0;
+    for (alloc.locations) |location| {
+        switch (location) {
+            .gpr => |id| used_gprs |= @as(u32, 1) << @intCast(id),
+            .fpr => |id| used_fprs |= @as(u32, 1) << @intCast(id),
+            else => {},
+        }
+    }
+
+    var saved: std.ArrayList(abi.Preserved) = .empty;
+    for (own.preserved) |item| {
+        const written = switch (item) {
+            .gpr => |reg| (reg == .rsi or reg == .rdi) and used_gprs & (@as(u32, 1) << @intCast(@backingInt(reg))) != 0,
+            .xmm => |xmm| used_fprs & (@as(u32, 1) << @intCast(xmm)) != 0,
+        };
+        if (written) try saved.append(arena, item);
+    }
+    conventions.saved = saved.items;
+}
 
 pub fn supportsSignature(func: *const ir.Function, stack_alignment: u32) bool {
     const name = switch (func.cc) {
