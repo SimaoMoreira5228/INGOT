@@ -89,7 +89,9 @@ pub fn verifyModule(gpa: std.mem.Allocator, module: *Module) Error!void {
         try seen_globals.put(g.name, {});
         if (g.ty.isVoid() or g.ty.isTuple()) return error.InvalidGlobalType;
         if (g.alignment == 0 or !std.math.isPowerOfTwo(g.alignment)) return error.InvalidGlobalType;
-        if (g.is_extern and (g.linkage != .exported or g.visibility != .default)) return error.InvalidLinkage;
+        if (g.is_extern and (g.linkage == .local or g.linkage == .available or g.visibility != .default)) {
+            return error.InvalidLinkage;
+        }
         if (g.linkage == .available or (g.linkage == .local and g.visibility != .default)) return error.InvalidLinkage;
         try verifyGlobalRelocs(g);
         if (g.init) |init| {

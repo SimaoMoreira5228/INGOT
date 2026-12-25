@@ -270,6 +270,7 @@ pub const GlobalInfo = struct {
     name: []const u8,
     linkage: ir.Linkage = .exported,
     visibility: ir.Visibility = .default,
+    is_extern: bool = false,
     thread_local: bool = false,
     relocs: []const ir.GlobalReloc = &.{},
     offset: u32,

@@ -276,6 +276,20 @@ pub fn emitElf64ForArchDebugStackmaps(
     try appendDefinedSymbols(&symbols, &defined, arena, functions, split.globals, tdata_section, .non_locals);
 
     var undefined_symbols = std.StringHashMap(u32).init(arena);
+    for (split.globals) |global| {
+        if (!global.is_extern or global.linkage != .weak) continue;
+        if (undefined_symbols.contains(global.name)) continue;
+        if (symbols.items.len >= std.math.maxInt(u32)) return error.OutputTooLarge;
+        const index: u32 = @intCast(symbols.items.len);
+        try symbols.append(arena, .{
+            .name = global.name,
+            .info = symbols_mod.symbolInfo(.weak, if (global.thread_local) 6 else 0),
+            .shndx = 0,
+            .value = 0,
+            .size = 0,
+        });
+        try undefined_symbols.put(global.name, index);
+    }
     for (relocs, 0..) |reloc, i| {
         if (reloc.anchor != null) continue;
         if (defined.get(reloc.symbol)) |index| {

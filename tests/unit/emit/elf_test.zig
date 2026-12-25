@@ -3,6 +3,7 @@ const elf = @import("../../../src/emit/elf/mod.zig");
 const codegen = @import("../../../src/backend/x86_64/mod.zig");
 const ir = @import("../../../src/ir/mod.zig");
 const ir_text = @import("../../../src/ir/text/mod.zig");
+const verifier = @import("../../../src/ir/verifier.zig");
 const binary = @import("../../../src/ir/binary/mod.zig");
 const jit_mod = @import("../../../src/jit/mod.zig");
 
@@ -375,6 +376,56 @@ test "symbol linkage survives text, binary and the elf symbol table" {
     try std.testing.expect(jit.lookup("hidden") == null);
     try std.testing.expect(jit.lookup("cell") == null);
     try std.testing.expect(jit.lookup("replaceable") != null);
+}
+
+test "undefined weak globals keep weak ELF binding" {
+    const text = [_]u8{ 0xE8, 0, 0, 0, 0 };
+    const relocs = [_]elf.Reloc{
+        .{ .offset = 0, .symbol = "optional_data", .kind = .call32, .addend = -4 },
+    };
+    const bytes = try elf.emitElf64(
+        std.testing.allocator,
+        &text,
+        &.{},
+        &relocs,
+        &.{},
+        &.{.{
+            .name = "optional_data",
+            .linkage = .weak,
+            .is_extern = true,
+            .offset = 0,
+            .size = 0,
+            .alignment = 1,
+        }},
+        &.{},
+    );
+    defer std.testing.allocator.free(bytes);
+
+    const shoff: usize = @intCast(readU64(bytes, 40));
+    const symtab = parseSection(bytes, shoff, 6);
+    const strtab = parseSection(bytes, shoff, symtab.link);
+    const strtab_offset: usize = @intCast(strtab.offset);
+    const count: usize = @intCast(symtab.size / symtab.entsize);
+    var found: ?u32 = null;
+    for (0..count) |index| {
+        const symbol = @as(usize, @intCast(symtab.offset)) + index * 24;
+        const name = symbolName(bytes, strtab_offset, readU32(bytes, symbol));
+        if (!std.mem.eql(u8, name, "optional_data")) continue;
+        try std.testing.expectEqual(@as(u8, 0x20), bytes[symbol + 4]);
+        try std.testing.expectEqual(@as(u16, 0), readU16(bytes, symbol + 6));
+        found = @as(u32, @intCast(index));
+    }
+    const symbol = found orelse return error.TestUnexpectedResult;
+    const rela = parseSection(bytes, shoff, 2);
+    const rela_offset: usize = @intCast(rela.offset);
+    try std.testing.expectEqual(symbol, @as(u32, @intCast(readU64(bytes, rela_offset + 8) >> 32)));
+}
+
+test "extern weak globals pass IR verification" {
+    var ctx = try ir.Context.init(std.testing.allocator);
+    defer ctx.deinit();
+    const module = try ir_text.parseModule(std.testing.allocator, &ctx, "weak extern @optional_data: i64\n");
+    try verifier.verifyModule(std.testing.allocator, module);
 }
 
 test "an extern declaration cannot be local" {

@@ -166,7 +166,21 @@ fn compileGlobals(
     globals: *std.ArrayList(GlobalInfo),
 ) Error!void {
     for (module.globals.items) |global| {
-        if (global.is_extern) continue;
+        if (global.is_extern) {
+            if (global.linkage == .weak) {
+                try globals.append(gpa, .{
+                    .name = global.name,
+                    .linkage = global.linkage,
+                    .visibility = global.visibility,
+                    .is_extern = true,
+                    .thread_local = global.thread_local,
+                    .offset = 0,
+                    .size = 0,
+                    .alignment = global.alignment,
+                });
+            }
+            continue;
+        }
         if (global.ty.isVoid()) return error.Unsupported;
         const is_vector = global.ty.isVector();
         if (is_vector) {
@@ -198,6 +212,7 @@ fn compileGlobals(
             .name = global.name,
             .linkage = global.linkage,
             .visibility = global.visibility,
+            .is_extern = false,
             .thread_local = global.thread_local,
             .relocs = global.relocs,
             .offset = @intCast(offset),

@@ -99,9 +99,13 @@ pub const Jit = struct {
         if (compiled.text.len == 0 and (compiled.functions.len != 0 or compiled.relocs.len != 0)) {
             return error.InvalidModule;
         }
-        if (compiled.data.len == 0 and compiled.globals.len != 0) return error.InvalidModule;
+        var defined_global_count: usize = 0;
+        for (compiled.globals) |global| {
+            if (!global.is_extern) defined_global_count += 1;
+        }
+        if (compiled.data.len == 0 and defined_global_count != 0) return error.InvalidModule;
 
-        const total_symbols = std.math.add(usize, compiled.functions.len, compiled.globals.len) catch return error.OutputTooLarge;
+        const total_symbols = std.math.add(usize, compiled.functions.len, defined_global_count) catch return error.OutputTooLarge;
         const symbol_count = std.math.cast(u32, total_symbols) orelse return error.OutputTooLarge;
         try self.symbols.ensureUnusedCapacity(symbol_count);
         try self.mappings.ensureUnusedCapacity(self.gpa, 2);
@@ -136,6 +140,7 @@ pub const Jit = struct {
 
         // NOTE: mapped code has no thread-local block of its own.
         for (compiled.globals) |global| {
+            if (global.is_extern) continue;
             if (global.thread_local) return error.Unsupported;
         }
 
@@ -193,6 +198,7 @@ pub const Jit = struct {
             self.publish(func.name, func.linkage, text_base + func.offset);
         }
         for (compiled.globals) |global| {
+            if (global.is_extern) continue;
             self.publish(global.name, global.linkage, data_base + global.offset);
         }
         if (text_memory) |memory| self.mappings.appendAssumeCapacity(memory);
@@ -222,6 +228,13 @@ pub const Jit = struct {
         }
         for (globals) |global| {
             if (!std.mem.eql(u8, global.name, name)) continue;
+            if (global.is_extern) {
+                if (self.symbols.get(name)) |address| return address;
+                return self.resolveHostSymbol(name) catch |err| {
+                    if (global.linkage == .weak) return 0;
+                    return err;
+                };
+            }
             if (global.linkage == .weak) {
                 if (self.symbols.get(name)) |address| return address;
             }

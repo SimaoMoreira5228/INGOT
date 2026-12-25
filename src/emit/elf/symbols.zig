@@ -72,6 +72,7 @@ pub fn appendDefinedSymbols(
         });
     }
     for (globals) |global| {
+        if (global.is_extern) continue;
         if ((global.linkage == .local) != (pass == .locals)) continue;
         try appendDefinedSymbol(symbols, defined, arena, .{
             .name = global.name,

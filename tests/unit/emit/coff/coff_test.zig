@@ -426,6 +426,28 @@ test "COFF encodes REL32 addends and rejects invalid input" {
         coff.emitCoff64(std.testing.allocator, &text, &functions, &.{}, &.{}, &globals, &.{}),
     );
 
+    const weak_extern = [_]codegen.GlobalInfo{
+        .{ .name = "optional", .linkage = .weak, .is_extern = true, .offset = 0, .size = 0, .alignment = 1 },
+    };
+    const unused_weak = try coff.emitCoff64(
+        std.testing.allocator,
+        &.{},
+        &.{},
+        &.{},
+        &.{},
+        &weak_extern,
+        &.{},
+    );
+    defer std.testing.allocator.free(unused_weak);
+
+    const weak_reloc = [_]codegen.Reloc{
+        .{ .offset = 0, .symbol = "optional", .kind = .call32, .addend = -4 },
+    };
+    try std.testing.expectError(
+        error.Unsupported,
+        coff.emitCoff64(std.testing.allocator, &.{ 0, 0, 0, 0 }, &.{}, &weak_reloc, &.{}, &weak_extern, &.{}),
+    );
+
     const too_many_relocs = try std.testing.allocator.alloc(codegen.Reloc, 65536);
     defer std.testing.allocator.free(too_many_relocs);
     for (too_many_relocs) |*reloc| {

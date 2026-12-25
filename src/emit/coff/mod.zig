@@ -364,7 +364,26 @@ pub fn emitCoff64ForArch(
 ) Error![]u8 {
     try validateArch(arch);
 
+    var has_weak_extern = false;
     for (globals) |global| {
+        has_weak_extern = has_weak_extern or (global.is_extern and global.linkage == .weak);
+    }
+    if (has_weak_extern) {
+        var referenced = std.StringHashMap(void).init(gpa);
+        defer referenced.deinit();
+        for (relocs) |reloc| try referenced.put(reloc.symbol, {});
+        for (globals) |global| {
+            for (global.relocs) |reloc| try referenced.put(reloc.symbol, {});
+        }
+        for (globals) |global| {
+            if (global.is_extern and global.linkage == .weak and referenced.contains(global.name)) {
+                return error.Unsupported;
+            }
+        }
+    }
+
+    for (globals) |global| {
+        if (global.is_extern) continue;
         if (global.thread_local) return error.Unsupported;
     }
     for (relocs) |reloc| {
@@ -413,6 +432,7 @@ pub fn emitCoff64ForArch(
     }
 
     for (globals) |global| {
+        if (global.is_extern) continue;
         if (symbol_indices.contains(global.name)) return error.DuplicateSymbol;
         const index = try u32Value(symbols.items.len);
         try symbols.append(arena, .{
@@ -427,6 +447,7 @@ pub fn emitCoff64ForArch(
 
     var data_relocs: std.ArrayList(DataReloc) = .empty;
     for (globals) |global| {
+        if (global.is_extern) continue;
         for (global.relocs) |reloc| {
             const offset = try u32Value(@as(usize, global.offset) + reloc.offset);
             if (@as(usize, offset) + 8 > data.len) return error.InvalidRelocation;
