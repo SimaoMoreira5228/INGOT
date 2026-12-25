@@ -193,6 +193,7 @@ const Printer = struct {
 
     fn writeFunction(self: *Printer, func: *ir.Function, indent: usize) !void {
         try self.writeSpaces(indent);
+        try self.writeLinkage(func.linkage);
         try self.write("func");
         try self.writeCallingConvention(func.cc);
         try self.print(" @{s}(", .{func.name});
@@ -613,8 +614,17 @@ const Printer = struct {
         try self.write(")");
     }
 
+    fn writeLinkage(self: *Printer, linkage: ir.Linkage) !void {
+        switch (linkage) {
+            .exported => {},
+            .local => try self.write("local "),
+            .weak => try self.write("weak "),
+        }
+    }
+
     fn writeGlobal(self: *Printer, global: *ir.Global, indent: usize) !void {
         try self.writeSpaces(indent);
+        try self.writeLinkage(global.linkage);
         if (global.is_const) try self.write("const ");
         if (global.is_extern) {
             try self.write("extern ");

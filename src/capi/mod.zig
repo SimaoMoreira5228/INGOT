@@ -124,6 +124,7 @@ pub fn statusFromError(err: anyerror) Status {
             error.InvalidVector,
             error.InvalidSafepoint,
             error.UndefinedGcStrategy,
+            error.InvalidLinkage,
             error.InvalidBarrier,
             => .verify,
             else => .invalid_argument,

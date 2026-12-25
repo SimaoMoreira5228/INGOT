@@ -43,6 +43,7 @@ pub const Error = error{
     InvalidVector,
     InvalidSafepoint,
     UndefinedGcStrategy,
+    InvalidLinkage,
     InvalidBarrier,
     InvalidAliasClass,
     OutOfMemory,
@@ -80,6 +81,7 @@ pub fn verifyModule(gpa: std.mem.Allocator, module: *Module) Error!void {
         try seen_globals.put(g.name, {});
         if (g.ty.isVoid() or g.ty.isTuple()) return error.InvalidGlobalType;
         if (g.alignment == 0 or !std.math.isPowerOfTwo(g.alignment)) return error.InvalidGlobalType;
+        if (g.is_extern and g.linkage != .exported) return error.InvalidLinkage;
         if (g.init) |init| {
             if (init.len > g.ty.sizeBytes()) return error.InvalidGlobalType;
         }

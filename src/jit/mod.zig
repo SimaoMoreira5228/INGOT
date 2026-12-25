@@ -166,13 +166,19 @@ pub const Jit = struct {
         }
 
         for (compiled.functions) |func| {
-            self.symbols.putAssumeCapacity(func.name, text_base + func.offset);
+            self.publish(func.name, func.linkage, text_base + func.offset);
         }
         for (compiled.globals) |global| {
-            self.symbols.putAssumeCapacity(global.name, data_base + global.offset);
+            self.publish(global.name, global.linkage, data_base + global.offset);
         }
         if (text_memory) |memory| self.mappings.appendAssumeCapacity(memory);
         if (data_memory) |memory| self.mappings.appendAssumeCapacity(memory);
+    }
+
+    fn publish(self: *Jit, name: []const u8, linkage: ir.Linkage, address: usize) void {
+        if (linkage == .local) return;
+        if (linkage == .weak and self.symbols.contains(name)) return;
+        self.symbols.putAssumeCapacity(name, address);
     }
 
     fn resolveTarget(
@@ -184,10 +190,18 @@ pub const Jit = struct {
         name: []const u8,
     ) !usize {
         for (functions) |func| {
-            if (std.mem.eql(u8, func.name, name)) return text_base + func.offset;
+            if (!std.mem.eql(u8, func.name, name)) continue;
+            if (func.linkage == .weak) {
+                if (self.symbols.get(name)) |address| return address;
+            }
+            return text_base + func.offset;
         }
         for (globals) |global| {
-            if (std.mem.eql(u8, global.name, name)) return data_base + global.offset;
+            if (!std.mem.eql(u8, global.name, name)) continue;
+            if (global.linkage == .weak) {
+                if (self.symbols.get(name)) |address| return address;
+            }
+            return data_base + global.offset;
         }
         if (self.symbols.get(name)) |address| return address;
         return self.resolveHostSymbol(name);

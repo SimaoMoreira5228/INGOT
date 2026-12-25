@@ -201,6 +201,7 @@ pub fn specializeModule(temp: Allocator, module: *Module, opt_level: u8) !bool {
             const clone_name = try uniqueCloneName(temp, module, callee.name);
             const clone = try module.createFunction(clone_name, callee.cc, &.{}, callee.ret_type);
             try ir_clone.cloneInto(clone, callee);
+            clone.linkage = .local;
             try applyConstants(clone, constants);
             try specs.append(temp, .{
                 .callee = callee,

@@ -14,6 +14,7 @@ pub const FunctionHeader = struct {
     cc: ir.CallingConvention,
     ret_type: *const types.Type,
     gc_strategy: ?[]const u8 = null,
+    linkage: ir.Linkage,
     entry: ?u32,
     next_value_id: u32,
     next_block_id: u32,
@@ -29,6 +30,7 @@ pub fn encodeFunction(
     try encodeCallingConvention(writer, func.cc);
     try writer.writeType(func.ret_type, 0);
     try writer.writeOptionalString(func.gc_strategy);
+    try writer.writeU8(@backingInt(func.linkage));
 
     if (func.entry) |entry| {
         if (entry.func != func) return error.InvalidBlockReference;
@@ -245,6 +247,8 @@ pub fn readFunctionHeader(reader: *format.Reader, ctx: *ir.Context) !FunctionHea
     const cc = try decodeCallingConvention(reader, ctx);
     const ret_type = try format.readType(reader, ctx, 0);
     const gc_strategy = try reader.readOptionalString();
+    const linkage_tag = try reader.readU8();
+    if (linkage_tag > @backingInt(ir.Linkage.weak)) return error.InvalidLinkage;
 
     const entry_tag = try reader.readU8();
     const entry: ?u32 = switch (entry_tag) {
@@ -260,6 +264,7 @@ pub fn readFunctionHeader(reader: *format.Reader, ctx: *ir.Context) !FunctionHea
         .name = name,
         .cc = cc,
         .ret_type = ret_type,
+        .linkage = @fromBackingInt(@intCast(linkage_tag)),
         .gc_strategy = if (gc_strategy) |strategy| try ctx.alloc.dupe(u8, strategy) else null,
         .entry = entry,
         .next_value_id = next_value_id,

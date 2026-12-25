@@ -1,4 +1,5 @@
 const std = @import("std");
+const ir = @import("../../ir/mod.zig");
 const object_types = @import("../types.zig");
 const eh_frame = @import("../dwarf/eh_frame.zig");
 const debug_line_builder = @import("../dwarf/debug_line.zig");
@@ -37,6 +38,60 @@ const symbol_size: usize = 24;
 const rela_size: usize = 24;
 const trap_entry_size: usize = 24;
 const text_section_symbol: u32 = 1;
+
+const SymbolPass = enum { locals, non_locals };
+
+fn symbolInfo(linkage: ir.Linkage, symbol_type: u8) u8 {
+    const binding: u8 = switch (linkage) {
+        .local => 0,
+        .exported => 1,
+        .weak => 2,
+    };
+    return (binding << 4) | symbol_type;
+}
+
+fn appendDefinedSymbol(
+    symbols: *std.ArrayList(ElfSym),
+    defined: *std.StringHashMap(u32),
+    arena: std.mem.Allocator,
+    symbol: ElfSym,
+) !void {
+    if (defined.contains(symbol.name)) return error.DuplicateSymbol;
+    if (symbols.items.len >= std.math.maxInt(u32)) return error.OutputTooLarge;
+    const index: u32 = @intCast(symbols.items.len);
+    try symbols.append(arena, symbol);
+    try defined.put(symbol.name, index);
+}
+
+fn appendDefinedSymbols(
+    symbols: *std.ArrayList(ElfSym),
+    defined: *std.StringHashMap(u32),
+    arena: std.mem.Allocator,
+    functions: []const FunctionInfo,
+    globals: []const GlobalInfo,
+    pass: SymbolPass,
+) !void {
+    for (functions) |func| {
+        if ((func.linkage == .local) != (pass == .locals)) continue;
+        try appendDefinedSymbol(symbols, defined, arena, .{
+            .name = func.name,
+            .info = symbolInfo(func.linkage, 2),
+            .shndx = section_index.text,
+            .value = func.offset,
+            .size = func.size,
+        });
+    }
+    for (globals) |global| {
+        if ((global.linkage == .local) != (pass == .locals)) continue;
+        try appendDefinedSymbol(symbols, defined, arena, .{
+            .name = global.name,
+            .info = symbolInfo(global.linkage, 1),
+            .shndx = section_index.data,
+            .value = global.offset,
+            .size = global.size,
+        });
+    }
+}
 
 const section_index = elf_sections.section_index;
 
@@ -285,35 +340,10 @@ pub fn emitElf64ForArchDebugStackmaps(
             debug_line_symbol = try appendSectionSymbol(&symbols, arena, debug_line_section);
         }
     }
-    const first_global_symbol: u32 = @intCast(symbols.items.len);
-
     var defined = std.StringHashMap(u32).init(arena);
-    for (functions) |func| {
-        if (defined.contains(func.name)) return error.DuplicateSymbol;
-        if (symbols.items.len >= std.math.maxInt(u32)) return error.OutputTooLarge;
-        const index: u32 = @intCast(symbols.items.len);
-        try symbols.append(arena, .{
-            .name = func.name,
-            .info = 0x12,
-            .shndx = section_index.text,
-            .value = func.offset,
-            .size = func.size,
-        });
-        try defined.put(func.name, index);
-    }
-    for (globals) |global| {
-        if (defined.contains(global.name)) return error.DuplicateSymbol;
-        if (symbols.items.len >= std.math.maxInt(u32)) return error.OutputTooLarge;
-        const index: u32 = @intCast(symbols.items.len);
-        try symbols.append(arena, .{
-            .name = global.name,
-            .info = 0x11,
-            .shndx = section_index.data,
-            .value = global.offset,
-            .size = global.size,
-        });
-        try defined.put(global.name, index);
-    }
+    try appendDefinedSymbols(&symbols, &defined, arena, functions, globals, .locals);
+    const first_global_symbol: u32 = @intCast(symbols.items.len);
+    try appendDefinedSymbols(&symbols, &defined, arena, functions, globals, .non_locals);
 
     var undefined_symbols = std.StringHashMap(u32).init(arena);
     for (relocs, 0..) |reloc, i| {

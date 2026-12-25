@@ -1,0 +1,55 @@
+const std = @import("std");
+const capi = @import("mod.zig");
+const ir = @import("../ir/mod.zig");
+
+const Status = capi.Status;
+
+pub const Linkage = enum(c_int) {
+    exported = 0,
+    local = 1,
+    weak = 2,
+    _,
+
+    fn toIr(self: Linkage) ?ir.Linkage {
+        return switch (self) {
+            .exported => .exported,
+            .local => .local,
+            .weak => .weak,
+            _ => null,
+        };
+    }
+};
+
+pub export fn ig_func_set_linkage(func: ?*ir.Function, linkage: Linkage) Status {
+    const f = func orelse return .invalid_argument;
+    f.linkage = linkage.toIr() orelse return .invalid_argument;
+    return .ok;
+}
+
+pub export fn ig_global_set_linkage(global: ?*ir.Global, linkage: Linkage) Status {
+    const g = global orelse return .invalid_argument;
+    g.linkage = linkage.toIr() orelse return .invalid_argument;
+    return .ok;
+}
+
+pub export fn ig_global_set_initializer(global: ?*ir.Global, bytes: ?[*]const u8, len: usize) Status {
+    const g = global orelse return .invalid_argument;
+    const source = bytes orelse return .invalid_argument;
+    if (g.is_extern or len == 0) return .invalid_argument;
+    const owned = g.module.ctx.alloc.dupe(u8, source[0..len]) catch return .out_of_memory;
+    g.init = owned;
+    return .ok;
+}
+
+pub export fn ig_global_set_const(global: ?*ir.Global, is_const: c_int) Status {
+    const g = global orelse return .invalid_argument;
+    g.is_const = is_const != 0;
+    return .ok;
+}
+
+pub export fn ig_global_set_alignment(global: ?*ir.Global, alignment: u32) Status {
+    const g = global orelse return .invalid_argument;
+    if (!std.math.isPowerOfTwo(alignment)) return .invalid_argument;
+    g.alignment = alignment;
+    return .ok;
+}

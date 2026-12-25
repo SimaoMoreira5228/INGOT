@@ -210,6 +210,8 @@ pub const Parser = struct {
         const tok = self.peek();
         if (tok.kind != .ident) return error.UnexpectedToken;
 
+        if (eq(tok.text, "local")) return self.parseLinked(.local);
+        if (eq(tok.text, "weak")) return self.parseLinked(.weak);
         if (eq(tok.text, "func")) return self.parseFunction();
         if (eq(tok.text, "alias")) return self.parseAlias();
         if (eq(tok.text, "callconv")) return self.parseCallConv();
@@ -231,6 +233,21 @@ pub const Parser = struct {
             return error.UnexpectedToken;
         }
         return error.UnexpectedToken;
+    }
+
+    fn parseLinked(self: *Parser, linkage: ir.Linkage) Error!void {
+        self.pos += 1;
+        const function_count = self.module.functions.items.len;
+        const global_count = self.module.globals.items.len;
+        try self.parseTopLevel();
+
+        if (self.module.functions.items.len > function_count) {
+            self.module.functions.items[function_count].linkage = linkage;
+        } else if (self.module.globals.items.len > global_count) {
+            self.module.globals.items[global_count].linkage = linkage;
+        } else {
+            return error.UnexpectedToken;
+        }
     }
 
     pub fn resolveType(self: *Parser, text: []const u8) Error!*const Type {

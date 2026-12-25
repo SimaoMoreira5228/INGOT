@@ -1,4 +1,5 @@
 const std = @import("std");
+const ir = @import("../../ir/mod.zig");
 const object_types = @import("../types.zig");
 
 const Arch = object_types.Arch;
@@ -14,6 +15,7 @@ pub const Error = error{
     OutputTooLarge,
     RelocationArchMismatch,
     UnsupportedArch,
+    Unsupported,
 } || std.mem.Allocator.Error;
 
 const CoffSymbol = struct {
@@ -81,6 +83,15 @@ const image_rel_arm64_addr64: u16 = 0x000E;
 
 const image_sym_class_external: u8 = 2;
 const image_sym_class_static: u8 = 3;
+
+// NOTE: COFF weak symbols need an auxiliary record naming a fallback, which is not written yet.
+fn storageClass(linkage: ir.Linkage) error{Unsupported}!u8 {
+    return switch (linkage) {
+        .exported => image_sym_class_external,
+        .local => image_sym_class_static,
+        .weak => error.Unsupported,
+    };
+}
 const image_sym_type_function: u16 = 0x20;
 
 fn addSize(a: usize, b: usize) Error!usize {
@@ -362,7 +373,7 @@ pub fn emitCoff64ForArch(
             .value = func.offset,
             .section = section_text,
             .sym_type = image_sym_type_function,
-            .storage_class = image_sym_class_external,
+            .storage_class = try storageClass(func.linkage),
         });
         try symbol_indices.put(func.name, index);
     }
@@ -375,7 +386,7 @@ pub fn emitCoff64ForArch(
             .value = global.offset,
             .section = section_data,
             .sym_type = 0,
-            .storage_class = image_sym_class_external,
+            .storage_class = try storageClass(global.linkage),
         });
         try symbol_indices.put(global.name, index);
     }

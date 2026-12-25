@@ -397,6 +397,7 @@ pub const Function = struct {
     module: *Module,
     name: []const u8,
     cc: CallingConvention = .c,
+    linkage: Linkage = .exported,
     gc_strategy: ?[]const u8 = null,
     ret_type: *const Type,
     params: std.ArrayList(*Value) = .empty,
@@ -520,6 +521,12 @@ fn replaceInArgs(args: []?*Value, old: *Value, new: *Value) void {
     }
 }
 
+pub const Linkage = enum(u8) {
+    exported,
+    local,
+    weak,
+};
+
 pub const Global = struct {
     id: u32,
     module: *Module,
@@ -527,6 +534,7 @@ pub const Global = struct {
     ty: *const Type,
     is_extern: bool = false,
     is_const: bool = false,
+    linkage: Linkage = .exported,
     alignment: u32 = 1,
     init: ?[]const u8 = null,
 };

@@ -1,4 +1,5 @@
 const std = @import("std");
+const ir = @import("../ir/mod.zig");
 const builtin = @import("builtin");
 
 pub const Arch = enum {
@@ -117,6 +118,7 @@ pub const UnwindInfo = struct {
 
 pub const FunctionInfo = struct {
     name: []const u8,
+    linkage: ir.Linkage = .exported,
     offset: u32,
     size: u32,
     unwind: UnwindInfo = .{},
@@ -221,6 +223,7 @@ pub const Reloc = struct {
 
 pub const GlobalInfo = struct {
     name: []const u8,
+    linkage: ir.Linkage = .exported,
     offset: u32,
     size: u32,
     alignment: u32,

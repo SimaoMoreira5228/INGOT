@@ -86,7 +86,9 @@ pub fn compileModule(gpa: std.mem.Allocator, module: *ir.Module, options: Compil
             &mir_config.target_config,
             options.hardening,
         );
-        try functions.append(gpa, info);
+        var linked = info;
+        linked.linkage = func.linkage;
+        try functions.append(gpa, linked);
     }
 
     var data: std.ArrayList(u8) = .empty;
@@ -179,6 +181,7 @@ fn compileGlobals(
         }
         try globals.append(gpa, .{
             .name = global.name,
+            .linkage = global.linkage,
             .offset = @intCast(offset),
             .size = @intCast(size),
             .alignment = alignment,

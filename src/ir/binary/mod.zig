@@ -154,6 +154,7 @@ fn encodeGlobals(writer: *format.Writer, module: *ir.Module) !void {
         var flags: u8 = 0;
         if (global.is_extern) flags |= 1;
         if (global.is_const) flags |= 2;
+        flags |= @as(u8, @backingInt(global.linkage)) << 2;
         try writer.writeU8(flags);
 
         try writer.writeU32(global.alignment);
@@ -266,7 +267,8 @@ fn decodeGlobals(
         const ty = try format.readType(reader, ctx, 0);
 
         const flags = try reader.readU8();
-        if ((flags & ~@as(u8, 3)) != 0) return error.InvalidGlobalFlags;
+        const linkage_tag = flags >> 2;
+        if (linkage_tag > @backingInt(ir.Linkage.weak)) return error.InvalidGlobalFlags;
         const alignment = try reader.readU32();
 
         const init_tag = try reader.readU8();
@@ -282,6 +284,7 @@ fn decodeGlobals(
         const global = try module.createGlobal(name, ty, (flags & 1) != 0);
         global.id = global_id;
         global.is_const = (flags & 2) != 0;
+        global.linkage = @fromBackingInt(@intCast(linkage_tag));
         global.alignment = alignment;
         global.init = init;
     }
@@ -309,6 +312,7 @@ fn decodeFunctions(
         func.next_value_id = header.next_value_id;
         func.next_block_id = header.next_block_id;
         func.gc_strategy = header.gc_strategy;
+        func.linkage = header.linkage;
     }
 
     for (slices, 0..) |slice, index| {

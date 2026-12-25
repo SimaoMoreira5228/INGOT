@@ -241,6 +241,7 @@ fn calleeRejectReason(func: *const Function) ?CalleeReject {
 
 pub fn calleeAllowed(func: *const Function) bool {
     if (func.gc_strategy != null) return false;
+    if (func.linkage == .weak) return false;
     if (!func.cc.isC()) return false;
     if (func.ret_type.isTuple()) return false;
     const entry = func.entry orelse return false;

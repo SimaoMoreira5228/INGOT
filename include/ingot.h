@@ -142,6 +142,18 @@ IG_API ig_global *ig_global_new(ig_module *module, const char *name, ig_type *ty
 IG_API int ig_module_add_source_file(ig_module *module, const char *path);
 IG_API ig_status ig_module_verify(ig_module *module);
 
+typedef enum ig_linkage {
+    IG_LINKAGE_EXPORTED = 0,
+    IG_LINKAGE_LOCAL = 1,
+    IG_LINKAGE_WEAK = 2
+} ig_linkage;
+
+IG_API ig_status ig_func_set_linkage(ig_func *func, ig_linkage linkage);
+IG_API ig_status ig_global_set_linkage(ig_global *global, ig_linkage linkage);
+IG_API ig_status ig_global_set_initializer(ig_global *global, const void *bytes, size_t len);
+IG_API ig_status ig_global_set_const(ig_global *global, int is_const);
+IG_API ig_status ig_global_set_alignment(ig_global *global, uint32_t alignment);
+
 IG_API ig_type *ig_type_void(ig_context *ctx);
 IG_API ig_type *ig_type_int(ig_context *ctx, uint32_t bits);
 IG_API ig_type *ig_type_float(ig_context *ctx, uint32_t bits);

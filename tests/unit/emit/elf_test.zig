@@ -1,6 +1,10 @@
 const std = @import("std");
 const elf = @import("../../../src/emit/elf/mod.zig");
 const codegen = @import("../../../src/backend/x86_64/mod.zig");
+const ir = @import("../../../src/ir/mod.zig");
+const ir_text = @import("../../../src/ir/text/mod.zig");
+const binary = @import("../../../src/ir/binary/mod.zig");
+const jit_mod = @import("../../../src/jit/mod.zig");
 
 const ParsedSection = struct {
     name_off: u32,
@@ -335,4 +339,49 @@ test "ELF emits trap table entries and absolute relocations" {
         try std.testing.expectEqual((@as(u64, 1) << 32) | 1, readU64(bytes, rela_entry + 8));
         try std.testing.expectEqual(@as(i64, trap.offset), readI64(bytes, rela_entry + 16));
     }
+}
+
+test "symbol linkage survives text, binary and the elf symbol table" {
+    var ctx = try ir.Context.init(std.testing.allocator);
+    defer ctx.deinit();
+    const source =
+        \\local global @cell: i64 = 5
+        \\local func @hidden() -> i64 {
+        \\entry:
+        \\  %v = const.i64 1
+        \\  ret %v
+        \\}
+        \\weak func @replaceable() -> i64 {
+        \\entry:
+        \\  %v = const.i64 2
+        \\  ret %v
+        \\}
+    ;
+    const module = try ir_text.parseModule(std.testing.allocator, &ctx, source);
+    const encoded = try binary.encodeModule(std.testing.allocator, module);
+    defer std.testing.allocator.free(encoded);
+    var other = try ir.Context.init(std.testing.allocator);
+    defer other.deinit();
+    const decoded = try binary.decodeModule(std.testing.allocator, &other, encoded);
+    const printed = try ir_text.printModule(std.testing.allocator, decoded);
+    defer std.testing.allocator.free(printed);
+    try std.testing.expect(std.mem.indexOf(u8, printed, "local func @hidden") != null);
+    try std.testing.expect(std.mem.indexOf(u8, printed, "weak func @replaceable") != null);
+    try std.testing.expect(std.mem.indexOf(u8, printed, "local global @cell") != null);
+
+    var jit = jit_mod.Jit.init(std.testing.allocator);
+    defer jit.deinit();
+    try jit.addModule(decoded, .{});
+    try std.testing.expect(jit.lookup("hidden") == null);
+    try std.testing.expect(jit.lookup("cell") == null);
+    try std.testing.expect(jit.lookup("replaceable") != null);
+}
+
+test "an extern declaration cannot be local" {
+    var ctx = try ir.Context.init(std.testing.allocator);
+    defer ctx.deinit();
+    try std.testing.expectError(
+        error.InvalidLinkage,
+        ir_text.parseModule(std.testing.allocator, &ctx, "local extern @x: i64\n"),
+    );
 }
