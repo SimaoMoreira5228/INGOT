@@ -184,7 +184,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
-    for ([_][]const u8{ "crucible/tests/lex_test.zig", "crucible/tests/pp_test.zig" }) |path| {
+    for ([_][]const u8{ "crucible/tests/lex_test.zig", "crucible/tests/pp_test.zig", "crucible/tests/parse_test.zig" }) |path| {
         const tests_mod = b.createModule(.{
             .root_source_file = b.path(path),
             .target = target,
