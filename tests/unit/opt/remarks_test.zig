@@ -127,7 +127,7 @@ const loop_multi_exit_source =
     \\}
 ;
 
-const loop_i8_source =
+const loop_i128_source =
     \\func @kernel(%n: i64, %in: ptr, %out: ptr) -> void {
     \\entry:
     \\  %zero = const.i64 0
@@ -137,10 +137,11 @@ const loop_i8_source =
     \\  %cond = icmp.slt.i64 %i, %n
     \\  brif %cond, body, exit
     \\body:
-    \\  %pin = ptradd %in, %i
-    \\  %v = load.i8 %pin, align 1
-    \\  %pout = ptradd %out, %i
-    \\  store.i8 %pout, %v, align 1
+    \\  %off = shl.i64 %i, 4
+    \\  %pin = ptradd %in, %off
+    \\  %v = load.i128 %pin, align 16
+    \\  %pout = ptradd %out, %off
+    \\  store.i128 %pout, %v, align 16
     \\  br latch
     \\latch:
     \\  %next = add.i64 %i, %one
@@ -174,10 +175,10 @@ test "loop vectorizer emits applied and missed remarks" {
     try expectContains(multi, "legality: loop has multiple exits");
     try expectContains(multi, "hint: rewrite the loop as a single-exit counted loop");
 
-    const unsupported = try explainSource(loop_i8_source, 3, x86Unit(), "vectorized", "@kernel:loop.1");
+    const unsupported = try explainSource(loop_i128_source, 3, x86Unit(), "vectorized", "@kernel:loop.1");
     defer alloc.free(unsupported);
     try expectContains(unsupported, "# loop.1 in @kernel was not vectorized:");
-    try expectContains(unsupported, "legality: unsupported element type i8 for target vector unit sse");
+    try expectContains(unsupported, "legality: unsupported element type i128 for target vector unit sse");
     try expectContains(unsupported, "hint: use an element width supported by the target SIMD unit");
 }
 

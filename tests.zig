@@ -63,6 +63,7 @@ test {
     _ = @import("tests/unit/ir/vector_test.zig");
     _ = @import("tests/unit/jit/jit_call_test.zig");
     _ = @import("tests/unit/jit/jit_callconv_test.zig");
+    _ = @import("tests/unit/jit/jit_vector_lane_test.zig");
     _ = @import("tests/unit/jit/jit_struct_test.zig");
     _ = @import("tests/unit/jit/jit_checked_test.zig");
     _ = @import("tests/unit/jit/jit_float_test.zig");

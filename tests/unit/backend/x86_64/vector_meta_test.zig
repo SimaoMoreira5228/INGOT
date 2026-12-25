@@ -10,12 +10,14 @@ test "x86 generated VecUnit metadata drives vector legality" {
     try std.testing.expectEqualStrings("sse", unit.name);
     try std.testing.expect(!unit.partial);
     try std.testing.expect(!vector_meta.partialVectors());
-    try std.testing.expectEqual(@as(usize, 4), unit.lanes.len);
+    try std.testing.expectEqual(@as(usize, 6), unit.lanes.len);
     try std.testing.expect(encode.vecUnitHasLane(unit, .int, 32));
     try std.testing.expect(encode.vecUnitHasLane(unit, .int, 64));
     try std.testing.expect(encode.vecUnitHasLane(unit, .float, 32));
     try std.testing.expect(encode.vecUnitHasLane(unit, .float, 64));
-    try std.testing.expect(!encode.vecUnitHasLane(unit, .int, 8));
+    try std.testing.expect(encode.vecUnitHasLane(unit, .int, 8));
+    try std.testing.expect(encode.vecUnitHasLane(unit, .int, 16));
+    try std.testing.expect(!encode.vecUnitSupports(unit, "mul", .int, 8));
     try std.testing.expect(encode.vecUnitHasTotalWidth(unit, 64));
     try std.testing.expect(encode.vecUnitHasTotalWidth(unit, 128));
     try std.testing.expect(!encode.vecUnitHasTotalWidth(unit, 256));
@@ -55,7 +57,7 @@ test "x86 generated VecUnit metadata drives vector legality" {
     try std.testing.expect(vector_meta.typeSupported(v2f64));
     try std.testing.expect(!vector_meta.typeSupported(v8i32));
     try std.testing.expect(!vector_meta.typeSupported(v4i64));
-    try std.testing.expect(!vector_meta.typeSupported(v4i16));
+    try std.testing.expect(vector_meta.typeSupported(v4i16));
     try std.testing.expect(vector_meta.opSupported(.add, v4i32));
     try std.testing.expect(vector_meta.opSupported(.fdiv, v4f32));
     try std.testing.expect(!vector_meta.opSupported(.udiv, v4i32));

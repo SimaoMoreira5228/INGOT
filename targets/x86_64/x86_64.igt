@@ -17,13 +17,13 @@ target x86_64 {
   vecunit sse {
     widths: [64 128]
     partial: false
-    lanes: [i32 i64 f32 f64]
-    op add: [i32 i64] cost 1
-    op sub: [i32 i64] cost 1
-    op mul: [i32 i64] cost 5
-    op and: [i32 i64] cost 1
-    op or: [i32 i64] cost 1
-    op xor: [i32 i64] cost 1
+    lanes: [i8 i16 i32 i64 f32 f64]
+    op add: [i8 i16 i32 i64] cost 1
+    op sub: [i8 i16 i32 i64] cost 1
+    op mul: [i16 i32 i64] cost 5
+    op and: [i8 i16 i32 i64] cost 1
+    op or: [i8 i16 i32 i64] cost 1
+    op xor: [i8 i16 i32 i64] cost 1
     op shl: [i32 i64] cost 1
     op lshr: [i32 i64] cost 1
     op ashr: [i32 i64] cost 1
@@ -33,13 +33,13 @@ target x86_64 {
     op fdiv: [f32 f64] cost 10
     op fneg: [f32 f64] cost 1
     op fabs: [f32 f64] cost 1
-    op splat: [i32 i64 f32 f64] cost 1
-    op extract: [i32 i64 f32 f64] cost 1
-    op insert: [i32 i64 f32 f64] cost 1
-    op shuffle: [i32 i64 f32 f64] cost 1
-    op load: [i32 i64 f32 f64] cost 1
-    op store: [i32 i64 f32 f64] cost 1
-    op freeze: [i32 i64 f32 f64] cost 1
+    op splat: [i8 i16 i32 i64 f32 f64] cost 1
+    op extract: [i8 i16 i32 i64 f32 f64] cost 1
+    op insert: [i8 i16 i32 i64 f32 f64] cost 1
+    op shuffle: [i8 i16 i32 i64 f32 f64] cost 1
+    op load: [i8 i16 i32 i64 f32 f64] cost 1
+    op store: [i8 i16 i32 i64 f32 f64] cost 1
+    op freeze: [i8 i16 i32 i64 f32 f64] cost 1
   }
 
   inst MOV64rr(dst: gpr64, src: gpr64) {
@@ -938,6 +938,36 @@ target x86_64 {
     asm: "movd {src}, {dst}"
   }
 
+  inst PADDB(dst: xmm = src1, src2: xmm) {
+    encode: prefix 66 REX 0F FC /r(dst, src2)
+    sched: alu, lat 1
+    pattern: (add.vec.i8 src1 src2) unverified
+    asm: "paddb {src2}, {dst}"
+  }
+  inst PADDW(dst: xmm = src1, src2: xmm) {
+    encode: prefix 66 REX 0F FD /r(dst, src2)
+    sched: alu, lat 1
+    pattern: (add.vec.i16 src1 src2) unverified
+    asm: "paddw {src2}, {dst}"
+  }
+  inst PSUBB(dst: xmm = src1, src2: xmm) {
+    encode: prefix 66 REX 0F F8 /r(dst, src2)
+    sched: alu, lat 1
+    pattern: (sub.vec.i8 src1 src2) unverified
+    asm: "psubb {src2}, {dst}"
+  }
+  inst PSUBW(dst: xmm = src1, src2: xmm) {
+    encode: prefix 66 REX 0F F9 /r(dst, src2)
+    sched: alu, lat 1
+    pattern: (sub.vec.i16 src1 src2) unverified
+    asm: "psubw {src2}, {dst}"
+  }
+  inst PMULLW(dst: xmm = src1, src2: xmm) {
+    encode: prefix 66 REX 0F D5 /r(dst, src2)
+    sched: alu, lat 5
+    pattern: (mul.vec.i16 src1 src2) unverified
+    asm: "pmullw {src2}, {dst}"
+  }
   inst PADDD(dst: xmm = src1, src2: xmm) {
     encode: prefix 66 REX 0F FE /r(dst, src2)
     sched: alu, lat 1

@@ -22,6 +22,14 @@ fn loadVectorFromScratch(ctx: anytype, dst: mir.VReg, offset: i32) !void {
 
 fn memLoadScalar(ctx: anytype, bits: u16, addr: encode.AddrMode) !void {
     switch (bits) {
+        8 => {
+            _ = try mir_isel.requireInst(.MOVZX32m8);
+            try encode.encode_MOVZX32m8(ctx.enc, .rax, addr);
+        },
+        16 => {
+            _ = try mir_isel.requireInst(.MOVZX32m16);
+            try encode.encode_MOVZX32m16(ctx.enc, .rax, addr);
+        },
         32 => {
             _ = try mir_isel.requireInst(.MOV32rm);
             try encode.encode_MOV32rm(ctx.enc, .rax, addr);
@@ -36,6 +44,14 @@ fn memLoadScalar(ctx: anytype, bits: u16, addr: encode.AddrMode) !void {
 
 fn memStoreScalar(ctx: anytype, bits: u16, addr: encode.AddrMode) !void {
     switch (bits) {
+        8 => {
+            _ = try mir_isel.requireInst(.MOV8mr);
+            try encode.encode_MOV8mr(ctx.enc, .rax, addr);
+        },
+        16 => {
+            _ = try mir_isel.requireInst(.MOV16mr);
+            try encode.encode_MOV16mr(ctx.enc, .rax, addr);
+        },
         32 => {
             _ = try mir_isel.requireInst(.MOV32mr);
             try encode.encode_MOV32mr(ctx.enc, .rax, addr);
@@ -62,7 +78,14 @@ pub fn emitSplat(ctx: anytype, inst: mir.Inst) !void {
     const out_xmm = try ctx.xmmLocation(dst) orelse 0;
 
     try ctx.loadRaw(src, .rax);
-    if (inst.ty.bits == 32) {
+    if (inst.ty.bits < 32) {
+        // NOTE: multiplying repeats the lane across 32 bits, which then splat like any other.
+        const narrow = inst.ty.bits == 8;
+        try encode.encode_AND32ri32(ctx.enc, .rax, if (narrow) 0xff else 0xffff);
+        try encode.encode_IMUL32rri(ctx.enc, .rax, .rax, if (narrow) 0x01010101 else 0x00010001);
+        try encode.encode_MOVDGprXmm32(ctx.enc, out_xmm, .rax);
+        try encode.encode_PSHUFD(ctx.enc, out_xmm, out_xmm, 0);
+    } else if (inst.ty.bits == 32) {
         _ = try mir_isel.requireInst(.MOVDGprXmm32);
         try encode.encode_MOVDGprXmm32(ctx.enc, out_xmm, .rax);
         const id = try mir_isel.requireVectorSplat(inst.ty, &.{.PSHUFD});
@@ -296,6 +319,11 @@ fn emitIntBinaryDirect(ctx: anytype, inst: mir.Inst, expected: []const encode.In
 
     const other = try prepareOperands(ctx, lhs, rhs, out_xmm, inst.op != .sub);
     switch (id) {
+        .PADDB => try encode.encode_PADDB(ctx.enc, out_xmm, other),
+        .PADDW => try encode.encode_PADDW(ctx.enc, out_xmm, other),
+        .PSUBB => try encode.encode_PSUBB(ctx.enc, out_xmm, other),
+        .PSUBW => try encode.encode_PSUBW(ctx.enc, out_xmm, other),
+        .PMULLW => try encode.encode_PMULLW(ctx.enc, out_xmm, other),
         .PADDD => try encode.encode_PADDD(ctx.enc, out_xmm, other),
         .PADDQ => try encode.encode_PADDQ(ctx.enc, out_xmm, other),
         .PSUBD => try encode.encode_PSUBD(ctx.enc, out_xmm, other),
@@ -314,18 +342,30 @@ fn emitIntBinaryDirect(ctx: anytype, inst: mir.Inst, expected: []const encode.In
 pub fn emitIntBinary(ctx: anytype, inst: mir.Inst) !void {
     switch (inst.op) {
         .add => {
-            const expected: []const encode.InstId = if (inst.ty.bits == 32) &.{.PADDD} else &.{.PADDQ};
+            const expected: []const encode.InstId = switch (inst.ty.bits) {
+                8 => &.{.PADDB},
+                16 => &.{.PADDW},
+                32 => &.{.PADDD},
+                else => &.{.PADDQ},
+            };
             try emitIntBinaryDirect(ctx, inst, expected);
         },
         .sub => {
-            const expected: []const encode.InstId = if (inst.ty.bits == 32) &.{.PSUBD} else &.{.PSUBQ};
+            const expected: []const encode.InstId = switch (inst.ty.bits) {
+                8 => &.{.PSUBB},
+                16 => &.{.PSUBW},
+                32 => &.{.PSUBD},
+                else => &.{.PSUBQ},
+            };
             try emitIntBinaryDirect(ctx, inst, expected);
         },
         .and_ => try emitIntBinaryDirect(ctx, inst, &.{.PAND}),
         .or_ => try emitIntBinaryDirect(ctx, inst, &.{.POR}),
         .xor => try emitIntBinaryDirect(ctx, inst, &.{.PXOR}),
         .mul => {
-            if (inst.ty.bits == 32) {
+            if (inst.ty.bits == 16) {
+                try emitIntBinaryDirect(ctx, inst, &.{.PMULLW});
+            } else if (inst.ty.bits == 32) {
                 try emitIntBinaryDirect(ctx, inst, &.{.PMULLD});
             } else {
                 try emitIntMul64(ctx, inst);
