@@ -411,6 +411,10 @@ fn cmdCompile(init: std.process.Init, args: []const []const u8) !void {
     }
     if (resolved_format == .rdi and arch != .x86_64) return error.UnsupportedFormatForTarget;
     if (resolved_format == .coff and arch != .x86_64 and arch != .aarch64) return error.UnsupportedFormatForTarget;
+    // TODO: implement the Windows x64 calling convention and drop this warning.
+    if (resolved_format != .elf and arch == .x86_64) {
+        std.debug.print("ingot: warning: functions use the System V calling convention, not Windows x64\n", .{});
+    }
 
     const in_path = input orelse return error.MissingInput;
     const out_path = output orelse return error.MissingOutput;
