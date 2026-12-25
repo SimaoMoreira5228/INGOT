@@ -593,6 +593,7 @@ fn verifyValue(func: *Function, v: *Value) Error!void {
             const scalar = (v.ty.isInt() and (v.ty.bits == 32 or v.ty.bits == 64)) or
                 (v.ty.isFloat() and v.ty.bits == 64) or v.ty.isPtr();
             if (!v.operands[0].ty.isPtr() or !scalar) return error.TypeMismatch;
+            if (v.extra == .param_abi and !v.ty.isPtr()) return error.TypeMismatch;
         },
         .va_area => {
             try expectOperands(v, 0);

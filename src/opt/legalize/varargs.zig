@@ -4,6 +4,7 @@ const types = @import("../../ir/types.zig");
 const edit = @import("../../ir/edit.zig");
 const classify = @import("struct_classify.zig");
 const cursor_mod = @import("cursor.zig");
+const struct_varargs = @import("struct_varargs.zig");
 
 const Value = ir.Value;
 const Cursor = cursor_mod.Cursor;
@@ -167,6 +168,10 @@ fn nextAddress(cursor: *Cursor, arch: ir.TargetArch, list: *Value, is_float: boo
     return address;
 }
 
+fn nextPointerSlot(cursor: *Cursor, arch: ir.TargetArch, list: *Value) Error!*Value {
+    return nextAddress(cursor, arch, list, false);
+}
+
 pub fn lower(func: *ir.Function, arch: ir.TargetArch, named: Registers, found: []const *Value) Error!void {
     const areas: ?SaveAreas = if (func.variadic) try prepare(func, arch, named) else null;
     for (found) |value| {
@@ -175,6 +180,10 @@ pub fn lower(func: *ir.Function, arch: ir.TargetArch, named: Registers, found: [
         const list = value.operands[0];
         if (value.op == .va_start) {
             try lowerStart(&cursor, arch, areas orelse return error.Unsupported, list);
+        } else if (value.extra == .param_abi) {
+            const layout = value.extra.param_abi.layout orelse return error.Unsupported;
+            const copy = try struct_varargs.lower(&cursor, arch, list, layout, nextPointerSlot);
+            func.replaceAllUses(value, copy);
         } else {
             const address = try nextAddress(&cursor, arch, list, value.ty.isFloat());
             const loaded = try cursor.emit(.load, value.ty, &.{address}, .{ .memory = .{} });

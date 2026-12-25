@@ -222,8 +222,10 @@ fn parseInstructionBody(
     }
     if (eq(root, "va_arg")) {
         const ty = try p.resolveType(rest);
+        const abi = try struct_parser.parseArgAbi(p);
         const list = try p.parseOperand();
-        return p.finishValue(func, block, lhs, .va_arg, ty, &.{list}, .{}, .none);
+        const extra: ir.Extra = if (abi.layout != null) .{ .param_abi = abi } else .none;
+        return p.finishValue(func, block, lhs, .va_arg, ty, &.{list}, .{}, extra);
     }
     if (eq(root, "va_area")) {
         const area_ty = try p.ctx.typePtr(0);

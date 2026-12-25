@@ -49,7 +49,7 @@ pub fn wordPart(layout: *const Layout, word: u32) Part {
     return .{ .offset = offset, .bytes = @min(8, layout.size - offset), .is_float = false };
 }
 
-fn systemVParts(layout: *const Layout) ?Parts {
+pub fn systemVParts(layout: *const Layout) ?Parts {
     if (layout.size > 16) return null;
 
     var used = [2]bool{ false, false };
@@ -72,7 +72,7 @@ fn systemVParts(layout: *const Layout) ?Parts {
     return parts;
 }
 
-fn homogeneousFloats(layout: *const Layout) ?Parts {
+pub fn homogeneousFloats(layout: *const Layout) ?Parts {
     const first = layout.fields[0].ty;
     if (!first.isFloat() or (first.bits != 32 and first.bits != 64)) return null;
     for (layout.fields) |field| {

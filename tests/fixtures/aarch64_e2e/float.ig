@@ -378,3 +378,19 @@ entry:
   %r = add.i64 %b, %c
   ret %r
 }
+
+func @sum_triples(%n: i64, ...) -> f32 {
+entry:
+  %ap = alloca.i64 32, align 16
+  va_start %ap
+  %a = va_arg.ptr byval @triple %ap
+  %b = va_arg.ptr byval @triple %ap
+  %c = va_arg.ptr byval @wide %ap
+  %x = load.f32 %a, align 4
+  %y = load.f32 %b, align 4
+  %z = load.i64 %c, align 8
+  %zf = sitofp.f32 %z
+  %s = fadd.f32 %x, %y
+  %r = fadd.f32 %s, %zf
+  ret %r
+}

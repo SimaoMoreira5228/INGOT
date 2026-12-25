@@ -67,6 +67,7 @@ double sum_variadic(int count, ...) {
 extern int64_t add_variadic(int64_t, ...);
 __thread int64_t outside_thread = 100;
 extern int64_t bump_per_thread(void);
+extern float sum_triples(int64_t, ...);
 int main(void) {
     CHECK(f64ops(3.0, 2.0) == 2.0, 1);
     CHECK(f64ops(1.5, 0.5) == 0.5, 2);
@@ -158,6 +159,7 @@ int main(void) {
     if (call_variadic(1.5, 7, 0.25) != 3 + 150.0 + 70.0 + 0.25) return 96;
     if (add_variadic(10, (int64_t)1, 0.0, (int64_t)1, 1.0, (int64_t)1, 2.0, (int64_t)1, 3.0, (int64_t)1, 4.0, (int64_t)1, 5.0, (int64_t)1, 6.0, (int64_t)1, 7.0, (int64_t)1, 8.0, (int64_t)1, 9.0) != 1234567900LL) return 97;
     if (bump_per_thread() != 106 || bump_per_thread() != 107) return 99;
+    if (sum_triples(0, (struct triple){ 1.5f, 0, 0 }, (struct triple){ 2.5f, 0, 0 }, (struct wide){ 8, 0, 0 }) != 12.0f) return 100;
     printf("ok\n");
     return 0;
 }

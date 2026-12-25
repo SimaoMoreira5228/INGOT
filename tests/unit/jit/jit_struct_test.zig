@@ -189,3 +189,38 @@ test "visibility and available linkage round-trip and are checked" {
     const local_hidden = text.parseModule(gpa, &third, "local hidden global @x: i64 = 0");
     try std.testing.expectError(error.InvalidLinkage, local_hidden);
 }
+
+test "a variadic function reads structs passed by a C caller" {
+    if (builtin.cpu.arch != .x86_64 or builtin.os.tag == .windows) return error.SkipZigTest;
+
+    for ([_]u2{ 0, 2 }) |level| {
+        var ctx = try ir.Context.init(gpa);
+        defer ctx.deinit();
+        const module = try text.parseModule(gpa, &ctx,
+            \\struct @mixed size 16 align 8 { i64 0, f64 8 }
+            \\struct @large size 24 align 8 { i64 0, i64 8, i64 16 }
+            \\func @last_fields(%n: i64, ...) -> f64 {
+            \\entry:
+            \\  %ap = alloca.i64 32, align 16
+            \\  va_start %ap
+            \\  %a = va_arg.ptr byval @mixed %ap
+            \\  %b = va_arg.ptr byval @large %ap
+            \\  %eight = const.i64 8
+            \\  %sixteen = const.i64 16
+            \\  %fa = ptradd %a, %eight
+            \\  %fb = ptradd %b, %sixteen
+            \\  %x = load.f64 %fa, align 8
+            \\  %y = load.i64 %fb, align 8
+            \\  %yf = sitofp.f64 %y
+            \\  %r = fadd.f64 %x, %yf
+            \\  ret %r
+            \\}
+        );
+        var jit = Jit.init(gpa);
+        defer jit.deinit();
+        try jit.addModule(module, .{ .opt_level = level });
+        const entry: *const fn (i64, ...) callconv(.c) f64 = @ptrCast(@alignCast(jit.lookup("last_fields").?));
+        const result = entry(2, Mixed{ .a = 1, .b = 2.5 }, Large{ .a = 0, .b = 0, .c = 40 });
+        try std.testing.expectEqual(@as(f64, 42.5), result);
+    }
+}

@@ -135,3 +135,19 @@ pub export fn ig_va_arg(builder: ?*capi.Builder, ty: ?*const types.Type, list: ?
     if (!value.ty.isPtr()) return null;
     return b.fb.vaArg(result, value) catch null;
 }
+
+pub export fn ig_va_arg_struct(
+    builder: ?*capi.Builder,
+    layout: ?*const ir.StructLayout,
+    list: ?*ir.Value,
+) ?*ir.Value {
+    const b = builder orelse return null;
+    const carried = layout orelse return null;
+    const value = list orelse return null;
+    if (!value.ty.isPtr() or !belongsTo(b.fb.func.module, carried)) return null;
+
+    const ptr_ty = b.fb.func.module.ctx.typePtr(0) catch return null;
+    const result = b.fb.vaArg(ptr_ty, value) catch return null;
+    result.extra = .{ .param_abi = .{ .layout = carried } };
+    return result;
+}

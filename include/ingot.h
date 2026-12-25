@@ -366,6 +366,8 @@ IG_API ig_status ig_value_set_alias_scope(ig_value *access, uint32_t scope, ig_s
 IG_API ig_status ig_func_set_variadic(ig_func *func);
 IG_API ig_status ig_va_start(ig_builder *b, ig_value *list);
 IG_API ig_value *ig_va_arg(ig_builder *b, const ig_type *type, ig_value *list);
+/* The result points at a copy that lasts until this instruction runs again. */
+IG_API ig_value *ig_va_arg_struct(ig_builder *b, const ig_struct *layout, ig_value *list);
 /* Marks a call to a variadic function. named_count is how many parameters the callee names. */
 IG_API ig_status ig_call_set_variadic(ig_builder *b, ig_value *call, uint32_t named_count);
 

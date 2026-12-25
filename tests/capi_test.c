@@ -298,6 +298,7 @@ int main(void) {
     assert(list != NULL);
     assert(ig_va_start(logger_builder, list) == IG_OK);
     assert(ig_func_addr(logger_builder, keep) != NULL);
+    assert(ig_va_arg_struct(logger_builder, layout, list) != NULL);
     ig_value *first = ig_va_arg(logger_builder, i64, list);
     assert(first != NULL);
     assert(ig_builder_ret(logger_builder, first) == IG_OK);

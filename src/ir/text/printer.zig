@@ -545,6 +545,7 @@ pub const Printer = struct {
             .va_arg => {
                 try self.write("va_arg.");
                 try self.writeType(value.ty);
+                if (value.extra == .param_abi) try struct_text.writeArgAbi(self, value.extra.param_abi);
                 try self.write(" ");
                 try self.writeOperand(value.operands[0]);
             },
