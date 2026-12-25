@@ -3,7 +3,11 @@ const Printer = @import("printer.zig").Printer;
 
 pub fn writeArgAbi(printer: *Printer, abi: ir.ArgAbi) !void {
     if (abi.layout) |layout| try printer.print(" byval @{s}", .{layout.name});
-    if (abi.on_stack) try printer.write(" onstack");
+    switch (abi.place) {
+        .assigned => {},
+        .stack => try printer.write(" onstack"),
+        .result_register => try printer.write(" inresult"),
+    }
 }
 
 pub fn writeLayout(printer: *Printer, layout: *const ir.StructLayout, indent: usize) !void {

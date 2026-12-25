@@ -292,3 +292,30 @@ entry:
   %d = fmul.f64 %c, %two
   ret %x, %b, %c, %d
 }
+
+struct @triple size 12 align 4 { f32 0, f32 4, f32 8 }
+struct @wide size 24 align 8 { i64 0, i64 8, i64 16 }
+struct @pair size 16 align 8 { i64 0, i64 8 }
+
+func @keep_triple(%s: ptr byval @triple) -> ptr byval @triple {
+entry:
+  ret %s
+}
+
+func @keep_wide(%x: i64, %s: ptr byval @wide) -> ptr byval @wide {
+entry:
+  ret %s
+}
+
+func @late_pair(%a: i64, %b: i64, %c: i64, %d: i64, %e: i64, %f: i64, %g: i64, %s: ptr byval @pair, %t: i64) -> ptr byval @pair {
+entry:
+  ret %s
+}
+
+func @through_structs(%s: ptr byval @wide, %p: ptr byval @pair) -> ptr byval @wide {
+entry:
+  %z = const.i64 0
+  %q = call.ptr byval @pair @late_pair(%z, %z, %z, %z, %z, %z, %z, %p byval @pair, %z)
+  %r = call.ptr byval @wide @keep_wide(%z, %s byval @wide)
+  ret %r
+}

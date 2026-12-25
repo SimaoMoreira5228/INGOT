@@ -220,7 +220,7 @@ pub const Inst = struct {
     nogc: bool = false,
     call_cc: ir.CallingConvention = .c,
     source_loc: ?ir.SourceLoc = null,
-    stack_args: []const bool = &.{},
+    arg_places: []const ir.ArgPlace = &.{},
 
     pub fn isSafepoint(self: *const Inst) bool {
         return self.op.isCallLike() and !self.nogc;
@@ -237,7 +237,7 @@ pub const Function = struct {
     gc_strategy: ?*const ir.gc.Strategy = null,
     ret_ty: MirType,
     ret_arity: u8 = 1,
-    stack_params: []const bool = &.{},
+    param_places: []const ir.ArgPlace = &.{},
     params: []VReg,
     entry: u32,
     blocks: []Block,

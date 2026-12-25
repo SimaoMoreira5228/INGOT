@@ -160,7 +160,7 @@ fn verifyCallStructs(module: *const ir.Module, call: *const Value) !void {
         if (i >= args.len) break;
         const expected: ir.ArgAbi = if (param.extra == .param_abi) param.extra.param_abi else .{};
         const actual: ir.ArgAbi = if (info.args_abi.len != 0) info.args_abi[i] else .{};
-        if (expected.layout != actual.layout or expected.on_stack != actual.on_stack) return error.InvalidCall;
+        if (expected.layout != actual.layout or expected.place != actual.place) return error.InvalidCall;
     }
 }
 

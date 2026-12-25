@@ -230,6 +230,7 @@ fn compileFunction(
             hardening,
         );
     }
+    if (struct_args.needsMirBackend(func)) return error.Unsupported;
 
     var custom: ?abi.Convention = null;
     switch (func.cc) {

@@ -29,7 +29,7 @@ pub fn emitCall(ctx: anytype, inst: mir.Inst) !void {
 
     var stack_pass = arg_places.Assigner.init(&mir_config.target_config);
     for (inst.operands, 0..) |arg, i| {
-        const place = stack_pass.next(ctx.func.vregs[arg].ty.kind == .float, arg_places.forced(inst.stack_args, i));
+        const place = stack_pass.next(ctx.func.vregs[arg].ty.kind == .float, arg_places.markOf(inst.arg_places, i));
         if (place != .stack) continue;
         // NOTE: a tail call would have to write into the caller's own incoming area.
         if (inst.tail) return error.Unsupported;
@@ -44,7 +44,7 @@ pub fn emitCall(ctx: anytype, inst: mir.Inst) !void {
             .int, .ptr, .ref => {},
             else => return error.Unsupported,
         }
-        switch (assigner.next(ty.kind == .float, arg_places.forced(inst.stack_args, i))) {
+        switch (assigner.next(ty.kind == .float, arg_places.markOf(inst.arg_places, i))) {
             .fpr => |index| try ctx.loadFloat(arg, @intCast(index)),
             .gpr => |index| {
                 const reg = int_arg_regs[index];
@@ -52,6 +52,7 @@ pub fn emitCall(ctx: anytype, inst: mir.Inst) !void {
                 try ctx.loadRaw(arg, reg);
             },
             .stack => {},
+            .result_register => try ctx.loadRaw(arg, R.x8),
         }
     }
 

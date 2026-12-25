@@ -653,7 +653,7 @@ fn parseCall(p: *Parser, func: *ir.Function, block: *ir.Block, lhs: ?[]const u8,
             const arg = try p.parseOperand();
             try operands.append(p.gpa, arg);
             const abi = try p.parseArgAbi();
-            marked = marked or abi.layout != null or abi.on_stack;
+            marked = marked or abi.layout != null or abi.place != .assigned;
             try args_abi.append(p.gpa, abi);
             if (!p.match(.comma)) break;
         }

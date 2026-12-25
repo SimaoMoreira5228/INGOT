@@ -43,6 +43,14 @@ extern double many_args(int64_t, double, int64_t, double, int64_t, double, int64
 struct quad { double a, b, c, d; };
 extern struct quad make_quad(double);
 
+struct triple { float a, b, c; };
+struct wide { int64_t a, b, c; };
+struct pair { int64_t a, b; };
+extern struct triple keep_triple(struct triple);
+extern struct wide keep_wide(int64_t, struct wide);
+extern struct pair late_pair(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, struct pair, int64_t);
+extern struct wide through_structs(struct wide, struct pair);
+
 int main(void) {
     CHECK(f64ops(3.0, 2.0) == 2.0, 1);
     CHECK(f64ops(1.5, 0.5) == 0.5, 2);
@@ -123,6 +131,14 @@ int main(void) {
     if (many_args(1, 0.5, 2, 1.5, 3, 2.5, 4, 3.5, 5, 4.5, 6, 5.5, 7, 6.5, 8, 7.5, 9, 8.5, 10, 9.5) != 1555555555.5) return 90;
     struct quad q = make_quad(1.5);
     if (q.a != 1.5 || q.b != 3.0 || q.c != 6.0 || q.d != 12.0) return 91;
+    struct triple three = keep_triple((struct triple){ 1.5f, 2.5f, 3.5f });
+    if (three.a != 1.5f || three.b != 2.5f || three.c != 3.5f) return 92;
+    struct wide large = keep_wide(9, (struct wide){ 1, 2, 3 });
+    if (large.a != 1 || large.b != 2 || large.c != 3) return 93;
+    struct pair split = late_pair(1, 2, 3, 4, 5, 6, 7, (struct pair){ 40, 41 }, 8);
+    if (split.a != 40 || split.b != 41) return 94;
+    struct wide twice = through_structs((struct wide){ 7, 8, 9 }, (struct pair){ 1, 2 });
+    if (twice.a != 7 || twice.b != 8 || twice.c != 9) return 95;
     printf("ok\n");
     return 0;
 }

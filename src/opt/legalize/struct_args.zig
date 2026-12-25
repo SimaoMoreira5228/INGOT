@@ -6,84 +6,12 @@ const edit = @import("../../ir/edit.zig");
 const Type = types.Type;
 const Value = ir.Value;
 const Layout = ir.StructLayout;
+const classify = @import("struct_classify.zig");
+const Part = classify.Part;
+const Parts = classify.Parts;
+const Registers = classify.Registers;
 
 pub const Error = error{Unsupported} || std.mem.Allocator.Error;
-
-const int_registers = 6;
-const float_registers = 8;
-
-const Part = struct {
-    offset: u32,
-    bytes: u32,
-    is_float: bool,
-};
-
-const Parts = struct {
-    items: [2]Part = undefined,
-    len: usize = 0,
-
-    fn slice(self: *const Parts) []const Part {
-        return self.items[0..self.len];
-    }
-};
-
-// NOTE: the System V classification. Null means the struct travels in memory.
-fn classify(layout: *const Layout) ?Parts {
-    if (layout.size > 16) return null;
-
-    var used = [2]bool{ false, false };
-    var integer = [2]bool{ false, false };
-    for (layout.fields) |field| {
-        const bytes = @max(1, (@as(u32, field.ty.bits) + 7) / 8);
-        const width: u32 = if (field.ty.isPtr() or field.ty.isRef()) 8 else bytes;
-        if (field.offset % width != 0) return null;
-
-        const word = field.offset / 8;
-        used[word] = true;
-        if (!field.ty.isFloat()) integer[word] = true;
-    }
-
-    var parts = Parts{};
-    for (used, integer, 0..) |present, is_integer, word| {
-        if (!present) continue;
-        const offset: u32 = @intCast(word * 8);
-        const bytes = @min(8, layout.size - offset);
-        if (!is_integer and bytes != 4 and bytes != 8) return null;
-        parts.items[parts.len] = .{ .offset = offset, .bytes = bytes, .is_float = !is_integer };
-        parts.len += 1;
-    }
-    return parts;
-}
-
-const Registers = struct {
-    ints: usize = 0,
-    floats: usize = 0,
-    stack: usize = 0,
-
-    fn scalar(self: *Registers, ty: *const Type) void {
-        if (ty.isFloat()) {
-            if (self.floats < float_registers) self.floats += 1 else self.stack += 1;
-        } else if (self.ints < int_registers) {
-            self.ints += 1;
-        } else {
-            self.stack += 1;
-        }
-    }
-
-    // NOTE: a struct goes entirely in registers or entirely in memory, and in memory it uses none.
-    fn take(self: *Registers, layout: *const Layout) ?Parts {
-        const parts = classify(layout) orelse return null;
-        var ints: usize = 0;
-        var floats: usize = 0;
-        for (parts.slice()) |part| {
-            if (part.is_float) floats += 1 else ints += 1;
-        }
-        if (self.ints + ints > int_registers or self.floats + floats > float_registers) return null;
-        self.ints += ints;
-        self.floats += floats;
-        return parts;
-    }
-};
 
 const Cursor = struct {
     func: *ir.Function,
@@ -196,29 +124,39 @@ fn newTemporary(func: *ir.Function, layout: *const Layout) Error!*Value {
 const Params = struct {
     list: std.ArrayList(*Value) = .empty,
 
-    fn add(self: *Params, func: *ir.Function, ty: *const Type, on_stack: bool) Error!*Value {
-        const extra: ir.Extra = if (on_stack) .{ .param_abi = .{ .on_stack = true } } else .none;
-        const param = try func.newValue(.param, ty, &.{}, .{}, extra);
+    fn keep(self: *Params, func: *ir.Function, param: *Value, place: ir.ArgPlace) Error!void {
+        param.extra = if (place == .assigned) .none else .{ .param_abi = .{ .place = place } };
         param.param_index = @intCast(self.list.items.len);
         try self.list.append(func.module.ctx.alloc, param);
+    }
+
+    fn add(self: *Params, func: *ir.Function, ty: *const Type, place: ir.ArgPlace) Error!*Value {
+        const param = try func.newValue(.param, ty, &.{}, .{}, .none);
+        try self.keep(func, param, place);
         return param;
     }
 };
 
-fn memoryPart(layout: *const Layout, offset: u32) Part {
-    return .{ .offset = offset, .bytes = @min(8, layout.size - offset), .is_float = false };
+// NOTE: System V hands the result pointer back to the caller, the others do not.
+fn memoryResultType(ctx: *ir.Context, arch: ir.TargetArch) Error!*const Type {
+    if (arch != .x86_64) return ctx.typeVoid() catch return error.OutOfMemory;
+    return ctx.typePtr(0) catch return error.OutOfMemory;
 }
 
-fn lowerParams(func: *ir.Function, hidden: *?*Value) Error!void {
+fn hiddenPlace(registers: *Registers, ty: *const Type) ir.ArgPlace {
+    if (registers.arch == .aarch64) return .result_register;
+    return registers.scalar(ty);
+}
+
+fn lowerParams(func: *ir.Function, arch: ir.TargetArch, hidden: *?*Value) Error!void {
     var params = Params{};
-    var registers = Registers{};
+    var registers = Registers{ .arch = arch };
     const entry = func.entry orelse return error.Unsupported;
 
     if (func.ret_layout) |layout| {
-        if (classify(layout) == null) {
+        if (classify.resultParts(arch, layout) == null) {
             const ptr_ty = func.module.ctx.typePtr(0) catch return error.OutOfMemory;
-            hidden.* = try params.add(func, ptr_ty, false);
-            registers.scalar(ptr_ty);
+            hidden.* = try params.add(func, ptr_ty, hiddenPlace(&registers, ptr_ty));
         }
     }
 
@@ -227,41 +165,53 @@ fn lowerParams(func: *ir.Function, hidden: *?*Value) Error!void {
     for (func.params.items) |param| {
         const layout = if (param.extra == .param_abi) param.extra.param_abi.layout else null;
         const struct_layout = layout orelse {
-            registers.scalar(param.ty);
-            param.param_index = @intCast(params.list.items.len);
-            try params.list.append(func.module.ctx.alloc, param);
+            try params.keep(func, param, registers.scalar(param.ty));
             continue;
         };
+
+        const passing = registers.take(struct_layout);
+        if (passing == .reference) {
+            try params.keep(func, param, registers.scalar(param.ty));
+            continue;
+        }
 
         const temporary = try newTemporary(func, struct_layout);
         var cursor = Cursor{ .func = func, .block = entry, .before = first };
         func.replaceAllUses(param, temporary);
-        if (registers.take(struct_layout)) |parts| {
-            for (parts.slice()) |part| {
-                const scalar = try params.add(func, try cursor.partType(part), false);
-                try cursor.store(temporary, part, scalar);
-            }
-            continue;
-        }
-
-        if (struct_layout.alignment >= 16 and registers.stack % 2 != 0) {
-            _ = try params.add(func, try cursor.intType(8), true);
-            registers.stack += 1;
-        }
-        var offset: u32 = 0;
-        while (offset < struct_layout.size) : (offset += 8) {
-            const part = memoryPart(struct_layout, offset);
-            const scalar = try params.add(func, try cursor.partType(part), true);
-            try cursor.store(temporary, part, scalar);
-            registers.stack += 1;
+        switch (passing) {
+            .parts => |parts| {
+                if (parts.skips_register) _ = try params.add(func, try cursor.intType(8), .assigned);
+                for (parts.slice()) |part| {
+                    const scalar = try params.add(func, try cursor.partType(part), part.place);
+                    try cursor.store(temporary, part, scalar);
+                }
+            },
+            .memory => {
+                if (struct_layout.alignment >= 16 and registers.stack % 2 != 0) {
+                    _ = try params.add(func, try cursor.intType(8), .stack);
+                    registers.stack += 1;
+                }
+                var offset: u32 = 0;
+                while (offset < struct_layout.size) : (offset += 8) {
+                    const part = classify.wordPart(struct_layout, offset / 8);
+                    const scalar = try params.add(func, try cursor.partType(part), .stack);
+                    try cursor.store(temporary, part, scalar);
+                    registers.stack += 1;
+                }
+            },
+            .reference => unreachable,
         }
     }
     func.params = params.list;
 }
 
-fn lowerReturns(func: *ir.Function, hidden: ?*Value) Error!void {
+fn lowerReturns(func: *ir.Function, arch: ir.TargetArch, hidden: ?*Value) Error!void {
     const layout = func.ret_layout orelse return;
-    const parts = classify(layout);
+    const parts = classify.resultParts(arch, layout);
+    const ret_ty = if (parts) |in_registers|
+        try returnType(func.module.ctx, in_registers)
+    else
+        try memoryResultType(func.module.ctx, arch);
 
     for (func.blocks.items) |block| {
         const ret = block.last orelse continue;
@@ -270,29 +220,29 @@ fn lowerReturns(func: *ir.Function, hidden: ?*Value) Error!void {
 
         var cursor = Cursor{ .func = func, .block = block, .before = ret, .loc = ret.source_loc };
         const source = ret.operands[0];
-        var results: [2]*Value = undefined;
-        var count: usize = 1;
+        var results: [classify.max_parts]*Value = undefined;
+        var count: usize = 0;
         if (parts) |in_registers| {
-            count = in_registers.len;
-            for (in_registers.slice(), 0..) |part, i| {
-                results[i] = try cursor.load(source, part);
+            for (in_registers.slice()) |part| {
+                results[count] = try cursor.load(source, part);
+                count += 1;
             }
         } else {
-            results[0] = hidden.?;
             try cursor.copy(hidden.?, source, layout.size);
+            if (!ret_ty.isVoid()) {
+                results[0] = hidden.?;
+                count = 1;
+            }
         }
         ret.operands = try func.module.ctx.alloc.dupe(*Value, results[0..count]);
     }
 
-    func.ret_type = if (parts) |in_registers|
-        try returnType(func.module.ctx, in_registers)
-    else
-        func.module.ctx.typePtr(0) catch return error.OutOfMemory;
+    func.ret_type = ret_ty;
     func.ret_layout = null;
 }
 
 fn returnType(ctx: *ir.Context, parts: Parts) Error!*const Type {
-    var elems: [2]*const Type = undefined;
+    var elems: [classify.max_parts]*const Type = undefined;
     for (parts.slice(), 0..) |part, i| {
         const bits: u16 = @intCast(if (std.math.isPowerOfTwo(part.bytes)) part.bytes * 8 else 64);
         elems[i] = (if (part.is_float) ctx.typeFloat(bits) else ctx.typeInt(bits)) catch return error.OutOfMemory;
@@ -309,70 +259,89 @@ fn usesStructs(info: ir.CallInfo) bool {
     return false;
 }
 
-fn lowerCall(func: *ir.Function, call: *Value) Error!void {
+const Arguments = struct {
+    gpa: std.mem.Allocator,
+    operands: std.ArrayList(*Value) = .empty,
+    marks: std.ArrayList(ir.ArgAbi) = .empty,
+
+    fn add(self: *Arguments, value: *Value, place: ir.ArgPlace) Error!void {
+        try self.operands.append(self.gpa, value);
+        try self.marks.append(self.gpa, .{ .place = place });
+    }
+};
+
+fn lowerArgument(
+    cursor: *Cursor,
+    arguments: *Arguments,
+    registers: *Registers,
+    argument: *Value,
+    layout: *const Layout,
+) Error!void {
+    switch (registers.take(layout)) {
+        .parts => |parts| {
+            if (parts.skips_register) try arguments.add(try cursor.constant(try cursor.intType(8), 0), .assigned);
+            for (parts.slice()) |part| {
+                try arguments.add(try cursor.load(argument, part), part.place);
+            }
+        },
+        .memory => {
+            if (layout.alignment >= 16 and registers.stack % 2 != 0) {
+                try arguments.add(try cursor.constant(try cursor.intType(8), 0), .stack);
+                registers.stack += 1;
+            }
+            var offset: u32 = 0;
+            while (offset < layout.size) : (offset += 8) {
+                try arguments.add(try cursor.load(argument, classify.wordPart(layout, offset / 8)), .stack);
+                registers.stack += 1;
+            }
+        },
+        .reference => {
+            const copy = try newTemporary(cursor.func, layout);
+            try cursor.copy(copy, argument, layout.size);
+            try arguments.add(copy, registers.scalar(copy.ty));
+        },
+    }
+}
+
+fn lowerCall(func: *ir.Function, arch: ir.TargetArch, call: *Value) Error!void {
     const info = call.extra.call;
     if (info.tail or info.cc != .c) return error.Unsupported;
 
     const block = call.block orelse return error.Unsupported;
     var cursor = Cursor{ .func = func, .block = block, .before = call, .loc = call.source_loc };
-    const gpa = func.module.ctx.alloc;
-    var operands: std.ArrayList(*Value) = .empty;
-    var args_abi: std.ArrayList(ir.ArgAbi) = .empty;
-    var registers = Registers{};
+    var arguments = Arguments{ .gpa = func.module.ctx.alloc };
+    var registers = Registers{ .arch = arch };
 
     const first_arg: usize = if (info.callee == .indirect) 1 else 0;
-    if (first_arg == 1) try operands.append(gpa, call.operands[0]);
+    if (first_arg == 1) try arguments.operands.append(arguments.gpa, call.operands[0]);
 
     var result: ?*Value = null;
     var result_parts: ?Parts = null;
+    var ret_ty = call.ty;
     if (info.result_layout) |layout| {
         result = try newTemporary(func, layout);
-        result_parts = classify(layout);
-        if (result_parts == null) {
-            try operands.append(gpa, result.?);
-            try args_abi.append(gpa, .{});
-            registers.scalar(result.?.ty);
+        result_parts = classify.resultParts(arch, layout);
+        if (result_parts) |parts| {
+            ret_ty = try returnType(func.module.ctx, parts);
+        } else {
+            try arguments.add(result.?, hiddenPlace(&registers, result.?.ty));
+            ret_ty = try memoryResultType(func.module.ctx, arch);
         }
     }
 
     for (call.operands[first_arg..], 0..) |argument, i| {
         const layout = if (i < info.args_abi.len) info.args_abi[i].layout else null;
-        const struct_layout = layout orelse {
-            registers.scalar(argument.ty);
-            try operands.append(gpa, argument);
-            try args_abi.append(gpa, .{});
-            continue;
-        };
-
-        if (registers.take(struct_layout)) |parts| {
-            for (parts.slice()) |part| {
-                try operands.append(gpa, try cursor.load(argument, part));
-                try args_abi.append(gpa, .{});
-            }
-            continue;
-        }
-
-        if (struct_layout.alignment >= 16 and registers.stack % 2 != 0) {
-            try operands.append(gpa, try cursor.constant(try cursor.intType(8), 0));
-            try args_abi.append(gpa, .{ .on_stack = true });
-            registers.stack += 1;
-        }
-        var offset: u32 = 0;
-        while (offset < struct_layout.size) : (offset += 8) {
-            try operands.append(gpa, try cursor.load(argument, memoryPart(struct_layout, offset)));
-            try args_abi.append(gpa, .{ .on_stack = true });
-            registers.stack += 1;
+        if (layout) |struct_layout| {
+            try lowerArgument(&cursor, &arguments, &registers, argument, struct_layout);
+        } else {
+            try arguments.add(argument, registers.scalar(argument.ty));
         }
     }
 
     var lowered = info;
-    lowered.args_abi = args_abi.items;
+    lowered.args_abi = arguments.marks.items;
     lowered.result_layout = null;
-    var ret_ty = call.ty;
-    if (result_parts) |parts| {
-        ret_ty = try returnType(func.module.ctx, parts);
-    }
-    const replacement = try cursor.emit(.call, ret_ty, operands.items, .{ .call = lowered });
+    const replacement = try cursor.emit(.call, ret_ty, arguments.operands.items, .{ .call = lowered });
 
     if (result) |temporary| {
         if (result_parts) |parts| {
@@ -400,6 +369,25 @@ fn functionUsesStructs(func: *const ir.Function) bool {
     return false;
 }
 
+// NOTE: the slot-backed emitters know nothing about argument marks or mixed result registers.
+pub fn needsMirBackend(func: *const ir.Function) bool {
+    if (func.ret_type.isTuple()) {
+        for (func.ret_type.elems) |elem| {
+            if (elem.isFloat()) return true;
+        }
+    }
+    for (func.params.items) |param| {
+        if (param.extra == .param_abi) return true;
+    }
+    for (func.blocks.items) |block| {
+        var current = block.first;
+        while (current) |value| : (current = value.next) {
+            if (value.op == .call and value.extra.call.args_abi.len != 0) return true;
+        }
+    }
+    return false;
+}
+
 pub fn lowerModule(module: *ir.Module, arch: ir.TargetArch) Error!void {
     for (module.functions.items) |func| {
         var calls: std.ArrayList(*Value) = .empty;
@@ -413,15 +401,15 @@ pub fn lowerModule(module: *ir.Module, arch: ir.TargetArch) Error!void {
 
         const own = functionUsesStructs(func);
         if (!own and calls.items.len == 0) continue;
-        if (arch != .x86_64 or (own and func.cc != .c)) return error.Unsupported;
+        if (own and func.cc != .c) return error.Unsupported;
 
         for (calls.items) |call| {
-            try lowerCall(func, call);
+            try lowerCall(func, arch, call);
         }
         if (own) {
             var hidden: ?*Value = null;
-            try lowerParams(func, &hidden);
-            try lowerReturns(func, hidden);
+            try lowerParams(func, arch, &hidden);
+            try lowerReturns(func, arch, hidden);
         }
         edit.rebuildPreds(func) catch return error.OutOfMemory;
     }

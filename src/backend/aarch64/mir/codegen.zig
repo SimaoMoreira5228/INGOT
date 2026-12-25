@@ -43,7 +43,7 @@ fn spillParams(self: *Emitter) Error!void {
         if (vreg >= self.func.vregs.len) return error.MissingSlot;
         const ty = self.func.vregs[vreg].ty;
         const location = try self.locationOf(vreg);
-        const place = assigner.next(ty.kind == .float, arg_places.forced(self.func.stack_params, i));
+        const place = assigner.next(ty.kind == .float, arg_places.markOf(self.func.param_places, i));
         if (place == .stack) continue;
         switch (ty.kind) {
             .float => {
@@ -59,7 +59,7 @@ fn spillParams(self: *Emitter) Error!void {
                 }
             },
             .ptr, .ref => {
-                const src = int_arg_regs[place.gpr];
+                const src = if (place == .result_register) R.x8 else int_arg_regs[place.gpr];
                 switch (location) {
                     .gpr => |id| {
                         const dst = try mir_config.regFromId(id);
@@ -73,7 +73,7 @@ fn spillParams(self: *Emitter) Error!void {
                 if (ty.bits != 1 and ty.bits != 8 and ty.bits != 16 and ty.bits != 32 and ty.bits != 64) {
                     return error.Unsupported;
                 }
-                const src = int_arg_regs[place.gpr];
+                const src = if (place == .result_register) R.x8 else int_arg_regs[place.gpr];
                 switch (location) {
                     .gpr => |id| {
                         const dst = try mir_config.regFromId(id);
@@ -95,7 +95,7 @@ fn spillParams(self: *Emitter) Error!void {
     // NOTE: register parameters move first, since loading a stack one may overwrite an argument register.
     var stack_pass = arg_places.Assigner.init(&mir_config.target_config);
     for (self.func.params, 0..) |vreg, i| {
-        const place = stack_pass.next(self.func.vregs[vreg].ty.kind == .float, arg_places.forced(self.func.stack_params, i));
+        const place = stack_pass.next(self.func.vregs[vreg].ty.kind == .float, arg_places.markOf(self.func.param_places, i));
         if (place == .stack) try loadStackParam(self, vreg, place.stack);
     }
 }

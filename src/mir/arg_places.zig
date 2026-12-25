@@ -1,5 +1,6 @@
 const std = @import("std");
 const mir = @import("mod.zig");
+const ir = @import("../ir/mod.zig");
 const target = @import("target.zig");
 
 pub const stack_slot_size = 8;
@@ -8,6 +9,7 @@ pub const Place = union(enum) {
     gpr: usize,
     fpr: usize,
     stack: usize,
+    result_register,
 };
 
 pub const Assigner = struct {
@@ -26,8 +28,9 @@ pub const Assigner = struct {
         };
     }
 
-    pub fn next(self: *Assigner, is_float: bool, on_stack: bool) Place {
-        if (on_stack) {
+    pub fn next(self: *Assigner, is_float: bool, mark: ir.ArgPlace) Place {
+        if (mark == .result_register) return .result_register;
+        if (mark == .stack) {
             self.stack_used += 1;
             return .{ .stack = self.stack_used - 1 };
         }
@@ -44,20 +47,20 @@ pub const Assigner = struct {
     }
 };
 
-pub fn forced(marks: []const bool, index: usize) bool {
-    return index < marks.len and marks[index];
+pub fn markOf(marks: []const ir.ArgPlace, index: usize) ir.ArgPlace {
+    return if (index < marks.len) marks[index] else .assigned;
 }
 
-fn stackCount(func: *const mir.Function, vregs: []const mir.VReg, marks: []const bool, config: *const target.Config) usize {
+fn stackCount(func: *const mir.Function, vregs: []const mir.VReg, marks: []const ir.ArgPlace, config: *const target.Config) usize {
     var assigner = Assigner.init(config);
     for (vregs, 0..) |vreg, i| {
-        _ = assigner.next(func.vregs[vreg].ty.kind == .float, forced(marks, i));
+        _ = assigner.next(func.vregs[vreg].ty.kind == .float, markOf(marks, i));
     }
     return assigner.stack_used;
 }
 
 pub fn hasStackParams(func: *const mir.Function, config: *const target.Config) bool {
-    return stackCount(func, func.params, func.stack_params, config) > 0;
+    return stackCount(func, func.params, func.param_places, config) > 0;
 }
 
 // NOTE: calls find their stack arguments at the stack pointer, so this area sits at the bottom of the frame.
@@ -66,7 +69,7 @@ pub fn outgoingBytes(func: *const mir.Function, config: *const target.Config) u6
     for (func.blocks) |block| {
         for (block.insts) |inst| {
             if (inst.op != .call or inst.call_cc != .c) continue;
-            slots = @max(slots, stackCount(func, inst.operands, inst.stack_args, config));
+            slots = @max(slots, stackCount(func, inst.operands, inst.arg_places, config));
         }
     }
     return std.mem.alignForward(u64, slots * stack_slot_size, 16);

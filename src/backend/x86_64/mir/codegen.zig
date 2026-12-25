@@ -480,7 +480,7 @@ pub const Emitter = struct {
         if (dst >= self.use_counts.len or self.use_counts[dst] != 1) return false;
         if (dst >= self.func.vregs.len) return false;
         if (self.func.vregs[dst].ty.isFloat()) return false;
-        if (next.stack_args.len != 0) return false;
+        if (next.arg_places.len != 0) return false;
         const int_index = callArgIntIndex(self.func, next, dst) orelse return false;
         if (int_index >= 2) return false;
         const arg_reg = int_arg_regs[int_index];

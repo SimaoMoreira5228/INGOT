@@ -13,8 +13,15 @@ pub const StructLayout = struct {
     fields: []const StructField,
 };
 
-// NOTE: `layout` marks a pointer as a struct passed by value. `on_stack` is what ABI lowering leaves behind.
+// NOTE: `result_register` is the dedicated result pointer register, which only AAPCS64 has.
+pub const ArgPlace = enum {
+    assigned,
+    stack,
+    result_register,
+};
+
+// NOTE: `layout` marks a pointer as a struct passed by value. `place` is what ABI lowering leaves behind.
 pub const ArgAbi = struct {
     layout: ?*const StructLayout = null,
-    on_stack: bool = false,
+    place: ArgPlace = .assigned,
 };

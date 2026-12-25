@@ -229,6 +229,7 @@ fn compileFunction(
             hardening,
         );
     }
+    if (struct_args.needsMirBackend(func)) return error.Unsupported;
     if (func.gc_strategy != null) return error.Unsupported;
 
     var custom = try abi.resolveConvention(arena, func);

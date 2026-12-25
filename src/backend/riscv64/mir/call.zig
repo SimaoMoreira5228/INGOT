@@ -297,7 +297,7 @@ pub fn emitCall(ctx: anytype, inst: mir.Inst) !void {
 
     var stack_pass = arg_places.Assigner.init(&mir_config.target_config);
     for (inst.operands, 0..) |arg, i| {
-        const place = stack_pass.next(ctx.func.vregs[arg].ty.kind == .float, arg_places.forced(inst.stack_args, i));
+        const place = stack_pass.next(ctx.func.vregs[arg].ty.kind == .float, arg_places.markOf(inst.arg_places, i));
         if (place != .stack) continue;
         try ctx.loadRaw(arg, R.t0);
         try ctx.storeSlotGpr(R.t0, @intCast(place.stack * arg_places.stack_slot_size));
@@ -311,10 +311,11 @@ pub fn emitCall(ctx: anytype, inst: mir.Inst) !void {
             .int, .ptr, .ref => {},
             else => return error.Unsupported,
         }
-        switch (assigner.next(ty.kind == .float, arg_places.forced(inst.stack_args, i))) {
+        switch (assigner.next(ty.kind == .float, arg_places.markOf(inst.arg_places, i))) {
             .fpr => |index| try ctx.loadFloat(arg, encode.FRegs.fa0 + @as(encode.FReg, @intCast(index))),
             .gpr => |index| try ctx.loadRaw(arg, R.a0 + @as(encode.Reg, @intCast(index))),
             .stack => {},
+            .result_register => return error.Unsupported,
         }
     }
 

@@ -26,7 +26,7 @@ pub fn emitCall(ctx: anytype, inst: mir.Inst) !void {
 
     var stack_pass = arg_places.Assigner.init(&mir_config.target_config);
     for (inst.operands, 0..) |arg, i| {
-        const place = stack_pass.next(ctx.func.vregs[arg].ty.kind == .float, arg_places.forced(inst.stack_args, i));
+        const place = stack_pass.next(ctx.func.vregs[arg].ty.kind == .float, arg_places.markOf(inst.arg_places, i));
         if (place != .stack) continue;
         // NOTE: a tail call would have to write into the caller's own incoming area.
         if (inst.tail) return error.Unsupported;
@@ -41,7 +41,7 @@ pub fn emitCall(ctx: anytype, inst: mir.Inst) !void {
             .int, .ptr, .ref => {},
             else => return error.Unsupported,
         }
-        switch (assigner.next(ty.kind == .float, arg_places.forced(inst.stack_args, i))) {
+        switch (assigner.next(ty.kind == .float, arg_places.markOf(inst.arg_places, i))) {
             .fpr => |index| try ctx.loadFloat(arg, @intCast(index)),
             .gpr => |index| {
                 const reg = int_arg_regs[index];
@@ -49,6 +49,7 @@ pub fn emitCall(ctx: anytype, inst: mir.Inst) !void {
                 try ctx.loadRaw(arg, reg);
             },
             .stack => {},
+            .result_register => return error.Unsupported,
         }
     }
     const float_count = assigner.float_used;
@@ -115,7 +116,7 @@ pub fn storeParams(ctx: anytype) !void {
         if (vreg >= ctx.func.vregs.len) return error.MissingSlot;
         const ty = ctx.func.vregs[vreg].ty;
         const location = try ctx.locationOf(vreg);
-        const place = assigner.next(ty.kind == .float, arg_places.forced(ctx.func.stack_params, i));
+        const place = assigner.next(ty.kind == .float, arg_places.markOf(ctx.func.param_places, i));
         if (place == .stack) continue;
         switch (ty.kind) {
             .float => {
@@ -186,7 +187,7 @@ pub fn storeParams(ctx: anytype) !void {
     // NOTE: register parameters move first, since loading a stack one may overwrite an argument register.
     var stack_pass = arg_places.Assigner.init(&mir_config.target_config);
     for (ctx.func.params, 0..) |vreg, i| {
-        const place = stack_pass.next(ctx.func.vregs[vreg].ty.kind == .float, arg_places.forced(ctx.func.stack_params, i));
+        const place = stack_pass.next(ctx.func.vregs[vreg].ty.kind == .float, arg_places.markOf(ctx.func.param_places, i));
         if (place == .stack) try loadStackParam(ctx, vreg, place.stack);
     }
 }

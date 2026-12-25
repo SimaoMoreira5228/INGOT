@@ -396,7 +396,11 @@ pub const Parser = struct {
             const name = try self.expect(.global);
             abi.layout = self.module.findLayout(name.text) orelse return error.InvalidType;
         }
-        abi.on_stack = self.matchIdent("onstack");
+        if (self.matchIdent("onstack")) {
+            abi.place = .stack;
+        } else if (self.matchIdent("inresult")) {
+            abi.place = .result_register;
+        }
         return abi;
     }
 
@@ -485,7 +489,7 @@ pub const Parser = struct {
         func.gc_strategy = gc_strategy;
         func.ret_layout = ret_abi.layout;
         for (func.params.items, param_abis.items) |param, abi| {
-            if (abi.layout != null or abi.on_stack) param.extra = .{ .param_abi = abi };
+            if (abi.layout != null or abi.place != .assigned) param.extra = .{ .param_abi = abi };
         }
         self.value_map = std.StringHashMap(*ir.Value).init(self.gpa);
         defer self.value_map.deinit();
