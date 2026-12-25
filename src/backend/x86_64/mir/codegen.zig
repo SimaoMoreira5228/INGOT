@@ -65,6 +65,7 @@ pub const Emitter = struct {
     return_type: *const ir.Type,
     current_block: u32 = 0,
     prologue_end: usize = 0,
+    marks: unwind_mod.PrologueMarks = .{},
     fallthrough_block: ?u32 = null,
     jump_targets: []const u32 = &.{},
     override_vreg: ?mir.VReg = null,
@@ -730,6 +731,7 @@ pub fn compileFunction(
         const slot: u32 = @intCast(frame.save_disp + @as(i32, @intCast(index * conventions_emit.save_slot_size)));
         try unwind_mod.addPreserved(&unwind, item, @intCast(unwind.cfa_offset - slot));
     }
+    self.marks.apply(&unwind, start);
     if (recorder.locations) |locations| {
         locations.* = .{
             .values = try mir_debug.collectMirLocations(

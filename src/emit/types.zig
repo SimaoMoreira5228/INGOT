@@ -94,6 +94,9 @@ pub const CompileOptions = struct {
 pub const SavedReg = struct {
     reg: u16 = 0,
     cfa_offset: i32 = 0,
+    // NOTE: where the saving instruction ends within its function, and whether it is a `push`.
+    code_offset: u32 = 0,
+    pushed: bool = false,
 };
 
 pub const max_saved_regs: usize = 64;
@@ -102,6 +105,8 @@ pub const UnwindInfo = struct {
     ra_signed_from: u32 = 0,
     prologue_end: u32 = 0,
     cfa_offset: u32 = 8,
+    frame_size: u32 = 0,
+    alloc_end: u32 = 0,
     saved_regs: [max_saved_regs]SavedReg = std.mem.zeroes([max_saved_regs]SavedReg),
     saved_count: u8 = 0,
 

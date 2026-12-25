@@ -220,8 +220,10 @@ test "object emitter selects COFF for x86_64 and aarch64 and keeps ELF default" 
     );
     defer std.testing.allocator.free(coff_bytes);
     try std.testing.expectEqual(@as(u16, 0x8664), readU16(coff_bytes, 0));
-    try std.testing.expectEqual(@as(u16, 3), readU16(coff_bytes, 2));
+    try std.testing.expectEqual(@as(u16, 5), readU16(coff_bytes, 2));
     try std.testing.expectEqualStrings(".ingot_traps", coffSectionName(coff_bytes, 2));
+    try std.testing.expectEqualStrings(".xdata", coffSectionName(coff_bytes, 3));
+    try std.testing.expectEqualStrings(".pdata", coffSectionName(coff_bytes, 4));
     try std.testing.expect(std.mem.indexOf(u8, coff_bytes, "external_fn") != null);
 
     try std.testing.expectError(error.Unsupported, object.emitObjectBytes(std.testing.allocator, mod, .{}));

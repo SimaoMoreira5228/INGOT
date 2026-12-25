@@ -1,4 +1,5 @@
 const std = @import("std");
+const unwind_x64 = @import("unwind_x64.zig");
 const ir = @import("../../ir/mod.zig");
 const object_types = @import("../types.zig");
 
@@ -37,6 +38,7 @@ const section_count: usize = 3;
 const section_text: u16 = 1;
 const section_data: u16 = 2;
 const section_traps: u16 = 3;
+const section_xdata: u16 = 4;
 const text_section_symbol_index: u32 = 0;
 
 const machine_amd64: u16 = 0x8664;
@@ -64,6 +66,11 @@ const characteristics_text_aarch64: u32 =
     image_scn_mem_read |
     image_scn_align_4bytes;
 
+const characteristics_unwind: u32 =
+    image_scn_cnt_initialized_data |
+    image_scn_mem_read |
+    image_scn_align_4bytes;
+
 const characteristics_data: u32 =
     image_scn_cnt_initialized_data |
     image_scn_mem_read |
@@ -77,6 +84,7 @@ const characteristics_traps: u32 =
 
 const image_rel_amd64_addr64: u16 = 0x0001;
 const image_rel_amd64_rel32: u16 = 0x0004;
+const image_rel_amd64_addr32nb: u16 = 0x0003;
 const image_rel_arm64_branch26: u16 = 0x0003;
 const image_rel_arm64_pagebase_rel21: u16 = 0x0004;
 const image_rel_arm64_pageoffset_12a: u16 = 0x0006;
@@ -382,6 +390,11 @@ pub fn emitCoff64ForArch(
         .storage_class = image_sym_class_static,
     });
 
+    const no_tables = unwind_x64.Tables{};
+    const tables = if (arch == .x86_64) try unwind_x64.build(arena, functions) else no_tables;
+    const unwinds = tables.pdata.items.len != 0;
+    const sections: usize = if (unwinds) section_count + 2 else section_count;
+
     var symbol_indices = std.StringHashMap(u32).init(arena);
     try symbol_indices.put(".text", text_section_symbol_index);
 
@@ -452,6 +465,16 @@ pub fn emitCoff64ForArch(
         reloc_symbol_indices[i] = index;
     }
 
+    const xdata_symbol_index = try u32Value(symbols.items.len);
+    if (unwinds) {
+        try symbols.append(arena, .{
+            .name = ".xdata",
+            .value = 0,
+            .section = section_xdata,
+            .sym_type = 0,
+            .storage_class = image_sym_class_static,
+        });
+    }
     const symbol_count = try u32Value(symbols.items.len);
 
     var strtab: std.ArrayList(u8) = .empty;
@@ -472,7 +495,7 @@ pub fn emitCoff64ForArch(
     const traps_relocs_bytes = try mulSize(traps.len, reloc_entry_size);
     const symtab_bytes = try mulSize(symbols.items.len, symbol_entry_size);
 
-    const headers_end = try addSize(coff_header_size, try mulSize(section_count, section_header_size));
+    const headers_end = try addSize(coff_header_size, try mulSize(sections, section_header_size));
     const text_offset = try alignUp(headers_end, 16);
     const data_offset = try alignUp(try addSize(text_offset, text.len), 16);
     const traps_offset = try alignUp(try addSize(data_offset, data.len), 8);
@@ -480,7 +503,11 @@ pub fn emitCoff64ForArch(
     const traps_relocs_offset = try alignUp(try addSize(text_relocs_offset, text_relocs_bytes), 4);
     const data_relocs_offset = try alignUp(try addSize(traps_relocs_offset, traps_relocs_bytes), 4);
     const data_relocs_bytes = try mulSize(data_relocs.items.len, reloc_entry_size);
-    const symtab_offset = try alignUp(try addSize(data_relocs_offset, data_relocs_bytes), 4);
+    const xdata_offset = try alignUp(try addSize(data_relocs_offset, data_relocs_bytes), 4);
+    const pdata_offset = try alignUp(try addSize(xdata_offset, tables.xdata.items.len), 4);
+    const pdata_relocs_offset = try alignUp(try addSize(pdata_offset, tables.pdata.items.len), 4);
+    const pdata_relocs_bytes = try mulSize(tables.targets.items.len, reloc_entry_size);
+    const symtab_offset = try alignUp(try addSize(pdata_relocs_offset, pdata_relocs_bytes), 4);
     const strtab_offset = try addSize(symtab_offset, symtab_bytes);
     const total_size = try addSize(strtab_offset, strtab.items.len);
 
@@ -496,7 +523,7 @@ pub fn emitCoff64ForArch(
     @memset(out, 0);
 
     putU16(out, 0, try machineFor(arch));
-    putU16(out, 2, @intCast(section_count));
+    putU16(out, 2, @intCast(sections));
     putU32(out, 4, 0);
     putU32(out, 8, symtab_offset_u32);
     putU32(out, 12, symbol_count);
@@ -548,6 +575,17 @@ pub fn emitCoff64ForArch(
         putU16(out, base + 8, try dataRelocType(arch));
     }
 
+    if (unwinds) {
+        @memcpy(out[xdata_offset..][0..tables.xdata.items.len], tables.xdata.items);
+        @memcpy(out[pdata_offset..][0..tables.pdata.items.len], tables.pdata.items);
+        for (tables.targets.items, 0..) |target, i| {
+            const base = pdata_relocs_offset + i * reloc_entry_size;
+            putU32(out, base + 0, @intCast(i * 4));
+            putU32(out, base + 4, if (target == .text) text_section_symbol_index else xdata_symbol_index);
+            putU16(out, base + 8, image_rel_amd64_addr32nb);
+        }
+    }
+
     for (symbols.items, 0..) |symbol, i| {
         writeSymbol(out, symtab_offset + i * symbol_entry_size, symbol);
     }
@@ -591,6 +629,29 @@ pub fn emitCoff64ForArch(
         trap_count,
         characteristics_traps,
     );
+
+    if (unwinds) {
+        writeSectionHeader(
+            out,
+            coff_header_size + 3 * section_header_size,
+            ".xdata",
+            try u32Value(tables.xdata.items.len),
+            try u32Value(xdata_offset),
+            0,
+            0,
+            characteristics_unwind,
+        );
+        writeSectionHeader(
+            out,
+            coff_header_size + 4 * section_header_size,
+            ".pdata",
+            try u32Value(tables.pdata.items.len),
+            try u32Value(pdata_offset),
+            try u32Value(pdata_relocs_offset),
+            try u16Count(tables.targets.items.len),
+            characteristics_unwind,
+        );
+    }
 
     return out;
 }

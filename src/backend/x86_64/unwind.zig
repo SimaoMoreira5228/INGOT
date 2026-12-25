@@ -29,9 +29,32 @@ pub fn buildMirUnwind(
         const reg = try mir_config.regFromId(id);
         push_index += 1;
         try unwind.addSavedReg(dwarfReg(reg), @intCast(8 * (push_index + 1)));
+        unwind.saved_regs[unwind.saved_count - 1].pushed = true;
     }
+    unwind.frame_size = frame_size;
     return unwind;
 }
+
+// NOTE: saves are recorded in the order the unwind entries list their registers.
+pub const PrologueMarks = struct {
+    saves: [@typeInfo(@FieldType(ct.UnwindInfo, "saved_regs")).array.len]u32 = undefined,
+    count: usize = 0,
+    alloc_end: usize = 0,
+
+    pub fn save(self: *PrologueMarks, offset: usize) void {
+        if (self.count >= self.saves.len) return;
+        self.saves[self.count] = @intCast(offset);
+        self.count += 1;
+    }
+
+    pub fn apply(self: *const PrologueMarks, unwind: *ct.UnwindInfo, start: usize) void {
+        const recorded = @min(self.count, unwind.saved_count);
+        for (unwind.saved_regs[0..recorded], self.saves[0..recorded]) |*saved, end| {
+            saved.code_offset = @intCast(end - start);
+        }
+        if (self.alloc_end != 0) unwind.alloc_end = @intCast(self.alloc_end - start);
+    }
+};
 
 pub fn addPreserved(unwind: *ct.UnwindInfo, item: abi.Preserved, offset: i32) !void {
     switch (item) {

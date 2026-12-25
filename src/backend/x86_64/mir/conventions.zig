@@ -152,6 +152,7 @@ pub fn saveRegisters(ctx: anytype) !void {
             .gpr => |reg| try encode.encode_MOV64mr(ctx.enc, reg, .{ .base = .rsp, .disp = disp }),
             .xmm => |xmm| try encode.encode_MOVDQUmr(ctx.enc, xmm, .{ .base = .rsp, .disp = disp }),
         }
+        ctx.marks.save(ctx.enc.len());
     }
 }
 

@@ -33,20 +33,23 @@ pub fn emitFramePrologue(ctx: anytype) !void {
         if (!ctx.alloc.callee_used[i]) continue;
         const reg = try mir_config.regFromId(id);
         try encode.encode_PUSH64r(ctx.enc, reg);
+        ctx.marks.save(ctx.enc.len());
     }
     if (ctx.frame.frame_size > 0) {
-        // NOTE: Windows grows the stack one guard page at a time, so its functions always probe.
+        // NOTE: Windows grows the stack one guard page at a time, so its functions always probe. Its prologues
+        // are limited to 255 bytes, which only the looping probe stays within.
         const windows = if (ctx.conventions.own) |own| own.positional else false;
         const probes = ctx.hardening.stack_clash or windows;
-        if (probes and ctx.frame.frame_size > 4096 and ctx.conventions.own != null) {
+        if (probes and ctx.frame.frame_size > 4096 and ctx.conventions.own != null and !windows) {
             try emitUnrolledStackProbe(ctx, ctx.frame.frame_size);
-        } else if (ctx.hardening.stack_clash and ctx.frame.frame_size > 4096) {
+        } else if (probes and ctx.frame.frame_size > 4096) {
             try hardening.emitStackProbe(ctx, ctx.frame.frame_size, .r11, .r10);
         } else if (ctx.frame.frame_size <= 127) {
             try encode.encode_SUB64ri8(ctx.enc, .rsp, @intCast(ctx.frame.frame_size));
         } else {
             try encode.encode_SUB64ri32(ctx.enc, .rsp, @bitCast(ctx.frame.frame_size));
         }
+        ctx.marks.alloc_end = ctx.enc.len();
     }
 }
 
