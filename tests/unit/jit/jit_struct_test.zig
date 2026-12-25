@@ -523,7 +523,7 @@ test "win64 rejects what has no passing rule yet" {
     var ctx = try ir.Context.init(gpa);
     defer ctx.deinit();
     const parsed = text.parseModule(gpa, &ctx,
-        \\func win64 @wide(%a: i128) -> i64 {
+        \\func win64 @wide(%a: i256) -> i64 {
         \\entry:
         \\  %r = const.i64 1
         \\  ret %r
@@ -608,5 +608,39 @@ test "win64 variadic functions read register and stack arguments alike" {
         const five: i64 = 5;
         const last: f64 = 6.0;
         try std.testing.expectEqual(@as(i64, 123456), six(1, two, three, four, five, last));
+    }
+}
+
+test "win64 passes i128 by address and returns it in a vector register" {
+    if (builtin.cpu.arch != .x86_64 or builtin.os.tag == .windows) return error.SkipZigTest;
+
+    for ([_]u2{ 0, 2 }) |level| {
+        var ctx = try ir.Context.init(gpa);
+        defer ctx.deinit();
+        const module = try text.parseModule(gpa, &ctx,
+            \\func win64 @sum(%x: i128, %y: i128) -> i128 {
+            \\entry:
+            \\  %r = add.i128 %x, %y
+            \\  ret %r
+            \\}
+            \\func @f(%a: i64) -> i64 {
+            \\entry:
+            \\  %w = zext.i128 %a
+            \\  %by = const.i128 64
+            \\  %high = shl.i128 %w, %by
+            \\  %x = or.i128 %high, %w
+            \\  %r = call.i128 win64 @sum(%x, %x)
+            \\  %top = lshr.i128 %r, %by
+            \\  %hi = trunc.i64 %top
+            \\  %lo = trunc.i64 %r
+            \\  %s = add.i64 %hi, %lo
+            \\  ret %s
+            \\}
+        );
+        var jit = Jit.init(gpa);
+        defer jit.deinit();
+        try jit.addModule(module, .{ .opt_level = level });
+        const f: *const fn (i64) callconv(.c) i64 = @ptrCast(@alignCast(jit.lookup("f").?));
+        try std.testing.expectEqual(@as(i64, 28), f(7));
     }
 }

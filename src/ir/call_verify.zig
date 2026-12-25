@@ -49,17 +49,22 @@ pub fn verifyCallStructs(module: *const ir.Module, call: *const Value) !void {
 
 fn isWin64Scalar(ty: *const ir.Type) bool {
     return switch (ty.kind) {
-        .int => ty.bits <= 64,
+        .int => ty.bits <= 64 or ty.bits == 128,
         .ptr, .ref => true,
         .float => ty.bits == 32 or ty.bits == 64,
         else => false,
     };
 }
 
-// TODO: wider integers need their Windows x64 passing rules.
+// NOTE: a vector of two `i64` lanes is how an `i128` result leaves, in `xmm0`.
+fn isWin64Result(ty: *const ir.Type) bool {
+    if (ty.isVoid() or isWin64Scalar(ty)) return true;
+    return ty.kind == .vector and !ty.scalable and ty.lanes == 2 and ty.elem.?.kind == .int and ty.elem.?.bits == 64;
+}
+
 pub fn verifyWin64Function(func: *const Function) !void {
     if (func.cc != .win64) return;
-    if (!func.ret_type.isVoid() and !isWin64Scalar(func.ret_type)) return error.InvalidCallConv;
+    if (!isWin64Result(func.ret_type)) return error.InvalidCallConv;
     for (func.params.items) |param| {
         if (!isWin64Scalar(param.ty)) return error.InvalidCallConv;
         if (param.extra != .param_abi) continue;
@@ -73,7 +78,7 @@ pub fn verifyWin64Call(func: *const Function, call: *const Value) !void {
     if (info.tail and (func.cc == .win64) != (info.cc == .win64)) return error.InvalidCall;
     if (info.cc != .win64) return;
 
-    if (!call.ty.isVoid() and !isWin64Scalar(call.ty)) return error.InvalidCallConv;
+    if (!isWin64Result(call.ty)) return error.InvalidCallConv;
     const args = call.operands[if (info.callee == .indirect) 1 else 0..];
     if (info.tail and args.len > 4) return error.InvalidCall;
     for (args) |arg| {

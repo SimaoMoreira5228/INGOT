@@ -24,6 +24,26 @@ fn wholePart(layout: *const Layout) classify.Part {
     return .{ .offset = 0, .bytes = layout.size, .is_float = false };
 }
 
+pub fn isInt128(ty: *const ir.Type) bool {
+    return ty.kind == .int and ty.bits == 128;
+}
+
+// NOTE: an `i128` is passed by address like a 16 byte struct, and returned in `xmm0` as two lanes.
+const int128_layout = Layout{ .name = "", .size = 16, .alignment = 16, .fields = &.{} };
+
+fn lanesType(cursor: *Cursor) Error!*const ir.Type {
+    const lane = try cursor.intType(8);
+    return cursor.ctx().typeVector(2, lane, false) catch return error.OutOfMemory;
+}
+
+// NOTE: stores a value in one shape and reads it back in another.
+fn reshape(cursor: *Cursor, value: *Value, ty: *const ir.Type) Error!*Value {
+    const slot = try newCopy(cursor.func, &int128_layout);
+    const void_ty = cursor.ctx().typeVoid() catch return error.OutOfMemory;
+    _ = try cursor.emit(.store, void_ty, &.{ slot, value }, .{ .memory = .{} });
+    return cursor.emit(.load, ty, &.{slot}, .{ .memory = .{} });
+}
+
 fn newCopy(func: *ir.Function, layout: *const Layout) Error!*Value {
     var aligned = layout.*;
     aligned.alignment = @max(copy_alignment, layout.alignment);
@@ -44,6 +64,8 @@ pub fn lowerCall(func: *ir.Function, call: *Value) Error!void {
 
     var result: ?*Value = null;
     var ret_ty = call.ty;
+    const wide_result = isInt128(call.ty);
+    if (wide_result) ret_ty = try lanesType(&cursor);
     if (info.result_layout) |layout| {
         result = try newCopy(func, layout);
         if (fitsRegister(layout)) {
@@ -57,7 +79,14 @@ pub fn lowerCall(func: *ir.Function, call: *Value) Error!void {
     for (call.operands[first_arg..], 0..) |argument, i| {
         const layout = if (i < info.args_abi.len) info.args_abi[i].layout else null;
         const struct_layout = layout orelse {
-            try operands.append(gpa, argument);
+            if (!isInt128(argument.ty)) {
+                try operands.append(gpa, argument);
+                continue;
+            }
+            const copy = try newCopy(func, &int128_layout);
+            const void_ty = cursor.ctx().typeVoid() catch return error.OutOfMemory;
+            _ = try cursor.emit(.store, void_ty, &.{ copy, argument }, .{ .memory = .{} });
+            try operands.append(gpa, copy);
             continue;
         };
 
@@ -85,6 +114,8 @@ pub fn lowerCall(func: *ir.Function, call: *Value) Error!void {
             try cursor.store(temporary, wholePart(info.result_layout.?), replacement);
         }
         func.replaceAllUses(call, temporary);
+    } else if (wide_result) {
+        func.replaceAllUses(call, try reshape(&cursor, replacement, call.ty));
     } else {
         func.replaceAllUses(call, replacement);
     }
@@ -115,6 +146,14 @@ pub fn lowerSignature(func: *ir.Function) Error!usize {
         param.extra = .none;
 
         var incoming = param;
+        if (layout == null and isInt128(param.ty)) {
+            var cursor = Cursor{ .func = func, .block = entry, .before = first };
+            const ptr_ty = cursor.ctx().typePtr(0) catch return error.OutOfMemory;
+            incoming = try func.newValue(.param, ptr_ty, &.{}, .{}, .none);
+            const loaded = try func.newValue(.load, param.ty, &.{incoming}, .{}, .{ .memory = .{} });
+            func.replaceAllUses(param, loaded);
+            edit.insertBefore(entry, first.?, loaded);
+        }
         if (layout) |struct_layout| {
             if (fitsRegister(struct_layout)) {
                 const temporary = try newCopy(func, struct_layout);
@@ -132,6 +171,7 @@ pub fn lowerSignature(func: *ir.Function) Error!usize {
     const named = params.items.len;
     if (func.variadic) try homeRegisters(func, entry);
     if (func.ret_layout) |layout| try lowerReturns(func, layout, hidden);
+    if (isInt128(func.ret_type)) try lowerWideReturns(func);
     return named;
 }
 
@@ -192,6 +232,20 @@ pub fn lowerAccesses(func: *ir.Function, named: usize, found: []const *Value) Er
         }
         edit.removeInstruction(block, value);
         edit.removeValue(func, value);
+    }
+}
+
+fn lowerWideReturns(func: *ir.Function) Error!void {
+    const gpa = func.module.ctx.alloc;
+    for (func.blocks.items) |block| {
+        const ret = block.last orelse continue;
+        if (ret.op != .ret) continue;
+        if (ret.operands.len != 1) return error.Unsupported;
+
+        var cursor = Cursor{ .func = func, .block = block, .before = ret, .loc = ret.source_loc };
+        const lanes = try reshape(&cursor, ret.operands[0], try lanesType(&cursor));
+        ret.operands = try gpa.dupe(*Value, &.{lanes});
+        func.ret_type = lanes.ty;
     }
 }
 

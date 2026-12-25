@@ -371,7 +371,8 @@ pub fn valueSupported(v: *const Value, config: *const LowerConfig) bool {
                 }
             } else {
                 if (mirTypeOf(v.ty, config) == null) return false;
-                if (!v.ty.isVoid() and !scalarTypeSupported(v.ty, config)) return false;
+                const vector_result = v.ty.isVector() and info.cc == .win64;
+                if (!v.ty.isVoid() and !vector_result and !scalarTypeSupported(v.ty, config)) return false;
             }
             const args: []const *Value = switch (info.callee) {
                 .indirect => blk: {
@@ -408,7 +409,8 @@ pub fn valueSupported(v: *const Value, config: *const LowerConfig) bool {
             if (!v.ty.isVoid()) return false;
             if (v.operands.len > config.max_int_results + config.max_float_results) return false;
             for (v.operands) |operand| {
-                if (!scalarTypeSupported(operand.ty, config)) return false;
+                // NOTE: `supports` decides which functions may return a vector at all.
+                if (!operand.ty.isVector() and !scalarTypeSupported(operand.ty, config)) return false;
             }
             return true;
         },
@@ -503,7 +505,8 @@ pub fn supports(func: *const Function, config: *const LowerConfig) bool {
         }
     } else {
         if (mirTypeOf(func.ret_type, config) == null) return false;
-        if (func.ret_type.isVector()) return false;
+        // NOTE: only `win64` returns a vector so far.
+        if (func.ret_type.isVector() and func.cc != .win64) return false;
     }
     if (func.entry == null) return false;
     if (func.next_block_id == 0) return false;

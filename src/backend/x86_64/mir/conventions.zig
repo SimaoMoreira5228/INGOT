@@ -285,7 +285,7 @@ pub fn emitCustomCall(ctx: anytype, inst: mir.Inst) !void {
 
     var result_location: abi.ReturnLoc = .void;
     if (inst.ty.kind != .void) {
-        if (inst.ty.kind == .float) {
+        if (inst.ty.kind == .float or inst.ty.isVector()) {
             result_location = .{ .xmm = target.firstReturnXmm() orelse return error.Unsupported };
         } else {
             result_location = .{ .gpr = target.firstReturnGpr() orelse return error.Unsupported };
@@ -336,7 +336,11 @@ pub fn emitCustomCall(ctx: anytype, inst: mir.Inst) !void {
     const dst = inst.dst orelse return error.MissingSlot;
     switch (result_location) {
         .void => return error.Unsupported,
-        .xmm => |xmm| try ctx.storeXmm(dst, xmm),
+        .xmm => |xmm| if (inst.ty.isVector()) {
+            try ctx.storeVector(dst, xmm);
+        } else {
+            try ctx.storeXmm(dst, xmm);
+        },
         .gpr => |reg| {
             if (inst.ty.kind == .int) try ctx.canonicalizeReg(reg, inst.ty.bits);
             try ctx.storeRaw(dst, reg);
@@ -363,7 +367,11 @@ pub fn emitCustomReturn(ctx: anytype, inst: mir.Inst, own: abi.Convention) !void
             },
             .xmm => |xmm| {
                 if (own.isPreservedXmm(xmm)) return error.Unsupported;
-                try ctx.loadFloat(value, xmm);
+                if (ctx.func.ret_ty.isVector()) {
+                    try ctx.loadVector(value, xmm);
+                } else {
+                    try ctx.loadFloat(value, xmm);
+                }
                 preserve_xmm = xmm;
             },
         }

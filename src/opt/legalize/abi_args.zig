@@ -158,7 +158,25 @@ fn returnType(ctx: *ir.Context, parts: Parts) Error!*const Type {
     return ctx.typeTuple(elems[0..parts.len]) catch return error.OutOfMemory;
 }
 
-fn needsLowering(info: ir.CallInfo, arch: ir.TargetArch) bool {
+fn usesInt128(func: *const ir.Function) bool {
+    if (win64_args.isInt128(func.ret_type)) return true;
+    for (func.params.items) |param| {
+        if (win64_args.isInt128(param.ty)) return true;
+    }
+    return false;
+}
+
+fn passesInt128(call: *const Value) bool {
+    if (win64_args.isInt128(call.ty)) return true;
+    for (call.operands) |operand| {
+        if (win64_args.isInt128(operand.ty)) return true;
+    }
+    return false;
+}
+
+fn needsLowering(call: *const Value, arch: ir.TargetArch) bool {
+    const info = call.extra.call;
+    if (info.cc == .win64 and passesInt128(call)) return true;
     if (arch == .riscv64 and info.named_args != null) return true;
     if (info.result_layout != null) return true;
     for (info.args_abi) |abi| {
@@ -313,13 +331,13 @@ pub fn lowerModule(module: *ir.Module, arch: ir.TargetArch) Error!void {
         for (func.blocks.items) |block| {
             var current = block.first;
             while (current) |value| : (current = value.next) {
-                if (value.op == .call and needsLowering(value.extra.call, arch)) try calls.append(gpa, value);
+                if (value.op == .call and needsLowering(value, arch)) try calls.append(gpa, value);
             }
         }
 
         const windows = func.cc == .win64;
         var windows_named: usize = func.params.items.len;
-        if (windows and (functionUsesStructs(func) or func.variadic)) {
+        if (windows and (functionUsesStructs(func) or usesInt128(func) or func.variadic)) {
             if (arch != .x86_64) return error.Unsupported;
             windows_named = try win64_args.lowerSignature(func);
         }

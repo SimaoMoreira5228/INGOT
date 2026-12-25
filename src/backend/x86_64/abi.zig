@@ -53,6 +53,7 @@ pub const Convention = struct {
                 const xmm = self.firstReturnXmm() orelse return error.Unsupported;
                 return .{ .xmm = xmm };
             },
+            .vector => return .{ .xmm = self.firstReturnXmm() orelse return error.Unsupported },
             else => return error.Unsupported,
         }
     }
