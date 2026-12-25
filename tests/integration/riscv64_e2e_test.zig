@@ -194,3 +194,47 @@ test "riscv64 custom conventions and tail calls run under qemu" {
     try runRiscv64Case(tail_ir, tail_harness, 0);
     try runRiscv64Case(tail_ir, tail_harness, 2);
 }
+
+// NOTE: enough values live across a call that the later ones are spilled beyond a 12-bit offset, with the
+// bound of each check being one of them.
+fn farSpillSource(alloc: std.mem.Allocator, count: usize) ![]u8 {
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(alloc);
+
+    try out.appendSlice(alloc,
+        \\func @opaque(%x: i64) -> i64 {
+        \\entry:
+        \\  ret %x
+        \\}
+        \\func @far(%a: i64) -> i64 {
+        \\entry:
+        \\
+    );
+    for (0..count) |index| {
+        try out.print(alloc, "  %k{d} = const.i64 {d}\n", .{ index, index + 1 });
+        try out.print(alloc, "  %v{d} = add.i64 %a, %k{d}\n", .{ index, index });
+    }
+    try out.appendSlice(alloc, "  %s0 = call.i64 @opaque(%a)\n");
+    for (0..count) |index| {
+        try out.print(alloc, "  check.bounds %a, %v{d}, trap 1\n", .{index});
+        try out.print(alloc, "  %s{d} = add.i64 %s{d}, %v{d}\n", .{ index + 1, index, index });
+    }
+    try out.print(alloc, "  ret %s{d}\n}}\n", .{count});
+    return out.toOwnedSlice(alloc);
+}
+
+test "riscv64 spills far from the stack pointer keep other operands intact under qemu" {
+    const source = try farSpillSource(std.testing.allocator, 330);
+    defer std.testing.allocator.free(source);
+    const harness =
+        \\#include <stdio.h>
+        \\long far(long);
+        \\int main(void) {
+        \\    volatile long a = 5;
+        \\    puts(far(a) == 56270 ? "ok" : "wrong");
+        \\    return 0;
+        \\}
+        \\
+    ;
+    try runRiscv64Case(source, harness, 0);
+}

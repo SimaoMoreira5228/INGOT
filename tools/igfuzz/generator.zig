@@ -57,6 +57,10 @@ pub const Val = struct {
     kind: Kind,
 };
 
+// NOTE: kept apart, since a signed subtraction can leave a value that overflows as unsigned.
+const signed_trapping_ops = [_][]const u8{ "add.trap.s", "sub.trap.s", "mul.trap.s" };
+const unsigned_trapping_ops = [_][]const u8{ "add.trap.u", "mul.trap.u" };
+
 const Helper = struct {
     name: []const u8,
     param_count: usize,
@@ -213,7 +217,9 @@ pub const Fn = struct {
     }
 
     fn emitScalarOp(self: *Fn, values: *std.ArrayList(Val)) !void {
-        switch (self.rng.below(12)) {
+        switch (self.rng.below(14)) {
+            12 => try self.emitHeldCheck(values),
+            13 => try self.emitTrappingArithmetic(values),
             0, 1, 2 => try self.emitArithmetic(values),
             3 => try self.emitShift(values),
             4 => try self.emitSafeDivision(values),
@@ -234,6 +240,37 @@ pub const Fn = struct {
         const name = try self.newName();
         try self.print("    {s} = {s}.{s} {s}, {s}\n", .{ name, op, kindName(kind), lhs.name, rhs.name });
         try values.append(self.alloc, .{ .name = name, .kind = kind });
+    }
+
+    // NOTE: the operands are masked so that no check can fail, which makes any trap a miscompile.
+    fn emitMasked(self: *Fn, values: *std.ArrayList(Val), mask: u64) !Val {
+        const value = try self.pickVal(values, .i64);
+        const limit = try self.emitConst(.i64, @intCast(mask), values);
+        const name = try self.newName();
+        try self.print("    {s} = and.i64 {s}, {s}\n", .{ name, value.name, limit.name });
+        return .{ .name = name, .kind = .i64 };
+    }
+
+    fn emitHeldCheck(self: *Fn, values: *std.ArrayList(Val)) !void {
+        const length = @as(u64, 1) << @intCast(1 + self.rng.below(12));
+        const index = try self.emitMasked(values, length - 1);
+        const bound = try self.emitConst(.i64, @intCast(length), values);
+        try self.print("    check.bounds {s}, {s}, trap 1\n", .{ index.name, bound.name });
+        try values.append(self.alloc, index);
+    }
+
+    // NOTE: a run of operations sharing a trap code is what check merging looks for.
+    fn emitTrappingArithmetic(self: *Fn, values: *std.ArrayList(Val)) !void {
+        var total = try self.emitMasked(values, 0xffff);
+        const ops: []const []const u8 = if (self.rng.chance(1, 2)) &signed_trapping_ops else &unsigned_trapping_ops;
+        for (0..1 + self.rng.below(3)) |_| {
+            const operand = try self.emitMasked(values, 0xff);
+            const op = ops[self.rng.below(ops.len)];
+            const name = try self.newName();
+            try self.print("    {s} = {s}.i64 {s}, {s}, trap 2\n", .{ name, op, total.name, operand.name });
+            total = .{ .name = name, .kind = .i64 };
+        }
+        try values.append(self.alloc, total);
     }
 
     fn emitShift(self: *Fn, values: *std.ArrayList(Val)) !void {
@@ -632,6 +669,7 @@ fn generateMain(
     try f.print("    brif {s}, {s}, {s}({s})\n", .{ loop_condition, body_label, exit_label, acc_param });
 
     try f.print("  {s}:\n", .{body_label});
+    if (rng.chance(1, 2)) try f.print("    check.bounds {s}, {s}, trap 3\n", .{ index_param, limit.name });
     const offset_value = try f.newName();
     try f.print("    {s} = shl.i64 {s}, 3\n", .{ offset_value, index_param });
     const element_pointer = try f.newName();

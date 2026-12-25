@@ -183,8 +183,9 @@ pub const Emitter = struct {
         try encode.encode_LDR64rt(self.enc, dst, scratch, 0);
     }
 
+    // NOTE: a load forms a far address in its own destination, so it never disturbs another register.
     pub fn loadSlotGpr(self: *Emitter, dst: encode.Reg, disp: i32) Error!void {
-        try self.loadSlotGprUsing(dst, disp, scratchNot(dst));
+        try self.loadSlotGprUsing(dst, disp, dst);
     }
 
     pub fn storeSlotGprUsing(self: *Emitter, src: encode.Reg, disp: i32, scratch: encode.Reg) Error!void {
@@ -217,7 +218,7 @@ pub const Emitter = struct {
     }
 
     pub fn loadSlotU32(self: *Emitter, dst: encode.Reg, disp: i32) Error!void {
-        try self.loadSlotU32Using(dst, disp, scratchNot(dst));
+        try self.loadSlotU32Using(dst, disp, dst);
     }
 
     pub fn loadSlotFprUsing(
@@ -340,7 +341,7 @@ pub const Emitter = struct {
     }
 
     pub fn loadRaw(self: *Emitter, vreg: mir.VReg, dst: encode.Reg) Error!void {
-        try self.loadRawWithScratch(vreg, dst, scratchNot(dst));
+        try self.loadRawWithScratch(vreg, dst, dst);
     }
 
     pub fn storeRaw(self: *Emitter, vreg: mir.VReg, src: encode.Reg) Error!void {
