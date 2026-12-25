@@ -6,7 +6,7 @@ pub fn build(b: *std.Build) void {
 
     const igrc_mod = b.createModule(.{
         .root_source_file = b.path("tools/igrc/main.zig"),
-        .target = target,
+        .target = b.graph.host,
         .optimize = optimize,
         .link_libc = true,
     });
@@ -28,14 +28,14 @@ pub fn build(b: *std.Build) void {
 
     const igrc_smt_mod = b.createModule(.{
         .root_source_file = b.path("tools/igrc/smt_typed.zig"),
-        .target = target,
+        .target = b.graph.host,
         .optimize = optimize,
         .link_libc = true,
     });
 
     const igtgen_mod = b.createModule(.{
         .root_source_file = b.path("tools/igtgen/main.zig"),
-        .target = target,
+        .target = b.graph.host,
         .optimize = optimize,
         .link_libc = true,
     });
