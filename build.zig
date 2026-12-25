@@ -184,14 +184,16 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
-    const crucible_test_mod = b.createModule(.{
-        .root_source_file = b.path("crucible/tests/lex_test.zig"),
-        .target = target,
-        .optimize = optimize,
-    });
-    crucible_test_mod.addImport("crucible", crucible_mod);
-    const crucible_tests = b.addTest(.{ .root_module = crucible_test_mod });
-    test_step.dependOn(&b.addRunArtifact(crucible_tests).step);
+    for ([_][]const u8{ "crucible/tests/lex_test.zig", "crucible/tests/pp_test.zig" }) |path| {
+        const tests_mod = b.createModule(.{
+            .root_source_file = b.path(path),
+            .target = target,
+            .optimize = optimize,
+        });
+        tests_mod.addImport("crucible", crucible_mod);
+        const crucible_tests = b.addTest(.{ .root_module = tests_mod });
+        test_step.dependOn(&b.addRunArtifact(crucible_tests).step);
+    }
 
     const verify_run = b.addRunArtifact(igrc);
     verify_run.addArg("--smt");
