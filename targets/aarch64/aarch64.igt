@@ -13,29 +13,29 @@ target aarch64 {
   vecunit neon {
     widths: [128]
     partial: false
-    lanes: [i32 i64 f32 f64]
-    op add: [i32 i64] cost 1
-    op sub: [i32 i64] cost 1
-    op mul: [i32 i64] cost 4
-    op and: [i32 i64] cost 1
-    op or: [i32 i64] cost 1
-    op xor: [i32 i64] cost 1
-    op shl: [i32 i64] cost 1
-    op lshr: [i32 i64] cost 2
-    op ashr: [i32 i64] cost 2
+    lanes: [i8 i16 i32 i64 f32 f64]
+    op add: [i8 i16 i32 i64] cost 1
+    op sub: [i8 i16 i32 i64] cost 1
+    op mul: [i8 i16 i32 i64] cost 4
+    op and: [i8 i16 i32 i64] cost 1
+    op or: [i8 i16 i32 i64] cost 1
+    op xor: [i8 i16 i32 i64] cost 1
+    op shl: [i8 i16 i32 i64] cost 1
+    op lshr: [i8 i16 i32 i64] cost 2
+    op ashr: [i8 i16 i32 i64] cost 2
     op fadd: [f32 f64] cost 3
     op fsub: [f32 f64] cost 3
     op fmul: [f32 f64] cost 3
     op fdiv: [f32 f64] cost 10
     op fneg: [f32 f64] cost 1
     op fabs: [f32 f64] cost 1
-    op splat: [i32 i64 f32 f64] cost 1
-    op extract: [i32 i64 f32 f64] cost 1
-    op insert: [i32 i64 f32 f64] cost 1
-    op shuffle: [i32 i64 f32 f64] cost 4
-    op load: [i32 i64 f32 f64] cost 1
-    op store: [i32 i64 f32 f64] cost 1
-    op freeze: [i32 i64 f32 f64] cost 1
+    op splat: [i8 i16 i32 i64 f32 f64] cost 1
+    op extract: [i8 i16 i32 i64 f32 f64] cost 1
+    op insert: [i8 i16 i32 i64 f32 f64] cost 1
+    op shuffle: [i8 i16 i32 i64 f32 f64] cost 4
+    op load: [i8 i16 i32 i64 f32 f64] cost 1
+    op store: [i8 i16 i32 i64 f32 f64] cost 1
+    op freeze: [i8 i16 i32 i64 f32 f64] cost 1
   }
 
   inst NOP() {
@@ -811,6 +811,106 @@ target aarch64 {
     encode: 0xD5033ABF
     sched: mem, lat 1
     asm: "dmb ishst"
+  }
+  inst VADD16B(rd: vec, rn: vec, rm: vec) {
+    encode: 0x4E208400 | rd@0:5 | rn@5:5 | rm@16:5
+    sched: fpu, lat 3
+    asm: "add {rd}.16b, {rn}.16b, {rm}.16b"
+  }
+  inst VSUB16B(rd: vec, rn: vec, rm: vec) {
+    encode: 0x6E208400 | rd@0:5 | rn@5:5 | rm@16:5
+    sched: fpu, lat 3
+    asm: "sub {rd}.16b, {rn}.16b, {rm}.16b"
+  }
+  inst VMUL16B(rd: vec, rn: vec, rm: vec) {
+    encode: 0x4E209C00 | rd@0:5 | rn@5:5 | rm@16:5
+    sched: fpu, lat 4
+    asm: "mul {rd}.16b, {rn}.16b, {rm}.16b"
+  }
+  inst VUSHL16B(rd: vec, rn: vec, rm: vec) {
+    encode: 0x6E204400 | rd@0:5 | rn@5:5 | rm@16:5
+    sched: fpu, lat 3
+    asm: "ushl {rd}.16b, {rn}.16b, {rm}.16b"
+  }
+  inst VSSHL16B(rd: vec, rn: vec, rm: vec) {
+    encode: 0x4E204400 | rd@0:5 | rn@5:5 | rm@16:5
+    sched: fpu, lat 3
+    asm: "sshl {rd}.16b, {rn}.16b, {rm}.16b"
+  }
+  inst VNEG16B(rd: vec, rn: vec) {
+    encode: 0x6E20B800 | rd@0:5 | rn@5:5
+    sched: fpu, lat 2
+    asm: "neg {rd}.16b, {rn}.16b"
+  }
+  inst VDUP16B(rd: vec, rn: gpr32) {
+    encode: 0x4E010C00 | rd@0:5 | rn@5:5
+    sched: fpu, lat 3
+    asm: "dup {rd}.16b, {rn:zreg}"
+  }
+  inst VADD8H(rd: vec, rn: vec, rm: vec) {
+    encode: 0x4E608400 | rd@0:5 | rn@5:5 | rm@16:5
+    sched: fpu, lat 3
+    asm: "add {rd}.8h, {rn}.8h, {rm}.8h"
+  }
+  inst VSUB8H(rd: vec, rn: vec, rm: vec) {
+    encode: 0x6E608400 | rd@0:5 | rn@5:5 | rm@16:5
+    sched: fpu, lat 3
+    asm: "sub {rd}.8h, {rn}.8h, {rm}.8h"
+  }
+  inst VMUL8H(rd: vec, rn: vec, rm: vec) {
+    encode: 0x4E609C00 | rd@0:5 | rn@5:5 | rm@16:5
+    sched: fpu, lat 4
+    asm: "mul {rd}.8h, {rn}.8h, {rm}.8h"
+  }
+  inst VUSHL8H(rd: vec, rn: vec, rm: vec) {
+    encode: 0x6E604400 | rd@0:5 | rn@5:5 | rm@16:5
+    sched: fpu, lat 3
+    asm: "ushl {rd}.8h, {rn}.8h, {rm}.8h"
+  }
+  inst VSSHL8H(rd: vec, rn: vec, rm: vec) {
+    encode: 0x4E604400 | rd@0:5 | rn@5:5 | rm@16:5
+    sched: fpu, lat 3
+    asm: "sshl {rd}.8h, {rn}.8h, {rm}.8h"
+  }
+  inst VNEG8H(rd: vec, rn: vec) {
+    encode: 0x6E60B800 | rd@0:5 | rn@5:5
+    sched: fpu, lat 2
+    asm: "neg {rd}.8h, {rn}.8h"
+  }
+  inst VDUP8H(rd: vec, rn: gpr32) {
+    encode: 0x4E020C00 | rd@0:5 | rn@5:5
+    sched: fpu, lat 3
+    asm: "dup {rd}.8h, {rn:zreg}"
+  }
+  inst VINSWB(rd: vec, rn: gpr32, index: u32) {
+    encode: 0x4E011C00 | rd@0:5 | rn@5:5 | index@17:4
+    sched: fpu, lat 3
+    asm: "mov {rd}.b[{index:hex}], {rn:zreg}"
+  }
+  inst VINSB(rd: vec, rn: vec, index: u32, from: u32) {
+    encode: 0x6E010400 | rd@0:5 | rn@5:5 | index@17:4 | from@11:4
+    sched: fpu, lat 3
+    asm: "mov {rd}.b[{index:hex}], {rn}.b[{from:hex}]"
+  }
+  inst UMOVWB(rd: gpr32, rn: vec, index: u32) {
+    encode: 0x0E013C00 | rd@0:5 | rn@5:5 | index@17:4
+    sched: fpu, lat 3
+    asm: "umov {rd:zreg}, {rn}.b[{index:hex}]"
+  }
+  inst VINSWH(rd: vec, rn: gpr32, index: u32) {
+    encode: 0x4E021C00 | rd@0:5 | rn@5:5 | index@18:3
+    sched: fpu, lat 3
+    asm: "mov {rd}.h[{index:hex}], {rn:zreg}"
+  }
+  inst VINSH(rd: vec, rn: vec, index: u32, from: u32) {
+    encode: 0x6E020400 | rd@0:5 | rn@5:5 | index@18:3 | from@12:3
+    sched: fpu, lat 3
+    asm: "mov {rd}.h[{index:hex}], {rn}.h[{from:hex}]"
+  }
+  inst UMOVWH(rd: gpr32, rn: vec, index: u32) {
+    encode: 0x0E023C00 | rd@0:5 | rn@5:5 | index@18:3
+    sched: fpu, lat 3
+    asm: "umov {rd:zreg}, {rn}.h[{index:hex}]"
   }
   inst VADD4S(rd: vec, rn: vec, rm: vec) {
     encode: 0x4EA08400 | rd@0:5 | rn@5:5 | rm@16:5

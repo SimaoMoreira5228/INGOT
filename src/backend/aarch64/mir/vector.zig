@@ -75,9 +75,53 @@ fn write(ctx: anytype, vreg: mir.VReg, src: encode.FReg) !void {
     }
 }
 
+// NOTE: the integer operations that come in every lane size.
+const Sized = enum { add, sub, neg, ushl, sshl };
+
+fn emitSized(enc: anytype, op: Sized, bits: u16, out: encode.FReg, lhs: encode.FReg, rhs: encode.FReg) !void {
+    switch (op) {
+        .add => switch (bits) {
+            8 => try encode.encode_VADD16B(enc, out, lhs, rhs),
+            16 => try encode.encode_VADD8H(enc, out, lhs, rhs),
+            32 => try encode.encode_VADD4S(enc, out, lhs, rhs),
+            64 => try encode.encode_VADD2D(enc, out, lhs, rhs),
+            else => return error.Unsupported,
+        },
+        .sub => switch (bits) {
+            8 => try encode.encode_VSUB16B(enc, out, lhs, rhs),
+            16 => try encode.encode_VSUB8H(enc, out, lhs, rhs),
+            32 => try encode.encode_VSUB4S(enc, out, lhs, rhs),
+            64 => try encode.encode_VSUB2D(enc, out, lhs, rhs),
+            else => return error.Unsupported,
+        },
+        .neg => switch (bits) {
+            8 => try encode.encode_VNEG16B(enc, out, lhs),
+            16 => try encode.encode_VNEG8H(enc, out, lhs),
+            32 => try encode.encode_VNEG4S(enc, out, lhs),
+            64 => try encode.encode_VNEG2D(enc, out, lhs),
+            else => return error.Unsupported,
+        },
+        .ushl => switch (bits) {
+            8 => try encode.encode_VUSHL16B(enc, out, lhs, rhs),
+            16 => try encode.encode_VUSHL8H(enc, out, lhs, rhs),
+            32 => try encode.encode_VUSHL4S(enc, out, lhs, rhs),
+            64 => try encode.encode_VUSHL2D(enc, out, lhs, rhs),
+            else => return error.Unsupported,
+        },
+        .sshl => switch (bits) {
+            8 => try encode.encode_VSSHL16B(enc, out, lhs, rhs),
+            16 => try encode.encode_VSSHL8H(enc, out, lhs, rhs),
+            32 => try encode.encode_VSSHL4S(enc, out, lhs, rhs),
+            64 => try encode.encode_VSSHL2D(enc, out, lhs, rhs),
+            else => return error.Unsupported,
+        },
+    }
+}
+
 fn emitBinary(ctx: anytype, inst: mir.Inst) !void {
     const dst = inst.dst orelse return error.MissingSlot;
-    const wide = inst.ty.bits == 64;
+    const bits = inst.ty.bits;
+    const wide = bits == 64;
     const lhs = try read(ctx, inst.operands[0], 0);
     var rhs = try read(ctx, inst.operands[1], 1);
     const out = try destination(ctx, dst, 2);
@@ -85,19 +129,23 @@ fn emitBinary(ctx: anytype, inst: mir.Inst) !void {
 
     // NOTE: NEON shifts left by a signed count, so a right shift negates it first.
     if (inst.op == .lshr or inst.op == .ashr) {
-        if (wide) try encode.encode_VNEG2D(enc, 1, rhs) else try encode.encode_VNEG4S(enc, 1, rhs);
+        try emitSized(enc, .neg, bits, 1, rhs, rhs);
         rhs = 1;
     }
 
     switch (inst.op) {
-        .add => if (wide) try encode.encode_VADD2D(enc, out, lhs, rhs) else try encode.encode_VADD4S(enc, out, lhs, rhs),
-        .sub => if (wide) try encode.encode_VSUB2D(enc, out, lhs, rhs) else try encode.encode_VSUB4S(enc, out, lhs, rhs),
+        .add => try emitSized(enc, .add, bits, out, lhs, rhs),
+        .sub => try emitSized(enc, .sub, bits, out, lhs, rhs),
         .and_ => try encode.encode_VAND16B(enc, out, lhs, rhs),
         .or_ => try encode.encode_VORR16B(enc, out, lhs, rhs),
         .xor => try encode.encode_VEOR16B(enc, out, lhs, rhs),
-        .shl, .lshr => if (wide) try encode.encode_VUSHL2D(enc, out, lhs, rhs) else try encode.encode_VUSHL4S(enc, out, lhs, rhs),
-        .ashr => if (wide) try encode.encode_VSSHL2D(enc, out, lhs, rhs) else try encode.encode_VSSHL4S(enc, out, lhs, rhs),
-        .mul => if (wide) {
+        .shl, .lshr => try emitSized(enc, .ushl, bits, out, lhs, rhs),
+        .ashr => try emitSized(enc, .sshl, bits, out, lhs, rhs),
+        .mul => if (bits == 8) {
+            try encode.encode_VMUL16B(enc, out, lhs, rhs);
+        } else if (bits == 16) {
+            try encode.encode_VMUL8H(enc, out, lhs, rhs);
+        } else if (wide) {
             // NOTE: NEON has no 64 bit lane multiply.
             for (0..2) |index| {
                 try encode.encode_UMOVXD(enc, R.x16, lhs, @intCast(index));
@@ -140,7 +188,13 @@ fn emitSplat(ctx: anytype, inst: mir.Inst) !void {
         if (inst.ty.bits == 64) try encode.encode_VDUPD(ctx.enc, out, 1, 0) else try encode.encode_VDUPS(ctx.enc, out, 1, 0);
     } else {
         try ctx.loadRaw(scalar, R.x16);
-        if (inst.ty.bits == 64) try encode.encode_VDUP2D(ctx.enc, out, R.x16) else try encode.encode_VDUP4S(ctx.enc, out, R.x16);
+        switch (inst.ty.bits) {
+            8 => try encode.encode_VDUP16B(ctx.enc, out, R.x16),
+            16 => try encode.encode_VDUP8H(ctx.enc, out, R.x16),
+            32 => try encode.encode_VDUP4S(ctx.enc, out, R.x16),
+            64 => try encode.encode_VDUP2D(ctx.enc, out, R.x16),
+            else => return error.Unsupported,
+        }
     }
     try write(ctx, dst, out);
 }
@@ -156,7 +210,13 @@ fn emitExtract(ctx: anytype, inst: mir.Inst) !void {
         try ctx.storeXmm(dst, 1);
         return;
     }
-    if (wide) try encode.encode_UMOVXD(ctx.enc, R.x16, src, index) else try encode.encode_UMOVWS(ctx.enc, R.x16, src, index);
+    switch (inst.ty.bits) {
+        8 => try encode.encode_UMOVWB(ctx.enc, R.x16, src, index),
+        16 => try encode.encode_UMOVWH(ctx.enc, R.x16, src, index),
+        32 => try encode.encode_UMOVWS(ctx.enc, R.x16, src, index),
+        64 => try encode.encode_UMOVXD(ctx.enc, R.x16, src, index),
+        else => return error.Unsupported,
+    }
     try ctx.storeRaw(dst, R.x16);
 }
 
@@ -173,8 +233,12 @@ fn emitInsert(ctx: anytype, inst: mir.Inst) !void {
     try move(ctx, out, try read(ctx, inst.operands[0], 0));
     if (floating) {
         if (wide) try encode.encode_VINSD(ctx.enc, out, 1, index, 0) else try encode.encode_VINSS(ctx.enc, out, 1, index, 0);
-    } else {
-        if (wide) try encode.encode_VINSXD(ctx.enc, out, R.x16, index) else try encode.encode_VINSWS(ctx.enc, out, R.x16, index);
+    } else switch (inst.ty.bits) {
+        8 => try encode.encode_VINSWB(ctx.enc, out, R.x16, index),
+        16 => try encode.encode_VINSWH(ctx.enc, out, R.x16, index),
+        32 => try encode.encode_VINSWS(ctx.enc, out, R.x16, index),
+        64 => try encode.encode_VINSXD(ctx.enc, out, R.x16, index),
+        else => return error.Unsupported,
     }
     try write(ctx, dst, out);
 }
@@ -190,12 +254,17 @@ fn emitShuffle(ctx: anytype, inst: mir.Inst) !void {
     const rhs = try read(ctx, inst.operands[1], 2);
     // NOTE: the result is assembled apart from both sources, so it may share a register with either.
     const out: encode.FReg = 3;
-    const wide = inst.ty.bits == 64;
     for (mask, 0..) |selected, position| {
         const source = if (selected < lanes) lhs else rhs;
         const from: u32 = @intCast(selected % lanes);
         const index: u32 = @intCast(position);
-        if (wide) try encode.encode_VINSD(ctx.enc, out, source, index, from) else try encode.encode_VINSS(ctx.enc, out, source, index, from);
+        switch (inst.ty.bits) {
+            8 => try encode.encode_VINSB(ctx.enc, out, source, index, from),
+            16 => try encode.encode_VINSH(ctx.enc, out, source, index, from),
+            32 => try encode.encode_VINSS(ctx.enc, out, source, index, from),
+            64 => try encode.encode_VINSD(ctx.enc, out, source, index, from),
+            else => return error.Unsupported,
+        }
     }
     try write(ctx, dst, out);
 }

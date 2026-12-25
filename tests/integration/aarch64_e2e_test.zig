@@ -190,3 +190,64 @@ test "aarch64 atomic operations run under qemu" {
 test "aarch64 memory and bit idioms run under qemu" {
     try runAarch64CaseOptions(idiom_ir, idiom_harness, .{ .opt_level = 2 });
 }
+
+test "aarch64 byte and halfword lanes compute like scalars under qemu" {
+    const source =
+        \\func @bytes(%a: ptr, %b: ptr, %o: ptr) -> void {
+        \\entry:
+        \\  %x = load.v16xi8 %a, align 16
+        \\  %y = load.v16xi8 %b, align 16
+        \\  %m = mul.v16xi8 %x, %y
+        \\  %lane = extract.15 %y
+        \\  %s = splat.v16xi8 %lane
+        \\  %d = sub.v16xi8 %m, %s
+        \\  %mask = splat.v16xi8 7
+        \\  %amount = and.v16xi8 %y, %mask
+        \\  %r = ashr.v16xi8 %d, %amount
+        \\  store.v16xi8 %o, %r, align 16
+        \\  ret
+        \\}
+        \\func @halves(%a: ptr, %b: ptr, %o: ptr) -> void {
+        \\entry:
+        \\  %x = load.v8xi16 %a, align 16
+        \\  %y = load.v8xi16 %b, align 16
+        \\  %p = shuffle.v8xi16 %x, %y, [1, 8, 3, 10, 5, 12, 7, 14]
+        \\  %q = insert.6.v8xi16 %p, 999
+        \\  %r = mul.v8xi16 %q, %y
+        \\  store.v8xi16 %o, %r, align 16
+        \\  ret
+        \\}
+        \\
+    ;
+    const harness =
+        \\#include <stdint.h>
+        \\#include <stdio.h>
+        \\void bytes(void *, void *, void *);
+        \\void halves(void *, void *, void *);
+        \\int main(void) {
+        \\    _Alignas(16) uint8_t a[16], b[16], o[16];
+        \\    _Alignas(16) uint16_t c[8], d[8], e[8];
+        \\    const int picks[8] = {1, 8, 3, 10, 5, 12, 7, 14};
+        \\    int bad = 0;
+        \\    for (int seed = 0; seed < 64; seed++) {
+        \\        for (int i = 0; i < 16; i++) a[i] = seed * 31 + i * 17, b[i] = seed * 13 + i * 29;
+        \\        for (int i = 0; i < 8; i++) c[i] = seed * 3001 + i * 911, d[i] = seed * 77 + i * 12345;
+        \\        bytes(a, b, o);
+        \\        halves(c, d, e);
+        \\        for (int i = 0; i < 16; i++) {
+        \\            int8_t difference = (int8_t)(uint8_t)(a[i] * b[i] - b[15]);
+        \\            if (o[i] != (uint8_t)(difference >> (b[i] & 7))) bad = 1;
+        \\        }
+        \\        for (int i = 0; i < 8; i++) {
+        \\            uint16_t picked = picks[i] < 8 ? c[picks[i]] : d[picks[i] - 8];
+        \\            if (i == 6) picked = 999;
+        \\            if (e[i] != (uint16_t)((uint32_t)picked * d[i])) bad = 1;
+        \\        }
+        \\    }
+        \\    puts(bad ? "wrong" : "ok");
+        \\    return 0;
+        \\}
+        \\
+    ;
+    try runAarch64Case(source, harness);
+}
