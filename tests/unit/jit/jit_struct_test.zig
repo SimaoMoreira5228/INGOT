@@ -564,3 +564,49 @@ test "win64 passes small structs in registers and large ones by address" {
         try std.testing.expectEqual(Triple{ .a = 3, .b = 4, .c = 5 }, large(.{ .a = 3, .b = 4, .c = 5 }));
     }
 }
+
+test "win64 variadic functions read register and stack arguments alike" {
+    if (builtin.cpu.arch != .x86_64 or builtin.os.tag == .windows) return error.SkipZigTest;
+
+    for ([_]u2{ 0, 2 }) |level| {
+        var ctx = try ir.Context.init(gpa);
+        defer ctx.deinit();
+        const module = try text.parseModule(gpa, &ctx,
+            \\func win64 @six(%first: i64, ...) -> i64 {
+            \\entry:
+            \\  %list = alloca.i64, align 8
+            \\  va_start %list
+            \\  %a = va_arg.f64 %list
+            \\  %b = va_arg.i64 %list
+            \\  %c = va_arg.i64 %list
+            \\  %d = va_arg.i64 %list
+            \\  %e = va_arg.f64 %list
+            \\  %ai = fptosi.i64 %a
+            \\  %ei = fptosi.i64 %e
+            \\  %ten = const.i64 10
+            \\  %s1 = mul.i64 %first, %ten
+            \\  %s2 = add.i64 %s1, %ai
+            \\  %s3 = mul.i64 %s2, %ten
+            \\  %s4 = add.i64 %s3, %b
+            \\  %s5 = mul.i64 %s4, %ten
+            \\  %s6 = add.i64 %s5, %c
+            \\  %s7 = mul.i64 %s6, %ten
+            \\  %s8 = add.i64 %s7, %d
+            \\  %s9 = mul.i64 %s8, %ten
+            \\  %s10 = add.i64 %s9, %ei
+            \\  ret %s10
+            \\}
+        );
+        var jit = Jit.init(gpa);
+        defer jit.deinit();
+        try jit.addModule(module, .{ .opt_level = level });
+        const Six = *const fn (i64, ...) callconv(.{ .x86_64_win = .{} }) i64;
+        const six: Six = @ptrCast(@alignCast(jit.lookup("six").?));
+        const two: f64 = 2.0;
+        const three: i64 = 3;
+        const four: i64 = 4;
+        const five: i64 = 5;
+        const last: f64 = 6.0;
+        try std.testing.expectEqual(@as(i64, 123456), six(1, two, three, four, five, last));
+    }
+}

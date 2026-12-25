@@ -318,9 +318,10 @@ pub fn lowerModule(module: *ir.Module, arch: ir.TargetArch) Error!void {
         }
 
         const windows = func.cc == .win64;
-        if (windows and functionUsesStructs(func)) {
+        var windows_named: usize = func.params.items.len;
+        if (windows and (functionUsesStructs(func) or func.variadic)) {
             if (arch != .x86_64) return error.Unsupported;
-            try win64_args.lowerSignature(func);
+            windows_named = try win64_args.lowerSignature(func);
         }
         const own = !windows and (functionUsesStructs(func) or func.variadic);
         const reads = try varargs.accesses(gpa, func);
@@ -340,6 +341,9 @@ pub fn lowerModule(module: *ir.Module, arch: ir.TargetArch) Error!void {
             const named = try lowerParams(func, arch, &hidden);
             try lowerReturns(func, arch, hidden);
             try varargs.lower(func, arch, named, reads);
+        } else if (windows) {
+            if (arch != .x86_64 and reads.len != 0) return error.Unsupported;
+            try win64_args.lowerAccesses(func, windows_named, reads);
         } else {
             try varargs.lower(func, arch, .{ .arch = arch }, reads);
         }

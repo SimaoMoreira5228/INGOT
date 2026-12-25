@@ -221,6 +221,8 @@ fn loadArguments(ctx: anytype, inst: mir.Inst, target: abi.Convention) !void {
             float_index += 1;
             if (inst.tail and custom_calls.preservedHasXmm(ctx.conventions.saved, xmm)) return error.Unsupported;
             try ctx.loadFloat(arg, xmm);
+            // NOTE: a variadic callee reads floats from the integer register of the same position.
+            if (target.positional) try ctx.loadRaw(arg, target.args[position]);
         } else {
             if (int_index >= target.args.len) return error.Unsupported;
             const reg = target.args[int_index];

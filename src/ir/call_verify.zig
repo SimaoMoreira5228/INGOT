@@ -25,7 +25,7 @@ pub fn verifyCallStructs(module: *const ir.Module, call: *const Value) !void {
     if (info.args_abi.len != 0 and info.args_abi.len != args.len) return error.InvalidCall;
     if (info.result_layout != null and !call.ty.isPtr()) return error.TypeMismatch;
     if (info.named_args) |named| {
-        if (named > args.len or info.tail or info.cc != .c) return error.InvalidCall;
+        if (named > args.len or info.tail or (info.cc != .c and info.cc != .win64)) return error.InvalidCall;
     }
     for (info.args_abi, 0..) |abi, i| {
         if (abi.layout != null and !args[i].ty.isPtr()) return error.TypeMismatch;
@@ -56,10 +56,9 @@ fn isWin64Scalar(ty: *const ir.Type) bool {
     };
 }
 
-// TODO: variadic functions and wider integers need their Windows x64 passing rules.
+// TODO: wider integers need their Windows x64 passing rules.
 pub fn verifyWin64Function(func: *const Function) !void {
     if (func.cc != .win64) return;
-    if (func.variadic) return error.InvalidCallConv;
     if (!func.ret_type.isVoid() and !isWin64Scalar(func.ret_type)) return error.InvalidCallConv;
     for (func.params.items) |param| {
         if (!isWin64Scalar(param.ty)) return error.InvalidCallConv;
@@ -74,7 +73,6 @@ pub fn verifyWin64Call(func: *const Function, call: *const Value) !void {
     if (info.tail and (func.cc == .win64) != (info.cc == .win64)) return error.InvalidCall;
     if (info.cc != .win64) return;
 
-    if (info.named_args != null) return error.InvalidCallConv;
     if (!call.ty.isVoid() and !isWin64Scalar(call.ty)) return error.InvalidCallConv;
     const args = call.operands[if (info.callee == .indirect) 1 else 0..];
     if (info.tail and args.len > 4) return error.InvalidCall;

@@ -10,6 +10,9 @@ const Layout = ir.StructLayout;
 const Cursor = cursor_mod.Cursor;
 const Error = cursor_mod.Error;
 
+const register_arguments = 4;
+const slot_bytes = 8;
+
 // NOTE: Windows x64 copies passed by address are 16 byte aligned whatever the struct needs.
 const copy_alignment = 16;
 
@@ -69,6 +72,10 @@ pub fn lowerCall(func: *ir.Function, call: *Value) Error!void {
     }
 
     var lowered = info;
+    if (info.named_args) |named| {
+        const hidden_result = if (info.result_layout) |layout| !fitsRegister(layout) else false;
+        lowered.named_args = named + @intFromBool(hidden_result);
+    }
     lowered.args_abi = &.{};
     lowered.result_layout = null;
     const replacement = try cursor.emit(.call, ret_ty, operands.items, .{ .call = lowered });
@@ -85,7 +92,8 @@ pub fn lowerCall(func: *ir.Function, call: *Value) Error!void {
     edit.removeValue(func, call);
 }
 
-pub fn lowerSignature(func: *ir.Function) Error!void {
+// NOTE: returns how many parameters come before the ones homed for `va_start`.
+pub fn lowerSignature(func: *ir.Function) Error!usize {
     const gpa = func.module.ctx.alloc;
     const entry = func.entry orelse return error.Unsupported;
     // NOTE: copies go before the first original instruction, after any temporaries they write to.
@@ -121,7 +129,70 @@ pub fn lowerSignature(func: *ir.Function) Error!void {
     }
     func.params = params;
 
+    const named = params.items.len;
+    if (func.variadic) try homeRegisters(func, entry);
     if (func.ret_layout) |layout| try lowerReturns(func, layout, hidden);
+    return named;
+}
+
+// NOTE: the shadow space sits just below the stack arguments, so homed registers make one array of both.
+fn homeRegisters(func: *ir.Function, entry: *ir.Block) Error!void {
+    var cursor = Cursor{ .func = func, .block = entry, .before = entry.first };
+    const ptr_ty = cursor.ctx().typePtr(0) catch return error.OutOfMemory;
+    const void_ty = cursor.ctx().typeVoid() catch return error.OutOfMemory;
+    const area = try cursor.emit(.va_area, ptr_ty, &.{}, .none);
+
+    for (func.params.items.len..register_arguments) |position| {
+        const param = try func.newValue(.param, try cursor.intType(slot_bytes), &.{}, .{}, .none);
+        param.param_index = @intCast(position);
+        try func.params.append(func.module.ctx.alloc, param);
+        const slot = try cursor.address(area, @intCast(position * slot_bytes));
+        _ = try cursor.emit(.store, void_ty, &.{ slot, param }, .{ .memory = .{} });
+    }
+}
+
+fn lowerStart(cursor: *Cursor, list: *Value, named: usize) Error!void {
+    const ptr_ty = cursor.ctx().typePtr(0) catch return error.OutOfMemory;
+    const void_ty = cursor.ctx().typeVoid() catch return error.OutOfMemory;
+    const area = try cursor.emit(.va_area, ptr_ty, &.{}, .none);
+    const first = try cursor.address(area, @intCast(named * slot_bytes));
+    _ = try cursor.emit(.store, void_ty, &.{ list, first }, .{ .memory = .{} });
+}
+
+fn nextSlot(cursor: *Cursor, list: *Value) Error!*Value {
+    const ptr_ty = cursor.ctx().typePtr(0) catch return error.OutOfMemory;
+    const void_ty = cursor.ctx().typeVoid() catch return error.OutOfMemory;
+    const current = try cursor.emit(.load, ptr_ty, &.{list}, .{ .memory = .{} });
+    const following = try cursor.address(current, slot_bytes);
+    _ = try cursor.emit(.store, void_ty, &.{ list, following }, .{ .memory = .{} });
+    return current;
+}
+
+// NOTE: `named` counts the parameters before the homed registers, including any hidden result pointer.
+pub fn lowerAccesses(func: *ir.Function, named: usize, found: []const *Value) Error!void {
+    for (found) |value| {
+        const block = value.block orelse return error.Unsupported;
+        var cursor = Cursor{ .func = func, .block = block, .before = value, .loc = value.source_loc };
+        const list = value.operands[0];
+        if (value.op == .va_start) {
+            try lowerStart(&cursor, list, named);
+        } else if (value.extra == .param_abi) {
+            const layout = value.extra.param_abi.layout orelse return error.Unsupported;
+            const copy = try newCopy(func, layout);
+            var source = try nextSlot(&cursor, list);
+            if (!fitsRegister(layout)) {
+                source = try cursor.emit(.load, source.ty, &.{source}, .{ .memory = .{} });
+            }
+            try cursor.copy(copy, source, layout.size);
+            func.replaceAllUses(value, copy);
+        } else {
+            const address = try nextSlot(&cursor, list);
+            const loaded = try cursor.emit(.load, value.ty, &.{address}, .{ .memory = .{} });
+            func.replaceAllUses(value, loaded);
+        }
+        edit.removeInstruction(block, value);
+        edit.removeValue(func, value);
+    }
 }
 
 fn lowerReturns(func: *ir.Function, layout: *const Layout, hidden: ?*Value) Error!void {
