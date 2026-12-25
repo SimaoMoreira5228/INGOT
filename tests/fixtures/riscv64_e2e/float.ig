@@ -283,3 +283,8 @@ entry:
   %a9 = fsub.f64 %b9, %f9
   ret %a9
 }
+
+func @make_mixed(%a: i64, %b: f64) -> (i64, f64) {
+entry:
+  ret %a, %b
+}

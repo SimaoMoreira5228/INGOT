@@ -119,7 +119,7 @@ pub const Op = enum {
     ref_derive,
     gc_load_ref,
     gc_store_ref,
-    call_second,
+    call_result,
     check_bounds,
     atomic_load,
     atomic_store,
@@ -195,6 +195,7 @@ pub const Extra = union(enum) {
     edge: Edge,
     brif: BrIfInfo,
     shuffle: []const u32,
+    result_register: u8,
 };
 
 pub const ImmOperand = enum {

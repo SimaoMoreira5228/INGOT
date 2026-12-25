@@ -124,23 +124,36 @@ fn preservedHasXmm(preserved: []const abi.Preserved, xmm: u8) bool {
 
 pub fn emitClearCallClobbered(
     ctx: anytype,
-    preserve_gpr: ?encode.Reg,
-    preserve_gpr2: ?encode.Reg,
-    preserve_xmm: ?u8,
+    keep_gprs: u32,
+    keep_fprs: u32,
     preserved: []const abi.Preserved,
 ) !void {
     if (!ctx.hardening.clear_call_clobbered) return;
     const gprs = [_]encode.Reg{ .rax, .rcx, .rdx, .rsi, .rdi, .r8, .r9, .r10, .r11 };
     for (gprs) |reg| {
-        if (preserve_gpr) |keep| if (keep == reg) continue;
-        if (preserve_gpr2) |keep| if (keep == reg) continue;
+        if (keeps(keep_gprs, @backingInt(reg))) continue;
         if (preservedHasGpr(preserved, reg)) continue;
         try encode.encode_XOR32rr(ctx.enc, reg, reg);
     }
     var xmm: u8 = 0;
     while (xmm < 16) : (xmm += 1) {
-        if (preserve_xmm) |keep| if (keep == xmm) continue;
+        if (keeps(keep_fprs, xmm)) continue;
         if (preservedHasXmm(preserved, xmm)) continue;
         try encode.encode_XORPSrr(ctx.enc, xmm, xmm);
     }
+}
+
+pub fn registerBit(register: anytype) u32 {
+    if (@typeInfo(@TypeOf(register)) == .optional) {
+        return if (register) |present| registerBit(present) else 0;
+    }
+    const index: u5 = switch (@typeInfo(@TypeOf(register))) {
+        .@"enum" => @intCast(@backingInt(register)),
+        else => @intCast(register),
+    };
+    return @as(u32, 1) << index;
+}
+
+fn keeps(mask: u32, index: anytype) bool {
+    return mask & registerBit(index) != 0;
 }

@@ -67,7 +67,7 @@ fn storeParams(ctx: anytype) !void {
 
 pub fn emitClearCallClobbered(ctx: anytype, preserve_gpr: ?encode.Reg, preserve_xmm: ?u8) !void {
     const preserved = ctx.conventions.saved;
-    try hardening.emitClearCallClobbered(ctx, preserve_gpr, null, preserve_xmm, preserved);
+    try hardening.emitClearCallClobbered(ctx, hardening.registerBit(preserve_gpr), hardening.registerBit(preserve_xmm), preserved);
 }
 
 pub fn emitPrologue(ctx: anytype) !void {
@@ -108,30 +108,29 @@ pub fn emitRet(ctx: anytype, inst: mir.Inst) !void {
         try conventions.emitCustomReturn(ctx, inst, own);
         return;
     }
-    var preserve_gpr: ?encode.Reg = null;
-    var preserve_gpr2: ?encode.Reg = null;
-    var preserve_xmm: ?u8 = null;
-    if (ctx.func.ret_ty.kind != .void) {
-        if (ctx.func.ret_arity == 2) {
-            if (inst.operands.len != 2) return error.Unsupported;
-            try ctx.loadRaw(inst.operands[1], .rdx);
-            try ctx.loadRaw(inst.operands[0], .rax);
-            preserve_gpr = .rax;
-            preserve_gpr2 = .rdx;
-        } else {
-            if (inst.operands.len != 1) return error.Unsupported;
-            const value = inst.operands[0];
-            switch (ctx.func.ret_ty.kind) {
-                .float => {
-                    try ctx.loadFloat(value, 0);
-                    preserve_xmm = 0;
-                },
-                .int, .ptr, .ref => {
-                    try ctx.loadRaw(value, .rax);
-                    preserve_gpr = .rax;
-                },
-                else => return error.Unsupported,
-            }
+    var keep_gprs: u32 = 0;
+    var keep_fprs: u32 = 0;
+    const results: usize = if (ctx.func.ret_ty.kind == .void) 0 else ctx.func.ret_arity;
+    if (inst.operands.len != results) return error.Unsupported;
+
+    const int_return_regs = [_]encode.Reg{ .rax, .rdx };
+    var int_count: usize = 0;
+    var float_count: u8 = 0;
+    for (inst.operands) |value| {
+        switch (ctx.func.vregs[value].ty.kind) {
+            .float => {
+                if (float_count >= 2) return error.Unsupported;
+                try ctx.loadFloat(value, float_count);
+                keep_fprs |= hardening.registerBit(float_count);
+                float_count += 1;
+            },
+            .int, .ptr, .ref => {
+                if (int_count >= int_return_regs.len) return error.Unsupported;
+                try ctx.loadRaw(value, int_return_regs[int_count]);
+                keep_gprs |= hardening.registerBit(int_return_regs[int_count]);
+                int_count += 1;
+            },
+            else => return error.Unsupported,
         }
     }
     if (!ctx.plan.isFast(ctx.current_block)) {
@@ -139,6 +138,6 @@ pub fn emitRet(ctx: anytype, inst: mir.Inst) !void {
         try conventions.restoreRegisters(ctx);
         try emitEpilogue(ctx);
     }
-    try hardening.emitClearCallClobbered(ctx, preserve_gpr, preserve_gpr2, preserve_xmm, ctx.conventions.saved);
+    try hardening.emitClearCallClobbered(ctx, keep_gprs, keep_fprs, ctx.conventions.saved);
     try encode.encode_RET64(ctx.enc);
 }

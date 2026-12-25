@@ -12,16 +12,23 @@ fn leafCount(ty: *const Type, limb_bits: u16) usize {
     return 1;
 }
 
-pub fn usesHiddenBuffer(ty: *const Type, limb_bits: u16) bool {
+pub fn usesHiddenBuffer(ty: *const Type, limb_bits: u16, homogeneous_floats: u8) bool {
     if (ty.isVoid()) return false;
     if (ty.isTuple()) {
         var leaves: usize = 0;
         for (ty.elems) |elem| {
             leaves += leafCount(elem, limb_bits);
         }
-        return leaves > 2;
+        return leaves > 2 and !(isHomogeneousFloat(ty.elems) and ty.elems.len <= homogeneous_floats);
     }
     return leafCount(ty, limb_bits) > 2;
+}
+
+fn isHomogeneousFloat(elems: []const *const Type) bool {
+    for (elems) |elem| {
+        if (!elem.isFloat() or elem.bits != elems[0].bits) return false;
+    }
+    return true;
 }
 
 fn scalarMemoryAlignment(ty: *const Type) u32 {

@@ -40,6 +40,9 @@ extern double float_mem(uint8_t *p, double a, float b);
 
 extern double many_args(int64_t, double, int64_t, double, int64_t, double, int64_t, double, int64_t, double, int64_t, double, int64_t, double, int64_t, double, int64_t, double, int64_t, double);
 
+struct quad { double a, b, c, d; };
+extern struct quad make_quad(double);
+
 int main(void) {
     CHECK(f64ops(3.0, 2.0) == 2.0, 1);
     CHECK(f64ops(1.5, 0.5) == 0.5, 2);
@@ -118,6 +121,8 @@ int main(void) {
     memcpy(&savedf, fbuf + 8, 4);
     CHECK(saved == 2.5 && savedf == 0.5f, 57);
     if (many_args(1, 0.5, 2, 1.5, 3, 2.5, 4, 3.5, 5, 4.5, 6, 5.5, 7, 6.5, 8, 7.5, 9, 8.5, 10, 9.5) != 1555555555.5) return 90;
+    struct quad q = make_quad(1.5);
+    if (q.a != 1.5 || q.b != 3.0 || q.c != 6.0 || q.d != 12.0) return 91;
     printf("ok\n");
     return 0;
 }

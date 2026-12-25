@@ -322,6 +322,6 @@ pub fn emitCustomReturn(self: *Emitter, inst: mir.Inst, own: abi.Convention) Err
 
     try codegen.emitTailExit(self);
     const saved = self.conventions.saved;
-    try hardening_emit.emitClearCallClobbered(self, preserve_gpr, null, preserve_fpr, saved);
+    try hardening_emit.emitClearCallClobbered(self, hardening_emit.registerBit(preserve_gpr), hardening_emit.registerBit(preserve_fpr), saved);
     try encode.encode_RET(self.enc);
 }

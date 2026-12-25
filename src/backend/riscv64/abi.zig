@@ -303,10 +303,13 @@ pub fn validateFunctionSignature(func: *const ir.Function, custom: ?*const Conve
 
     if (func.cc != .c) return error.Unsupported;
     if (func.ret_type.isTuple()) {
-        if (func.ret_type.elems.len < 1 or func.ret_type.elems.len > 2) return error.Unsupported;
+        var float_results: usize = 0;
         for (func.ret_type.elems) |elem| {
             if (!ct.typeSupported(elem)) return error.Unsupported;
+            if (elem.kind == .float) float_results += 1;
         }
+        const int_results = func.ret_type.elems.len - float_results;
+        if (func.ret_type.elems.len == 0 or int_results > 2 or float_results > 2) return error.Unsupported;
     } else if (!ct.typeSupported(func.ret_type)) {
         return error.Unsupported;
     }

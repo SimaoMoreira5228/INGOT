@@ -22,6 +22,7 @@ const mir_debug = @import("../../../mir/debug.zig");
 const debug_info = @import("../../../emit/dwarf/debug_info.zig");
 const runtime_stackmap = @import("../../../runtime/stackmap.zig");
 const arg_places = @import("../../../mir/arg_places.zig");
+const mir_call = @import("call.zig");
 const ir_escape = @import("../../../ir/escape.zig");
 const mir_stackmap = @import("../../../mir/stackmap.zig");
 const hardening_emit = @import("../hardening.zig");
@@ -262,9 +263,8 @@ fn loadReturnFpr(self: *Emitter, vreg: mir.VReg, dst: encode.FReg) Error!void {
 fn emitRet(self: *Emitter, inst: mir.Inst) Error!void {
     _ = try mir_isel.requireOpName("ret", 0, &.{.RET});
     const ret_ty = self.func.ret_ty;
-    var preserve_gpr: ?encode.Reg = null;
-    var preserve_gpr2: ?encode.Reg = null;
-    var preserve_fpr: ?encode.FReg = null;
+    var keep_gprs: u32 = 0;
+    var keep_fprs: u32 = 0;
     if (self.customPtr()) |custom| {
         if (self.func.ret_arity != 1) return error.Unsupported;
         if (ret_ty.kind == .void) {
@@ -282,55 +282,22 @@ fn emitRet(self: *Emitter, inst: mir.Inst) Error!void {
                         .ptr, .ref => {},
                         else => return error.Unsupported,
                     }
-                    preserve_gpr = reg;
+                    keep_gprs = hardening_emit.registerBit(reg);
                 },
                 .fpr => |fpr| {
                     try loadReturnFpr(self, value, fpr);
-                    preserve_fpr = fpr;
+                    keep_fprs = hardening_emit.registerBit(fpr);
                 },
             }
         }
-    } else if (ret_ty.kind != .void) {
-        if (self.func.ret_arity == 2) {
-            if (inst.operands.len != 2) return error.Unsupported;
-            try self.loadRaw(inst.operands[1], R.a1);
-            try self.canonicalizeReg(R.a1, self.func.vregs[inst.operands[1]].ty.bits);
-            try self.loadRaw(inst.operands[0], R.a0);
-            try self.canonicalizeReg(R.a0, ret_ty.bits);
-            preserve_gpr = R.a0;
-            preserve_gpr2 = R.a1;
-        } else {
-            if (inst.operands.len != 1) return error.Unsupported;
-            const value = inst.operands[0];
-            switch (ret_ty.kind) {
-                .float => {
-                    try self.loadFloat(value, encode.FRegs.fa0);
-                    preserve_fpr = encode.FRegs.fa0;
-                },
-                .int => {
-                    try self.loadRaw(value, R.a0);
-                    if (ret_ty.bits == 32) {
-                        try self.signExtend64(R.a0, 32);
-                    } else {
-                        try self.canonicalizeReg(R.a0, ret_ty.bits);
-                    }
-                    preserve_gpr = R.a0;
-                },
-                .ptr, .ref => {
-                    try self.loadRaw(value, R.a0);
-                    preserve_gpr = R.a0;
-                },
-                else => return error.Unsupported,
-            }
-        }
-    } else if (inst.operands.len != 0) {
-        return error.Unsupported;
+    } else {
+        try mir_call.loadResults(self, inst, &keep_gprs, &keep_fprs);
     }
     if (!self.plan.isFast(self.current_block)) {
         try emitCanaryCheck(self);
         try emitFrameEpilogue(self);
     }
-    try hardening_emit.emitClearCallClobbered(self, preserve_gpr, preserve_gpr2, preserve_fpr);
+    try hardening_emit.emitClearCallClobbered(self, keep_gprs, keep_fprs);
     try encode.encode_RET(self.enc);
 }
 

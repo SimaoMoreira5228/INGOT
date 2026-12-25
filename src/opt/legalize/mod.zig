@@ -14,6 +14,7 @@ const Type = types.Type;
 
 pub const Config = struct {
     legal_widths: []const u16 = &.{ 1, 8, 16, 32, 64 },
+    homogeneous_float_results: u8 = 2,
 };
 
 pub const Error = error{Unsupported} || std.mem.Allocator.Error;
@@ -72,7 +73,7 @@ pub fn typeNeedsLegalization(ty: *const Type, config: Config) bool {
 }
 
 pub fn returnUsesHiddenBuffer(ty: *const Type, config: Config) bool {
-    return wide_return.usesHiddenBuffer(ty, maxLegalWidth(config) orelse 0);
+    return wide_return.usesHiddenBuffer(ty, maxLegalWidth(config) orelse 0, config.homogeneous_float_results);
 }
 
 fn isCheckedArithmetic(op: ir.Op) bool {

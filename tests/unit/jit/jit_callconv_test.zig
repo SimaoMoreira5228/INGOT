@@ -607,3 +607,30 @@ test "jit calls pass the arguments that do not fit in registers on the stack" {
     const entry: *const fn (i64) callconv(.c) i64 = @ptrCast(@alignCast(jit.lookup("call_sum").?));
     try std.testing.expectEqual(@as(i64, 167), entry(100));
 }
+
+test "jit returns integers and floats together in their own registers" {
+    if (builtin.cpu.arch != .x86_64) return error.SkipZigTest;
+
+    var ctx = try ir.Context.init(std.testing.allocator);
+    defer ctx.deinit();
+    const source =
+        \\func @make(%a: f64, %b: i64) -> (f64, i64) {
+        \\entry:
+        \\  ret %a, %b
+        \\}
+        \\func @forward(%a: f64, %b: i64) -> (f64, i64) {
+        \\entry:
+        \\  %x, %y = call.(f64, i64) @make(%a, %b)
+        \\  ret %x, %y
+        \\}
+    ;
+    const module = try text.parseModule(std.testing.allocator, &ctx, source);
+    var jit = Jit.init(std.testing.allocator);
+    defer jit.deinit();
+    try jit.addModule(module, .{ .opt_level = 2, .hardening = .{ .clear_call_clobbered = true } });
+    const Pair = extern struct { a: f64, b: i64 };
+    const entry: *const fn (f64, i64) callconv(.c) Pair = @ptrCast(@alignCast(jit.lookup("forward").?));
+    const pair = entry(2.5, 41);
+    try std.testing.expectEqual(@as(f64, 2.5), pair.a);
+    try std.testing.expectEqual(@as(i64, 41), pair.b);
+}

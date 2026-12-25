@@ -137,9 +137,8 @@ fn preservedHasFpr(preserved: []const abi.Preserved, fpr: encode.FReg) bool {
 
 pub fn emitClearCallClobbered(
     ctx: anytype,
-    preserve_gpr: ?encode.Reg,
-    preserve_gpr2: ?encode.Reg,
-    preserve_fpr: ?encode.FReg,
+    keep_gprs: u32,
+    keep_fprs: u32,
     preserved: []const abi.Preserved,
 ) !void {
     if (!ctx.hardening.clear_call_clobbered) return;
@@ -147,8 +146,7 @@ pub fn emitClearCallClobbered(
     var reg_index: u8 = 0;
     while (reg_index < 18) : (reg_index += 1) {
         const reg: encode.Reg = @intCast(reg_index);
-        if (preserve_gpr) |keep| if (keep == reg) continue;
-        if (preserve_gpr2) |keep| if (keep == reg) continue;
+        if (keeps(keep_gprs, reg)) continue;
         if (preservedHasGpr(preserved, reg)) continue;
         try encode.encode_ORR64rr(ctx.enc, reg, R.xzr, R.xzr);
     }
@@ -157,8 +155,23 @@ pub fn emitClearCallClobbered(
     while (fpr_index < 32) : (fpr_index += 1) {
         if (fpr_index >= 8 and fpr_index < 16) continue;
         const fpr: encode.FReg = @intCast(fpr_index);
-        if (preserve_fpr) |keep| if (keep == fpr) continue;
+        if (keeps(keep_fprs, fpr)) continue;
         if (preservedHasFpr(preserved, fpr)) continue;
         try encode.encode_FMOVDGpr(ctx.enc, fpr, R.xzr);
     }
+}
+
+pub fn registerBit(register: anytype) u32 {
+    if (@typeInfo(@TypeOf(register)) == .optional) {
+        return if (register) |present| registerBit(present) else 0;
+    }
+    const index: u5 = switch (@typeInfo(@TypeOf(register))) {
+        .@"enum" => @intCast(@backingInt(register)),
+        else => @intCast(register),
+    };
+    return @as(u32, 1) << index;
+}
+
+fn keeps(mask: u32, index: anytype) bool {
+    return mask & registerBit(index) != 0;
 }

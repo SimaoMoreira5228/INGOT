@@ -113,7 +113,7 @@ fn scheduleFrom(id: encode.InstId, op: mir.Op) sched_mod.InstSchedule {
         .fpext,
         .fptrunc,
         => result.unit = .fp,
-        .call, .call_second => result.unit = .call,
+        .call, .call_result => result.unit = .call,
         else => {},
     }
     return result;
@@ -188,7 +188,7 @@ fn schedLookup(inst: *const mir.Inst) sched_mod.InstSchedule {
         .alloca => .ADD64ri,
         .global_addr => .ADRP,
         .call => .BL,
-        .call_second => .BL,
+        .call_result => .BL,
         .check_bounds => .CMP64rr,
         .br => .B,
         .brif => .BCC,
@@ -229,6 +229,7 @@ pub const target_config = mir_target.Config{
 };
 
 pub const lower_config = mir_lower.LowerConfig{
+    .max_float_results = 4,
     .tail_calls = true,
     .custom_conventions = true,
 };

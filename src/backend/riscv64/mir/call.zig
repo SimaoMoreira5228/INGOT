@@ -1,4 +1,5 @@
 const std = @import("std");
+const hardening_emit = @import("../hardening.zig");
 const arg_places = @import("../../../mir/arg_places.zig");
 const ir = @import("../../../ir/mod.zig");
 const mir = @import("../../../mir/mod.zig");
@@ -341,9 +342,49 @@ pub fn emitCall(ctx: anytype, inst: mir.Inst) !void {
     }
 }
 
-pub fn emitCallSecond(ctx: anytype, inst: mir.Inst) !void {
+pub fn loadResults(ctx: anytype, inst: mir.Inst, keep_gprs: *u32, keep_fprs: *u32) !void {
+    const results: usize = if (ctx.func.ret_ty.kind == .void) 0 else ctx.func.ret_arity;
+    if (inst.operands.len != results) return error.Unsupported;
+
+    var int_count: u8 = 0;
+    var float_count: u8 = 0;
+    for (inst.operands) |value| {
+        const ty = ctx.func.vregs[value].ty;
+        switch (ty.kind) {
+            .float => {
+                if (float_count >= 2) return error.Unsupported;
+                const fpr = encode.FRegs.fa0 + @as(encode.FReg, @intCast(float_count));
+                try ctx.loadFloat(value, fpr);
+                keep_fprs.* |= hardening_emit.registerBit(fpr);
+                float_count += 1;
+            },
+            .int, .ptr, .ref => {
+                if (int_count >= 2) return error.Unsupported;
+                const reg = R.a0 + @as(encode.Reg, @intCast(int_count));
+                try ctx.loadRaw(value, reg);
+                if (ty.kind == .int and ty.bits == 32) {
+                    try ctx.signExtend64(reg, 32);
+                } else if (ty.kind == .int) {
+                    try ctx.canonicalizeReg(reg, ty.bits);
+                }
+                keep_gprs.* |= hardening_emit.registerBit(reg);
+                int_count += 1;
+            },
+            else => return error.Unsupported,
+        }
+    }
+}
+
+pub fn emitCallResult(ctx: anytype, inst: mir.Inst) !void {
     const dst = inst.dst orelse return error.MissingSlot;
+    const index = switch (inst.extra) {
+        .result_register => |register| register,
+        else => return error.Unsupported,
+    };
+    if (inst.ty.kind == .float) return ctx.storeFloat(dst, encode.FRegs.fa0 + @as(encode.FReg, @intCast(index)));
     if (inst.ty.kind != .int and !inst.ty.isPointer()) return error.Unsupported;
-    try ctx.canonicalizeReg(R.a1, inst.ty.bits);
-    try ctx.storeRaw(dst, R.a1);
+
+    const reg = R.a0 + @as(encode.Reg, @intCast(index));
+    try ctx.canonicalizeReg(reg, inst.ty.bits);
+    try ctx.storeRaw(dst, reg);
 }

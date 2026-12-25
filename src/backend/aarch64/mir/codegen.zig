@@ -227,38 +227,31 @@ fn emitRet(self: *Emitter, inst: mir.Inst) Error!void {
         try conventions_emit.emitCustomReturn(self, inst, own);
         return;
     }
-    const ret_ty = self.func.ret_ty;
-    var preserve_gpr: ?encode.Reg = null;
-    var preserve_gpr2: ?encode.Reg = null;
-    var preserve_fpr: ?encode.FReg = null;
-    if (ret_ty.kind != .void) {
-        if (self.func.ret_arity == 2) {
-            if (inst.operands.len != 2) return error.Unsupported;
-            try self.loadRaw(inst.operands[1], R.x1);
-            try self.canonicalizeReg(R.x1, self.func.vregs[inst.operands[1]].ty.bits);
-            try self.loadRaw(inst.operands[0], R.x0);
-            try self.canonicalizeReg(R.x0, ret_ty.bits);
-            preserve_gpr = R.x0;
-            preserve_gpr2 = R.x1;
-        } else {
-            if (inst.operands.len != 1) return error.Unsupported;
-            const value = inst.operands[0];
-            switch (ret_ty.kind) {
-                .float => {
-                    try self.loadFloat(value, 0);
-                    preserve_fpr = 0;
-                },
-                .int => {
-                    try self.loadRaw(value, R.x0);
-                    try self.canonicalizeReg(R.x0, ret_ty.bits);
-                    preserve_gpr = R.x0;
-                },
-                .ptr, .ref => {
-                    try self.loadRaw(value, R.x0);
-                    preserve_gpr = R.x0;
-                },
-                else => return error.Unsupported,
-            }
+    var keep_gprs: u32 = 0;
+    var keep_fprs: u32 = 0;
+    const results: usize = if (self.func.ret_ty.kind == .void) 0 else self.func.ret_arity;
+    if (inst.operands.len != results) return error.Unsupported;
+
+    var int_count: u8 = 0;
+    var float_count: u8 = 0;
+    for (inst.operands) |value| {
+        const ty = self.func.vregs[value].ty;
+        switch (ty.kind) {
+            .float => {
+                if (float_count >= 4) return error.Unsupported;
+                try self.loadFloat(value, @intCast(float_count));
+                keep_fprs |= hardening_emit.registerBit(float_count);
+                float_count += 1;
+            },
+            .int, .ptr, .ref => {
+                if (int_count >= 2) return error.Unsupported;
+                const reg: encode.Reg = @intCast(int_count);
+                try self.loadRaw(value, reg);
+                if (ty.kind == .int) try self.canonicalizeReg(reg, ty.bits);
+                keep_gprs |= hardening_emit.registerBit(reg);
+                int_count += 1;
+            },
+            else => return error.Unsupported,
         }
     }
     if (!self.plan.isFast(self.current_block)) {
@@ -270,7 +263,7 @@ fn emitRet(self: *Emitter, inst: mir.Inst) Error!void {
         _ = try mir_isel.requireInst(.AUTIASP);
         try encode.encode_AUTIASP(self.enc);
     }
-    try hardening_emit.emitClearCallClobbered(self, preserve_gpr, preserve_gpr2, preserve_fpr, self.conventions.saved);
+    try hardening_emit.emitClearCallClobbered(self, keep_gprs, keep_fprs, self.conventions.saved);
     try encode.encode_RET(self.enc);
 }
 

@@ -128,7 +128,7 @@ fn isEffectful(op: mir.Op) bool {
         .atomic_cmpxchg,
         .fence,
         .call,
-        .call_second,
+        .call_result,
         .check_bounds,
         .alloca,
         .udiv,
@@ -238,9 +238,9 @@ fn buildUnits(
             count = 2;
             effectful = true;
             dst = block.insts[index + 1].dst;
-        } else if (index + 1 < block.insts.len and inst.op == .call and block.insts[index + 1].op == .call_second) {
-            count = 2;
+        } else if (index + 1 < block.insts.len and inst.op == .call and block.insts[index + 1].op == .call_result) {
             effectful = true;
+            while (index + count < block.insts.len and block.insts[index + count].op == .call_result) count += 1;
         }
 
         var uses_list: std.ArrayList(UseEntry) = .empty;

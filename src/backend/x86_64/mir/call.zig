@@ -234,9 +234,16 @@ fn loadStackParam(ctx: anytype, vreg: mir.VReg, index: usize) !void {
     }
 }
 
-pub fn emitCallSecond(ctx: anytype, inst: mir.Inst) !void {
+pub fn emitCallResult(ctx: anytype, inst: mir.Inst) !void {
     const dst = inst.dst orelse return error.MissingSlot;
+    const index = switch (inst.extra) {
+        .result_register => |register| register,
+        else => return error.Unsupported,
+    };
+    if (inst.ty.kind == .float) return ctx.storeXmm(dst, index);
     if (inst.ty.kind != .int and !inst.ty.isPointer()) return error.Unsupported;
-    try ctx.canonicalizeReg(.rdx, inst.ty.bits);
-    try ctx.storeRaw(dst, .rdx);
+
+    const reg: encode.Reg = if (index == 0) .rax else .rdx;
+    try ctx.canonicalizeReg(reg, inst.ty.bits);
+    try ctx.storeRaw(dst, reg);
 }

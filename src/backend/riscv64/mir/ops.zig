@@ -568,7 +568,7 @@ pub fn emitInst(ctx: anytype, inst: mir.Inst) !void {
         .store => try mir_memory.emitStore(ctx, inst),
         .global_addr => try mir_memory.emitGlobalAddr(ctx, inst),
         .call => try mir_call.emitCall(ctx, inst),
-        .call_second => try mir_call.emitCallSecond(ctx, inst),
+        .call_result => try mir_call.emitCallResult(ctx, inst),
         .check_bounds => try emitCheckBounds(ctx, inst),
         .gc_load_ref => try mir_gc.emitLoadRef(ctx, inst),
         .gc_store_ref => try mir_gc.emitStoreRef(ctx, inst),

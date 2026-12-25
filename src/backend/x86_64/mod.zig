@@ -46,7 +46,10 @@ pub fn compileModule(gpa: std.mem.Allocator, module: *ir.Module, options: Compil
     if (options.opt_level > 0) {
         try opt.optimizeModuleWithVecUnit(gpa, module, options.opt_level, targetVecUnit());
     }
-    _ = try legalize.legalizeModule(gpa, module, .{ .legal_widths = mir_config.lower_config.int_widths });
+    _ = try legalize.legalizeModule(gpa, module, .{
+        .legal_widths = mir_config.lower_config.int_widths,
+        .homogeneous_float_results = mir_config.lower_config.max_float_results,
+    });
     try verifier.verifyModule(gpa, module);
 
     var arena_state = std.heap.ArenaAllocator.init(gpa);

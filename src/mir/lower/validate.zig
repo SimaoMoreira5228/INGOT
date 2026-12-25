@@ -12,6 +12,8 @@ pub const VectorGate = struct {
 };
 
 pub const LowerConfig = struct {
+    max_int_results: usize = 2,
+    max_float_results: usize = 2,
     int_widths: []const u16 = &.{ 1, 8, 16, 32, 64 },
     float_widths: []const u16 = &.{ 32, 64 },
     max_alloca_alignment: u32 = 16,
@@ -86,6 +88,15 @@ fn customArgsSupported(args: []const *Value, config: *const LowerConfig) bool {
 }
 
 const max_scalar_args = 256;
+
+pub fn resultsFit(elems: []const *const Type, config: *const LowerConfig) bool {
+    var ints: usize = 0;
+    var floats: usize = 0;
+    for (elems) |elem| {
+        if (elem.isFloat()) floats += 1 else ints += 1;
+    }
+    return elems.len > 0 and ints <= config.max_int_results and floats <= config.max_float_results;
+}
 
 pub fn callArgsSupported(args: []const *Value, config: *const LowerConfig) bool {
     if (args.len > max_scalar_args) return false;
@@ -226,7 +237,7 @@ pub fn valueSupported(v: *const Value, config: *const LowerConfig) bool {
                 else => return false,
             };
             if (source_ty.isTuple()) {
-                if (source_ty.elems.len < 1 or source_ty.elems.len > 2) return false;
+                if (!resultsFit(source_ty.elems, config)) return false;
                 if (extract_index >= source_ty.elems.len) return false;
                 if (!v.ty.eql(source_ty.elems[extract_index])) return false;
                 return scalarTypeSupported(v.ty, config);
@@ -351,7 +362,7 @@ pub fn valueSupported(v: *const Value, config: *const LowerConfig) bool {
             }
             if (info.tail and !config.tail_calls) return false;
             if (v.ty.isTuple()) {
-                if (v.ty.elems.len < 1 or v.ty.elems.len > 2) return false;
+                if (!resultsFit(v.ty.elems, config)) return false;
                 for (v.ty.elems) |elem| {
                     if (!scalarTypeSupported(elem, config)) return false;
                 }
@@ -392,11 +403,11 @@ pub fn valueSupported(v: *const Value, config: *const LowerConfig) bool {
         },
         .ret => {
             if (!v.ty.isVoid()) return false;
-            if (v.operands.len == 0) return true;
-            if (v.operands.len == 1) return scalarTypeSupported(v.operands[0].ty, config);
-            if (v.operands.len != 2) return false;
-            return scalarTypeSupported(v.operands[0].ty, config) and
-                scalarTypeSupported(v.operands[1].ty, config);
+            if (v.operands.len > config.max_int_results + config.max_float_results) return false;
+            for (v.operands) |operand| {
+                if (!scalarTypeSupported(operand.ty, config)) return false;
+            }
+            return true;
         },
         .unreachable_ => {
             return v.operands.len == 0 and v.ty.isVoid();
@@ -482,7 +493,7 @@ pub fn supports(func: *const Function, config: *const LowerConfig) bool {
         else => return false,
     }
     if (func.ret_type.isTuple()) {
-        if (func.ret_type.elems.len < 1 or func.ret_type.elems.len > 2) return false;
+        if (!resultsFit(func.ret_type.elems, config)) return false;
         for (func.ret_type.elems) |elem| {
             if (!scalarTypeSupported(elem, config)) return false;
         }

@@ -283,3 +283,12 @@ entry:
   %a9 = fsub.f64 %b9, %f9
   ret %a9
 }
+
+func @make_quad(%x: f64) -> (f64, f64, f64, f64) {
+entry:
+  %two = const.f64 2.0
+  %b = fmul.f64 %x, %two
+  %c = fmul.f64 %b, %two
+  %d = fmul.f64 %c, %two
+  ret %x, %b, %c, %d
+}

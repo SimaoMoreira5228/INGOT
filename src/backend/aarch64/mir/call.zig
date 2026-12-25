@@ -109,9 +109,16 @@ fn emitTailJump(ctx: anytype, target: mir.CallTarget) !void {
     try conventions.branchToTail(ctx, target, register);
 }
 
-pub fn emitCallSecond(ctx: anytype, inst: mir.Inst) !void {
+pub fn emitCallResult(ctx: anytype, inst: mir.Inst) !void {
     const dst = inst.dst orelse return error.MissingSlot;
+    const index = switch (inst.extra) {
+        .result_register => |register| register,
+        else => return error.Unsupported,
+    };
+    if (inst.ty.kind == .float) return ctx.storeXmm(dst, @intCast(index));
     if (inst.ty.kind != .int and !inst.ty.isPointer()) return error.Unsupported;
-    try ctx.canonicalizeReg(R.x1, inst.ty.bits);
-    try ctx.storeRaw(dst, R.x1);
+
+    const reg: encode.Reg = @intCast(index);
+    try ctx.canonicalizeReg(reg, inst.ty.bits);
+    try ctx.storeRaw(dst, reg);
 }
