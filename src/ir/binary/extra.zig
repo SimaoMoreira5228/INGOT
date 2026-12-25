@@ -2,6 +2,7 @@ const std = @import("std");
 const ir = @import("../mod.zig");
 const types = @import("../types.zig");
 const format = @import("format.zig");
+const struct_codec = @import("structs.zig");
 const function_codec = @import("function.zig");
 const EncodeTables = function_codec.EncodeTables;
 const PendingEdge = function_codec.PendingEdge;
@@ -13,11 +14,11 @@ pub fn encodeExtra(
     extra: ir.Extra,
     tables: *const EncodeTables,
 ) !void {
-    if (extra == .call and (extra.call.args_abi.len != 0 or extra.call.result_layout != null)) {
-        return error.Unsupported;
-    }
     switch (extra) {
-        .param_abi => return error.Unsupported,
+        .param_abi => |abi| {
+            try writer.writeU8(15);
+            try struct_codec.writeArgAbi(writer, abi, &tables.layouts);
+        },
         .none => try writer.writeU8(0),
         .int_const => |bytes| {
             try writer.writeU8(1);
@@ -50,6 +51,11 @@ pub fn encodeExtra(
             try encodeCallingConvention(writer, info.cc);
             try writer.writeBool(info.tail);
             try writer.writeBool(info.nogc);
+            try struct_codec.writeReference(writer, info.result_layout, &tables.layouts);
+            try writer.writeCount(info.args_abi.len);
+            for (info.args_abi) |abi| {
+                try struct_codec.writeArgAbi(writer, abi, &tables.layouts);
+            }
             switch (info.callee) {
                 .function => |callee| {
                     const index = tables.functions.get(callee) orelse return error.UndefinedCallee;
@@ -186,6 +192,11 @@ pub fn readExtra(
             const cc = try decodeCallingConvention(reader, ctx);
             const tail = try reader.readBool();
             const nogc = try reader.readBool();
+            const result_layout = try struct_codec.readReference(reader, module);
+            const args_abi = try ctx.alloc.alloc(ir.ArgAbi, try reader.readCount(5));
+            for (args_abi) |*abi| {
+                abi.* = try struct_codec.readArgAbi(reader, module);
+            }
             const callee_tag = try reader.readU8();
             var callee: ir.Callee = undefined;
             switch (callee_tag) {
@@ -203,8 +214,16 @@ pub fn readExtra(
                 2 => callee = .indirect,
                 else => return error.InvalidCalleeTag,
             }
-            return .{ .resolved = .{ .call = .{ .cc = cc, .callee = callee, .tail = tail, .nogc = nogc } } };
+            return .{ .resolved = .{ .call = .{
+                .cc = cc,
+                .callee = callee,
+                .tail = tail,
+                .nogc = nogc,
+                .args_abi = args_abi,
+                .result_layout = result_layout,
+            } } };
         },
+        15 => return .{ .resolved = .{ .param_abi = try struct_codec.readArgAbi(reader, module) } },
         7 => {
             const global_index = try reader.readU32();
             if (@as(usize, global_index) >= module.globals.items.len) {

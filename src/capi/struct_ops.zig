@@ -1,0 +1,103 @@
+const std = @import("std");
+const capi = @import("mod.zig");
+const ir = @import("../ir/mod.zig");
+const types = @import("../ir/types.zig");
+
+const Status = capi.Status;
+
+pub const FieldDesc = extern struct {
+    ty: ?*const types.Type,
+    offset: u32,
+};
+
+fn belongsTo(module: *const ir.Module, layout: *const ir.StructLayout) bool {
+    for (module.layouts.items) |known| {
+        if (known == layout) return true;
+    }
+    return false;
+}
+
+pub export fn ig_module_add_struct(
+    module: ?*ir.Module,
+    name: ?[*:0]const u8,
+    size: u32,
+    alignment: u32,
+    fields: ?[*]const FieldDesc,
+    count: usize,
+) ?*const ir.StructLayout {
+    const owner = module orelse return null;
+    const layout_name = name orelse return null;
+    const descriptions = fields orelse return null;
+
+    const owned = owner.ctx.alloc.alloc(ir.StructField, count) catch return null;
+    for (descriptions[0..count], owned) |description, *field| {
+        field.* = .{ .ty = description.ty orelse return null, .offset = description.offset };
+    }
+    return owner.addLayout(.{
+        .name = std.mem.span(layout_name),
+        .size = size,
+        .alignment = alignment,
+        .fields = owned,
+    }) catch null;
+}
+
+pub export fn ig_func_set_param_struct(func: ?*ir.Function, index: u32, layout: ?*const ir.StructLayout) Status {
+    const target = func orelse return .invalid_argument;
+    const carried = layout orelse return .invalid_argument;
+    if (!belongsTo(target.module, carried) or index >= target.params.items.len) return .invalid_argument;
+
+    const param = target.params.items[index];
+    if (!param.ty.isPtr()) return .invalid_argument;
+    param.extra = .{ .param_abi = .{ .layout = carried } };
+    return .ok;
+}
+
+pub export fn ig_func_set_result_struct(func: ?*ir.Function, layout: ?*const ir.StructLayout) Status {
+    const target = func orelse return .invalid_argument;
+    const carried = layout orelse return .invalid_argument;
+    if (!belongsTo(target.module, carried) or !target.ret_type.isPtr()) return .invalid_argument;
+
+    target.ret_layout = carried;
+    return .ok;
+}
+
+pub export fn ig_call_set_arg_struct(
+    builder: ?*capi.Builder,
+    call: ?*ir.Value,
+    index: u32,
+    layout: ?*const ir.StructLayout,
+) Status {
+    const b = builder orelse return .invalid_argument;
+    const value = call orelse return .invalid_argument;
+    const carried = layout orelse return .invalid_argument;
+    const module = b.fb.func.module;
+    if (value.op != .call or !belongsTo(module, carried)) return .invalid_argument;
+
+    var info = value.extra.call;
+    const first: usize = if (info.callee == .indirect) 1 else 0;
+    const args = value.operands[first..];
+    if (index >= args.len or !args[index].ty.isPtr()) return .invalid_argument;
+
+    const marks = module.ctx.alloc.alloc(ir.ArgAbi, args.len) catch return .out_of_memory;
+    for (marks, 0..) |*mark, i| {
+        mark.* = if (i < info.args_abi.len) info.args_abi[i] else .{};
+    }
+    marks[index].layout = carried;
+    info.args_abi = marks;
+    value.extra = .{ .call = info };
+    return .ok;
+}
+
+pub export fn ig_call_set_result_struct(
+    builder: ?*capi.Builder,
+    call: ?*ir.Value,
+    layout: ?*const ir.StructLayout,
+) Status {
+    const b = builder orelse return .invalid_argument;
+    const value = call orelse return .invalid_argument;
+    const carried = layout orelse return .invalid_argument;
+    if (value.op != .call or !value.ty.isPtr() or !belongsTo(b.fb.func.module, carried)) return .invalid_argument;
+
+    value.extra.call.result_layout = carried;
+    return .ok;
+}

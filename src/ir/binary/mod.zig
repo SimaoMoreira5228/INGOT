@@ -4,9 +4,9 @@ const verifier = @import("../verifier.zig");
 const format = @import("format.zig");
 const gc_binary = @import("gc.zig");
 const fn_codec = @import("function.zig");
+const struct_codec = @import("structs.zig");
 
 pub fn encodeModule(gpa: std.mem.Allocator, module: *ir.Module) ![]u8 {
-    if (module.layouts.items.len != 0) return error.Unsupported;
     if (module.functions.items.len > std.math.maxInt(u32)) return error.ModuleTooLarge;
     if (module.globals.items.len > std.math.maxInt(u32)) return error.ModuleTooLarge;
     if (module.alias_names.items.len > std.math.maxInt(u32)) return error.ModuleTooLarge;
@@ -22,6 +22,7 @@ pub fn encodeModule(gpa: std.mem.Allocator, module: *ir.Module) ![]u8 {
     var tables = fn_codec.EncodeTables{
         .functions = std.AutoHashMap(*ir.Function, u32).init(tmp),
         .globals = std.AutoHashMap(*ir.Global, u32).init(tmp),
+        .layouts = struct_codec.LayoutIndices.init(tmp),
     };
     for (module.functions.items, 0..) |func, i| {
         try tables.functions.put(func, @intCast(i));
@@ -38,6 +39,7 @@ pub fn encodeModule(gpa: std.mem.Allocator, module: *ir.Module) ![]u8 {
     try encodeCallConvs(&writer, module);
     try gc_binary.encodeStrategies(&writer, module);
     try encodeAliases(&writer, module);
+    try struct_codec.encodeLayouts(&writer, module, &tables.layouts);
     try encodeGlobals(&writer, module);
     try encodeFunctions(&writer, module, &tables);
     try writer.endSection(body_pos);
@@ -228,12 +230,16 @@ pub fn decodeModule(
     try decodeAliases(&alias_reader, module);
     try alias_reader.expectEnd();
 
+    var layouts_reader = try body_reader.readSection();
+    try struct_codec.decodeLayouts(&layouts_reader, ctx, module, tmp);
+    try layouts_reader.expectEnd();
+
     var globals_reader = try body_reader.readSection();
     try decodeGlobals(&globals_reader, ctx, module);
     try globals_reader.expectEnd();
 
     var functions_reader = try body_reader.readSection();
-    try decodeFunctions(&functions_reader, ctx, module, tmp);
+    try decodeFunctions(&functions_reader, module, tmp);
     try functions_reader.expectEnd();
     try body_reader.expectEnd();
 
@@ -309,7 +315,6 @@ fn decodeGlobals(
 
 fn decodeFunctions(
     reader: *format.Reader,
-    ctx: *ir.Context,
     module: *ir.Module,
     tmp: std.mem.Allocator,
 ) !void {
@@ -323,13 +328,14 @@ fn decodeFunctions(
 
     for (slices) |slice| {
         var header_reader = format.Reader.init(slice);
-        const header = try fn_codec.readFunctionHeader(&header_reader, ctx);
+        const header = try fn_codec.readFunctionHeader(&header_reader, module);
         const func = try module.createFunction(header.name, header.cc, &.{}, header.ret_type);
         func.id = header.id;
         func.next_value_id = header.next_value_id;
         func.next_block_id = header.next_block_id;
         func.gc_strategy = header.gc_strategy;
         func.linkage = header.linkage;
+        func.ret_layout = header.ret_layout;
     }
 
     for (slices, 0..) |slice, index| {

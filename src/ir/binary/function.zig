@@ -2,6 +2,7 @@ const std = @import("std");
 const ir = @import("../mod.zig");
 const types = @import("../types.zig");
 const format = @import("format.zig");
+const struct_codec = @import("structs.zig");
 const extra_mod = @import("extra.zig");
 const encodeExtra = extra_mod.encodeExtra;
 const readExtra = extra_mod.readExtra;
@@ -11,6 +12,7 @@ const decodeCallingConvention = extra_mod.decodeCallingConvention;
 pub const EncodeTables = struct {
     functions: std.AutoHashMap(*ir.Function, u32),
     globals: std.AutoHashMap(*ir.Global, u32),
+    layouts: struct_codec.LayoutIndices,
 };
 
 pub const FunctionHeader = struct {
@@ -20,6 +22,7 @@ pub const FunctionHeader = struct {
     ret_type: *const types.Type,
     gc_strategy: ?[]const u8 = null,
     linkage: ir.Linkage,
+    ret_layout: ?*const ir.StructLayout = null,
     entry: ?u32,
     next_value_id: u32,
     next_block_id: u32,
@@ -36,6 +39,7 @@ pub fn encodeFunction(
     try writer.writeType(func.ret_type, 0);
     try writer.writeOptionalString(func.gc_strategy);
     try writer.writeU8(@backingInt(func.linkage));
+    try struct_codec.writeReference(writer, func.ret_layout, &tables.layouts);
 
     if (func.entry) |entry| {
         if (entry.func != func) return error.InvalidBlockReference;
@@ -130,7 +134,8 @@ fn encodeValue(
     try encodeExtra(writer, func, value.extra, tables);
 }
 
-pub fn readFunctionHeader(reader: *format.Reader, ctx: *ir.Context) !FunctionHeader {
+pub fn readFunctionHeader(reader: *format.Reader, module: *const ir.Module) !FunctionHeader {
+    const ctx = module.ctx;
     const id = try reader.readU32();
     const name = try reader.readString();
     const cc = try decodeCallingConvention(reader, ctx);
@@ -138,6 +143,7 @@ pub fn readFunctionHeader(reader: *format.Reader, ctx: *ir.Context) !FunctionHea
     const gc_strategy = try reader.readOptionalString();
     const linkage_tag = try reader.readU8();
     if (linkage_tag > @backingInt(ir.Linkage.weak)) return error.InvalidLinkage;
+    const ret_layout = try struct_codec.readReference(reader, module);
 
     const entry_tag = try reader.readU8();
     const entry: ?u32 = switch (entry_tag) {
@@ -154,6 +160,7 @@ pub fn readFunctionHeader(reader: *format.Reader, ctx: *ir.Context) !FunctionHea
         .cc = cc,
         .ret_type = ret_type,
         .linkage = @fromBackingInt(@intCast(linkage_tag)),
+        .ret_layout = ret_layout,
         .gc_strategy = if (gc_strategy) |strategy| try ctx.alloc.dupe(u8, strategy) else null,
         .entry = entry,
         .next_value_id = next_value_id,
@@ -196,7 +203,7 @@ pub fn decodeFunctionBody(
 ) !void {
     const ctx = module.ctx;
     const alloc = ctx.alloc;
-    const header = try readFunctionHeader(reader, ctx);
+    const header = try readFunctionHeader(reader, module);
 
     const param_count = try reader.readCount(4);
     const param_ids = try tmp.alloc(u32, @as(usize, param_count));

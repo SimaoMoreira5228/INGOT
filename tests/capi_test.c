@@ -261,6 +261,35 @@ int main(void) {
     assert(ig_builder_ret(vb, vec_sel) == IG_OK);
     assert(ig_module_verify(checked_mod) == IG_OK);
 
+    ig_module *struct_mod = ig_module_new(ctx, "structs");
+    assert(struct_mod != NULL);
+    ig_type *ptr = ig_type_ptr(ctx);
+    const ig_field pair_fields[] = { { i64, 0 }, { ig_type_float(ctx, 64), 8 } };
+    const ig_struct *layout = ig_module_add_struct(struct_mod, "pair", 16, 8, pair_fields, 2);
+    assert(layout != NULL);
+    assert(ig_module_add_struct(struct_mod, "pair", 16, 8, pair_fields, 2) == NULL);
+    assert(ig_module_add_struct(struct_mod, "short", 8, 8, pair_fields, 2) == NULL);
+
+    ig_func *keep = ig_func_new(struct_mod, "keep", IG_CC_C, &ptr, 1, ptr);
+    assert(ig_func_set_param_struct(keep, 0, layout) == IG_OK);
+    assert(ig_func_set_param_struct(keep, 1, layout) != IG_OK);
+    assert(ig_func_set_result_struct(keep, layout) == IG_OK);
+    ig_builder *keep_builder = ig_builder_new(keep);
+    assert(ig_builder_ret(keep_builder, ig_builder_use(keep_builder, ig_builder_param_var(keep_builder, 0))) == IG_OK);
+
+    ig_func *forward = ig_func_new(struct_mod, "forward", IG_CC_C, &ptr, 1, ptr);
+    assert(ig_func_set_param_struct(forward, 0, layout) == IG_OK);
+    assert(ig_func_set_result_struct(forward, layout) == IG_OK);
+    ig_builder *forward_builder = ig_builder_new(forward);
+    ig_value *argument = ig_builder_use(forward_builder, ig_builder_param_var(forward_builder, 0));
+    ig_value *kept = ig_call_symbol(forward_builder, "keep", ptr, &argument, 1, IG_CC_C);
+    assert(kept != NULL);
+    assert(ig_call_set_arg_struct(forward_builder, kept, 0, layout) == IG_OK);
+    assert(ig_call_set_arg_struct(forward_builder, kept, 1, layout) != IG_OK);
+    assert(ig_call_set_result_struct(forward_builder, kept, layout) == IG_OK);
+    assert(ig_builder_ret(forward_builder, kept) == IG_OK);
+    assert(ig_module_verify(struct_mod) == IG_OK);
+
     ig_context_free(ctx);
     return 0;
 }

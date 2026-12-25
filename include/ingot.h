@@ -23,6 +23,7 @@ typedef struct ig_block ig_block;
 typedef struct ig_value ig_value;
 typedef struct ig_type ig_type;
 typedef struct ig_global ig_global;
+typedef struct ig_struct ig_struct;
 typedef struct ig_target ig_target;
 typedef struct ig_jit ig_jit;
 typedef struct ig_cache ig_cache;
@@ -338,6 +339,24 @@ IG_API ig_value *ig_call_indirect_custom(
 );
 
 IG_API ig_status ig_call_set_nogc(ig_builder *b, ig_value *call);
+
+/* A struct passed by value is declared once per module. The values that carry it stay pointers. */
+typedef struct ig_field {
+    const ig_type *type;
+    uint32_t offset;
+} ig_field;
+
+IG_API const ig_struct *ig_module_add_struct(
+    ig_module *module,
+    const char *name,
+    uint32_t size,
+    uint32_t alignment,
+    const ig_field *fields,
+    size_t count);
+IG_API ig_status ig_func_set_param_struct(ig_func *func, uint32_t index, const ig_struct *layout);
+IG_API ig_status ig_func_set_result_struct(ig_func *func, const ig_struct *layout);
+IG_API ig_status ig_call_set_arg_struct(ig_builder *b, ig_value *call, uint32_t index, const ig_struct *layout);
+IG_API ig_status ig_call_set_result_struct(ig_builder *b, ig_value *call, const ig_struct *layout);
 
 IG_API ig_value *ig_extract(ig_builder *b, ig_value *tuple, uint32_t index);
 IG_API ig_value *ig_extract_lane(ig_builder *b, ig_value *vec, uint32_t index);

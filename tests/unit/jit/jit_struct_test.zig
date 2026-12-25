@@ -57,7 +57,7 @@ test "jit passes and returns structs the way the C ABI does" {
     }
 }
 
-test "struct arguments survive the text form and are refused where unsupported" {
+test "struct arguments survive the text and binary forms" {
     var ctx = try ir.Context.init(gpa);
     defer ctx.deinit();
     const module = try text.parseModule(gpa, &ctx, source);
@@ -71,7 +71,14 @@ test "struct arguments survive the text form and are refused where unsupported" 
     defer second.deinit();
     _ = try text.parseModule(gpa, &second, printed);
 
-    try std.testing.expectError(error.Unsupported, binary.encodeModule(gpa, module));
+    const bytes = try binary.encodeModule(gpa, module);
+    defer gpa.free(bytes);
+    var third = try ir.Context.init(gpa);
+    defer third.deinit();
+    const decoded = try binary.decodeModule(gpa, &third, bytes);
+    const reprinted = try text.printModule(gpa, decoded);
+    defer gpa.free(reprinted);
+    try std.testing.expectEqualStrings(printed, reprinted);
 }
 
 test "a call that disagrees with its callee about a struct is rejected" {
