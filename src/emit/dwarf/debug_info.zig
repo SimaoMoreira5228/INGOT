@@ -38,6 +38,35 @@ pub const Recorder = struct {
     }
 };
 
+pub fn ownFunctionLocations(gpa: std.mem.Allocator, locations: *DebugFunctionLocations) !void {
+    const values = locations.values;
+    locations.values = &.{};
+    if (values.len > 0) locations.values = try gpa.dupe(object_types.DebugValueLocation, values);
+}
+
+pub fn freeFunctionLocations(gpa: std.mem.Allocator, locations: []DebugFunctionLocations) void {
+    for (locations) |entry| {
+        if (entry.values.len > 0) gpa.free(entry.values);
+    }
+    gpa.free(locations);
+}
+
+test "function locations outlive their scratch arena" {
+    var scratch: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer scratch.deinit();
+    const locations = try std.testing.allocator.alloc(DebugFunctionLocations, 1);
+    defer freeFunctionLocations(std.testing.allocator, locations);
+    locations[0] = .{ .values = try scratch.allocator().dupe(object_types.DebugValueLocation, &.{
+        .{ .value_id = 7, .location = .{ .reg = 3 } },
+    }) };
+
+    try ownFunctionLocations(std.testing.allocator, &locations[0]);
+    _ = scratch.reset(.free_all);
+    try std.testing.expectEqual(@as(usize, 1), locations[0].values.len);
+    try std.testing.expectEqual(@as(u32, 7), locations[0].values[0].value_id);
+    try std.testing.expectEqual(@as(u16, 3), locations[0].values[0].location.reg);
+}
+
 pub fn copySourceFiles(gpa: std.mem.Allocator, module: *ir.Module) ![]const []const u8 {
     if (module.source_files.items.len == 0) return &.{};
     const out = try gpa.alloc([]const u8, module.source_files.items.len);

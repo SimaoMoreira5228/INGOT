@@ -71,11 +71,13 @@ pub fn compileModule(gpa: std.mem.Allocator, module: *ir.Module, options: Compil
     defer debug_lines.deinit(gpa);
     var debug_locations: []debug_info.DebugFunctionLocations = &.{};
     if (options.debug_info) {
-        debug_locations = try arena.alloc(debug_info.DebugFunctionLocations, module.functions.items.len);
+        debug_locations = try gpa.alloc(debug_info.DebugFunctionLocations, module.functions.items.len);
         for (debug_locations) |*entry| entry.* = .{};
     }
+    defer if (debug_locations.len > 0) debug_info.freeFunctionLocations(gpa, debug_locations);
 
     for (module.functions.items, 0..) |func, func_index| {
+        _ = arena_state.reset(.free_all);
         const recorder = debug_info.Recorder{
             .gpa = gpa,
             .lines = if (options.debug_info) &debug_lines else null,
@@ -100,6 +102,7 @@ pub fn compileModule(gpa: std.mem.Allocator, module: *ir.Module, options: Compil
             options.hardening,
             options.pic,
         );
+        if (options.debug_info) try debug_info.ownFunctionLocations(gpa, &debug_locations[func_index]);
         var linked = info;
         linked.linkage = func.linkage;
         linked.visibility = func.visibility;
