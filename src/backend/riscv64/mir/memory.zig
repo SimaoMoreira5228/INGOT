@@ -1,6 +1,7 @@
 const std = @import("std");
 const mir_varargs = @import("varargs.zig");
 const mir = @import("../../../mir/mod.zig");
+const ct = @import("../../../emit/types.zig");
 const encode = @import("riscv64_gen");
 const mir_isel = @import("isel.zig");
 const hardening_emit = @import("../hardening.zig");
@@ -233,9 +234,32 @@ fn emitThreadLocalAddr(ctx: anytype, dst: mir.VReg, symbol: []const u8) !void {
     if (location == null) try ctx.storeRaw(dst, target);
 }
 
+pub fn emitGotLoad(ctx: anytype, reg: encode.Reg, symbol: []const u8) !void {
+    const high = std.math.cast(u32, ctx.enc.len()) orelse return error.OutputTooLarge;
+    try ctx.relocs.append(ctx.gpa, .{ .offset = high, .symbol = symbol, .kind = .riscv_got_hi20, .addend = 0 });
+    try encode.encode_AUIPC(ctx.enc, reg, 0);
+    const low = std.math.cast(u32, ctx.enc.len()) orelse return error.OutputTooLarge;
+    try ctx.relocs.append(ctx.gpa, .{
+        .offset = low,
+        .symbol = symbol,
+        .kind = .riscv_pcrel_lo12_i,
+        .addend = 0,
+        .anchor = high,
+    });
+    try encode.encode_LD(ctx.enc, reg, reg, 0);
+}
+
 pub fn emitGlobalAddr(ctx: anytype, inst: mir.Inst) !void {
     const dst = inst.dst orelse return error.MissingSlot;
     if (inst.extra == .tls_symbol) return emitThreadLocalAddr(ctx, dst, inst.extra.tls_symbol);
+    // NOTE: RISC-V descriptors are too new to rely on, so shared code keeps initial-exec here.
+    if (inst.extra == .tls_descriptor) return emitThreadLocalAddr(ctx, dst, inst.extra.tls_descriptor);
+    if (inst.extra == .got_symbol) {
+        const reg: encode.Reg = (try ctx.gprLocation(dst)) orelse R.t0;
+        try emitGotLoad(ctx, reg, inst.extra.got_symbol);
+        if (try ctx.gprLocation(dst) == null) try ctx.storeRaw(dst, reg);
+        return;
+    }
     const symbol = switch (inst.extra) {
         .symbol => |s| s,
         else => return error.Unsupported,

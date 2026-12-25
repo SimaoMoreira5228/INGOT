@@ -88,6 +88,8 @@ pub const HardeningOptions = struct {
 pub const CompileOptions = struct {
     opt_level: u8 = 0,
     debug_info: bool = false,
+    // NOTE: ELF only. Code for a shared library, reaching preemptible symbols through the GOT.
+    pic: bool = false,
     hardening: HardeningOptions = .{},
 };
 
@@ -221,10 +223,30 @@ pub const RelocKind = enum {
     aarch64_tlsie_page21,
     aarch64_tlsie_lo12,
     riscv_tls_got_hi20,
+    x86_gotpcrel,
+    x86_tlsdesc,
+    x86_tlsdesc_call,
+    aarch64_got_page,
+    aarch64_got_lo12,
+    aarch64_tlsdesc_page,
+    aarch64_tlsdesc_load,
+    aarch64_tlsdesc_add,
+    aarch64_tlsdesc_call,
+    riscv_got_hi20,
 
     pub fn isThreadLocal(self: RelocKind) bool {
         return switch (self) {
-            .x86_gottpoff, .aarch64_tlsie_page21, .aarch64_tlsie_lo12, .riscv_tls_got_hi20 => true,
+            .x86_gottpoff,
+            .x86_tlsdesc,
+            .x86_tlsdesc_call,
+            .aarch64_tlsie_page21,
+            .aarch64_tlsie_lo12,
+            .aarch64_tlsdesc_page,
+            .aarch64_tlsdesc_load,
+            .aarch64_tlsdesc_add,
+            .aarch64_tlsdesc_call,
+            .riscv_tls_got_hi20,
+            => true,
             else => false,
         };
     }

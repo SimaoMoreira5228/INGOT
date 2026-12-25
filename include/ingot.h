@@ -113,6 +113,7 @@ typedef struct ig_options {
     int32_t debug_info;
     int32_t init_locals_zero;
     int32_t clear_call_clobbered;
+    int32_t pic;
 } ig_options;
 
 IG_API const char *ig_status_string(ig_status status);

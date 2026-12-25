@@ -1,6 +1,7 @@
 const std = @import("std");
 const encode = @import("aarch64_gen");
 const mir_isel = @import("mir/isel.zig");
+const mir_memory = @import("mir/memory.zig");
 const move_imm = @import("move_imm.zig");
 const frame_layout = @import("../../mir/frame/layout.zig");
 const Guard = @import("../../mir/frame/hardening.zig").Guard;
@@ -31,6 +32,7 @@ pub fn emitLoadGuardAddress(ctx: anytype, reg: encode.Reg, guard: Guard) !void {
         .symbol => |name| name,
         .thread_pointer => return error.Unsupported,
     };
+    if (ctx.pic) return mir_memory.emitGotLoad(ctx, reg, symbol);
     _ = try mir_isel.requireInst(.ADRP);
     const adrp_offset = ctx.enc.len();
     try encode.encode_ADRP(ctx.enc, reg, 0, 0);

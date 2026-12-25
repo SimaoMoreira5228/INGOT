@@ -56,6 +56,7 @@ pub const Emitter = struct {
     recorder: debug_info.Recorder,
     // NOTE: where the instruction being emitted came from, for its trap entries.
     location: ir.SourceLoc = .{},
+    pic: bool = false,
     stackmap: runtime_stackmap.Builder,
     root_sites: []const mir_stackmap.RootSite,
     hardening: ct.HardeningOptions,

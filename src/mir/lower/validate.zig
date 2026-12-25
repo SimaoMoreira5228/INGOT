@@ -12,6 +12,7 @@ pub const VectorGate = struct {
 };
 
 pub const LowerConfig = struct {
+    pic: bool = false,
     max_int_results: usize = 2,
     max_float_results: usize = 2,
     int_widths: []const u16 = &.{ 1, 8, 16, 32, 64 },

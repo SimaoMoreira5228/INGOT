@@ -53,6 +53,7 @@ pub const FnCompiler = struct {
     recorder: debug_info.Recorder,
     // NOTE: where the instruction being emitted came from, for its trap entries.
     location: ir.SourceLoc = .{},
+    pic: bool = false,
     hardening: ct.HardeningOptions,
     guard: ?hardening_mod.Guard = null,
     canary_slot: u32 = no_slot,

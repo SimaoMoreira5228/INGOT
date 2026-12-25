@@ -1,5 +1,6 @@
 const std = @import("std");
 const mir = @import("../../../mir/mod.zig");
+const ct = @import("../../../emit/types.zig");
 const encode = @import("aarch64_gen");
 const move_imm = @import("../move_imm.zig");
 const mir_isel = @import("isel.zig");
@@ -234,9 +235,54 @@ fn emitThreadLocalAddr(ctx: anytype, dst: mir.VReg, symbol: []const u8) !void {
     if (location == null) try ctx.storeRaw(dst, target);
 }
 
+fn relocateNext(ctx: anytype, symbol: []const u8, kind: ct.RelocKind) !void {
+    const offset = std.math.cast(u32, ctx.enc.len()) orelse return error.OutputTooLarge;
+    try ctx.relocs.append(ctx.gpa, .{ .offset = offset, .symbol = symbol, .kind = kind, .addend = 0 });
+}
+
+pub fn emitGotLoad(ctx: anytype, reg: encode.Reg, symbol: []const u8) !void {
+    try relocateNext(ctx, symbol, .aarch64_got_page);
+    try encode.encode_ADRP(ctx.enc, reg, 0, 0);
+    try relocateNext(ctx, symbol, .aarch64_got_lo12);
+    try encode.encode_LDR64rt(ctx.enc, reg, reg, 0);
+}
+
+// NOTE: the descriptor sequence must use `x0` and `x1` and calls a resolver, so `x0`, `x1` and `x30` are
+// saved around it instead of being modelled as clobbered.
+fn emitDescribedThreadLocalAddr(ctx: anytype, dst: mir.VReg, symbol: []const u8) !void {
+    try encode.encode_SUB64ri(ctx.enc, R.sp, R.sp, 32);
+    try encode.encode_STR64rt(ctx.enc, R.x0, R.sp, 0);
+    try encode.encode_STR64rt(ctx.enc, R.x1, R.sp, 8);
+    try encode.encode_STR64rt(ctx.enc, R.x30, R.sp, 16);
+
+    try relocateNext(ctx, symbol, .aarch64_tlsdesc_page);
+    try encode.encode_ADRP(ctx.enc, R.x0, 0, 0);
+    try relocateNext(ctx, symbol, .aarch64_tlsdesc_load);
+    try encode.encode_LDR64rt(ctx.enc, R.x1, R.x0, 0);
+    try relocateNext(ctx, symbol, .aarch64_tlsdesc_add);
+    try encode.encode_ADD64ri(ctx.enc, R.x0, R.x0, 0);
+    try relocateNext(ctx, symbol, .aarch64_tlsdesc_call);
+    try encode.encode_BLR(ctx.enc, R.x1);
+    try encode.encode_MRS_TPIDR(ctx.enc, R.x16);
+    try encode.encode_ADD64rr(ctx.enc, R.x16, R.x16, R.x0);
+
+    try encode.encode_LDR64rt(ctx.enc, R.x0, R.sp, 0);
+    try encode.encode_LDR64rt(ctx.enc, R.x1, R.sp, 8);
+    try encode.encode_LDR64rt(ctx.enc, R.x30, R.sp, 16);
+    try encode.encode_ADD64ri(ctx.enc, R.sp, R.sp, 32);
+    try ctx.storeRaw(dst, R.x16);
+}
+
 pub fn emitGlobalAddr(ctx: anytype, inst: mir.Inst) !void {
     const dst = inst.dst orelse return error.MissingSlot;
     if (inst.extra == .tls_symbol) return emitThreadLocalAddr(ctx, dst, inst.extra.tls_symbol);
+    if (inst.extra == .tls_descriptor) return emitDescribedThreadLocalAddr(ctx, dst, inst.extra.tls_descriptor);
+    if (inst.extra == .got_symbol) {
+        const reg: encode.Reg = (try ctx.gprLocation(dst)) orelse R.x16;
+        try emitGotLoad(ctx, reg, inst.extra.got_symbol);
+        if (try ctx.gprLocation(dst) == null) try ctx.storeRaw(dst, reg);
+        return;
+    }
     const symbol = switch (inst.extra) {
         .symbol => |s| s,
         else => return error.Unsupported,

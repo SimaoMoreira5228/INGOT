@@ -420,3 +420,50 @@ test "trap entries record where each trap came from" {
         try std.testing.expectEqual(@as(u32, if (null_check) 3 else 9), trap.column);
     }
 }
+
+test "position independent code reaches preemptible symbols through the GOT" {
+    const alloc = std.testing.allocator;
+    var ctx = try ir.Context.init(alloc);
+    defer ctx.deinit();
+    const module = try ir_text.parseModule(alloc, &ctx,
+        \\module @m {
+        \\  global @shared: i64 = 1
+        \\  local global @own: i64 = 2
+        \\  thread_local global @slot: i64 = 3
+        \\  func @sum() -> i64 {
+        \\  entry:
+        \\    %a = global.addr @shared
+        \\    %x = load.i64 %a
+        \\    %b = global.addr @own
+        \\    %y = load.i64 %b
+        \\    %c = global.addr @slot
+        \\    %z = load.i64 %c
+        \\    %xy = add.i64 %x, %y
+        \\    %s = add.i64 %xy, %z
+        \\    ret %s
+        \\  }
+        \\}
+    );
+
+    const compiled = try codegen.compileModule(alloc, module, .{ .pic = true });
+    defer {
+        alloc.free(compiled.text);
+        alloc.free(compiled.functions);
+        alloc.free(compiled.relocs);
+        alloc.free(compiled.data);
+        alloc.free(compiled.globals);
+        alloc.free(compiled.traps);
+        alloc.free(compiled.stackmaps);
+    }
+
+    for (compiled.relocs) |reloc| {
+        if (std.mem.eql(u8, reloc.symbol, "shared")) {
+            try std.testing.expectEqual(.x86_gotpcrel, reloc.kind);
+        } else if (std.mem.eql(u8, reloc.symbol, "own")) {
+            try std.testing.expectEqual(.pc32, reloc.kind);
+        } else {
+            try std.testing.expect(reloc.kind == .x86_tlsdesc or reloc.kind == .x86_tlsdesc_call);
+        }
+    }
+    try std.testing.expectEqual(@as(usize, 4), compiled.relocs.len);
+}

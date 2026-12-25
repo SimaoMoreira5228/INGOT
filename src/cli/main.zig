@@ -94,6 +94,7 @@ fn printUsage(io: Io) !void {
         \\  compile [-g] [-O0|-O1|-O2|-O3|-Os] [--target t] [--format elf|coff|rdi] [--cache dir] <file.ig|.igb> -o <out>
         \\    targets: x86_64-linux, x86_64-windows, aarch64-linux, aarch64-windows, riscv64-linux
         \\    rdi output requires an x86_64 target
+        \\    --pic builds ELF objects for shared libraries
         \\    hardening defaults: --no-hardening, --no-cet, --no-bti, --no-pac, --no-stack-protector, --no-stack-clash; enable: --init-locals=zero, --clear-call-clobbered
         \\  encode <file.ig> -o <out.igb>
         \\  from-qbe <file.ssa> -o <out.ig|out.igb>
@@ -335,6 +336,7 @@ fn cmdCompile(init: std.process.Init, args: []const []const u8) !void {
     var format: ?object.ObjectFormat = null;
     var target_format: ?object.ObjectFormat = null;
     var debug_info = false;
+    var pic = false;
     var hardening: object.HardeningOptions = .{};
     var cache_directory: ?[]const u8 = null;
     var i: usize = 0;
@@ -385,6 +387,8 @@ fn cmdCompile(init: std.process.Init, args: []const []const u8) !void {
             }
         } else if (std.mem.eql(u8, arg, "-g") or std.mem.eql(u8, arg, "--debug")) {
             debug_info = true;
+        } else if (std.mem.eql(u8, arg, "--pic")) {
+            pic = true;
         } else if (hardening.applyFlag(arg)) {} else if (parseOptFlag(arg)) |level| {
             opt_level = level;
         } else if (std.mem.startsWith(u8, arg, "-")) {
@@ -433,6 +437,7 @@ fn cmdCompile(init: std.process.Init, args: []const []const u8) !void {
         .{
             .opt_level = opt_level,
             .debug_info = need_debug,
+            .pic = pic,
             .hardening = hardening,
         },
         arch,

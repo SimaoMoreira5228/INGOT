@@ -218,6 +218,7 @@ pub fn computeObjectKey(
     hashU8(&hasher, formatTag(format));
     hashU8(&hasher, options.opt_level);
     hashBool(&hasher, options.debug_info);
+    hashBool(&hasher, options.pic);
     hashBool(&hasher, options.hardening.cet);
     hashBool(&hasher, options.hardening.bti);
     hashBool(&hasher, options.hardening.pac);

@@ -6,6 +6,7 @@ const encode = @import("riscv64_gen");
 const mir_config = @import("config.zig");
 const mir_ops = @import("ops.zig");
 const mir_isel = @import("isel.zig");
+const mir_memory = @import("memory.zig");
 const mir_lower = @import("../../../mir/lower/mod.zig");
 const mir_opt = @import("../../../mir/opt/mod.zig");
 const mir_sched = @import("../../../sched/mod.zig");
@@ -151,6 +152,7 @@ fn emitLoadGuardAddress(self: *Emitter, reg: encode.Reg) Error!void {
         .symbol => |name| name,
         .thread_pointer => return error.Unsupported,
     };
+    if (self.pic) return mir_memory.emitGotLoad(self, reg, symbol);
     _ = try mir_isel.requireInst(.AUIPC);
     const auipc_offset = self.enc.len();
     if (auipc_offset > std.math.maxInt(u32)) return error.OutputTooLarge;
@@ -445,6 +447,7 @@ pub fn compileFunction(
     opt_level: u8,
     target_config: *const mir_target.Config,
     hardening: ct.HardeningOptions,
+    pic: bool,
 ) Error!FunctionInfo {
     var custom_conv: ?abi.Convention = null;
     if (func.cc == .custom) {
@@ -492,7 +495,9 @@ pub fn compileFunction(
         epilogue_scratch = abi.pickScratch(&epilogue_excluded, obligations, null) orelse return error.Unsupported;
     }
 
-    const mir_func = try mir_lower.lower(arena, func, &mir_config.lower_config);
+    var lower_config = mir_config.lower_config;
+    lower_config.pic = pic;
+    const mir_func = try mir_lower.lower(arena, func, &lower_config);
     try mir_opt.optimize(arena, mir_func, &mir_config.opt_config);
     if (opt_level >= 1) {
         if (target_config.sched_model) |model| {
@@ -607,6 +612,7 @@ pub fn compileFunction(
             .enc = enc,
             .relocs = relocs,
             .traps = traps,
+            .pic = pic,
             .func = mir_func,
             .alloc = &alloc,
             .frame = frame,

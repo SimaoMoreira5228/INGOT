@@ -183,6 +183,11 @@ target x86_64 {
     pattern: (global_addr disp) unverified
     asm: "leaq {disp:ripmem}, {dst}"
   }
+  inst MOV64rip(dst: gpr64, disp: i32) {
+    encode: REX.W 8B RIP(dst) imm32(disp)
+    sched: load, lat 4
+    asm: "movq {disp:ripmem}, {dst}"
+  }
   inst ADD64rip(dst: gpr64, disp: i32) {
     encode: REX.W 03 RIP(dst) imm32(disp)
     flags: writes [CF OF SF ZF PF AF]
@@ -686,6 +691,11 @@ target x86_64 {
     sched: control, lat 2
     pattern: (call reg) unverified
     asm: "callq *{reg}"
+  }
+  inst CALL64m(m: base_index_scale_disp) {
+    encode: FF /2(m)
+    sched: control, lat 4
+    asm: "callq *{m}"
   }
   inst JMP64r(reg: gpr64) {
     encode: REX FF /4(reg)

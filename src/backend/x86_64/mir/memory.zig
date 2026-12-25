@@ -1,5 +1,6 @@
 const std = @import("std");
 const mir = @import("../../../mir/mod.zig");
+const ct = @import("../../../emit/types.zig");
 const encode = @import("x86_64_gen");
 const mir_config = @import("config.zig");
 const mir_isel = @import("isel.zig");
@@ -345,9 +346,47 @@ fn emitThreadLocalAddr(ctx: anytype, dst: mir.VReg, symbol: []const u8) !void {
     if (location == null) try ctx.storeRaw(dst, target);
 }
 
+fn relocateLast(ctx: anytype, symbol: []const u8, kind: ct.RelocKind) !void {
+    try ctx.relocs.append(ctx.gpa, .{
+        .offset = std.math.cast(u32, ctx.enc.len() - 4) orelse return error.OutputTooLarge,
+        .symbol = symbol,
+        .kind = kind,
+        .addend = -4,
+    });
+}
+
+pub fn emitGotLoad(ctx: anytype, reg: encode.Reg, symbol: []const u8) !void {
+    try encode.encode_MOV64rip(ctx.enc, reg, 0);
+    try relocateLast(ctx, symbol, .x86_gotpcrel);
+}
+
+// NOTE: the resolver behind a TLS descriptor preserves every register but `rax` and the flags.
+fn emitDescribedThreadLocalAddr(ctx: anytype, dst: mir.VReg, symbol: []const u8) !void {
+    try encode.encode_LEA64rip(ctx.enc, .rax, 0);
+    try relocateLast(ctx, symbol, .x86_tlsdesc);
+    try ctx.relocs.append(ctx.gpa, .{
+        .offset = std.math.cast(u32, ctx.enc.len()) orelse return error.OutputTooLarge,
+        .symbol = symbol,
+        .kind = .x86_tlsdesc_call,
+        .addend = 0,
+    });
+    try encode.encode_CALL64m(ctx.enc, .{ .base = .rax, .disp = 0 });
+    try encode.encode_XOR32rr(ctx.enc, .rcx, .rcx);
+    try encode.encode_MOV64rm_fs(ctx.enc, .rcx, .{ .base = .rcx, .disp = 0 });
+    try encode.encode_ADD64rr(ctx.enc, .rax, .rcx);
+    try ctx.storeRaw(dst, .rax);
+}
+
 pub fn emitGlobalAddr(ctx: anytype, inst: mir.Inst) !void {
     const dst = inst.dst orelse return error.MissingSlot;
     if (inst.extra == .tls_symbol) return emitThreadLocalAddr(ctx, dst, inst.extra.tls_symbol);
+    if (inst.extra == .tls_descriptor) return emitDescribedThreadLocalAddr(ctx, dst, inst.extra.tls_descriptor);
+    if (inst.extra == .got_symbol) {
+        const reg: encode.Reg = (try ctx.gprLocation(dst)) orelse .rax;
+        try emitGotLoad(ctx, reg, inst.extra.got_symbol);
+        if (try ctx.gprLocation(dst) == null) try ctx.storeRaw(dst, reg);
+        return;
+    }
     const symbol = switch (inst.extra) {
         .symbol => |s| s,
         else => return error.Unsupported,

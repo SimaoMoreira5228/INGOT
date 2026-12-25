@@ -97,6 +97,7 @@ pub fn compileModule(gpa: std.mem.Allocator, module: *ir.Module, options: Compil
             options.opt_level,
             &mir_config.target_config,
             options.hardening,
+            options.pic,
         );
         var linked = info;
         linked.linkage = func.linkage;

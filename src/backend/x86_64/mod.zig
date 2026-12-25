@@ -112,6 +112,7 @@ pub fn compileModule(gpa: std.mem.Allocator, module: *ir.Module, options: Compil
             recorder,
             options.opt_level,
             options.hardening,
+            options.pic,
         );
         var linked = info;
         linked.linkage = func.linkage;
@@ -231,6 +232,7 @@ fn compileFunction(
     recorder: debug_info.Recorder,
     opt_level: u8,
     hardening: ct.HardeningOptions,
+    pic: bool,
 ) Error!FunctionInfo {
     if (mir_codegen.supports(func)) {
         return mir_codegen.compileFunction(
@@ -245,9 +247,11 @@ fn compileFunction(
             opt_level,
             &mir_config.target_config,
             hardening,
+            pic,
         );
     }
-    if (abi_args.needsMirBackend(func)) return error.Unsupported;
+    // NOTE: the legacy emitter addresses every symbol directly.
+    if (pic or abi_args.needsMirBackend(func)) return error.Unsupported;
 
     var custom: ?abi.Convention = null;
     switch (func.cc) {

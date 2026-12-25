@@ -47,6 +47,7 @@ fn mapOptions(options: ?*const Options) object.CompileOptions {
     return .{
         .opt_level = level,
         .debug_info = opts.debug_info != 0,
+        .pic = opts.pic != 0,
         .hardening = .{
             .init_locals_zero = opts.init_locals_zero != 0,
             .clear_call_clobbered = opts.clear_call_clobbered != 0,

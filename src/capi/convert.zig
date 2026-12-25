@@ -77,6 +77,7 @@ pub const Options = extern struct {
     debug_info: i32 = 0,
     init_locals_zero: i32 = 0,
     clear_call_clobbered: i32 = 0,
+    pic: i32 = 0,
 };
 
 pub fn statusFromError(err: anyerror) Status {

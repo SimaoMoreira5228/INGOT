@@ -59,6 +59,7 @@ pub const Emitter = struct {
     recorder: debug_info.Recorder,
     // NOTE: where the instruction being emitted came from, for its trap entries.
     location: ir.SourceLoc = .{},
+    pic: bool = false,
     stackmap: runtime_stackmap.Builder,
     root_sites: []const mir_stackmap.RootSite,
     hardening: ct.HardeningOptions,
@@ -619,9 +620,12 @@ pub fn compileFunction(
     opt_level: u8,
     target_config: *const mir_target.Config,
     hardening: ct.HardeningOptions,
+    pic: bool,
 ) Error!FunctionInfo {
     var conventions = try conventions_emit.analyze(arena, func);
-    const mir_func = try mir_lower.lower(arena, func, &mir_config.lower_config);
+    var lower_config = mir_config.lower_config;
+    lower_config.pic = pic;
+    const mir_func = try mir_lower.lower(arena, func, &lower_config);
     try mir_opt.optimize(arena, mir_func, &mir_config.opt_config);
     if (opt_level >= 1) {
         if (target_config.sched_model) |model| {
@@ -699,6 +703,7 @@ pub fn compileFunction(
         .enc = enc,
         .relocs = relocs,
         .traps = traps,
+        .pic = pic,
         .func = mir_func,
         .alloc = &alloc,
         .frame = frame,

@@ -70,7 +70,8 @@ pub fn emitObjectBytesForArch(
     return emitObjectBytesForArchFormat(gpa, module, options, arch, .elf);
 }
 
-fn validateTarget(arch: Arch, format: ObjectFormat) !void {
+fn validateTarget(options: CompileOptions, arch: Arch, format: ObjectFormat) !void {
+    if (options.pic and format != .elf) return error.Unsupported;
     if (format == .coff and arch != .x86_64 and arch != .aarch64) return error.Unsupported;
     if (format == .rdi and arch != .x86_64) return error.Unsupported;
 }
@@ -103,7 +104,7 @@ pub fn emitObjectBytesForArchFormatCached(
     cache: ?*cache_mod.Cache,
 ) ![]u8 {
     const cache_ptr = cache orelse return emitObjectBytesForArchFormat(gpa, module, options, arch, format);
-    try validateTarget(arch, format);
+    try validateTarget(options, arch, format);
     const effective = effectiveOptions(options, format);
 
     // NOTE: the key is computed before codegen mutates the module; hits leave it untouched.
@@ -129,7 +130,7 @@ pub fn emitObjectBytesForArchFormat(
     arch: Arch,
     format: ObjectFormat,
 ) ![]u8 {
-    try validateTarget(arch, format);
+    try validateTarget(options, arch, format);
 
     const effective = effectiveOptions(options, format);
     const compiled = try compileModuleForArch(gpa, module, effective, arch);

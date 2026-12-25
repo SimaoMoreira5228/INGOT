@@ -308,6 +308,7 @@ fn compileText(
         opt_level,
         target_config,
         .{},
+        false,
     );
     return try gpa.dupe(u8, enc.code.items);
 }

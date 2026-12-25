@@ -83,6 +83,16 @@ fn mirOpFor(op: ir.Op) ?mir.Op {
     };
 }
 
+// NOTE: a default visibility symbol can be replaced by another object, so shared code asks the GOT.
+fn symbolAddress(global: *const ir.Global, pic: bool) mir.Extra {
+    if (!pic) {
+        return if (global.thread_local) .{ .tls_symbol = global.name } else .{ .symbol = global.name };
+    }
+    if (global.thread_local) return .{ .tls_descriptor = global.name };
+    if (global.linkage != .local and global.visibility == .default) return .{ .got_symbol = global.name };
+    return .{ .symbol = global.name };
+}
+
 pub fn lower(arena: std.mem.Allocator, func: *const Function, config: *const LowerConfig) Error!*mir.Function {
     const map = try arena.alloc(u32, func.next_value_id);
     @memset(map, no_vreg);
@@ -534,7 +544,7 @@ fn lowerInst(
                 .op = .global_addr,
                 .dst = dst,
                 .ty = ty,
-                .extra = if (global.thread_local) .{ .tls_symbol = global.name } else .{ .symbol = global.name },
+                .extra = symbolAddress(global, config.pic),
                 .source_loc = v.source_loc,
             };
         },
