@@ -13,6 +13,7 @@ const Registers = classify.Registers;
 
 const cursor_mod = @import("cursor.zig");
 const varargs = @import("varargs.zig");
+const win64_args = @import("win64_args.zig");
 const Cursor = cursor_mod.Cursor;
 pub const Error = cursor_mod.Error;
 
@@ -316,13 +317,23 @@ pub fn lowerModule(module: *ir.Module, arch: ir.TargetArch) Error!void {
             }
         }
 
-        const own = functionUsesStructs(func) or func.variadic;
+        const windows = func.cc == .win64;
+        if (windows and functionUsesStructs(func)) {
+            if (arch != .x86_64) return error.Unsupported;
+            try win64_args.lowerSignature(func);
+        }
+        const own = !windows and (functionUsesStructs(func) or func.variadic);
         const reads = try varargs.accesses(gpa, func);
-        if (!own and calls.items.len == 0 and reads.len == 0) continue;
+        if (!own and !windows and calls.items.len == 0 and reads.len == 0) continue;
         if (own and func.cc != .c) return error.Unsupported;
 
         for (calls.items) |call| {
-            try lowerCall(func, arch, call);
+            if (call.extra.call.cc != .win64) {
+                try lowerCall(func, arch, call);
+                continue;
+            }
+            if (arch != .x86_64) return error.Unsupported;
+            try win64_args.lowerCall(func, call);
         }
         if (own) {
             var hidden: ?*Value = null;

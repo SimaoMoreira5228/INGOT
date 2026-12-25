@@ -531,3 +531,36 @@ test "win64 rejects what has no passing rule yet" {
     );
     try std.testing.expectError(error.InvalidCallConv, parsed);
 }
+
+test "win64 passes small structs in registers and large ones by address" {
+    if (builtin.cpu.arch != .x86_64 or builtin.os.tag == .windows) return error.SkipZigTest;
+
+    for ([_]u2{ 0, 2 }) |level| {
+        var ctx = try ir.Context.init(gpa);
+        defer ctx.deinit();
+        const module = try text.parseModule(gpa, &ctx,
+            \\struct @pair size 8 align 4 { i32 0, i32 4 }
+            \\struct @triple size 24 align 8 { i64 0, i64 8, i64 16 }
+            \\func win64 @small(%s: ptr byval @pair) -> ptr byval @pair {
+            \\entry:
+            \\  ret %s
+            \\}
+            \\func win64 @large(%s: ptr byval @triple) -> ptr byval @triple {
+            \\entry:
+            \\  ret %s
+            \\}
+        );
+        var jit = Jit.init(gpa);
+        defer jit.deinit();
+        try jit.addModule(module, .{ .opt_level = level });
+
+        const Pair = extern struct { a: i32, b: i32 };
+        const Triple = extern struct { a: i64, b: i64, c: i64 };
+        const PairFn = *const fn (Pair) callconv(.{ .x86_64_win = .{} }) Pair;
+        const TripleFn = *const fn (Triple) callconv(.{ .x86_64_win = .{} }) Triple;
+        const small: PairFn = @ptrCast(@alignCast(jit.lookup("small").?));
+        const large: TripleFn = @ptrCast(@alignCast(jit.lookup("large").?));
+        try std.testing.expectEqual(Pair{ .a = 1, .b = -2 }, small(.{ .a = 1, .b = -2 }));
+        try std.testing.expectEqual(Triple{ .a = 3, .b = 4, .c = 5 }, large(.{ .a = 3, .b = 4, .c = 5 }));
+    }
+}
