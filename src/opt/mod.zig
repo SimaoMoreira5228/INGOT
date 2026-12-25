@@ -9,6 +9,7 @@ const vec_unit = @import("vec_unit");
 const loops_mod = @import("../analysis/loops.zig");
 const remarks = @import("../diagnostics/mod.zig");
 const idiom = @import("idiom/mod.zig");
+const switch_lowering = @import("legalize/switch.zig");
 
 const checks = passes.checks;
 const cfg = passes.cfg;
@@ -67,6 +68,9 @@ pub fn optimizeModuleWithOptions(
     opt_level: u8,
     options: Options,
 ) !void {
+    for (module.functions.items) |func| {
+        _ = try switch_lowering.lowerSwitches(func);
+    }
     if (opt_level == 0) return;
     _ = try inliner.inlineModuleWithRemarks(gpa, module, opt_level, options.remarks);
     var specialize_arena = std.heap.ArenaAllocator.init(gpa);
@@ -104,6 +108,7 @@ pub fn optimizeFunctionWithOptions(
     opt_level: u8,
     options: Options,
 ) !void {
+    _ = try switch_lowering.lowerSwitches(func);
     if (opt_level == 0) return;
 
     var arena_state = std.heap.ArenaAllocator.init(gpa);

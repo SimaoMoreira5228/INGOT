@@ -116,7 +116,7 @@ fn splitLatch(func: *Function, loop: *const Loop, header: *Block) !bool {
             const other = switch (pred.edge) {
                 .then_ => info.else_edge.block,
                 .else_ => info.then_edge.block,
-                .br => return false,
+                .br, .default, .case => return false,
             };
             if (!loops_mod.contains(loop, other.id)) return false;
         }

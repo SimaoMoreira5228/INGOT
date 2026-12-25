@@ -88,6 +88,17 @@ pub fn encodeExtra(
             try encodeEdge(writer, info.then_edge);
             try encodeEdge(writer, info.else_edge);
         },
+        .switch_ => |info| {
+            try writer.writeU8(16);
+            if (info.default_edge.block.func != func) return error.InvalidEdgeReference;
+            try encodeEdge(writer, info.default_edge);
+            try writer.writeU32(@intCast(info.cases.len));
+            for (info.cases) |case| {
+                if (case.edge.block.func != func) return error.InvalidEdgeReference;
+                try writer.writeU64(case.value);
+                try encodeEdge(writer, case.edge);
+            }
+        },
         .extract_index => |index| {
             try writer.writeU8(10);
             try writer.writeU32(index);
@@ -297,6 +308,16 @@ pub fn readExtra(
             const ordering_tag = try reader.readU8();
             const ordering = decodeOrdering(ordering_tag) orelse return error.InvalidOrdering;
             return .{ .resolved = .{ .fence = ordering } };
+        },
+        16 => {
+            const default_edge = try readEdge(reader, tmp, block_map);
+            const count = try reader.readCount(12);
+            const cases = try tmp.alloc(function_codec.PendingCase, count);
+            for (cases) |*case| {
+                const value = try reader.readU64();
+                case.* = .{ .value = value, .edge = try readEdge(reader, tmp, block_map) };
+            }
+            return .{ .switch_ = .{ .default_edge = default_edge, .cases = cases } };
         },
         else => return error.InvalidExtraTag,
     }

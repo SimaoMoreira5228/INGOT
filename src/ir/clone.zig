@@ -108,6 +108,14 @@ pub fn remapExtra(
         .fence => |ordering| .{ .fence = ordering },
         .param_abi => |abi| .{ .param_abi = abi },
         .br => |edge| .{ .br = try remapEdge(alloc, edge, value_map, block_map) },
+        .switch_ => |info| blk: {
+            const cases = try alloc.alloc(ir.SwitchCase, info.cases.len);
+            for (cases, info.cases) |*case, source| {
+                case.* = .{ .value = source.value, .edge = try remapEdge(alloc, source.edge, value_map, block_map) };
+            }
+            const default_edge = try remapEdge(alloc, info.default_edge, value_map, block_map);
+            break :blk .{ .switch_ = .{ .default_edge = default_edge, .cases = cases } };
+        },
         .brif => |info| .{ .brif = .{
             .then_edge = try remapEdge(alloc, info.then_edge, value_map, block_map),
             .else_edge = try remapEdge(alloc, info.else_edge, value_map, block_map),

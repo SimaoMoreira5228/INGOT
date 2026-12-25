@@ -624,6 +624,7 @@ pub const FnCompiler = struct {
             .global_addr => try lower.lowerGlobalAddr(self, v),
             .br => try self.lowerBr(v),
             .brif => try self.lowerBrIf(v),
+            .switch_ => return error.Unsupported,
             .ret => try self.lowerRet(v),
             .unreachable_ => try self.emitTrap(v.trap_code),
             .trap => try self.emitTrap(v.trap_code),

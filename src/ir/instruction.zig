@@ -71,6 +71,7 @@ pub const Op = enum {
 
     br,
     brif,
+    switch_,
     ret,
     unreachable_,
 
@@ -117,7 +118,7 @@ pub const Op = enum {
 
     pub fn isTerminator(self: Op) bool {
         return switch (self) {
-            .br, .brif, .ret, .unreachable_, .trap => true,
+            .br, .brif, .switch_, .ret, .unreachable_, .trap => true,
             else => false,
         };
     }

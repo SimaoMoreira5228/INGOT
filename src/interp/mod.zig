@@ -89,6 +89,21 @@ fn runFunction(state: *State, func: *ir.Function, args: []const Result, depth: u
                     block = edge.block;
                     advanced = true;
                 },
+                .switch_ => {
+                    const selector = try val.getResult(results, v.operands[0]);
+                    if (selector.poison) return error.UndefinedBehavior;
+                    const info = switch (v.extra) {
+                        .switch_ => |s| s,
+                        else => return error.InvalidEdge,
+                    };
+                    var edge = info.default_edge;
+                    for (info.cases) |case| {
+                        if (case.value == selector.bits) edge = case.edge;
+                    }
+                    try bindEdge(state, results, edge);
+                    block = edge.block;
+                    advanced = true;
+                },
                 .ret => {
                     if (func.ret_type.isVoid()) {
                         if (v.operands.len != 0) return error.InvalidReturn;
@@ -180,7 +195,7 @@ fn evalValue(state: *State, results: []?Result, v: *ir.Value, depth: u32) Error!
         .fence => val.makeResult(v.ty, 0, false),
         .safepoint_poll => val.makeResult(v.ty, 0, false),
         .global_addr => evalGlobalAddr(state, v),
-        .br, .brif, .ret, .trap, .unreachable_ => error.InvalidOperand,
+        .br, .brif, .switch_, .ret, .trap, .unreachable_ => error.InvalidOperand,
         else => evalScalarOrVectorOp(state.alloc, results, v),
     };
 }

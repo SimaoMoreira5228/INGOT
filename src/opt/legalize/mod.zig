@@ -1,6 +1,7 @@
 const std = @import("std");
 const ir = @import("../../ir/mod.zig");
 const redundant_masks = @import("redundant_masks.zig");
+const switch_lowering = @import("switch.zig");
 const dce = @import("../passes/dce.zig");
 const builtin_callconv = @import("builtin_callconv.zig");
 const types = @import("../../ir/types.zig");
@@ -132,6 +133,7 @@ pub fn legalizeModule(
 ) Error!bool {
     var changed = try builtin_callconv.lowerBuiltinConventions(module);
     for (module.functions.items) |func| {
+        if (try switch_lowering.lowerSwitches(func)) changed = true;
         if (try legalizeFunction(gpa, func, config)) changed = true;
         if (try dropRedundantMasks(gpa, func)) changed = true;
     }

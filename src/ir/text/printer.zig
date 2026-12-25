@@ -566,6 +566,17 @@ pub const Printer = struct {
                 try self.write(", ");
                 try self.writeEdge(value.extra.brif.else_edge);
             },
+            .switch_ => {
+                const info = value.extra.switch_;
+                try self.write("switch ");
+                try self.writeOperand(value.operands[0]);
+                try self.write(", ");
+                try self.writeEdge(info.default_edge);
+                for (info.cases) |case| {
+                    try self.print(", {d} ", .{case.value});
+                    try self.writeEdge(case.edge);
+                }
+            },
             .ret => {
                 try self.write("ret");
                 for (value.operands, 0..) |operand, i| {

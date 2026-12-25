@@ -275,6 +275,10 @@ fn parseInstructionBody(
         const extra: ir.Extra = .{ .brif = .{ .then_edge = then_edge, .else_edge = else_edge } };
         return p.finishValue(func, block, lhs, .brif, void_ty, &ops, .{}, extra);
     }
+    if (eq(root, "switch")) {
+        if (rest.len != 0) return error.UnexpectedToken;
+        return parseSwitch(p, func, block, lhs);
+    }
     if (eq(root, "ret")) {
         if (rest.len != 0) return error.UnexpectedToken;
         var operands: std.ArrayList(*ir.Value) = .empty;
@@ -738,4 +742,35 @@ fn parseEdge(p: *Parser) Error!ir.Edge {
     const stored = try p.ctx.alloc.alloc(?*ir.Value, args.items.len);
     for (args.items, 0..) |arg, i| stored[i] = arg;
     return .{ .block = target, .args = stored };
+}
+
+fn parseSwitch(p: *Parser, func: *ir.Function, block: *ir.Block, lhs: ?[]const u8) Error!*ir.Value {
+    const selector = try p.parseOperand();
+    _ = try p.expect(.comma);
+    const default_edge = try parseEdge(p);
+    try func.addPred(default_edge.block, block, .default);
+
+    var cases: std.ArrayList(ir.SwitchCase) = .empty;
+    defer cases.deinit(p.gpa);
+    while (p.check(.comma)) {
+        if (p.commaStartsKeyword("frame_state") or p.commaStartsKeyword("loc")) break;
+        p.pos += 1;
+        const token = p.peek();
+        if (token.kind != .int or !selector.ty.isInt() or selector.ty.bits > 64) return error.InvalidNumber;
+        p.pos += 1;
+        var bytes: [8]u8 = @splat(0);
+        const parsed = try parseIntBytes(p.ctx.alloc, selector.ty, token.text);
+        @memcpy(bytes[0..@min(8, parsed.len)], parsed[0..@min(8, parsed.len)]);
+        const unused_bits: u6 = @intCast(64 - selector.ty.bits);
+        const low_bits = @as(u64, std.math.maxInt(u64)) >> unused_bits;
+        const number = std.mem.readInt(u64, &bytes, .little) & low_bits;
+        const edge = try parseEdge(p);
+        try func.addPred(edge.block, block, .{ .case = @intCast(cases.items.len) });
+        try cases.append(p.gpa, .{ .value = number, .edge = edge });
+    }
+
+    const void_ty = try p.ctx.typeVoid();
+    const owned = try p.ctx.alloc.dupe(ir.SwitchCase, cases.items);
+    const extra: ir.Extra = .{ .switch_ = .{ .default_edge = default_edge, .cases = owned } };
+    return p.finishValue(func, block, lhs, .switch_, void_ty, &.{selector}, .{}, extra);
 }

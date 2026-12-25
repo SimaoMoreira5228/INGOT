@@ -332,6 +332,20 @@ int main(void) {
     assert(ig_builder_ret(reader_builder, access) == IG_OK);
     assert(ig_module_verify(cross) == IG_OK);
 
+    ig_func *picker = ig_func_new(cross, "picker", IG_CC_C, &i64, 1, i64);
+    ig_builder *pick = ig_builder_new(picker);
+    ig_block *fallback = ig_block_new_named(pick, "fallback");
+    ig_block *three = ig_block_new_named(pick, "three");
+    ig_value *chosen = ig_builder_use(pick, ig_builder_param_var(pick, 0));
+    uint64_t case_values[] = { 3 };
+    ig_block *case_blocks[] = { three };
+    assert(ig_builder_switch(pick, chosen, fallback, case_values, case_blocks, 1) == IG_OK);
+    ig_builder_at(pick, fallback);
+    assert(ig_builder_ret(pick, chosen) == IG_OK);
+    ig_builder_at(pick, three);
+    assert(ig_builder_ret(pick, chosen) == IG_OK);
+    assert(ig_module_verify(cross) == IG_OK);
+
     ig_target *arm = ig_target_new(ctx, IG_TARGET_AARCH64, IG_FORMAT_ELF);
     assert(arm != NULL);
     uint8_t *object_bytes = NULL;

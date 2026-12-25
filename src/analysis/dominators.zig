@@ -33,7 +33,7 @@ pub const Dominators = struct {
         while (stack.items.len != 0) {
             const top = &stack.items[stack.items.len - 1];
             const successor = successorAt(top.block, top.edge_index);
-            if (top.edge_index < 2) {
+            if (successor != null) {
                 top.edge_index += 1;
             }
 
@@ -82,8 +82,8 @@ pub const Dominators = struct {
 
         for (order) |block_id| {
             const block = blocks_by_id[block_id] orelse continue;
-            for (0..2) |edge_index| {
-                const successor = successorAt(block, @intCast(edge_index)) orelse continue;
+            var edge_index: u32 = 0;
+            while (successorAt(block, edge_index)) |successor| : (edge_index += 1) {
                 try preds[successor.id].append(alloc, block_id);
             }
         }
@@ -160,25 +160,13 @@ pub const Dominators = struct {
 
 const Frame = struct {
     block: *Block,
-    edge_index: u8,
+    edge_index: u32,
 };
 
-fn successorAt(block: *const Block, edge_index: u8) ?*Block {
+fn successorAt(block: *const Block, edge_index: u32) ?*Block {
     const terminator = block.last orelse return null;
-    switch (terminator.extra) {
-        .br => |edge| {
-            if (edge_index != 0) return null;
-            return edge.block;
-        },
-        .brif => |info| {
-            return switch (edge_index) {
-                0 => info.then_edge.block,
-                1 => info.else_edge.block,
-                else => null,
-            };
-        },
-        else => return null,
-    }
+    const edge = terminator.edgeAt(edge_index) orelse return null;
+    return edge.block;
 }
 
 fn intersect(a: u32, b: u32, idom: []const u32, rpo_index: []const u32) u32 {

@@ -200,6 +200,16 @@ IG_API ig_status ig_builder_brif(
     ig_block *then_block,
     ig_block *else_block
 );
+/* values are the selector's bits, zero extended, and must be distinct. Blocks with parameters get their
+   arguments from the variables live at this point, as with every other branch. */
+IG_API ig_status ig_builder_switch(
+    ig_builder *builder,
+    ig_value *selector,
+    ig_block *default_block,
+    const uint64_t *values,
+    ig_block *const *blocks,
+    size_t case_count
+);
 IG_API ig_status ig_builder_brif_args(
     ig_builder *builder,
     ig_value *cond,

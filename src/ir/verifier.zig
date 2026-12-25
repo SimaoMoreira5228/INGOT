@@ -26,6 +26,7 @@ pub const Error = error{
     InvalidExtra,
     InvalidIntConst,
     InvalidEdge,
+    DuplicateCase,
     MissingEdgeArg,
     EdgeArgCountMismatch,
     MissingPredecessor,
@@ -197,17 +198,31 @@ fn verifyBlock(func: *Function, block: *Block) Error!void {
         const edge = func.edgePtr(term, pred.edge) orelse return error.MissingPredecessor;
         if (edge.block != block) return error.MissingPredecessor;
         for (block.preds.items[0..i]) |other| {
-            if (other.block == pred.block and other.edge == pred.edge) return error.DuplicatePredecessor;
+            if (other.block == pred.block and std.meta.eql(other.edge, pred.edge)) return error.DuplicatePredecessor;
         }
     }
 
-    switch (block.last.?.extra) {
-        .br => |edge| try verifyEdge(func, block, edge),
-        .brif => |info| {
-            try verifyEdge(func, block, info.then_edge);
-            try verifyEdge(func, block, info.else_edge);
-        },
-        else => {},
+    const terminator = block.last.?;
+    if (terminator.extra == .switch_) try verifySwitch(terminator);
+
+    var edges = terminator.edges();
+    while (edges.next()) |edge| {
+        try verifyEdge(func, block, edge.*);
+    }
+}
+
+fn verifySwitch(terminator: *ir.Value) Error!void {
+    if (terminator.operands.len != 1) return error.TypeMismatch;
+    const ty = terminator.operands[0].ty;
+    if (!ty.isInt() or ty.bits > 64) return error.TypeMismatch;
+
+    const limit: u64 = if (ty.bits >= 64) std.math.maxInt(u64) else (@as(u64, 1) << @intCast(ty.bits)) - 1;
+    const cases = terminator.extra.switch_.cases;
+    for (cases, 0..) |case, index| {
+        if (case.value > limit) return error.TypeMismatch;
+        for (cases[0..index]) |earlier| {
+            if (earlier.value == case.value) return error.DuplicateCase;
+        }
     }
 }
 
@@ -609,6 +624,10 @@ fn verifyValue(func: *Function, v: *Value) Error!void {
             if (v.operands.len != 0) return error.InvalidOperandCount;
             if (v.extra != .br) return error.InvalidExtra;
             if (!v.ty.isVoid()) return error.TypeMismatch;
+        },
+        .switch_ => {
+            if (v.extra != .switch_) return error.InvalidExtra;
+            if (v.operands.len != 1) return error.InvalidOperandCount;
         },
         .brif => {
             try expectOperands(v, 1);

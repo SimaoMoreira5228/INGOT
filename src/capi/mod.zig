@@ -261,6 +261,24 @@ pub export fn ig_builder_brif(
     return .ok;
 }
 
+pub export fn ig_builder_switch(
+    builder: ?*Builder,
+    selector: ?*Value,
+    default_block: ?*Block,
+    values: ?[*]const u64,
+    blocks: ?[*]const *Block,
+    case_count: usize,
+) Status {
+    const b = builder orelse return .invalid_argument;
+    const chosen = selector orelse return .invalid_argument;
+    const fallback = default_block orelse return .invalid_argument;
+    if (case_count > 0 and (values == null or blocks == null)) return .invalid_argument;
+    const numbers: []const u64 = if (values) |list| list[0..case_count] else &.{};
+    const targets: []const *Block = if (blocks) |list| list[0..case_count] else &.{};
+    _ = b.fb.switchOn(chosen, fallback, numbers, targets) catch |err| return statusFromError(err);
+    return .ok;
+}
+
 pub export fn ig_builder_brif_args(
     builder: ?*Builder,
     cond: ?*Value,

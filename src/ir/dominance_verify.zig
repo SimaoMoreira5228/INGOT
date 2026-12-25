@@ -163,21 +163,13 @@ pub fn blockIndex(blocks: []*Block, b: *Block) ?usize {
 
 pub const SuccessorIter = struct {
     block: *Block,
-    index: u8 = 0,
-    current: ?*Block = null,
+    index: u32 = 0,
 
     fn next(self: *SuccessorIter) ?*Block {
-        while (self.index < 2) {
-            const i = self.index;
-            self.index += 1;
-            const term = self.block.last orelse return null;
-            switch (term.extra) {
-                .br => |e| if (i == 0) return e.block,
-                .brif => |info| return if (i == 0) info.then_edge.block else info.else_edge.block,
-                else => return null,
-            }
-        }
-        return null;
+        const term = self.block.last orelse return null;
+        const edge = term.edgeAt(self.index) orelse return null;
+        self.index += 1;
+        return edge.block;
     }
 };
 

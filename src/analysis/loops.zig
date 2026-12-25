@@ -47,8 +47,8 @@ pub const Loops = struct {
 
         for (dom.order) |pred_id| {
             const block = blocks_by_id[pred_id] orelse continue;
-            for (0..2) |edge_index| {
-                const successor = successorAt(block, @intCast(edge_index)) orelse continue;
+            var edge_index: u32 = 0;
+            while (successorAt(block, edge_index)) |successor| : (edge_index += 1) {
                 if (successor.id >= count) continue;
                 if (!isReachable(&dom, successor)) continue;
                 try preds[successor.id].append(alloc, pred_id);
@@ -71,8 +71,8 @@ pub const Loops = struct {
 
         for (dom.order) |pred_id| {
             const block = blocks_by_id[pred_id] orelse continue;
-            for (0..2) |edge_index| {
-                const successor = successorAt(block, @intCast(edge_index)) orelse continue;
+            var edge_index: u32 = 0;
+            while (successorAt(block, edge_index)) |successor| : (edge_index += 1) {
                 if (successor.id >= count) continue;
                 if (!isReachable(&dom, successor)) continue;
                 if (!dom.dominatesId(successor.id, pred_id)) continue;
@@ -263,20 +263,8 @@ fn isReachable(dom: *const Dominators, block: *const Block) bool {
     return dom.idom[block.id] != Dominators.none;
 }
 
-fn successorAt(block: *const Block, edge_index: u8) ?*Block {
+fn successorAt(block: *const Block, edge_index: u32) ?*Block {
     const terminator = block.last orelse return null;
-    switch (terminator.extra) {
-        .br => |edge| {
-            if (edge_index != 0) return null;
-            return edge.block;
-        },
-        .brif => |info| {
-            return switch (edge_index) {
-                0 => info.then_edge.block,
-                1 => info.else_edge.block,
-                else => null,
-            };
-        },
-        else => return null,
-    }
+    const edge = terminator.edgeAt(edge_index) orelse return null;
+    return edge.block;
 }

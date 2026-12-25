@@ -182,7 +182,16 @@ pub const PendingEdge = struct {
     arg_ids: []?u32,
 };
 
+pub const PendingCase = struct {
+    value: u64,
+    edge: PendingEdge,
+};
+
 pub const PendingExtra = union(enum) {
+    switch_: struct {
+        default_edge: PendingEdge,
+        cases: []PendingCase,
+    },
     resolved: ir.Extra,
     br: PendingEdge,
     brif: struct {
@@ -368,6 +377,14 @@ fn resolveValues(
         switch (pending.extra) {
             .resolved => |extra| value.extra = extra,
             .br => |edge| value.extra = .{ .br = try resolveEdge(edge, value_map, alloc) },
+            .switch_ => |info| {
+                const cases = try alloc.alloc(ir.SwitchCase, info.cases.len);
+                for (cases, info.cases) |*case, source| {
+                    case.* = .{ .value = source.value, .edge = try resolveEdge(source.edge, value_map, alloc) };
+                }
+                const default_edge = try resolveEdge(info.default_edge, value_map, alloc);
+                value.extra = .{ .switch_ = .{ .default_edge = default_edge, .cases = cases } };
+            },
             .brif => |info| {
                 const then_edge = try resolveEdge(info.then_edge, value_map, alloc);
                 const else_edge = try resolveEdge(info.else_edge, value_map, alloc);

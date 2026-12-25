@@ -199,8 +199,8 @@ const State = struct {
                 const block = self.blocks_by_id[block_id] orelse continue;
                 var live = self.use_before_store[block_id];
                 if (!self.has_store[block_id]) {
-                    for (0..2) |edge_index| {
-                        const successor = successorAt(block, @intCast(edge_index)) orelse continue;
+                    var edge_index: u32 = 0;
+                    while (successorAt(block, edge_index)) |successor| : (edge_index += 1) {
                         if (successor.id >= self.live_in.len) continue;
                         if (self.live_in[successor.id]) {
                             live = true;
@@ -589,20 +589,8 @@ fn containsBlock(items: []const u32, block_id: u32) bool {
     return false;
 }
 
-fn successorAt(block: *const Block, edge_index: u8) ?*Block {
+fn successorAt(block: *const Block, edge_index: u32) ?*Block {
     const terminator = block.last orelse return null;
-    switch (terminator.extra) {
-        .br => |edge| {
-            if (edge_index != 0) return null;
-            return edge.block;
-        },
-        .brif => |info| {
-            return switch (edge_index) {
-                0 => info.then_edge.block,
-                1 => info.else_edge.block,
-                else => null,
-            };
-        },
-        else => return null,
-    }
+    const edge = terminator.edgeAt(edge_index) orelse return null;
+    return edge.block;
 }

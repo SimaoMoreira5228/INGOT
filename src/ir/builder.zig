@@ -586,6 +586,38 @@ pub const FunctionBuilder = struct {
         return v;
     }
 
+    pub fn switchOn(
+        self: *FunctionBuilder,
+        selector: *Value,
+        default_block: *Block,
+        values: []const u64,
+        targets: []const *Block,
+    ) !*Value {
+        if (self.current.last) |last| {
+            if (last.isTerminator()) return error.BlockTerminated;
+        }
+        if (values.len != targets.len) return error.TooManyBlockArgs;
+
+        const alloc = self.func.module.ctx.alloc;
+        const cases = try alloc.alloc(ir.SwitchCase, values.len);
+        for (cases, values, targets) |*case, number, target| {
+            case.* = .{ .value = number, .edge = .{ .block = target, .args = try self.func.initEdgeArgs(target) } };
+        }
+        const default_args = try self.func.initEdgeArgs(default_block);
+
+        const v = try self.func.newValue(.switch_, try self.func.module.ctx.typeVoid(), &.{selector}, .{}, .{
+            .switch_ = .{ .default_edge = .{ .block = default_block, .args = default_args }, .cases = cases },
+        });
+        v.source_loc = self.source_loc;
+        try self.func.appendInst(self.current, v);
+
+        var edges = v.edges();
+        while (edges.next()) |edge| {
+            try self.func.addPred(edge.block, self.current, v.edgeKind(edges.index - 1));
+        }
+        return v;
+    }
+
     pub fn ret(self: *FunctionBuilder, value: ?*Value) !*Value {
         if (self.current.last) |last| {
             if (last.isTerminator()) return error.BlockTerminated;

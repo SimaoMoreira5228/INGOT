@@ -262,3 +262,59 @@ test "narrow bitwise operations stay zero extended with negative immediates" {
         }
     }
 }
+
+test "switch survives text and binary round trips and picks the right arm" {
+    if (builtin.cpu.arch != .x86_64 or builtin.os.tag == .windows) return error.SkipZigTest;
+
+    const program =
+        \\func @pick(%x: i8) -> i64 {
+        \\entry:
+        \\  %a = const.i64 10
+        \\  %b = const.i64 20
+        \\  %c = const.i64 30
+        \\  switch %x, out(%a), -1 out(%b), 0 zero, 7 out(%c), 9 zero
+        \\zero:
+        \\  br out(%c)
+        \\out(%r: i64):
+        \\  ret %r
+        \\}
+    ;
+    var ctx = try ir.Context.init(gpa);
+    defer ctx.deinit();
+    const module = try text.parseModule(gpa, &ctx, program);
+    const printed = try text.printModule(gpa, module);
+    defer gpa.free(printed);
+    const bytes = try binary.encodeModule(gpa, module);
+    defer gpa.free(bytes);
+
+    var second = try ir.Context.init(gpa);
+    defer second.deinit();
+    const reparsed = try text.parseModule(gpa, &second, printed);
+    var third = try ir.Context.init(gpa);
+    defer third.deinit();
+    const decoded = try binary.decodeModule(gpa, &third, bytes);
+
+    for ([_]*ir.Module{ module, reparsed, decoded }) |candidate| {
+        var jit = Jit.init(gpa);
+        defer jit.deinit();
+        try jit.addModule(candidate, .{ .opt_level = 2 });
+        const pick: *const fn (u8) callconv(.c) u64 = @ptrCast(@alignCast(jit.lookup("pick").?));
+        try std.testing.expectEqual(@as(u64, 20), pick(0xff));
+        try std.testing.expectEqual(@as(u64, 30), pick(0));
+        try std.testing.expectEqual(@as(u64, 30), pick(7));
+        try std.testing.expectEqual(@as(u64, 30), pick(9));
+        try std.testing.expectEqual(@as(u64, 10), pick(8));
+    }
+
+    var fourth = try ir.Context.init(gpa);
+    defer fourth.deinit();
+    const repeated = text.parseModule(gpa, &fourth,
+        \\func @f(%x: i32) -> void {
+        \\entry:
+        \\  switch %x, out, 1 out, 1 out
+        \\out:
+        \\  ret
+        \\}
+    );
+    try std.testing.expectError(error.DuplicateCase, repeated);
+}

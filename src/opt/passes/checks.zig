@@ -195,7 +195,7 @@ const State = struct {
         const edge = switch (kind) {
             .then_ => info.then_edge,
             .else_ => info.else_edge,
-            .br => return null,
+            .br, .default, .case => return null,
         };
         if (edge.block != child) return null;
         return .{ .condition = term.operands[0], .is_true = kind == .then_ };

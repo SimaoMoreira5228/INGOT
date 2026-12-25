@@ -38,10 +38,12 @@ pub const Edge = struct {
     args: []?*Value = &.{},
 };
 
-pub const EdgeKind = enum {
+pub const EdgeKind = union(enum) {
     br,
     then_,
     else_,
+    default,
+    case: u32,
 };
 
 pub const Pred = struct {
@@ -52,6 +54,17 @@ pub const Pred = struct {
 pub const BrIfInfo = struct {
     then_edge: Edge,
     else_edge: Edge,
+};
+
+pub const SwitchCase = struct {
+    // NOTE: the selector's bits, zero extended.
+    value: u64,
+    edge: Edge,
+};
+
+pub const SwitchInfo = struct {
+    default_edge: Edge,
+    cases: []SwitchCase,
 };
 
 pub const Callee = union(enum) {
@@ -83,6 +96,7 @@ pub const Extra = union(enum) {
     global: *Global,
     br: Edge,
     brif: BrIfInfo,
+    switch_: SwitchInfo,
     extract_index: u32,
     insert_lane: u32,
     shuffle: []const u32,
@@ -121,8 +135,11 @@ pub const Value = struct {
     }
 
     pub fn edgeKind(self: *const Value, index: usize) EdgeKind {
-        if (self.extra == .br) return .br;
-        return if (index == 0) .then_ else .else_;
+        return switch (self.extra) {
+            .br => .br,
+            .switch_ => if (index == 0) .default else .{ .case = @intCast(index - 1) },
+            else => if (index == 0) .then_ else .else_,
+        };
     }
 
     // NOTE: walk control flow through these, so that a new terminator is seen everywhere.
@@ -138,6 +155,12 @@ pub const Value = struct {
                 1 => &branch.else_edge,
                 else => null,
             },
+            .switch_ => |*info| if (index == 0)
+                &info.default_edge
+            else if (index - 1 < info.cases.len)
+                &info.cases[index - 1].edge
+            else
+                null,
             else => null,
         };
     }
@@ -265,15 +288,14 @@ pub const Function = struct {
 
     pub fn edgePtr(self: *Function, term: *Value, kind: EdgeKind) ?*Edge {
         _ = self;
-        return switch (term.extra) {
-            .br => |*e| if (kind == .br) e else null,
-            .brif => |*b| switch (kind) {
-                .then_ => &b.then_edge,
-                .else_ => &b.else_edge,
-                .br => null,
-            },
-            else => null,
+        const index: usize = switch (kind) {
+            .br => if (term.extra == .br) 0 else return null,
+            .then_ => if (term.extra == .brif) 0 else return null,
+            .else_ => if (term.extra == .brif) 1 else return null,
+            .default => if (term.extra == .switch_) 0 else return null,
+            .case => |case| if (term.extra == .switch_) @as(usize, case) + 1 else return null,
         };
+        return term.edgeAt(index);
     }
 
     pub fn initEdgeArgs(self: *Function, target: *Block) ![]?*Value {
