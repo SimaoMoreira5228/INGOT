@@ -95,7 +95,7 @@ fn splitPhiBranch(temp: std.mem.Allocator, func: *ir.Function) !bool {
             }
             cur = value.next;
         }
-        if (!cloneable or cur != term) continue;
+        if (!cloneable or cur != term or definitionsEscape(func, join)) continue;
 
         var edges_ok = true;
         for (join.preds.items) |pred| {
@@ -162,6 +162,27 @@ fn splitPhiBranch(temp: std.mem.Allocator, func: *ir.Function) !bool {
             edge.args = &.{};
         }
         return true;
+    }
+    return false;
+}
+
+// NOTE: a clone per predecessor cannot stand in for definitions that other blocks still name.
+fn definitionsEscape(func: *ir.Function, block: *Block) bool {
+    for (func.values.items) |user| {
+        if (user.block == null or user.block == block) continue;
+        for (user.operands) |operand| {
+            if (operand.block == block) return true;
+        }
+        for (user.frame_state) |operand| {
+            if (operand.block == block) return true;
+        }
+        var edges = user.edges();
+        while (edges.next()) |edge| {
+            for (edge.args) |maybe_arg| {
+                const arg = maybe_arg orelse continue;
+                if (arg.block == block) return true;
+            }
+        }
     }
     return false;
 }
