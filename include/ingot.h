@@ -370,7 +370,8 @@ IG_API ig_value *ig_va_arg(ig_builder *b, const ig_type *type, ig_value *list);
 IG_API ig_status ig_call_set_variadic(ig_builder *b, ig_value *call, uint32_t named_count);
 
 /* C record layout for a target. bit_width is -1 for an ordinary member. A bitfield's size and alignment are those
-   of its declared type. explicit_alignment is from _Alignas or an aligned attribute, or 0. offsets receives one bit offset per member. */
+   of its declared type. explicit_alignment is from _Alignas or an aligned attribute, or 0.
+   max_alignment is the #pragma pack value, or 0. offsets receives one bit offset per member. */
 typedef struct ig_member {
     uint64_t size;
     uint32_t alignment;
@@ -388,6 +389,7 @@ IG_API ig_status ig_layout_compute(
     size_t count,
     uint32_t flags,
     uint32_t min_alignment,
+    uint32_t max_alignment,
     uint64_t *offsets,
     uint64_t *size,
     uint32_t *alignment);

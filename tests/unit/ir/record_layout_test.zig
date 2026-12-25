@@ -52,3 +52,12 @@ test "record layout rejects malformed members" {
     try std.testing.expectError(error.InvalidLayout, record_layout.compute(.x86_64, &wide, .{}, &offsets));
     try std.testing.expectError(error.InvalidLayout, record_layout.compute(.x86_64, &crooked, .{}, &offsets));
 }
+
+test "record layout caps alignment under pragma pack" {
+    const two = record_layout.Options{ .max_alignment = 2 };
+    try expectLayout(.x86_64, &.{ char, double, int }, two, 14, 2, &.{ 0, 16, 80 });
+    try expectLayout(.x86_64, &.{ char, bits(0, false), char }, .{ .max_alignment = 1 }, 5, 1, &.{ 0, 32, 32 });
+    try expectLayout(.x86_64, &.{ char, bits(30, true) }, two, 6, 2, &.{ 0, 8 });
+    const squeezed = record_layout.Options{ .packed_members = true, .max_alignment = 8 };
+    try expectLayout(.x86_64, &.{ char, bits(3, true) }, squeezed, 4, 4, &.{ 0, 8 });
+}

@@ -22,6 +22,7 @@ pub export fn ig_layout_compute(
     count: usize,
     flags: u32,
     min_alignment: u32,
+    max_alignment: u32,
     offsets: ?[*]u64,
     size: ?*u64,
     alignment: ?*u32,
@@ -47,6 +48,7 @@ pub export fn ig_layout_compute(
         .is_union = flags & layout_union != 0,
         .packed_members = flags & layout_packed != 0,
         .min_alignment = @max(1, min_alignment),
+        .max_alignment = max_alignment,
     }, out_offsets[0..count]) catch return .invalid_argument;
 
     out_size.* = result.size;

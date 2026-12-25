@@ -308,7 +308,7 @@ int main(void) {
     uint64_t offsets[2];
     uint64_t record_size = 0;
     uint32_t record_alignment = 0;
-    assert(ig_layout_compute(IG_TARGET_AARCH64, members, 2, 0, 1, offsets, &record_size, &record_alignment) == IG_OK);
+    assert(ig_layout_compute(IG_TARGET_AARCH64, members, 2, 0, 1, 0, offsets, &record_size, &record_alignment) == IG_OK);
     assert(record_size == 16 && record_alignment == 8 && offsets[1] == 64);
 
     ig_global *per_thread = ig_global_new(struct_mod, "per_thread", i64, 0);
