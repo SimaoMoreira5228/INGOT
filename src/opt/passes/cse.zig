@@ -248,12 +248,9 @@ fn sameDefinition(a: *const Value, b: *const Value) bool {
     if (a.secret != b.secret) return false;
     if (a.frame_state.len != b.frame_state.len) return false;
 
-    for (a.operands, 0..) |x, index| {
-        const y = b.operands[index];
-        if (x == y) continue;
+    if (!std.mem.eql(*Value, a.operands, b.operands)) {
         if (!isCommutative(a.op) or a.operands.len != 2) return false;
-        const other = b.operands[1 - index];
-        if (x != other) return false;
+        if (a.operands[0] != b.operands[1] or a.operands[1] != b.operands[0]) return false;
     }
 
     return extraEqual(a.extra, b.extra);

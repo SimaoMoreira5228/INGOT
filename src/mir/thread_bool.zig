@@ -107,6 +107,31 @@ pub fn selectedEdge(
     };
 }
 
+fn readOutside(func: *const mir.Function, home: usize, value: mir.VReg) bool {
+    for (func.blocks, 0..) |block, block_index| {
+        if (block_index == home) continue;
+        for (block.insts) |inst| {
+            if (std.mem.findScalar(mir.VReg, inst.operands, value) != null) return true;
+            if (inst.addr_index) |index| {
+                if (index == value) return true;
+            }
+            switch (inst.extra) {
+                .call => |target| switch (target) {
+                    .indirect => |callee| if (callee == value) return true,
+                    .symbol => {},
+                },
+                .edge => |edge| if (std.mem.findScalar(mir.VReg, edge.args, value) != null) return true,
+                .brif => |info| {
+                    if (std.mem.findScalar(mir.VReg, info.then_edge.args, value) != null) return true;
+                    if (std.mem.findScalar(mir.VReg, info.else_edge.args, value) != null) return true;
+                },
+                else => {},
+            }
+        }
+    }
+    return false;
+}
+
 pub fn threadBoolJoin(arena: std.mem.Allocator, func: *mir.Function) !bool {
     if (func.blocks.len < 2) return false;
     const defs = try collectDefs(arena, func);
@@ -242,41 +267,8 @@ pub fn threadBoolJoin(arena: std.mem.Allocator, func: *mir.Function) !bool {
         if (!valid) continue;
         if (preds.items.len == 0) continue;
 
-        var external_use = false;
-        for (func.blocks, 0..) |block, block_index| {
-            if (block_index == join_index) continue;
-            for (block.insts) |inst| {
-                for (inst.operands) |operand| {
-                    if (operand == param) external_use = true;
-                }
-                if (inst.addr_index) |index| {
-                    if (index == param) external_use = true;
-                }
-                switch (inst.extra) {
-                    .call => |target| switch (target) {
-                        .indirect => |callee| if (callee == param) {
-                            external_use = true;
-                        },
-                        .symbol => {},
-                    },
-                    .edge => |edge| {
-                        for (edge.args) |arg| {
-                            if (arg == param) external_use = true;
-                        }
-                    },
-                    .brif => |brinfo| {
-                        for (brinfo.then_edge.args) |arg| {
-                            if (arg == param) external_use = true;
-                        }
-                        for (brinfo.else_edge.args) |arg| {
-                            if (arg == param) external_use = true;
-                        }
-                    },
-                    else => {},
-                }
-            }
-        }
-        if (external_use) continue;
+        // NOTE: the block goes away, so neither its parameter nor its comparison may be read elsewhere.
+        if (readOutside(func, join_index, param) or readOutside(func, join_index, cond_vreg)) continue;
 
         for (preds.items) |pred| {
             const replacement = pred.edge.args[0];
