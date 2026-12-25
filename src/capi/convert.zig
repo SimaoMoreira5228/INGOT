@@ -53,6 +53,7 @@ pub const TargetArch = enum(c_int) {
     x86_64 = 0,
     aarch64 = 1,
     riscv64 = 2,
+    _,
 };
 
 pub const CallConvDesc = extern struct {
@@ -171,6 +172,7 @@ pub fn mapTarget(target: TargetArch) ?ir.TargetArch {
         .x86_64 => .x86_64,
         .aarch64 => .aarch64,
         .riscv64 => .riscv64,
+        _ => null,
     };
 }
 

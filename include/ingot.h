@@ -341,6 +341,17 @@ IG_API ig_value *ig_call_indirect_custom(
 );
 
 IG_API ig_status ig_call_set_nogc(ig_builder *b, ig_value *call);
+/* Type-based alias analysis. A class may alias its ancestors and descendants, and nothing else with a class.
+   0 means no class, and is returned when the class cannot be added. */
+typedef enum ig_scope_kind {
+    IG_SCOPE_ALIAS = 1,
+    IG_SCOPE_NO_ALIAS = 2
+} ig_scope_kind;
+
+IG_API uint32_t ig_module_add_alias_class(ig_module *module, const char *name, uint32_t parent);
+IG_API ig_status ig_value_set_alias_class(ig_value *access, uint32_t alias_class);
+IG_API ig_status ig_value_set_alias_scope(ig_value *access, uint32_t scope, ig_scope_kind kind);
+
 /* Variadic definitions. The list is the target's va_list, so it can be handed to C. */
 IG_API ig_status ig_func_set_variadic(ig_func *func);
 IG_API ig_status ig_va_start(ig_builder *b, ig_value *list);
@@ -424,6 +435,15 @@ IG_API ig_status ig_mark_secret(ig_builder *b, ig_value *v);
 IG_API ig_status ig_set_frame_state(ig_builder *b, ig_value *v, ig_value **values, size_t count);
 
 IG_API ig_target *ig_target_host(ig_context *ctx);
+
+typedef enum ig_object_format {
+    IG_FORMAT_ELF = 0,
+    IG_FORMAT_COFF = 1,
+    IG_FORMAT_RDI = 2
+} ig_object_format;
+
+/* Compiling rewrites the module for its target, so a module is compiled once. The JIT takes only the host. */
+IG_API ig_target *ig_target_new(ig_context *ctx, ig_target_arch arch, ig_object_format format);
 IG_API void ig_target_free(ig_target *target);
 IG_API ig_status ig_compile_object(
     ig_module *module,

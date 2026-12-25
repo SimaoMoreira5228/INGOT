@@ -314,6 +314,28 @@ int main(void) {
     ig_global *per_thread = ig_global_new(struct_mod, "per_thread", i64, 0);
     assert(ig_global_set_thread_local(per_thread, 1) == IG_OK);
 
+    ig_module *cross = ig_module_new(ctx, "cross");
+    ig_func *reader = ig_func_new(cross, "reader", IG_CC_C, &ptr, 1, i64);
+    ig_builder *reader_builder = ig_builder_new(reader);
+    uint32_t any = ig_module_add_alias_class(cross, "any", 0);
+    uint32_t longs = ig_module_add_alias_class(cross, "long", any);
+    assert(any != 0 && longs != 0 && ig_module_add_alias_class(cross, "long", 0) == 0);
+    ig_value *address = ig_builder_use(reader_builder, ig_builder_param_var(reader_builder, 0));
+    ig_value *access = ig_load(reader_builder, i64, address, 8, 0);
+    assert(ig_value_set_alias_class(access, longs) == IG_OK);
+    assert(ig_value_set_alias_scope(access, 1, IG_SCOPE_NO_ALIAS) == IG_OK);
+    assert(ig_value_set_alias_class(address, longs) != IG_OK);
+    assert(ig_builder_ret(reader_builder, access) == IG_OK);
+    assert(ig_module_verify(cross) == IG_OK);
+
+    ig_target *arm = ig_target_new(ctx, IG_TARGET_AARCH64, IG_FORMAT_ELF);
+    assert(arm != NULL);
+    uint8_t *object_bytes = NULL;
+    size_t object_size = 0;
+    assert(ig_compile_object_mem(cross, arm, NULL, &object_bytes, &object_size) == IG_OK);
+    assert(object_size > 20 && object_bytes[18] == 183);
+    ig_free(object_bytes);
+
     ig_context_free(ctx);
     return 0;
 }

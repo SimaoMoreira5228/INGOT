@@ -1,4 +1,5 @@
 const std = @import("std");
+const builtin = @import("builtin");
 const ir = @import("../ir/mod.zig");
 const object = @import("../emit/mod.zig");
 const jit_mod = @import("../jit/mod.zig");
@@ -12,6 +13,22 @@ const Status = core.Status;
 
 pub const Target = struct {
     ctx: *Context,
+    arch: object.Arch,
+    format: object.ObjectFormat,
+};
+
+const host_arch: ?object.Arch = switch (builtin.cpu.arch) {
+    .x86_64 => .x86_64,
+    .aarch64 => .aarch64,
+    .riscv64 => .riscv64,
+    else => null,
+};
+
+pub const ObjectFormat = enum(c_int) {
+    elf = 0,
+    coff = 1,
+    rdi = 2,
+    _,
 };
 
 const JitHandle = struct {
@@ -46,11 +63,33 @@ fn statusFromError(err: anyerror) Status {
     };
 }
 
+fn createTarget(ctx: *Context, arch: object.Arch, format: object.ObjectFormat) ?*Target {
+    const target = ctx.alloc.create(Target) catch return null;
+    target.* = .{ .ctx = ctx, .arch = arch, .format = format };
+    return target;
+}
+
 pub export fn ig_target_host(ctx: ?*Context) ?*Target {
     const c = ctx orelse return null;
-    const t = c.alloc.create(Target) catch return null;
-    t.* = .{ .ctx = c };
-    return t;
+    const format: object.ObjectFormat = if (builtin.os.tag == .windows) .coff else .elf;
+    return createTarget(c, host_arch orelse return null, format);
+}
+
+pub export fn ig_target_new(ctx: ?*Context, arch: core.TargetArch, format: ObjectFormat) ?*Target {
+    const c = ctx orelse return null;
+    const object_format: object.ObjectFormat = switch (format) {
+        .elf => .elf,
+        .coff => .coff,
+        .rdi => .rdi,
+        _ => return null,
+    };
+    const target_arch: object.Arch = switch (arch) {
+        .x86_64 => .x86_64,
+        .aarch64 => .aarch64,
+        .riscv64 => .riscv64,
+        _ => return null,
+    };
+    return createTarget(c, target_arch, object_format);
 }
 
 pub export fn ig_target_free(target: ?*Target) void {
@@ -69,7 +108,7 @@ pub export fn ig_compile_object(
     const p = path orelse return .invalid_argument;
     const path_span = std.mem.span(p);
 
-    const bytes = object.emitObjectBytes(m.ctx.gpa, m, mapOptions(options)) catch |err| return statusFromError(err);
+    const bytes = object.emitObjectBytesForArchFormat(m.ctx.gpa, m, mapOptions(options), t.arch, t.format) catch |err| return statusFromError(err);
     defer m.ctx.gpa.free(bytes);
 
     var threaded: std.Io.Threaded = .init_single_threaded;
@@ -91,7 +130,7 @@ pub export fn ig_compile_object_mem(
     const data_ptr = out_data orelse return .invalid_argument;
     const size_ptr = out_size orelse return .invalid_argument;
 
-    const bytes = object.emitObjectBytes(std.heap.c_allocator, m, mapOptions(options)) catch |err| return statusFromError(err);
+    const bytes = object.emitObjectBytesForArchFormat(std.heap.c_allocator, m, mapOptions(options), t.arch, t.format) catch |err| return statusFromError(err);
     data_ptr.* = bytes.ptr;
     size_ptr.* = bytes.len;
     return .ok;
@@ -131,10 +170,12 @@ pub export fn ig_compile_object_cached(
     const p = path orelse return .invalid_argument;
     const path_span = std.mem.span(p);
 
-    const bytes = object.emitObjectBytesCached(
+    const bytes = object.emitObjectBytesForArchFormatCached(
         m.ctx.gpa,
         m,
         mapOptions(options),
+        t.arch,
+        t.format,
         &handle.cache,
     ) catch |err| return statusFromError(err);
     defer m.ctx.gpa.free(bytes);
@@ -161,10 +202,12 @@ pub export fn ig_compile_object_mem_cached(
     const data_ptr = out_data orelse return .invalid_argument;
     const size_ptr = out_size orelse return .invalid_argument;
 
-    const bytes = object.emitObjectBytesCached(
+    const bytes = object.emitObjectBytesForArchFormatCached(
         std.heap.c_allocator,
         m,
         mapOptions(options),
+        t.arch,
+        t.format,
         &handle.cache,
     ) catch |err| return statusFromError(err);
     data_ptr.* = bytes.ptr;
@@ -180,7 +223,7 @@ pub export fn ig_free(ptr: ?*anyopaque) void {
 pub export fn ig_jit_new(ctx: ?*Context, target: ?*Target) ?*JitHandle {
     const c = ctx orelse return null;
     const t = target orelse return null;
-    if (t.ctx != c) return null;
+    if (t.ctx != c or t.arch != host_arch) return null;
     const gpa = std.heap.c_allocator;
     const handle = gpa.create(JitHandle) catch return null;
     handle.* = .{ .jit = jit_mod.Jit.init(gpa) };
