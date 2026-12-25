@@ -8,7 +8,9 @@ const Dominators = dominators.Dominators;
 pub const long_block_operation_threshold: usize = 64;
 
 pub fn insertPolls(temp: std.mem.Allocator, func: *ir.Function) !bool {
-    if (func.gc_strategy == null) return false;
+    const name = func.gc_strategy orelse return false;
+    const strategy = func.module.findGcStrategy(name) orelse return false;
+    if (strategy.poll == null) return false;
     if (func.entry == null) return false;
 
     var dom = Dominators.compute(temp, func) catch |err| switch (err) {

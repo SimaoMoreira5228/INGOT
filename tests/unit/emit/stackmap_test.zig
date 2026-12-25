@@ -9,6 +9,11 @@ const alloc = std.testing.allocator;
 const Arch = object.Arch;
 
 const gc_source =
+    \\gcstrategy "toy" {
+    \\  poll: @ingot_gc_poll
+    \\  load: @ingot_gc_load_barrier when @ingot_gc_load_barrier_active
+    \\  store: @ingot_gc_store_barrier when @ingot_gc_store_barrier_active
+    \\}
     \\func @collect(%p: ref, %q: ref, %n: i64) -> ref gc "toy" {
     \\entry:
     \\  %v = call.i64 @ext_call(%n)
@@ -200,6 +205,11 @@ test "compiled module exposes encoded stackmaps" {
 }
 
 const derived_gc_source =
+    \\gcstrategy "toy" {
+    \\  poll: @ingot_gc_poll
+    \\  load: @ingot_gc_load_barrier when @ingot_gc_load_barrier_active
+    \\  store: @ingot_gc_store_barrier when @ingot_gc_store_barrier_active
+    \\}
     \\func @derive_roots(%base: ref) -> ref gc "toy" {
     \\entry:
     \\  %off = const.i64 8
@@ -212,6 +222,11 @@ const derived_gc_source =
 ;
 
 const barrier_source =
+    \\gcstrategy "toy" {
+    \\  poll: @ingot_gc_poll
+    \\  load: @ingot_gc_load_barrier when @ingot_gc_load_barrier_active
+    \\  store: @ingot_gc_store_barrier when @ingot_gc_store_barrier_active
+    \\}
     \\func @barrier_user(%p: ref) -> ref gc "toy" {
     \\entry:
     \\  %slot = alloca.ref, align 8
@@ -262,6 +277,11 @@ test "elf stackmaps encode derived root slot pairs for all targets" {
 }
 
 const barrier_live_source =
+    \\gcstrategy "toy" {
+    \\  poll: @ingot_gc_poll
+    \\  load: @ingot_gc_load_barrier when @ingot_gc_load_barrier_active
+    \\  store: @ingot_gc_store_barrier when @ingot_gc_store_barrier_active
+    \\}
     \\func @barrier_live(%p: ref) -> ref gc "toy" {
     \\entry:
     \\  %slot = alloca.ref, align 8
@@ -296,12 +316,11 @@ test "elf stackmaps include live roots at barrier slow paths" {
 }
 
 test "gc barriers emit runtime symbol relocations for all targets" {
-    const barriers = @import("../../../src/runtime/gc_barriers.zig");
     const names = [_][]const u8{
-        barriers.load_active_symbol,
-        barriers.load_barrier_symbol,
-        barriers.store_active_symbol,
-        barriers.store_barrier_symbol,
+        "ingot_gc_load_barrier_active",
+        "ingot_gc_load_barrier",
+        "ingot_gc_store_barrier_active",
+        "ingot_gc_store_barrier",
     };
 
     for ([_]Arch{ .x86_64, .aarch64, .riscv64 }) |arch| {

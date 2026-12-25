@@ -227,7 +227,7 @@ pub const Block = struct {
 
 pub const Function = struct {
     name: []const u8,
-    gc_strategy: ?[]const u8 = null,
+    gc_strategy: ?*const ir.gc.Strategy = null,
     ret_ty: MirType,
     ret_arity: u8 = 1,
     params: []VReg,

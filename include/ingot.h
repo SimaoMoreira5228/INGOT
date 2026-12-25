@@ -241,6 +241,16 @@ IG_API ig_value *ig_ptradd(ig_builder *b, ig_value *base, ig_value *offset, uint
 IG_API ig_value *ig_ref_derive(ig_builder *b, ig_value *base, ig_value *offset);
 IG_API ig_value *ig_gc_load_ref(ig_builder *b, ig_value *ptr);
 IG_API ig_value *ig_gc_store_ref(ig_builder *b, ig_value *ptr, ig_value *value);
+typedef struct ig_gc_strategy_desc {
+    const char *name;
+    const char *poll;
+    const char *load_barrier;
+    const char *load_flag;
+    const char *store_barrier;
+    const char *store_flag;
+} ig_gc_strategy_desc;
+
+IG_API ig_status ig_module_add_gc_strategy(ig_module *module, const ig_gc_strategy_desc *desc);
 IG_API ig_status ig_func_set_gc_strategy(ig_func *func, const char *strategy);
 IG_API ig_value *ig_global_addr(ig_builder *b, ig_global *global);
 

@@ -42,6 +42,7 @@ pub const Error = error{
     InvalidSourceLoc,
     InvalidVector,
     InvalidSafepoint,
+    UndefinedGcStrategy,
     InvalidBarrier,
     InvalidAliasClass,
     OutOfMemory,
@@ -109,8 +110,8 @@ fn verifyCallingConvention(module: *Module, cc: ir.CallingConvention) Error!void
 
 pub fn verifyFunction(gpa: std.mem.Allocator, func: *Function) Error!void {
     try verifyCallingConvention(func.module, func.cc);
-    if (func.gc_strategy) |strategy| {
-        if (strategy.len == 0) return error.InvalidFunctionType;
+    if (func.gc_strategy) |name| {
+        if (func.module.findGcStrategy(name) == null) return error.UndefinedGcStrategy;
     }
     if (func.ret_type.isVector() and func.ret_type.scalable) return error.InvalidFunctionType;
     if (func.ret_type.isTuple()) try validateTupleType(func.ret_type);
@@ -310,7 +311,9 @@ fn verifyValue(func: *Function, v: *Value) Error!void {
             if (v.operands.len != 0) return error.InvalidOperandCount;
             if (!v.ty.isVoid()) return error.TypeMismatch;
             if (v.extra != .none) return error.InvalidExtra;
-            if (func.gc_strategy == null) return error.InvalidSafepoint;
+            const name = func.gc_strategy orelse return error.InvalidSafepoint;
+            const strategy = func.module.findGcStrategy(name) orelse return error.UndefinedGcStrategy;
+            if (strategy.poll == null) return error.InvalidSafepoint;
         },
         .extract => {
             try expectOperands(v, 1);

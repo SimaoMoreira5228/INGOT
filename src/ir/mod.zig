@@ -7,6 +7,7 @@ pub const TypeKey = types.TypeKey;
 pub const TargetArch = callconv_mod.TargetArch;
 pub const CallingConvention = callconv_mod.CallingConvention;
 pub const CallConvDesc = callconv_mod.CallConvDesc;
+pub const gc = @import("gc.zig");
 
 pub const Flags = packed struct(u16) {
     nsw: bool = false,
@@ -535,6 +536,7 @@ pub const Module = struct {
     functions: std.ArrayList(*Function) = .empty,
     globals: std.ArrayList(*Global) = .empty,
     callconvs: std.ArrayList(*CallConvDesc) = .empty,
+    gc_strategies: std.ArrayList(*gc.Strategy) = .empty,
     func_map: std.StringHashMap(*Function),
     global_map: std.StringHashMap(*Global),
     callconv_map: std.StringHashMap(*CallConvDesc),
@@ -601,6 +603,14 @@ pub const Module = struct {
 
     pub fn addCallConv(self: *Module, desc: CallConvDesc) !*CallConvDesc {
         return callconv_mod.addCallConv(self, desc);
+    }
+
+    pub fn findGcStrategy(self: *const Module, name: []const u8) ?*const gc.Strategy {
+        return gc.find(self.gc_strategies.items, name);
+    }
+
+    pub fn addGcStrategy(self: *Module, desc: gc.Strategy) gc.AddError!*gc.Strategy {
+        return gc.add(self.ctx.alloc, &self.gc_strategies, desc);
     }
 
     pub fn aliasClass(self: *Module, name: []const u8) !u32 {

@@ -194,6 +194,15 @@ int main(void) {
     assert(gc_fn != NULL);
     assert(ig_func_set_gc_strategy(gc_fn, "") != IG_OK);
     assert(ig_func_set_gc_strategy(gc_fn, "toy") == IG_OK);
+    ig_gc_strategy_desc half = {0};
+    half.name = "half";
+    half.load_barrier = "toy_load";
+    assert(ig_module_add_gc_strategy(checked_mod, &half) != IG_OK);
+    ig_gc_strategy_desc toy = {0};
+    toy.name = "toy";
+    toy.poll = "toy_poll";
+    assert(ig_module_add_gc_strategy(checked_mod, &toy) == IG_OK);
+    assert(ig_module_add_gc_strategy(checked_mod, &toy) != IG_OK);
     ig_builder *gb = ig_builder_new(gc_fn);
     assert(gb != NULL);
     ig_value *gc_arg = ig_builder_use(gb, ig_builder_param_var(gb, 0));

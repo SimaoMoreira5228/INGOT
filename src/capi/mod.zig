@@ -123,6 +123,7 @@ pub fn statusFromError(err: anyerror) Status {
             error.InvalidSourceLoc,
             error.InvalidVector,
             error.InvalidSafepoint,
+            error.UndefinedGcStrategy,
             error.InvalidBarrier,
             => .verify,
             else => .invalid_argument,

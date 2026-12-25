@@ -5,6 +5,7 @@ const types = @import("../types.zig");
 const inst = @import("inst_parser.zig");
 const lexer = @import("lexer.zig");
 const syntax = @import("syntax.zig");
+const gc_text = @import("gc.zig");
 
 const Token = lexer.Token;
 const Kind = lexer.Kind;
@@ -37,6 +38,8 @@ pub const Error = error{
     DuplicateGlobal,
     DuplicateCallConv,
     InvalidCallConv,
+    DuplicateGcStrategy,
+    InvalidGcStrategy,
     UndefinedValue,
     UndefinedBlock,
     UndefinedGlobal,
@@ -108,7 +111,7 @@ pub const Parser = struct {
         return true;
     }
 
-    fn expectWord(self: *Parser, text: []const u8) Error!void {
+    pub fn expectWord(self: *Parser, text: []const u8) Error!void {
         const tok = self.peek();
         if (tok.kind != .ident or !eq(tok.text, text)) return error.UnexpectedToken;
         self.pos += 1;
@@ -210,6 +213,7 @@ pub const Parser = struct {
         if (eq(tok.text, "func")) return self.parseFunction();
         if (eq(tok.text, "alias")) return self.parseAlias();
         if (eq(tok.text, "callconv")) return self.parseCallConv();
+        if (eq(tok.text, "gcstrategy")) return gc_text.parseStrategy(self);
         if (eq(tok.text, "file")) return self.parseSourceFile();
         if (eq(tok.text, "global")) {
             self.pos += 1;

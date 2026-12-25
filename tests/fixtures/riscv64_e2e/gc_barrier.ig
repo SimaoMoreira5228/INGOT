@@ -1,3 +1,9 @@
+gcstrategy "toy" {
+  poll: @ingot_gc_poll
+  load: @ingot_gc_load_barrier when @ingot_gc_load_barrier_active
+  store: @ingot_gc_store_barrier when @ingot_gc_store_barrier_active
+}
+
 global @gc_slot: i64 = 0
 
 func @ingot_gc_poll() -> void {

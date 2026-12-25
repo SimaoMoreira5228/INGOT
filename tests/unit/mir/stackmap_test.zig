@@ -13,6 +13,11 @@ const mir_config = @import("../../../src/backend/x86_64/mir/config.zig");
 const alloc = std.testing.allocator;
 
 const gc_roots_source =
+    \\gcstrategy "toy" {
+    \\  poll: @ingot_gc_poll
+    \\  load: @ingot_gc_load_barrier when @ingot_gc_load_barrier_active
+    \\  store: @ingot_gc_store_barrier when @ingot_gc_store_barrier_active
+    \\}
     \\func @roots(%a: ref, %b: ref, %dead: ref, %x: i64) -> ref gc "toy" {
     \\entry:
     \\  %first = call.i64 @ext_i(%x)
@@ -165,6 +170,11 @@ test "stackmap liveness finds live ref roots and excludes dead refs and call res
 }
 
 const barrier_roots_source =
+    \\gcstrategy "toy" {
+    \\  poll: @ingot_gc_poll
+    \\  load: @ingot_gc_load_barrier when @ingot_gc_load_barrier_active
+    \\  store: @ingot_gc_store_barrier when @ingot_gc_store_barrier_active
+    \\}
     \\func @barrier_roots(%base: ref, %other: ref) -> ref gc "toy" {
     \\entry:
     \\  %slot = alloca.ref, align 8
@@ -439,6 +449,11 @@ test "ssa allocator keeps forced roots in slots without splitting or remateriali
 }
 
 const derived_source =
+    \\gcstrategy "toy" {
+    \\  poll: @ingot_gc_poll
+    \\  load: @ingot_gc_load_barrier when @ingot_gc_load_barrier_active
+    \\  store: @ingot_gc_store_barrier when @ingot_gc_store_barrier_active
+    \\}
     \\func @derived(%base: ref, %x: i64) -> ref gc "toy" {
     \\entry:
     \\  %off = const.i64 8

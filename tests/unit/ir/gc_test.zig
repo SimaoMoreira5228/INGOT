@@ -10,6 +10,11 @@ const alloc = std.testing.allocator;
 const FunctionBuilder = builder_mod.FunctionBuilder;
 
 const gc_source =
+    \\gcstrategy "toy" {
+    \\  poll: @ingot_gc_poll
+    \\  load: @ingot_gc_load_barrier when @ingot_gc_load_barrier_active
+    \\  store: @ingot_gc_store_barrier when @ingot_gc_store_barrier_active
+    \\}
     \\func @f(%x: ref, %n: i64) -> i64 gc "toy" {
     \\  entry:
     \\    safepoint.poll
@@ -19,7 +24,7 @@ const gc_source =
     \\
 ;
 
-test "gc strategy text, binary version 11, and safepoint poll round-trip" {
+test "gc strategy text, binary version 12, and safepoint poll round-trip" {
     var ctx = try ir.Context.init(alloc);
     defer ctx.deinit();
 
@@ -36,7 +41,7 @@ test "gc strategy text, binary version 11, and safepoint poll round-trip" {
 
     const bytes = try binary.encodeModule(alloc, module);
     defer alloc.free(bytes);
-    try std.testing.expectEqual(@as(u8, 11), bytes[4]);
+    try std.testing.expectEqual(@as(u8, 12), bytes[4]);
 
     const decoded = try binary.decodeModule(alloc, &ctx, bytes);
     try verifier.verifyModule(alloc, decoded);
@@ -84,6 +89,11 @@ test "safepoint poll verifier requires a gc strategy and a void result" {
     try std.testing.expectError(
         error.InvalidAssignment,
         text.parseModule(alloc, &ctx,
+            \\gcstrategy "toy" {
+            \\  poll: @ingot_gc_poll
+            \\  load: @ingot_gc_load_barrier when @ingot_gc_load_barrier_active
+            \\  store: @ingot_gc_store_barrier when @ingot_gc_store_barrier_active
+            \\}
             \\func @bad() -> i64 gc "toy" {
             \\  entry:
             \\    %p = safepoint.poll
@@ -109,6 +119,7 @@ test "builder safepoint poll and default gc strategy" {
     var ctx = try ir.Context.init(alloc);
     defer ctx.deinit();
     const module = try ctx.createModule("gc_builder");
+    _ = try module.addGcStrategy(.{ .name = "toy", .poll = "toy_poll" });
     const i64_ty = try ctx.typeInt(64);
     const func = try module.createFunction("f", .c, &.{i64_ty}, i64_ty);
     try std.testing.expect(func.gc_strategy == null);
@@ -125,6 +136,7 @@ test "verifier rejects non-void safepoint poll" {
     var ctx = try ir.Context.init(alloc);
     defer ctx.deinit();
     const module = try ctx.createModule("bad_poll");
+    _ = try module.addGcStrategy(.{ .name = "toy", .poll = "toy_poll" });
     const void_ty = try ctx.typeVoid();
     const i64_ty = try ctx.typeInt(64);
     const func = try module.createFunction("bad", .c, &.{}, void_ty);
@@ -138,6 +150,11 @@ test "verifier rejects non-void safepoint poll" {
 }
 
 const barrier_source =
+    \\gcstrategy "toy" {
+    \\  poll: @ingot_gc_poll
+    \\  load: @ingot_gc_load_barrier when @ingot_gc_load_barrier_active
+    \\  store: @ingot_gc_store_barrier when @ingot_gc_store_barrier_active
+    \\}
     \\global @slot: i64 = 0
     \\func @roundtrip(%p: ref) -> ref gc "toy" {
     \\entry:
@@ -179,7 +196,7 @@ test "ref derive and gc barrier ops text and binary round-trip" {
 
     const bytes = try binary.encodeModule(alloc, module);
     defer alloc.free(bytes);
-    try std.testing.expectEqual(@as(u8, 11), bytes[4]);
+    try std.testing.expectEqual(@as(u8, 12), bytes[4]);
 
     const decoded = try binary.decodeModule(alloc, &ctx, bytes);
     try verifier.verifyModule(alloc, decoded);
@@ -221,6 +238,11 @@ test "gc barrier verifier rejects non-gc functions and wrong operand types" {
     try std.testing.expectError(
         error.InvalidBarrier,
         text.parseModule(alloc, &ctx,
+            \\gcstrategy "toy" {
+            \\  poll: @ingot_gc_poll
+            \\  load: @ingot_gc_load_barrier when @ingot_gc_load_barrier_active
+            \\  store: @ingot_gc_store_barrier when @ingot_gc_store_barrier_active
+            \\}
             \\func @bad(%p: ptr, %x: i64) -> void gc "toy" {
             \\entry:
             \\  gc.store_ref %p, %x
@@ -258,6 +280,7 @@ test "builder emits gc barriers and ref derive" {
     var ctx = try ir.Context.init(alloc);
     defer ctx.deinit();
     const module = try ctx.createModule("gc_ops_builder");
+    _ = try module.addGcStrategy(.{ .name = "toy", .poll = "toy_poll" });
     const glob = try module.createGlobal("slot", try ctx.typeInt(64), false);
     const ref_ty = try ctx.typeRef();
     const i64_ty = try ctx.typeInt(64);
@@ -272,4 +295,38 @@ test "builder emits gc barriers and ref derive" {
     const derived = try fb.refDerive(loaded, four);
     _ = try fb.ret(derived);
     try verifier.verifyModule(alloc, module);
+}
+
+test "gc strategy hooks are optional and name their own symbols" {
+    var ctx = try ir.Context.init(alloc);
+    defer ctx.deinit();
+    const source =
+        \\gcstrategy "moving" {
+        \\  load: @vm_forward when @vm_relocating
+        \\}
+        \\func @f(%p: ptr, %r: ref) -> ref gc "moving" {
+        \\entry:
+        \\  gc.store_ref %p, %r
+        \\  %v = gc.load_ref %p
+        \\  ret %v
+        \\}
+    ;
+    const module = try text.parseModule(alloc, &ctx, source);
+    const strategy = module.findGcStrategy("moving") orelse return error.TestUnexpectedResult;
+    try std.testing.expect(strategy.poll == null);
+    try std.testing.expect(strategy.store == null);
+
+    const printed = try text.printModule(alloc, module);
+    defer alloc.free(printed);
+    try std.testing.expect(std.mem.indexOf(u8, printed, "load: @vm_forward when @vm_relocating") != null);
+
+    try std.testing.expectError(
+        error.UndefinedGcStrategy,
+        text.parseModule(alloc, &ctx,
+            \\func @undeclared() -> void gc "missing" {
+            \\entry:
+            \\  ret
+            \\}
+        ),
+    );
 }

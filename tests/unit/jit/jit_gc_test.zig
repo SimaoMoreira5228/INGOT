@@ -23,6 +23,11 @@ test "jit runs a gc function with a root and a poll counter" {
     var ctx = try ir.Context.init(alloc);
     defer ctx.deinit();
     const source =
+        \\gcstrategy "toy" {
+        \\  poll: @ingot_gc_poll
+        \\  load: @ingot_gc_load_barrier when @ingot_gc_load_barrier_active
+        \\  store: @ingot_gc_store_barrier when @ingot_gc_store_barrier_active
+        \\}
         \\global @poll_count: i64 = 0
         \\func @ingot_gc_poll() -> void {
         \\entry:
@@ -64,6 +69,11 @@ test "jit gc barriers switch between inline fast path and runtime slow path" {
     var ctx = try ir.Context.init(alloc);
     defer ctx.deinit();
     const source =
+        \\gcstrategy "toy" {
+        \\  poll: @ingot_gc_poll
+        \\  load: @ingot_gc_load_barrier when @ingot_gc_load_barrier_active
+        \\  store: @ingot_gc_store_barrier when @ingot_gc_store_barrier_active
+        \\}
         \\global @slot: i64 = 0
         \\global @ingot_gc_load_barrier_active: i64 = 0
         \\global @ingot_gc_store_barrier_active: i64 = 0

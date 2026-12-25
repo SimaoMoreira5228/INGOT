@@ -1,5 +1,6 @@
 const std = @import("std");
 const ir = @import("../mod.zig");
+const gc_text = @import("gc.zig");
 const types = @import("../types.zig");
 const bigint = @import("../bigint.zig");
 
@@ -10,15 +11,15 @@ const Printer = struct {
     module: *ir.Module,
     out: std.ArrayList(u8) = .empty,
 
-    fn write(self: *Printer, text: []const u8) !void {
+    pub fn write(self: *Printer, text: []const u8) !void {
         try self.out.appendSlice(self.gpa, text);
     }
 
-    fn print(self: *Printer, comptime fmt: []const u8, args: anytype) !void {
+    pub fn print(self: *Printer, comptime fmt: []const u8, args: anytype) !void {
         try self.out.print(self.gpa, fmt, args);
     }
 
-    fn writeSpaces(self: *Printer, count: usize) !void {
+    pub fn writeSpaces(self: *Printer, count: usize) !void {
         for (0..count) |_| {
             try self.out.append(self.gpa, ' ');
         }
@@ -122,6 +123,9 @@ const Printer = struct {
         }
         for (self.module.callconvs.items) |desc| {
             try self.writeCallConv(desc, indent);
+        }
+        for (self.module.gc_strategies.items) |strategy| {
+            try gc_text.writeStrategy(self, strategy, indent);
         }
         for (self.module.functions.items) |func| {
             try self.writeFunction(func, indent);

@@ -2,6 +2,7 @@ const std = @import("std");
 const ir = @import("../mod.zig");
 const verifier = @import("../verifier.zig");
 const format = @import("format.zig");
+const gc_binary = @import("gc.zig");
 const fn_codec = @import("function.zig");
 
 pub fn encodeModule(gpa: std.mem.Allocator, module: *ir.Module) ![]u8 {
@@ -34,6 +35,7 @@ pub fn encodeModule(gpa: std.mem.Allocator, module: *ir.Module) ![]u8 {
     try writer.writeString(module.name);
     try encodeSourceFiles(&writer, module);
     try encodeCallConvs(&writer, module);
+    try gc_binary.encodeStrategies(&writer, module);
     try encodeAliases(&writer, module);
     try encodeGlobals(&writer, module);
     try encodeFunctions(&writer, module, &tables);
@@ -208,6 +210,9 @@ pub fn decodeModule(
 
     var cc_reader = try body_reader.readSection();
     try decodeCallConvs(&cc_reader, module, tmp);
+
+    var gc_reader = try body_reader.readSection();
+    try gc_binary.decodeStrategies(&gc_reader, module);
     try cc_reader.expectEnd();
 
     var alias_reader = try body_reader.readSection();

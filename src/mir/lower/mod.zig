@@ -154,6 +154,11 @@ pub fn lower(arena: std.mem.Allocator, func: *const Function, config: *const Low
         }
     }
 
+    const strategy: ?*const ir.gc.Strategy = if (func.gc_strategy) |name|
+        func.module.findGcStrategy(name) orelse return error.Unsupported
+    else
+        null;
+
     const mir_blocks = try arena.alloc(mir.Block, func.blocks.items.len);
     for (func.blocks.items, 0..) |block, block_index| {
         const params = try arena.alloc(mir.VReg, block.params.items.len);
@@ -166,7 +171,7 @@ pub fn lower(arena: std.mem.Allocator, func: *const Function, config: *const Low
         while (current) |v| : (current = v.next) {
             if (v.op == .param) continue;
             if (v.op == .extract and v.operands.len == 1 and v.operands[0].ty.isTuple()) continue;
-            const inst = try lowerInst(arena, v, map, block_map, config);
+            const inst = try lowerInst(arena, v, map, block_map, config, strategy);
             try insts.append(arena, inst);
             if (v.op == .call and v.ty.isTuple()) {
                 if (v.ty.elems.len != 2 or second_vregs[v.id] == no_vreg) return error.Unsupported;
@@ -202,7 +207,7 @@ pub fn lower(arena: std.mem.Allocator, func: *const Function, config: *const Low
     }
     out.* = .{
         .name = func.name,
-        .gc_strategy = func.gc_strategy,
+        .gc_strategy = strategy,
         .ret_ty = ret_ty,
         .ret_arity = ret_arity,
         .params = mir_params,
@@ -278,6 +283,7 @@ fn lowerInst(
     map: []const u32,
     block_map: []const u32,
     config: *const LowerConfig,
+    strategy: ?*const ir.gc.Strategy,
 ) Error!mir.Inst {
     const ty = if (v.ty.isTuple()) blk: {
         if (v.op != .call or v.ty.elems.len != 2) return error.Unsupported;
@@ -543,8 +549,9 @@ fn lowerInst(
         },
         .gc_load_ref => {
             const operands = try mapOperands(arena, v.operands, map);
+            const hooks = if (strategy) |active| active.load else null;
             return .{
-                .op = .gc_load_ref,
+                .op = if (hooks == null) .load else .gc_load_ref,
                 .dst = dst,
                 .ty = ty,
                 .operands = operands,
@@ -553,8 +560,9 @@ fn lowerInst(
         },
         .gc_store_ref => {
             const operands = try mapOperands(arena, v.operands, map);
+            const hooks = if (strategy) |active| active.store else null;
             return .{
-                .op = .gc_store_ref,
+                .op = if (hooks == null) .store else .gc_store_ref,
                 .dst = dst,
                 .ty = ty,
                 .operands = operands,
@@ -562,10 +570,11 @@ fn lowerInst(
             };
         },
         .safepoint_poll => {
+            const active = strategy orelse return error.Unsupported;
             return .{
                 .op = .call,
                 .ty = ty,
-                .extra = .{ .call = .{ .symbol = "ingot_gc_poll" } },
+                .extra = .{ .call = .{ .symbol = active.poll orelse return error.Unsupported } },
                 .source_loc = v.source_loc,
             };
         },

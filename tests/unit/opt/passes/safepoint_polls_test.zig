@@ -45,6 +45,7 @@ fn buildLongSource(gpa: std.mem.Allocator, gc: bool, operations: usize) ![]u8 {
     errdefer buf.deinit(gpa);
 
     if (gc) {
+        try buf.appendSlice(gpa, "gcstrategy \"toy\" {\n  poll: @ingot_gc_poll\n}\n");
         try buf.appendSlice(gpa, "func @long(%x: i64) -> i64 gc \"toy\" {\nentry:\n");
     } else {
         try buf.appendSlice(gpa, "func @long(%x: i64) -> i64 {\nentry:\n");
@@ -69,6 +70,11 @@ test "poll insertion adds one poll on loop back edges" {
     var ctx = try ir.Context.init(alloc);
     defer ctx.deinit();
     const source =
+        \\gcstrategy "toy" {
+        \\  poll: @ingot_gc_poll
+        \\  load: @ingot_gc_load_barrier when @ingot_gc_load_barrier_active
+        \\  store: @ingot_gc_store_barrier when @ingot_gc_store_barrier_active
+        \\}
         \\func @loop(%n: i64) -> i64 gc "toy" {
         \\entry:
         \\  %zero = const.i64 0
@@ -103,6 +109,11 @@ test "poll insertion skips blocks that already contain a poll" {
     var ctx = try ir.Context.init(alloc);
     defer ctx.deinit();
     const source =
+        \\gcstrategy "toy" {
+        \\  poll: @ingot_gc_poll
+        \\  load: @ingot_gc_load_barrier when @ingot_gc_load_barrier_active
+        \\  store: @ingot_gc_store_barrier when @ingot_gc_store_barrier_active
+        \\}
         \\func @loop(%n: i64) -> i64 gc "toy" {
         \\entry:
         \\  %zero = const.i64 0
@@ -153,6 +164,11 @@ test "poll insertion handles long blocks and skips non-gc functions" {
     try std.testing.expectEqual(@as(usize, 0), countOp(plain_func, .safepoint_poll));
 
     const source =
+        \\gcstrategy "toy" {
+        \\  poll: @ingot_gc_poll
+        \\  load: @ingot_gc_load_barrier when @ingot_gc_load_barrier_active
+        \\  store: @ingot_gc_store_barrier when @ingot_gc_store_barrier_active
+        \\}
         \\func @short(%x: i64) -> i64 gc "toy" {
         \\entry:
         \\  %a = add.i64 %x, 1
@@ -182,6 +198,11 @@ test "optimizer keeps pinned polls through dce and cse" {
     var ctx = try ir.Context.init(alloc);
     defer ctx.deinit();
     const source =
+        \\gcstrategy "toy" {
+        \\  poll: @ingot_gc_poll
+        \\  load: @ingot_gc_load_barrier when @ingot_gc_load_barrier_active
+        \\  store: @ingot_gc_store_barrier when @ingot_gc_store_barrier_active
+        \\}
         \\func @pinned(%x: i64) -> i64 gc "toy" {
         \\entry:
         \\  %a = add.i64 %x, %x
@@ -203,6 +224,11 @@ test "inliner skips gc callers and gc callees" {
     var ctx = try ir.Context.init(alloc);
     defer ctx.deinit();
     const source =
+        \\gcstrategy "toy" {
+        \\  poll: @ingot_gc_poll
+        \\  load: @ingot_gc_load_barrier when @ingot_gc_load_barrier_active
+        \\  store: @ingot_gc_store_barrier when @ingot_gc_store_barrier_active
+        \\}
         \\func @helper(%x: i64) -> i64 {
         \\entry:
         \\  %a = add.i64 %x, 1
@@ -235,6 +261,11 @@ test "loop and slp vectorizers reject safepoint blocks" {
     var ctx = try ir.Context.init(alloc);
     defer ctx.deinit();
     const source =
+        \\gcstrategy "toy" {
+        \\  poll: @ingot_gc_poll
+        \\  load: @ingot_gc_load_barrier when @ingot_gc_load_barrier_active
+        \\  store: @ingot_gc_store_barrier when @ingot_gc_store_barrier_active
+        \\}
         \\global @arr: v8xi32 = {
         \\  1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 4, 0, 0, 0,
         \\  5, 0, 0, 0, 6, 0, 0, 0, 7, 0, 0, 0, 8, 0, 0, 0
