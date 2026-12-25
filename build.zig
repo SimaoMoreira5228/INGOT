@@ -184,7 +184,22 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
-    for ([_][]const u8{ "crucible/tests/lex_test.zig", "crucible/tests/pp_test.zig", "crucible/tests/parse_test.zig" }) |path| {
+    const ingot_header = b.addTranslateC(.{
+        .root_source_file = b.path("include/ingot.h"),
+        .target = target,
+        .optimize = optimize,
+    });
+    crucible_mod.addImport("ingot", ingot_header.createModule());
+    crucible_mod.linkLibrary(static_lib);
+
+    const driver_mod = b.createModule(.{
+        .root_source_file = b.path("crucible/src/driver/main.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    driver_mod.addImport("crucible", crucible_mod);
+    b.installArtifact(b.addExecutable(.{ .name = "crucible", .root_module = driver_mod }));
+    for ([_][]const u8{ "crucible/tests/lex_test.zig", "crucible/tests/pp_test.zig", "crucible/tests/parse_test.zig", "crucible/tests/compile_test.zig" }) |path| {
         const tests_mod = b.createModule(.{
             .root_source_file = b.path(path),
             .target = target,
