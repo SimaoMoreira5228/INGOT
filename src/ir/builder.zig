@@ -305,6 +305,36 @@ pub const FunctionBuilder = struct {
         return self.emit(.store, void_ty, &ops, .{}, .{ .memory = mem });
     }
 
+    pub fn atomicLoad(self: *FunctionBuilder, ty: *const Type, ptr: *Value, info: ir.AtomicInfo) !*Value {
+        return self.emit(.atomic_load, ty, &.{ptr}, .{}, .{ .atomic = info });
+    }
+
+    pub fn atomicStore(self: *FunctionBuilder, ptr: *Value, val: *Value, info: ir.AtomicInfo) !*Value {
+        const void_ty = try self.func.module.ctx.typeVoid();
+        return self.emit(.atomic_store, void_ty, &.{ ptr, val }, .{}, .{ .atomic = info });
+    }
+
+    pub fn atomicRmw(self: *FunctionBuilder, ptr: *Value, val: *Value, info: ir.AtomicInfo) !*Value {
+        return self.emit(.atomic_rmw, val.ty, &.{ ptr, val }, .{}, .{ .atomic = info });
+    }
+
+    // NOTE: the result is the value found, which equals `expected` when the exchange happened.
+    pub fn atomicCmpxchg(
+        self: *FunctionBuilder,
+        ptr: *Value,
+        expected: *Value,
+        desired: *Value,
+        info: ir.AtomicInfo,
+    ) !*Value {
+        if (!expected.ty.eql(desired.ty)) return error.InvalidType;
+        return self.emit(.atomic_cmpxchg, expected.ty, &.{ ptr, expected, desired }, .{}, .{ .atomic = info });
+    }
+
+    pub fn fence(self: *FunctionBuilder, ordering: ir.MemoryOrdering) !*Value {
+        const void_ty = try self.func.module.ctx.typeVoid();
+        return self.emit(.fence, void_ty, &.{}, .{}, .{ .fence = ordering });
+    }
+
     pub fn alloca(
         self: *FunctionBuilder,
         elem_ty: *const Type,

@@ -14,6 +14,35 @@ static int64_t invoke_inc(void *addr) {
     return fn();
 }
 
+/* Adds up in one cell what every atomic operation returns or leaves behind. */
+static void build_atomics(ig_context *ctx, ig_module *m) {
+    ig_type *i64 = ig_type_int(ctx, 64);
+    ig_func *f = ig_func_new(m, "atomics", IG_CC_C, NULL, 0, i64);
+    assert(f != NULL);
+    ig_builder *b = ig_builder_new(f);
+    assert(b != NULL);
+
+    ig_value *cell = ig_alloca(b, i64, NULL, 8);
+    assert(cell != NULL);
+    assert(ig_atomic_store(b, cell, ig_const_int(b, i64, 5), IG_ORDERING_RELEASE, 0) != NULL);
+    assert(ig_fence(b, IG_ORDERING_SEQ_CST) != NULL);
+
+    ig_value *added = ig_atomic_rmw(b, IG_RMW_ADD, cell, ig_const_int(b, i64, 7), IG_ORDERING_ACQ_REL, 8);
+    ig_value *missed = ig_atomic_cmpxchg(b, cell, ig_const_int(b, i64, 1), ig_const_int(b, i64, 99),
+        IG_ORDERING_SEQ_CST, IG_ORDERING_RELAXED, 0);
+    ig_value *hit = ig_atomic_cmpxchg(b, cell, ig_const_int(b, i64, 12), ig_const_int(b, i64, 40),
+        IG_ORDERING_SEQ_CST, IG_ORDERING_ACQUIRE, 0);
+    ig_value *now = ig_atomic_load(b, i64, cell, IG_ORDERING_ACQUIRE, 0);
+    assert(added != NULL && missed != NULL && hit != NULL && now != NULL);
+
+    assert(ig_value_set_alias_class(now, 0) == IG_OK);
+    assert(ig_atomic_rmw(b, (ig_rmw_op)99, cell, added, IG_ORDERING_SEQ_CST, 0) == NULL);
+    assert(ig_fence(b, (ig_ordering)99) == NULL);
+
+    ig_value *sum = ig_add(b, ig_add(b, added, missed, 0), ig_add(b, hit, now, 0), 0);
+    assert(ig_builder_ret(b, sum) == IG_OK);
+}
+
 int main(void) {
     ig_context *ctx = ig_context_new();
     assert(ctx != NULL);
@@ -48,6 +77,8 @@ int main(void) {
     ig_value *next = ig_add(ib, old, ig_const_int(ib, i64, 1), 0);
     assert(ig_store(ib, ptr, next, 8, 0) != NULL);
     assert(ig_builder_ret(ib, next) == IG_OK);
+
+    build_atomics(ctx, m);
 
     const char *cc_args[2] = { "r12", "r13" };
     const char *cc_returns[1] = { "rax" };
@@ -233,6 +264,11 @@ int main(void) {
     void *call_custom_addr = ig_jit_lookup(jit, "call_custom");
     assert(call_custom_addr != NULL);
     assert(invoke_add(call_custom_addr, 20, 22) == 42);
+
+    void *atomics_addr = ig_jit_lookup(jit, "atomics");
+    assert(atomics_addr != NULL);
+    /* 5 before the add, 12 twice from the exchanges, 40 left behind. */
+    assert(invoke_inc(atomics_addr) == 5 + 12 + 12 + 40);
 
     ig_jit_free(jit);
     ig_target_free(target);

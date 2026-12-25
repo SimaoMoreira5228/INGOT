@@ -372,6 +372,60 @@ typedef enum ig_scope_kind {
 } ig_scope_kind;
 
 IG_API uint32_t ig_module_add_alias_class(ig_module *module, const char *name, uint32_t parent);
+typedef enum ig_ordering {
+    IG_ORDERING_RELAXED = 0,
+    IG_ORDERING_ACQUIRE = 1,
+    IG_ORDERING_RELEASE = 2,
+    IG_ORDERING_ACQ_REL = 3,
+    IG_ORDERING_SEQ_CST = 4
+} ig_ordering;
+
+typedef enum ig_rmw_op {
+    IG_RMW_XCHG = 0,
+    IG_RMW_ADD = 1,
+    IG_RMW_SUB = 2,
+    IG_RMW_AND = 3,
+    IG_RMW_OR = 4,
+    IG_RMW_XOR = 5
+} ig_rmw_op;
+
+/* Atomic accesses are 8 to 64 bits wide and naturally aligned; an alignment of 0 means natural. There is no
+   volatile form. ig_module_verify rejects an ordering the operation does not allow. */
+IG_API ig_value *ig_atomic_load(
+    ig_builder *b,
+    ig_type *ty,
+    ig_value *ptr,
+    ig_ordering ordering,
+    uint32_t alignment
+);
+IG_API ig_value *ig_atomic_store(
+    ig_builder *b,
+    ig_value *ptr,
+    ig_value *value,
+    ig_ordering ordering,
+    uint32_t alignment
+);
+/* Returns the value that was there before. */
+IG_API ig_value *ig_atomic_rmw(
+    ig_builder *b,
+    ig_rmw_op op,
+    ig_value *ptr,
+    ig_value *value,
+    ig_ordering ordering,
+    uint32_t alignment
+);
+/* Returns the value found, which equals `expected` when `desired` was stored. */
+IG_API ig_value *ig_atomic_cmpxchg(
+    ig_builder *b,
+    ig_value *ptr,
+    ig_value *expected,
+    ig_value *desired,
+    ig_ordering ordering,
+    ig_ordering failure_ordering,
+    uint32_t alignment
+);
+IG_API ig_value *ig_fence(ig_builder *b, ig_ordering ordering);
+
 IG_API ig_status ig_value_set_alias_class(ig_value *access, uint32_t alias_class);
 IG_API ig_status ig_value_set_alias_scope(ig_value *access, uint32_t scope, ig_scope_kind kind);
 

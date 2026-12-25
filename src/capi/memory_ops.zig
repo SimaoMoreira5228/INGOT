@@ -18,8 +18,11 @@ pub export fn ig_module_add_alias_class(module: ?*ir.Module, name: ?[*:0]const u
 
 fn memoryInfo(value: ?*ir.Value) ?*ir.MemoryInfo {
     const access = value orelse return null;
-    if (access.extra != .memory) return null;
-    return &access.extra.memory;
+    return switch (access.extra) {
+        .memory => |*memory| memory,
+        .atomic => |*atomic| &atomic.memory,
+        else => null,
+    };
 }
 
 pub export fn ig_value_set_alias_class(access: ?*ir.Value, alias_class: u32) Status {

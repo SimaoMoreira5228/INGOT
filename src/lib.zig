@@ -38,6 +38,7 @@ pub const capi_symbol = @import("capi/symbol_ops.zig");
 pub const capi_struct = @import("capi/struct_ops.zig");
 pub const capi_layout = @import("capi/layout_ops.zig");
 pub const capi_memory = @import("capi/memory_ops.zig");
+pub const capi_atomic = @import("capi/atomic_ops.zig");
 
 comptime {
     _ = capi;
@@ -49,4 +50,5 @@ comptime {
     _ = capi_struct;
     _ = capi_layout;
     _ = capi_memory;
+    _ = capi_atomic;
 }
