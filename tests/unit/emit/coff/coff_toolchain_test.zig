@@ -224,13 +224,19 @@ test "object emitter selects COFF for x86_64 and aarch64 and keeps ELF default" 
     try std.testing.expectEqualStrings(".ingot_traps", coffSectionName(coff_bytes, 2));
     try std.testing.expect(std.mem.indexOf(u8, coff_bytes, "external_fn") != null);
 
-    const default_bytes = try object.emitObjectBytes(std.testing.allocator, mod, .{});
+    try std.testing.expectError(error.Unsupported, object.emitObjectBytes(std.testing.allocator, mod, .{}));
+
+    // NOTE: compiling consumes a module, so each ABI gets its own.
+    var elf_ctx = try ir.Context.init(std.testing.allocator);
+    defer elf_ctx.deinit();
+    const elf_mod = try text_mod.parseModule(std.testing.allocator, &elf_ctx, source);
+    const default_bytes = try object.emitObjectBytes(std.testing.allocator, elf_mod, .{});
     defer std.testing.allocator.free(default_bytes);
     try std.testing.expectEqualSlices(u8, "\x7fELF", default_bytes[0..4]);
 
     const elf_aarch64 = try object.emitObjectBytesForArchFormat(
         std.testing.allocator,
-        mod,
+        elf_mod,
         .{},
         .aarch64,
         .elf,
@@ -241,7 +247,7 @@ test "object emitter selects COFF for x86_64 and aarch64 and keeps ELF default" 
 
     const arm_coff_bytes = try object.emitObjectBytesForArchFormat(
         std.testing.allocator,
-        mod,
+        elf_mod,
         .{},
         .aarch64,
         .coff,
@@ -255,7 +261,7 @@ test "object emitter selects COFF for x86_64 and aarch64 and keeps ELF default" 
 
     try std.testing.expectError(
         error.Unsupported,
-        object.emitObjectBytesForArchFormat(std.testing.allocator, mod, .{}, .riscv64, .coff),
+        object.emitObjectBytesForArchFormat(std.testing.allocator, elf_mod, .{}, .riscv64, .coff),
     );
 }
 

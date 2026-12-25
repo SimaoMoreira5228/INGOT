@@ -1,5 +1,6 @@
 const std = @import("std");
 const abi_args = @import("../../opt/legalize/abi_args.zig");
+const windows_convention = @import("../../opt/legalize/windows_convention.zig");
 const ir = @import("../../ir/mod.zig");
 const types = @import("../../ir/types.zig");
 const verifier = @import("../../ir/verifier.zig");
@@ -44,6 +45,12 @@ fn targetVecUnit() ?*const vec_unit.VecUnit {
 
 pub fn compileModule(gpa: std.mem.Allocator, module: *ir.Module, options: CompileOptions) Error!CompiledModule {
     try verifier.verifyModule(gpa, module);
+    const windows = options.hardening.runtime == .windows;
+    if (module.lowered_for_windows) |previous| {
+        if (previous != windows) return error.Unsupported;
+    }
+    module.lowered_for_windows = windows;
+    if (windows) try windows_convention.useWindowsConvention(module);
     try abi_args.lowerModule(module, .x86_64);
     if (options.opt_level > 0) {
         try opt.optimizeModuleWithVecUnit(gpa, module, options.opt_level, targetVecUnit());

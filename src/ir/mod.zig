@@ -403,6 +403,8 @@ pub const Module = struct {
     functions: std.ArrayList(*Function) = .empty,
     globals: std.ArrayList(*Global) = .empty,
     callconvs: std.ArrayList(*CallConvDesc) = .empty,
+    // NOTE: lowering rewrites signatures, so afterwards only the same x86_64 ABI can be compiled.
+    lowered_for_windows: ?bool = null,
     layouts: std.ArrayList(*const StructLayout) = .empty,
     gc_strategies: std.ArrayList(*gc.Strategy) = .empty,
     func_map: std.StringHashMap(*Function),

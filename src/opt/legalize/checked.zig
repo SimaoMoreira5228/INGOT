@@ -1,5 +1,6 @@
 const std = @import("std");
 const ir = @import("../../ir/mod.zig");
+const Cursor = @import("cursor.zig").Cursor;
 const types = @import("../../ir/types.zig");
 const wide_arith = @import("wide_arith.zig");
 const wide_ops = @import("wide_ops.zig");
@@ -398,4 +399,24 @@ pub fn rewriteCheckBounds(l: anytype, v: *Value, loc: ?ir.SourceLoc) Error!void 
     v.ty = void_ty;
     try l.func.appendInst(l.block, v);
     try l.setSingle(v.id, v, void_ty);
+}
+
+// NOTE: index 0 is within a length of `p` exactly when `p` is not null, so no backend needs its own null check.
+pub fn lowerNullChecks(func: *ir.Function) !bool {
+    var changed = false;
+    for (func.blocks.items) |block| {
+        var current = block.first;
+        while (current) |value| : (current = value.next) {
+            if (value.op != .check_null) continue;
+
+            var cursor = Cursor{ .func = func, .block = block, .before = value, .loc = value.source_loc };
+            const word = try cursor.intType(8);
+            const zero = try cursor.constant(word, 0);
+            const address = try cursor.emit(.bitcast, word, &.{value.operands[0]}, .none);
+            value.op = .check_bounds;
+            value.operands = try func.module.ctx.alloc.dupe(*ir.Value, &.{ zero, address });
+            changed = true;
+        }
+    }
+    return changed;
 }
