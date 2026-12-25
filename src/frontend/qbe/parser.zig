@@ -75,6 +75,12 @@ pub const DataItem = union(enum) {
     string: []const u8,
     zeros: u64,
     align_: u32,
+    address: Address,
+
+    pub const Address = struct {
+        symbol: []const u8,
+        offset: u64,
+    };
 };
 
 pub const Data = struct {
@@ -594,12 +600,17 @@ fn parseData(
             if (next_tok.kind == .ident and isDataGroupStart(next_tok.text)) break;
 
             if (next_tok.kind == .global) {
+                if (ty != .l) return error.UnsupportedDataRelocation;
                 _ = p.next();
+                var offset: u64 = 0;
                 if (p.peek().kind == .plus) {
                     _ = p.next();
-                    _ = try p.expect(.number);
+                    const number = try p.expect(.number);
+                    offset = std.fmt.parseInt(u64, number.text, 10) catch return error.InvalidNumber;
                 }
-                return error.UnsupportedDataRelocation;
+                try items.append(alloc, .{ .address = .{ .symbol = next_tok.text, .offset = offset } });
+                got_value = true;
+                continue;
             }
 
             if (ty == .b and next_tok.kind == .string) {

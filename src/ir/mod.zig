@@ -527,6 +527,13 @@ pub const Linkage = enum(u8) {
     weak,
 };
 
+// NOTE: each relocation fills one pointer sized field of the initializer with a symbol's address.
+pub const GlobalReloc = struct {
+    offset: u32,
+    symbol: []const u8,
+    addend: i64 = 0,
+};
+
 pub const Global = struct {
     id: u32,
     module: *Module,
@@ -537,6 +544,19 @@ pub const Global = struct {
     linkage: Linkage = .exported,
     alignment: u32 = 1,
     init: ?[]const u8 = null,
+    relocs: []const GlobalReloc = &.{},
+
+    pub fn addReloc(self: *Global, reloc: GlobalReloc) !void {
+        const alloc = self.module.ctx.alloc;
+        const relocs = try alloc.alloc(GlobalReloc, self.relocs.len + 1);
+        @memcpy(relocs[0..self.relocs.len], self.relocs);
+        relocs[self.relocs.len] = .{
+            .offset = reloc.offset,
+            .symbol = try alloc.dupe(u8, reloc.symbol),
+            .addend = reloc.addend,
+        };
+        self.relocs = relocs;
+    }
 };
 
 pub const Module = struct {

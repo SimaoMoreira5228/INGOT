@@ -165,6 +165,13 @@ fn encodeGlobals(writer: *format.Writer, module: *ir.Module) !void {
         } else {
             try writer.writeU8(0);
         }
+
+        try writer.writeCount(global.relocs.len);
+        for (global.relocs) |reloc| {
+            try writer.writeU32(reloc.offset);
+            try writer.writeString(reloc.symbol);
+            try writer.writeU64(@bitCast(reloc.addend));
+        }
     }
     try writer.endSection(section_pos);
 }
@@ -285,6 +292,15 @@ fn decodeGlobals(
         global.id = global_id;
         global.is_const = (flags & 2) != 0;
         global.linkage = @fromBackingInt(@intCast(linkage_tag));
+
+        const reloc_count = try reader.readCount(16);
+        var reloc_index: u32 = 0;
+        while (reloc_index < reloc_count) : (reloc_index += 1) {
+            const offset = try reader.readU32();
+            const symbol = try reader.readString();
+            const addend: i64 = @bitCast(try reader.readU64());
+            try global.addReloc(.{ .offset = offset, .symbol = symbol, .addend = addend });
+        }
         global.alignment = alignment;
         global.init = init;
     }

@@ -53,3 +53,11 @@ pub export fn ig_global_set_alignment(global: ?*ir.Global, alignment: u32) Statu
     g.alignment = alignment;
     return .ok;
 }
+
+pub export fn ig_global_add_reloc(global: ?*ir.Global, offset: u32, symbol: ?[*:0]const u8, addend: i64) Status {
+    const g = global orelse return .invalid_argument;
+    const name = std.mem.span(symbol orelse return .invalid_argument);
+    if (g.is_extern or name.len == 0) return .invalid_argument;
+    g.addReloc(.{ .offset = offset, .symbol = name, .addend = addend }) catch return .out_of_memory;
+    return .ok;
+}

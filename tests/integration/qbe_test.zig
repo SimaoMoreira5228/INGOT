@@ -723,8 +723,7 @@ test "malformed input errors" {
     try std.testing.expectError(error.InvalidReturn, importErr("function $f() {\n@start\nret 1\n}"));
     try std.testing.expectError(error.UnsupportedAggregateType, importErr("function :t $f() {\n@start\nret\n}"));
     try std.testing.expectError(error.UnsupportedEnvParameter, importErr("function w $f(env %e) {\n@start\nret 0\n}"));
-    try std.testing.expectError(error.UnsupportedDataRelocation, importErr("data $a = { l 0 }\ndata $b = { l $a }"));
-    try std.testing.expectError(error.UnsupportedDataRelocation, importErr("data $a = { l 0 }\ndata $b = { l $a + 4 }"));
+    try std.testing.expectError(error.UnsupportedDataRelocation, importErr("data $a = { l 0 }\ndata $b = { w $a }"));
     try std.testing.expectError(error.InvalidAlignment, importErr("data $x = align 3 { b 1 }"));
     try std.testing.expectError(error.InvalidAlignment, importErr("data $x = { align 6, b 1 }"));
     try std.testing.expectError(error.InvalidNumber, importErr("function w $f() {\n@start\n%x =w copy 0xzz\nret %x\n}"));
@@ -739,4 +738,18 @@ fn importErr(source: []const u8) !void {
     var ctx = try ir.Context.init(gpa);
     defer ctx.deinit();
     _ = try qbe.importModule(gpa, &ctx, source);
+}
+
+test "data references to symbols become global relocations" {
+    var ctx = try ir.Context.init(std.testing.allocator);
+    defer ctx.deinit();
+    const module = try qbe.importModule(std.testing.allocator, &ctx,
+        \\data $text = { b "hi", b 0 }
+        \\data $table = { l $text, l $text + 1, w 7 }
+    );
+    const table = module.global_map.get("table").?;
+    try std.testing.expectEqual(@as(usize, 2), table.relocs.len);
+    try std.testing.expectEqual(@as(u32, 8), table.relocs[1].offset);
+    try std.testing.expectEqual(@as(i64, 1), table.relocs[1].addend);
+    try std.testing.expectEqualStrings("text", table.relocs[1].symbol);
 }

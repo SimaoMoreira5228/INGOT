@@ -82,6 +82,7 @@ pub fn verifyModule(gpa: std.mem.Allocator, module: *Module) Error!void {
         if (g.ty.isVoid() or g.ty.isTuple()) return error.InvalidGlobalType;
         if (g.alignment == 0 or !std.math.isPowerOfTwo(g.alignment)) return error.InvalidGlobalType;
         if (g.is_extern and g.linkage != .exported) return error.InvalidLinkage;
+        try verifyGlobalRelocs(g);
         if (g.init) |init| {
             if (init.len > g.ty.sizeBytes()) return error.InvalidGlobalType;
         }
@@ -107,6 +108,16 @@ fn verifyCallingConvention(module: *Module, cc: ir.CallingConvention) Error!void
             }
         },
         else => {},
+    }
+}
+
+fn verifyGlobalRelocs(global: *const ir.Global) Error!void {
+    var next_free: u64 = 0;
+    for (global.relocs) |reloc| {
+        if (global.is_extern or reloc.symbol.len == 0) return error.InvalidGlobalType;
+        if (reloc.offset < next_free) return error.InvalidGlobalType;
+        next_free = @as(u64, reloc.offset) + 8;
+        if (next_free > global.ty.sizeBytes()) return error.InvalidGlobalType;
     }
 }
 

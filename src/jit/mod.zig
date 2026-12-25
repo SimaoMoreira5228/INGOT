@@ -157,6 +157,24 @@ pub const Jit = struct {
             std.mem.writeInt(i32, memory[field_offset..][0..4], @intCast(displacement), .little);
         }
 
+        if (data_memory) |memory| {
+            for (compiled.globals) |global| {
+                for (global.relocs) |reloc| {
+                    const field_offset = @as(usize, global.offset) + reloc.offset;
+                    if (field_offset + 8 > compiled.data.len) return error.InvalidRelocation;
+                    const address = try self.resolveTarget(
+                        compiled.functions,
+                        compiled.globals,
+                        text_base,
+                        data_base,
+                        reloc.symbol,
+                    );
+                    const value = @as(u64, address) +% @as(u64, @bitCast(reloc.addend));
+                    std.mem.writeInt(u64, memory[field_offset..][0..8], value, .little);
+                }
+            }
+        }
+
         if (text_memory) |memory| {
             const rx_prot: std.posix.PROT = .{ .READ = true, .EXEC = true };
             switch (std.posix.errno(std.posix.system.mprotect(memory.ptr, memory.len, rx_prot))) {

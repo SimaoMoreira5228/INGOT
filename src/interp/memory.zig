@@ -39,6 +39,22 @@ pub const Memory = struct {
                 }
             }
         }
+
+        try self.applyRelocs(module);
+    }
+
+    // NOTE: function addresses have no interpreter representation, so only references to defined globals resolve.
+    fn applyRelocs(self: *Memory, module: *ir.Module) Error!void {
+        for (module.globals.items) |global| {
+            for (global.relocs) |reloc| {
+                const base = self.global_addrs.get(global) orelse return error.UnsupportedGlobal;
+                const referenced = module.global_map.get(reloc.symbol) orelse return error.UnsupportedGlobal;
+                const address = self.global_addrs.get(referenced) orelse return error.UnsupportedGlobal;
+                const pointer = @as(u64, address) +% @as(u64, @bitCast(reloc.addend));
+                const field: *[8]u8 = @ptrFromInt(base + reloc.offset);
+                std.mem.writeInt(u64, field, pointer, .little);
+            }
+        }
     }
 
     pub fn allocate(self: *Memory, size: usize, alignment: u32) Error!usize {

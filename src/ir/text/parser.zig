@@ -666,6 +666,10 @@ pub const Parser = struct {
         while (true) {
             if (self.match(.comma)) {
                 const attr = try self.expect(.ident);
+                if (eq(attr.text, "reloc")) {
+                    try self.parseGlobalReloc(global);
+                    continue;
+                }
                 if (!eq(attr.text, "align") or got_align) return error.InvalidAttribute;
                 const num = try self.expect(.int);
                 alignment = parseUnsigned(u32, num.text) catch return error.InvalidNumber;
@@ -692,6 +696,21 @@ pub const Parser = struct {
 
         global.alignment = alignment;
         global.init = init;
+    }
+
+    fn parseGlobalReloc(self: *Parser, global: *ir.Global) Error!void {
+        _ = try self.expect(.lparen);
+        const offset_tok = try self.expect(.int);
+        const offset = parseUnsigned(u32, offset_tok.text) catch return error.InvalidNumber;
+        _ = try self.expect(.comma);
+        const symbol = try self.expect(.global);
+        var addend: i64 = 0;
+        if (self.match(.comma)) {
+            const addend_tok = try self.expect(.int);
+            addend = std.fmt.parseInt(i64, addend_tok.text, 10) catch return error.InvalidNumber;
+        }
+        _ = try self.expect(.rparen);
+        try global.addReloc(.{ .offset = offset, .symbol = symbol.text, .addend = addend });
     }
 
     fn parseVectorInit(self: *Parser) Error![]const u8 {

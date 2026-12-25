@@ -78,6 +78,11 @@ pub const Layout = struct {
     rela_stackmaps_offset: usize,
     rela_stackmaps_bytes: usize,
 
+    rela_data_section: u16,
+    rela_data_name_off: u32,
+    rela_data_offset: usize,
+    rela_data_bytes: usize,
+
     property_section: u16,
     property_name_off: u32,
     property_offset: usize,
@@ -325,6 +330,22 @@ pub fn write(out: []u8, layout: Layout) void {
             layout.rela_stackmaps_bytes,
             section_index.symtab,
             layout.stackmaps_section,
+            8,
+            rela_size,
+        );
+    }
+
+    if (layout.rela_data_bytes > 0) {
+        putSectionHeader(
+            out,
+            headerAt(layout, layout.rela_data_section),
+            layout.rela_data_name_off,
+            4,
+            shf_info_link,
+            layout.rela_data_offset,
+            layout.rela_data_bytes,
+            section_index.symtab,
+            section_index.data,
             8,
             rela_size,
         );

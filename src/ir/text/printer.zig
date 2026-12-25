@@ -638,6 +638,11 @@ const Printer = struct {
             try self.writeGlobalInit(global.ty, init);
         }
         if (global.alignment != 1) try self.print(", align {d}", .{global.alignment});
+        for (global.relocs) |reloc| {
+            try self.print(", reloc({d}, @{s}", .{ reloc.offset, reloc.symbol });
+            if (reloc.addend != 0) try self.print(", {d}", .{reloc.addend});
+            try self.write(")");
+        }
         try self.write("\n");
     }
 

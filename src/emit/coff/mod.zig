@@ -197,6 +197,20 @@ fn relocType(arch: Arch, kind: RelocKind) Error!u16 {
     };
 }
 
+const DataReloc = struct {
+    offset: u32,
+    symbol_index: u32,
+    addend: i64,
+};
+
+fn dataRelocType(arch: Arch) Error!u16 {
+    return switch (arch) {
+        .x86_64 => 0x0001,
+        .aarch64 => 0x000E,
+        .riscv64 => error.UnsupportedArch,
+    };
+}
+
 fn trapRelocTypeFor(arch: Arch) Error!u16 {
     return switch (arch) {
         .x86_64 => image_rel_amd64_addr64,
@@ -391,6 +405,28 @@ pub fn emitCoff64ForArch(
         try symbol_indices.put(global.name, index);
     }
 
+    var data_relocs: std.ArrayList(DataReloc) = .empty;
+    for (globals) |global| {
+        for (global.relocs) |reloc| {
+            const offset = try u32Value(@as(usize, global.offset) + reloc.offset);
+            if (@as(usize, offset) + 8 > data.len) return error.InvalidRelocation;
+            const index = symbol_indices.get(reloc.symbol) orelse blk: {
+                const index = try u32Value(symbols.items.len);
+                try symbols.append(arena, .{
+                    .name = reloc.symbol,
+                    .value = 0,
+                    .section = 0,
+                    .sym_type = 0,
+                    .storage_class = image_sym_class_external,
+                });
+                try symbol_indices.put(reloc.symbol, index);
+                break :blk index;
+            };
+            try data_relocs.append(arena, .{ .offset = offset, .symbol_index = index, .addend = reloc.addend });
+        }
+    }
+    const data_reloc_count = std.math.cast(u16, data_relocs.items.len) orelse return error.OutputTooLarge;
+
     const reloc_symbol_indices = try arena.alloc(u32, relocs.len);
     for (relocs, 0..) |reloc, i| {
         if (symbol_indices.get(reloc.symbol)) |index| {
@@ -435,7 +471,9 @@ pub fn emitCoff64ForArch(
     const traps_offset = try alignUp(try addSize(data_offset, data.len), 8);
     const text_relocs_offset = try alignUp(try addSize(traps_offset, traps_bytes), 4);
     const traps_relocs_offset = try alignUp(try addSize(text_relocs_offset, text_relocs_bytes), 4);
-    const symtab_offset = try alignUp(try addSize(traps_relocs_offset, traps_relocs_bytes), 4);
+    const data_relocs_offset = try alignUp(try addSize(traps_relocs_offset, traps_relocs_bytes), 4);
+    const data_relocs_bytes = try mulSize(data_relocs.items.len, reloc_entry_size);
+    const symtab_offset = try alignUp(try addSize(data_relocs_offset, data_relocs_bytes), 4);
     const strtab_offset = try addSize(symtab_offset, symtab_bytes);
     const total_size = try addSize(strtab_offset, strtab.items.len);
 
@@ -495,6 +533,14 @@ pub fn emitCoff64ForArch(
         putU16(out, base + 8, trap_reloc_type);
     }
 
+    for (data_relocs.items, 0..) |reloc, i| {
+        const base = data_relocs_offset + i * reloc_entry_size;
+        putU64(out, data_offset + reloc.offset, @bitCast(reloc.addend));
+        putU32(out, base + 0, reloc.offset);
+        putU32(out, base + 4, reloc.symbol_index);
+        putU16(out, base + 8, try dataRelocType(arch));
+    }
+
     for (symbols.items, 0..) |symbol, i| {
         writeSymbol(out, symtab_offset + i * symbol_entry_size, symbol);
     }
@@ -522,8 +568,8 @@ pub fn emitCoff64ForArch(
         ".data",
         data_bytes,
         data_offset_u32,
-        0,
-        0,
+        if (data_relocs.items.len == 0) 0 else try u32Value(data_relocs_offset),
+        data_reloc_count,
         characteristics_data,
     );
 

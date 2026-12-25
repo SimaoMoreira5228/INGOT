@@ -135,6 +135,13 @@ pub fn emitObjectBytesForArchFormat(
     const compiled = try compileModuleForArch(gpa, module, effective, arch);
     defer freeCompiled(gpa, compiled);
 
+    // NOTE: the RDI writer has no data relocations, so dropping them silently would produce a wrong image.
+    if (format == .rdi) {
+        for (compiled.globals) |global| {
+            if (global.relocs.len > 0) return error.Unsupported;
+        }
+    }
+
     // NOTE: COFF and RDI outputs do not carry stack maps yet.
     return switch (format) {
         .elf => elf.emitElf64ForArchDebugStackmaps(

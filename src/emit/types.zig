@@ -224,6 +224,7 @@ pub const Reloc = struct {
 pub const GlobalInfo = struct {
     name: []const u8,
     linkage: ir.Linkage = .exported,
+    relocs: []const ir.GlobalReloc = &.{},
     offset: u32,
     size: u32,
     alignment: u32,

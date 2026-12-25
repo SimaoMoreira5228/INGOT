@@ -189,6 +189,7 @@ fn compileGlobals(
         try globals.append(gpa, .{
             .name = global.name,
             .linkage = global.linkage,
+            .relocs = global.relocs,
             .offset = @intCast(offset),
             .size = @intCast(size),
             .alignment = alignment,

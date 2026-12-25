@@ -77,6 +77,14 @@ pub fn abs32RelocType(arch: Arch) u32 {
     };
 }
 
+pub fn abs64RelocType(arch: Arch) u32 {
+    return switch (arch) {
+        .x86_64 => 1,
+        .aarch64 => 257,
+        .riscv64 => 2,
+    };
+}
+
 pub fn ehFrameRelocType(arch: Arch) u32 {
     return switch (arch) {
         .x86_64 => r_x86_64_pc32,

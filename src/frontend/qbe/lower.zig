@@ -40,6 +40,7 @@ fn lowerData(module: *Module, data_list: []const parser.Data, temp: std.mem.Allo
     for (data_list) |def| {
         var bytes: std.ArrayList(u8) = .empty;
         var alignment: u32 = def.alignment orelse 1;
+        var relocs: std.ArrayList(ir.GlobalReloc) = .empty;
 
         for (def.items) |item| {
             switch (item) {
@@ -50,6 +51,15 @@ fn lowerData(module: *Module, data_list: []const parser.Data, temp: std.mem.Allo
                 },
                 .string => |raw| {
                     try appendDecodedString(temp, &bytes, raw);
+                },
+                .address => |address| {
+                    try relocs.append(temp, .{
+                        .offset = @intCast(bytes.items.len),
+                        .symbol = address.symbol,
+                        .addend = std.math.cast(i64, address.offset) orelse return error.DataTooLarge,
+                    });
+                    try appendZeroPadding(temp, &bytes, 8);
+                    alignment = @max(alignment, 8);
                 },
                 .zeros => |count| {
                     if (count > max_data_size) return error.DataTooLarge;
@@ -80,6 +90,9 @@ fn lowerData(module: *Module, data_list: []const parser.Data, temp: std.mem.Allo
         global.is_extern = false;
         global.alignment = alignment;
         global.init = try ctx.alloc.dupe(u8, bytes.items);
+        for (relocs.items) |reloc| {
+            try global.addReloc(reloc);
+        }
     }
 }
 
