@@ -1,4 +1,5 @@
 const std = @import("std");
+const edit = @import("edit.zig");
 const ir = @import("mod.zig");
 const types = @import("types.zig");
 
@@ -138,11 +139,37 @@ pub const FunctionBuilder = struct {
             return val;
         }
 
-        if (block.preds.items.len == 0) return error.UndefinedVariable;
+        if (block.preds.items.len == 0) {
+            const zero = try self.zeroAtStart(v.ty, block);
+            try self.defs.put(key, zero);
+            return zero;
+        }
 
         const phi = try block.addParam(v.ty, null);
         try self.defs.put(key, phi);
         return self.addPhiOperands(v, block, phi);
+    }
+
+    // NOTE: a variable read before any write, as C allows and dead code does, holds zero.
+    fn zeroAtStart(self: *FunctionBuilder, ty: *const Type, block: *Block) BuildError!*Value {
+        const extra: Extra = switch (ty.kind) {
+            .int => .{ .int_const = try ir.intConstFromI128(self.alloc, ty, 0) },
+            .float, .bf16 => .{ .float_const = 0 },
+            .ptr, .ref => .none,
+            else => return error.UndefinedVariable,
+        };
+        const op: Op = switch (ty.kind) {
+            .int => .const_int,
+            .float, .bf16 => .const_float,
+            else => .const_null,
+        };
+        const value = try self.func.newValue(op, ty, &.{}, .{}, extra);
+        if (block.first) |first| {
+            edit.insertBefore(block, first, value);
+        } else {
+            try self.func.appendInst(block, value);
+        }
+        return value;
     }
 
     fn addPhiOperands(self: *FunctionBuilder, v: *Var, block: *Block, phi: *Value) BuildError!*Value {
