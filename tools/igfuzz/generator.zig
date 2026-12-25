@@ -185,10 +185,21 @@ pub const Fn = struct {
         return try self.emitConst(kind, randomScalarValue(self.rng, kind), values);
     }
 
+    // NOTE: the optimizer cannot see through a volatile access, so it cannot fold what follows.
+    fn emitOpaque(self: *Fn, kind: Kind, values: *std.ArrayList(Val)) !void {
+        const constant = try self.emitConst(kind, randomScalarValue(self.rng, kind), null);
+        const slot = try self.newName();
+        try self.print("    {s} = alloca.{s}, align 8\n", .{ slot, kindName(kind) });
+        try self.print("    store.{s} {s}, {s}, align 8, volatile\n", .{ kindName(kind), slot, constant.name });
+        const loaded = try self.newName();
+        try self.print("    {s} = load.{s} {s}, align 8, volatile\n", .{ loaded, kindName(kind), slot });
+        try values.append(self.alloc, .{ .name = loaded, .kind = kind });
+    }
+
     fn emitSeedConstants(self: *Fn, values: *std.ArrayList(Val)) !void {
         for (arithmetic_kinds) |kind| {
             _ = try self.emitConst(kind, randomScalarValue(self.rng, kind), values);
-            _ = try self.emitConst(kind, randomScalarValue(self.rng, kind), values);
+            try self.emitOpaque(kind, values);
         }
     }
 
@@ -419,8 +430,11 @@ fn emitSwitch(f: *Fn, values: *std.ArrayList(Val)) !void {
     try values.append(f.alloc, .{ .name = joined, .kind = .i64 });
 }
 
-// NOTE: a value that never reaches the result hides whatever was wrong with it.
+// NOTE: a value that never reaches the result hides whatever was wrong with it. Observing every value also
+// demands every bit, which hides bugs that need unread bits, so only half of the functions do it.
 fn mixAll(f: *Fn, values: []const Val, start: []const u8) ![]const u8 {
+    if (f.rng.chance(1, 2)) return start;
+
     const factor = try f.newName();
     try f.print("    {s} = const.i64 1099511628211\n", .{factor});
     var total = start;
