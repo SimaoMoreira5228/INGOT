@@ -61,3 +61,9 @@ test "record layout caps alignment under pragma pack" {
     const squeezed = record_layout.Options{ .packed_members = true, .max_alignment = 8 };
     try expectLayout(.x86_64, &.{ char, bits(3, true) }, squeezed, 4, 4, &.{ 0, 8 });
 }
+
+test "record layout takes bitfields of types wider than sixteen bytes" {
+    const wide = record_layout.Member{ .size = 32, .alignment = 8, .bit_width = 250 };
+    try expectLayout(.x86_64, &.{ char, wide }, .{}, 40, 8, &.{ 0, 64 });
+    try expectLayout(.x86_64, &.{ char, wide }, .{ .packed_members = true }, 33, 1, &.{ 0, 8 });
+}

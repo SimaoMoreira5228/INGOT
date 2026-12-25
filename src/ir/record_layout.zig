@@ -84,7 +84,7 @@ pub fn compute(arch: TargetArch, members: []const Member, options: Options, offs
     for (members, offsets) |member, *offset| {
         if (!std.math.isPowerOfTwo(member.alignment)) return error.InvalidLayout;
         if (member.bit_width) |width| {
-            if (member.size == 0 or member.size > 16 or width > member.size * 8) return error.InvalidLayout;
+            if (member.size == 0 or member.size > std.math.maxInt(u32) or width > member.size * 8) return error.InvalidLayout;
         }
         if (member.explicit_alignment != 0 and !std.math.isPowerOfTwo(member.explicit_alignment)) {
             return error.InvalidLayout;
