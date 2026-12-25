@@ -43,7 +43,10 @@ pub fn verifyCallStructs(module: *const ir.Module, call: *const Value) !void {
         if (i >= args.len or (target.variadic and i >= info.named_args.?)) break;
         const expected: ir.ArgAbi = if (param.extra == .param_abi) param.extra.param_abi else .{};
         const actual: ir.ArgAbi = if (info.args_abi.len != 0) info.args_abi[i] else .{};
-        if (expected.layout != actual.layout or expected.place != actual.place) return error.InvalidCall;
+        // NOTE: lowering a variadic callee marks the scalars that overflow to the stack. A call of scalars alone
+        // is not lowered and says nothing, which puts them in the same place.
+        const implied = info.args_abi.len == 0 and expected.layout == null and expected.place == .stack;
+        if (expected.layout != actual.layout or (expected.place != actual.place and !implied)) return error.InvalidCall;
     }
 }
 
