@@ -1,5 +1,6 @@
 const std = @import("std");
 const floats = @import("floats.zig");
+const conventions = @import("conventions.zig");
 
 const Allocator = std.mem.Allocator;
 
@@ -59,6 +60,7 @@ pub const Val = struct {
 const Helper = struct {
     name: []const u8,
     param_count: usize,
+    custom: bool,
 };
 
 pub const arithmetic_kinds = [_]Kind{ .i7, .i8, .i16, .i24, .i32, .i64 };
@@ -461,7 +463,8 @@ fn generateHelper(alloc: Allocator, out: *std.ArrayList(u8), rng: *Rng, index: u
     var f = Fn{ .alloc = alloc, .out = out, .rng = rng };
     const param_count = 1 + rng.below(3);
     const function_name = try std.fmt.allocPrint(alloc, "@helper{d}", .{index});
-    try f.print("func {s}(", .{function_name});
+    const custom = rng.chance(1, 2);
+    try f.print("func {s}{s}(", .{ if (custom) conventions.clause else "", function_name });
 
     var values: std.ArrayList(Val) = .empty;
     for (0..param_count) |param_index| {
@@ -509,6 +512,7 @@ fn generateHelper(alloc: Allocator, out: *std.ArrayList(u8), rng: *Rng, index: u
     return .{
         .name = function_name,
         .param_count = param_count,
+        .custom = custom,
     };
 }
 
@@ -559,7 +563,8 @@ fn generateMain(
 
     for (helpers) |helper| {
         const name = try f.newName();
-        try f.print("    {s} = call.i64 {s}(", .{ name, helper.name });
+        const clause = if (helper.custom) conventions.clause else "";
+        try f.print("    {s} = call.i64 {s}{s}(", .{ name, clause, helper.name });
         for (0..helper.param_count) |arg_index| {
             if (arg_index > 0) try f.write(", ");
             const argument = try f.pickVal(&values, .i64);
@@ -664,6 +669,7 @@ fn generateText(alloc: Allocator, seed: u64, features: Features) ![]u8 {
     var rng = Rng.init(seed);
     var out: std.ArrayList(u8) = .empty;
     var helpers: std.ArrayList(Helper) = .empty;
+    try conventions.write(alloc, &out, &rng);
     var float_helper = Fn{ .alloc = alloc, .out = &out, .rng = &rng };
     try floats.writeHelper(&float_helper);
     const helper_count = 1 + rng.below(3);
