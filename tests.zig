@@ -126,4 +126,6 @@ test {
     _ = @import("tests/unit/vec/slp/slp_edge_test.zig");
     _ = @import("tests/unit/vec/slp/slp_test.zig");
     _ = @import("tests/unit/runtime/stackmap_test.zig");
+    _ = @import("tests/unit/session/session_test.zig");
+    _ = @import("tests/unit/summary/summary_test.zig");
 }
