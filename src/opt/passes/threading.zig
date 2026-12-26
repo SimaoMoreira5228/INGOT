@@ -22,7 +22,7 @@ pub fn threadJumps(temp: std.mem.Allocator, func: *ir.Function) !bool {
     while (rounds < limit) : (rounds += 1) {
         try edit.rebuildPreds(func);
         var round_changed = false;
-        if (try threadRound(func)) round_changed = true;
+        if (try threadRound(temp, func)) round_changed = true;
         if (try splitPhiBranch(temp, func)) round_changed = true;
         if (!round_changed) break;
         changed = true;
@@ -187,25 +187,51 @@ fn definitionsEscape(func: *ir.Function, block: *Block) bool {
     return false;
 }
 
-fn threadRound(func: *ir.Function) !bool {
+// NOTE: parameters that are replaced wait in a map, so that a round walks the function once however
+// many edges it redirects.
+const Forwards = std.AutoHashMapUnmanaged(*Value, *Value);
+
+fn flush(func: *ir.Function, forwards: *Forwards) void {
+    if (forwards.count() == 0) return;
+    func.replaceAllUsesMapped(forwards);
+    forwards.clearRetainingCapacity();
+}
+
+fn resolveArgs(forwards: *const Forwards, args: []?*Value) void {
+    for (args) |*arg| {
+        while (forwards.get(arg.* orelse break)) |replacement| arg.* = replacement;
+    }
+}
+
+fn threadRound(temp: std.mem.Allocator, func: *ir.Function) !bool {
+    var forwards: Forwards = .empty;
+    defer forwards.deinit(temp);
     var changed = false;
     for (func.blocks.items) |block| {
         const term = block.last orelse continue;
         switch (term.extra) {
             .br => {
-                if (try redirectEdge(func, block, term, .br)) changed = true;
+                if (try redirectEdge(temp, func, &forwards, block, term, .br)) changed = true;
             },
             .brif => {
-                if (try redirectEdge(func, block, term, .then_)) changed = true;
-                if (try redirectEdge(func, block, term, .else_)) changed = true;
+                if (try redirectEdge(temp, func, &forwards, block, term, .then_)) changed = true;
+                if (try redirectEdge(temp, func, &forwards, block, term, .else_)) changed = true;
             },
             else => {},
         }
     }
+    flush(func, &forwards);
     return changed;
 }
 
-fn redirectEdge(func: *ir.Function, block: *Block, term: *Value, kind: ir.EdgeKind) !bool {
+fn redirectEdge(
+    temp: std.mem.Allocator,
+    func: *ir.Function,
+    forwards: *Forwards,
+    block: *Block,
+    term: *Value,
+    kind: ir.EdgeKind,
+) !bool {
     const edge = func.edgePtr(term, kind) orelse return false;
     const intermediate = edge.block;
 
@@ -221,6 +247,8 @@ fn redirectEdge(func: *ir.Function, block: *Block, term: *Value, kind: ir.EdgeKi
     if (target == intermediate) return false;
     if (target == block) return false;
 
+    resolveArgs(forwards, edge.args);
+    resolveArgs(forwards, out_edge.args);
     if (edge.args.len != intermediate.params.items.len) return false;
     if (out_edge.args.len != target.params.items.len) return false;
     if (!argsMappable(intermediate, edge, out_edge)) return false;
@@ -229,10 +257,11 @@ fn redirectEdge(func: *ir.Function, block: *Block, term: *Value, kind: ir.EdgeKi
         if (intermediate.preds.items.len == 1) {
             for (intermediate.params.items, 0..) |param, index| {
                 const replacement = edge.args[index] orelse return false;
-                func.replaceAllUses(param, replacement);
+                if (param != replacement) try forwards.put(temp, param, replacement);
             }
-        } else if (!paramsUsedOnlyInTerminator(func, intermediate, intermediate_term)) {
-            return false;
+        } else {
+            flush(func, forwards);
+            if (!paramsUsedOnlyInTerminator(func, intermediate, intermediate_term)) return false;
         }
     }
 
@@ -248,6 +277,7 @@ fn redirectEdge(func: *ir.Function, block: *Block, term: *Value, kind: ir.EdgeKi
                 mapped = edge.args[param_index] orelse return false;
                 break;
             }
+            while (forwards.get(mapped)) |replacement| mapped = replacement;
             args[index] = mapped;
         }
         new_args = args;
