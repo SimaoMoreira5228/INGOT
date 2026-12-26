@@ -330,6 +330,31 @@ pub const FunctionChange = struct {
     }
 };
 
+pub fn functionBodyHash(
+    gpa: std.mem.Allocator,
+    module: *ir.Module,
+    func: *ir.Function,
+) !Digest {
+    var encoder: binary.KeyEncoder = undefined;
+    encoder.init(gpa, module) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => return error.InvalidManifest,
+    };
+    defer encoder.deinit();
+    var writer = binary_format.Writer.init(gpa);
+    defer writer.deinit();
+    encoder.encodeFunction(&writer, func) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => return error.InvalidManifest,
+    };
+    var hasher = Sha256.init(.{});
+    hasher.update("ingot.function.body.v1");
+    hasher.update(writer.buf.items);
+    var digest: Digest = undefined;
+    hasher.final(&digest);
+    return digest;
+}
+
 pub fn buildWithIndex(
     gpa: std.mem.Allocator,
     modules: []const *ir.Module,

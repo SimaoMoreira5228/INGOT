@@ -32,6 +32,7 @@ pub const summary = @import("summary/mod.zig");
 pub const session = @import("session/mod.zig");
 pub const manifest = @import("manifest/mod.zig");
 pub const sidecar = @import("sidecar/mod.zig");
+pub const module_import = @import("import/mod.zig");
 pub const jit = @import("jit/mod.zig");
 pub const capi = @import("capi/mod.zig");
 pub const capi_builder_ops = @import("capi/builder_ops.zig");

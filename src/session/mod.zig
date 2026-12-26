@@ -3,6 +3,7 @@ const ir = @import("../ir/mod.zig");
 const object = @import("../emit/mod.zig");
 const summary = @import("../summary/mod.zig");
 const manifest_mod = @import("../manifest/mod.zig");
+const import_mod = @import("../import/mod.zig");
 
 pub const Error = error{
     OutOfMemory,
@@ -286,6 +287,35 @@ pub const Session = struct {
         var current = try self.buildManifest(&index, options);
         defer current.deinit();
         return try previous.diff(self.gpa, &current);
+    }
+
+    pub fn importCrossModule(
+        self: *Session,
+        options: ExecuteOptions,
+        limits: import_mod.Limits,
+    ) Error!usize {
+        if (self.cancelled.load(.acquire)) return error.Cancelled;
+        if (self.executed) return error.AlreadyExecuted;
+        var index = try self.summarize();
+        defer index.deinit();
+        var current = try self.buildManifest(&index, options);
+        defer current.deinit();
+        var total: usize = 0;
+        for (self.modules.items) |destination| {
+            var result = import_mod.importForModule(
+                self.gpa,
+                destination,
+                &index,
+                &current,
+                .{ .limits = limits },
+            ) catch |err| switch (err) {
+                error.OutOfMemory => return error.OutOfMemory,
+                error.ManifestMismatch => return error.ManifestFailed,
+            };
+            defer result.deinit();
+            total += result.imported.len;
+        }
+        return total;
     }
 
     pub fn execute(self: *Session, options: ExecuteOptions) Error!Result {

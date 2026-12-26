@@ -55,6 +55,7 @@ test {
     _ = @import("tests/unit/interp/interp_test.zig");
     _ = @import("tests/unit/interp/vector_test.zig");
     _ = @import("tests/unit/interp/wide_test.zig");
+    _ = @import("tests/unit/import/import_test.zig");
     _ = @import("tests/unit/ir/binary/binary_test.zig");
     _ = @import("tests/unit/ir/binary/binary_reject_test.zig");
     _ = @import("tests/unit/ir/callconv_test.zig");
