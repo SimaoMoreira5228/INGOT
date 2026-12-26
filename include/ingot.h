@@ -29,6 +29,9 @@ typedef struct ig_jit ig_jit;
 typedef struct ig_cache ig_cache;
 typedef struct ig_session ig_session;
 typedef struct ig_artifact ig_artifact;
+typedef struct ig_manifest ig_manifest;
+typedef struct ig_change_set ig_change_set;
+typedef struct ig_sidecar_resolution ig_sidecar_resolution;
 
 typedef enum ig_status {
     IG_OK = 0,
@@ -612,7 +615,80 @@ IG_API ig_status ig_artifact_data(
     const uint8_t **out_data,
     size_t *out_size
 );
+IG_API size_t ig_artifact_compiled_modules(const ig_artifact *artifact);
+IG_API size_t ig_artifact_reused_modules(const ig_artifact *artifact);
 IG_API void ig_artifact_free(ig_artifact *artifact);
+
+IG_API ig_status ig_session_manifest(
+    ig_session *session,
+    const ig_compile_request *request,
+    ig_manifest **out_manifest
+);
+IG_API ig_status ig_manifest_write(
+    const ig_manifest *manifest,
+    uint8_t **out_data,
+    size_t *out_size
+);
+IG_API ig_status ig_manifest_read(
+    const uint8_t *data,
+    size_t size,
+    ig_manifest **out_manifest
+);
+IG_API void ig_manifest_free(ig_manifest *manifest);
+
+IG_API ig_status ig_session_invalidate(
+    ig_session *session,
+    const ig_compile_request *request,
+    const ig_manifest *previous,
+    ig_change_set **out_changes
+);
+IG_API size_t ig_change_set_module_count(const ig_change_set *changes);
+IG_API int ig_change_set_module_invalid(const ig_change_set *changes, size_t module_index);
+IG_API size_t ig_change_set_invalid_modules(const ig_change_set *changes);
+IG_API size_t ig_change_set_invalid_functions(const ig_change_set *changes);
+IG_API int ig_change_set_environment_changed(const ig_change_set *changes);
+IG_API void ig_change_set_free(ig_change_set *changes);
+
+IG_API ig_status ig_session_compile_incremental(
+    ig_session *session,
+    const ig_compile_request *request,
+    const ig_manifest *previous_manifest,
+    const ig_artifact *previous_artifact,
+    ig_artifact **out_artifact
+);
+
+typedef enum ig_representation {
+    IG_REPRESENTATION_NATIVE_OBJECT = 0,
+    IG_REPRESENTATION_IR_SIDECAR = 1
+} ig_representation;
+
+typedef struct ig_sidecar_request {
+    uint32_t size;
+    uint32_t reserved;
+    ig_target *target;
+    const char *object_path;
+    const char *sidecar_path;
+    const uint8_t *expected_digest;
+    uint64_t max_bytes;
+} ig_sidecar_request;
+
+IG_API ig_status ig_sidecar_write(
+    ig_module *module,
+    ig_target *target,
+    uint8_t **out_data,
+    size_t *out_size
+);
+IG_API ig_status ig_sidecar_resolve(
+    ig_context *ctx,
+    const ig_sidecar_request *request,
+    ig_sidecar_resolution **out_resolution
+);
+IG_API ig_representation ig_sidecar_resolution_representation(const ig_sidecar_resolution *resolution);
+IG_API const char *ig_sidecar_resolution_object_path(const ig_sidecar_resolution *resolution);
+IG_API const char *ig_sidecar_resolution_sidecar_path(const ig_sidecar_resolution *resolution);
+IG_API const uint8_t *ig_sidecar_resolution_digest(const ig_sidecar_resolution *resolution);
+IG_API ig_module *ig_sidecar_resolution_module(const ig_sidecar_resolution *resolution);
+IG_API void ig_sidecar_resolution_free(ig_sidecar_resolution *resolution);
 
 IG_API ig_jit *ig_jit_new(ig_context *ctx, ig_target *target);
 IG_API void ig_jit_free(ig_jit *jit);
