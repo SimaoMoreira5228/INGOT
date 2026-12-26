@@ -243,10 +243,15 @@ const State = struct {
             try phi_blocks.append(self.temp, block_id);
         }
 
-        const zero = try createZeroConst(self.func, var_ty);
         const entry = self.func.entry orelse return;
         const first = entry.first orelse return;
+        var zero = try createZeroConst(self.func, if (var_ty.isVector()) var_ty.elem.? else var_ty);
         edit.insertBefore(entry, first, zero);
+        if (var_ty.isVector()) {
+            const splat = try self.func.newValue(.splat, var_ty, &.{zero}, .{}, .none);
+            edit.insertBefore(entry, first, splat);
+            zero = splat;
+        }
 
         var rename = RenameContext{
             .func = self.func,
@@ -501,12 +506,14 @@ fn constantCount(v: *const Value) ?u64 {
     return ir.intConstToU64(bytes);
 }
 
-fn isScalarType(ty: *const Type) bool {
+// NOTE: what a register holds: a scalar, or a vector of the one width every target moves whole.
+pub fn isRegisterType(ty: *const Type) bool {
+    if (ty.isVector()) return !ty.scalable and ty.elem.?.sizeBytes() > 0 and ty.sizeBytes() == 16 and !(ty.elem.?.isInt() and ty.elem.?.bits == 1);
     return ty.isInt() or ty.isFloat() or ty.isPointer();
 }
 
 fn typeFitsAlloca(elem_ty: *const Type, total_bytes: u64, access_ty: *const Type) bool {
-    if (!isScalarType(access_ty)) return false;
+    if (!isRegisterType(access_ty)) return false;
     const access_size: u64 = access_ty.sizeBytes();
     if (access_size == 0 or access_size > total_bytes) return false;
     if (elem_ty.eql(access_ty)) return true;

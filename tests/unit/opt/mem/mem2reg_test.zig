@@ -707,3 +707,36 @@ test "optimized mem2reg modules round-trip through text and binary" {
     defer alloc.free(decoded_text);
     try std.testing.expectEqualStrings(printed, decoded_text);
 }
+
+const vector_source =
+    \\func @pick(%out: ptr, %in: ptr, %flag: i64) -> void {
+    \\entry:
+    \\  %slot = alloca.v4xi32, align 16
+    \\  %z = const.i64 0
+    \\  %c = icmp.ne.i64 %flag, %z
+    \\  brif %c, then, join
+    \\then:
+    \\  %v = load.v4xi32 %in, align 1
+    \\  store.v4xi32 %slot, %v, align 16
+    \\  br join
+    \\join:
+    \\  %r = load.v4xi32 %slot, align 16
+    \\  store.v4xi32 %out, %r, align 1
+    \\  ret
+    \\}
+;
+
+test "mem2reg promotes a vector local across a branch" {
+    var ctx = try ir.Context.init(alloc);
+    defer ctx.deinit();
+    const module = try parseModule(&ctx, vector_source);
+    const func = module.findFunction("pick").?;
+
+    var arena_state = std.heap.ArenaAllocator.init(alloc);
+    defer arena_state.deinit();
+
+    try std.testing.expect(try mem2reg.promoteScalarAllocas(arena_state.allocator(), func));
+    try verifier.verifyModule(alloc, module);
+    try std.testing.expectEqual(@as(usize, 0), countOp(func, .alloca));
+    try std.testing.expectEqual(@as(usize, 1), countOp(func, .splat));
+}

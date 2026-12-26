@@ -1,6 +1,7 @@
 const std = @import("std");
 const ir = @import("../../ir/mod.zig");
 const edit = @import("../../ir/edit.zig");
+const mem2reg = @import("mem2reg.zig");
 
 const Value = ir.Value;
 const Function = ir.Function;
@@ -114,7 +115,7 @@ fn splitOne(
                     };
                     if (memory.volatile_ or user.flags.volatile_) return false;
                     const ty = if (user.op == .load) user.ty else user.operands[1].ty;
-                    if (!ty.isInt() and !ty.isFloat() and !ty.isPointer()) return false;
+                    if (!mem2reg.isRegisterType(ty)) return false;
                     const slot = try place(temp, &slots, address.offset, ty, size) orelse return false;
                     slot.alignment = @max(slot.alignment, memory.alignment);
                     try accesses.append(temp, .{ .inst = user, .offset = address.offset });
