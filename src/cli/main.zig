@@ -100,6 +100,7 @@ fn printUsage(io: Io) !void {
         \\    rdi output requires an x86_64 target
         \\    --pic builds ELF objects for shared libraries
         \\    hardening defaults: --no-hardening, --no-cet, --no-bti, --no-pac, --no-stack-protector, --no-stack-clash; enable: --init-locals=zero, --clear-call-clobbered
+        \\    plans: --plan=fixed|baseline|balanced|speed|size|interactive, --max-work-credits=N, --max-resident-bytes=N
         \\  check-ct <file.ig|.igb>
         \\  encode <file.ig> -o <out.igb>
         \\  from-qbe <file.ssa> -o <out.ig|out.igb>
@@ -370,6 +371,10 @@ fn cmdCompile(init: std.process.Init, args: []const []const u8) !void {
     var pic = false;
     var hardening: object.HardeningOptions = .{};
     var cache_directory: ?[]const u8 = null;
+    const default_limits = ingot.opt.budget.Limits{};
+    var plan_contract: ?ingot.opt.budget.Contract = null;
+    var max_work_credits: u64 = default_limits.max_work_credits;
+    var max_resident_bytes: u64 = default_limits.max_resident_bytes;
     var i: usize = 0;
     while (i < args.len) : (i += 1) {
         const arg = args[i];
@@ -420,6 +425,27 @@ fn cmdCompile(init: std.process.Init, args: []const []const u8) !void {
             debug_info = true;
         } else if (std.mem.eql(u8, arg, "--pic")) {
             pic = true;
+        } else if (std.mem.startsWith(u8, arg, "--plan=")) {
+            const value = arg["--plan=".len..];
+            if (std.mem.eql(u8, value, "fixed")) {
+                plan_contract = null;
+            } else if (std.mem.eql(u8, value, "baseline")) {
+                plan_contract = .baseline;
+            } else if (std.mem.eql(u8, value, "balanced")) {
+                plan_contract = .balanced;
+            } else if (std.mem.eql(u8, value, "speed")) {
+                plan_contract = .speed;
+            } else if (std.mem.eql(u8, value, "size")) {
+                plan_contract = .size;
+            } else if (std.mem.eql(u8, value, "interactive")) {
+                plan_contract = .interactive;
+            } else {
+                return error.InvalidPlan;
+            }
+        } else if (std.mem.startsWith(u8, arg, "--max-work-credits=")) {
+            max_work_credits = std.fmt.parseInt(u64, arg["--max-work-credits=".len..], 10) catch return error.InvalidValue;
+        } else if (std.mem.startsWith(u8, arg, "--max-resident-bytes=")) {
+            max_resident_bytes = std.fmt.parseInt(u64, arg["--max-resident-bytes=".len..], 10) catch return error.InvalidValue;
         } else if (hardening.applyFlag(arg)) {} else if (parseOptFlag(arg)) |level| {
             opt_level = level;
         } else if (std.mem.startsWith(u8, arg, "-")) {
@@ -462,15 +488,32 @@ fn cmdCompile(init: std.process.Init, args: []const []const u8) !void {
         null;
     defer if (cache_state) |*cache| cache.deinit();
 
-    const bytes = try object.emitObjectBytesForArchFormatCached(
+    const compile_options = object.CompileOptions{
+        .opt_level = opt_level,
+        .debug_info = need_debug,
+        .pic = pic,
+        .hardening = hardening,
+    };
+    const bytes = if (plan_contract) |contract| blk: {
+        var active_budget = ingot.opt.budget.Budget.init(contract, .{
+            .max_work_credits = max_work_credits,
+            .max_resident_bytes = max_resident_bytes,
+        });
+        var ledger = ingot.opt.budget.Ledger.init(init.gpa);
+        defer ledger.deinit();
+        break :blk try object.emitObjectBytesForArchFormatCachedWithFunctionOptions(
+            init.gpa,
+            module,
+            compile_options,
+            arch,
+            resolved_format,
+            if (cache_state) |*cache| cache else null,
+            .{ .budget = &active_budget, .ledger = &ledger },
+        );
+    } else try object.emitObjectBytesForArchFormatCached(
         init.gpa,
         module,
-        .{
-            .opt_level = opt_level,
-            .debug_info = need_debug,
-            .pic = pic,
-            .hardening = hardening,
-        },
+        compile_options,
         arch,
         resolved_format,
         if (cache_state) |*cache| cache else null,

@@ -33,6 +33,7 @@ test {
     _ = @import("tests/unit/backend/x86_64/vector_codegen_test.zig");
     _ = @import("tests/unit/backend/x86_64/vector_output_test.zig");
     _ = @import("tests/unit/backend/x86_64/vector_meta_test.zig");
+    _ = @import("tests/unit/cache/bounded_cache_test.zig");
     _ = @import("tests/unit/cache/content_cache_test.zig");
     _ = @import("tests/unit/diagnostics/remarks_test.zig");
     _ = @import("tests/unit/emit/aarch64_test.zig");
@@ -104,6 +105,7 @@ test {
     _ = @import("tests/unit/opt/mem/memory_test.zig");
     _ = @import("tests/unit/opt/opt_test.zig");
     _ = @import("tests/unit/opt/passes/reassociate_test.zig");
+    _ = @import("tests/unit/opt/budget_test.zig");
     _ = @import("tests/unit/opt/remarks_test.zig");
     _ = @import("tests/unit/opt/passes/rewrite_test.zig");
     _ = @import("tests/unit/opt/passes/safepoint_polls_test.zig");

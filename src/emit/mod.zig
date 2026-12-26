@@ -14,6 +14,7 @@ const debug_info = dwarf.debug_info;
 const cache_mod = @import("../cache/mod.zig");
 const lazy = @import("../ir/lazy.zig");
 const fragments_mod = @import("fragments.zig");
+const opt_budget = @import("../opt/budget.zig");
 
 pub const FragmentCache = fragments_mod.Cache;
 
@@ -21,6 +22,8 @@ pub const FunctionCompileOptions = struct {
     fragments: ?*FragmentCache = null,
     workers: usize = 1,
     blocked_functions: []const bool = &.{},
+    budget: ?*opt_budget.Budget = null,
+    ledger: ?*opt_budget.Ledger = null,
 };
 
 pub const Arch = object_types.Arch;
@@ -72,11 +75,14 @@ pub fn compileModuleForArchWithFunctionOptions(
     function_options: FunctionCompileOptions,
 ) !CompiledModule {
     try lazy.materializeNeeded(gpa, module);
+    if (function_options.budget != null and arch != .x86_64) return error.Unsupported;
     return switch (arch) {
         .x86_64 => x86_codegen.compileModuleWithFunctionOptions(gpa, module, options, .{
             .fragments = function_options.fragments,
             .workers = function_options.workers,
             .blocked_functions = function_options.blocked_functions,
+            .budget = function_options.budget,
+            .ledger = function_options.ledger,
         }),
         .aarch64 => aarch64_codegen.compileModule(gpa, module, options),
         .riscv64 => riscv64_codegen.compileModule(gpa, module, options),
@@ -149,23 +155,81 @@ pub fn emitObjectBytesForArchFormatCached(
     format: ObjectFormat,
     cache: ?*cache_mod.Cache,
 ) ![]u8 {
-    const cache_ptr = cache orelse return emitObjectBytesForArchFormat(gpa, module, options, arch, format);
+    return emitObjectBytesForArchFormatCachedWithFunctionOptions(
+        gpa,
+        module,
+        options,
+        arch,
+        format,
+        cache,
+        .{},
+    );
+}
+
+pub fn emitObjectBytesForArchFormatCachedWithFunctionOptions(
+    gpa: std.mem.Allocator,
+    module: *ir.Module,
+    options: CompileOptions,
+    arch: Arch,
+    format: ObjectFormat,
+    cache: ?*cache_mod.Cache,
+    function_options: FunctionCompileOptions,
+) ![]u8 {
+    const cache_ptr = cache orelse return emitObjectBytesForArchFormatWithFunctionOptions(
+        gpa,
+        module,
+        options,
+        arch,
+        format,
+        function_options,
+    );
     try validateTarget(options, arch, format);
     const effective = effectiveOptions(options, format);
     try lazy.materializeNeeded(gpa, module);
 
+    var policy_identity: ?[32]u8 = null;
+    if (function_options.budget) |active_budget| {
+        if (active_budget.cancel != null or active_budget.contract == .interactive) {
+            return emitObjectBytesForArchFormatWithFunctionOptions(
+                gpa,
+                module,
+                options,
+                arch,
+                format,
+                function_options,
+            );
+        }
+        policy_identity = active_budget.policyIdentity();
+    }
+
     // NOTE: the key is computed before codegen mutates the module; hits leave it untouched.
-    const key = try cache_mod.computeObjectKey(gpa, module, effective, arch, format);
+    const key = try cache_mod.computeObjectKeyWithPolicy(
+        gpa,
+        module,
+        effective,
+        arch,
+        format,
+        if (policy_identity) |*identity| identity else null,
+    );
     if (try cache_ptr.get(&key)) |cached| {
         defer cache_ptr.gpa.free(cached);
         return gpa.dupe(u8, cached);
     }
 
-    const fragments: ?*FragmentCache = if (arch == .x86_64 and format == .elf and !effective.debug_info)
-        &cache_ptr.fragments
-    else
-        null;
-    const bytes = try emitObjectBytesForArchFormatWithFragments(gpa, module, effective, arch, format, fragments);
+    var compile_options = function_options;
+    if (arch == .x86_64 and format == .elf and !effective.debug_info) {
+        if (compile_options.fragments == null) compile_options.fragments = &cache_ptr.fragments;
+    } else {
+        compile_options.fragments = null;
+    }
+    const bytes = try emitObjectBytesForArchFormatWithFunctionOptions(
+        gpa,
+        module,
+        effective,
+        arch,
+        format,
+        compile_options,
+    );
     errdefer gpa.free(bytes);
     cache_ptr.put(&key, bytes) catch |err| switch (err) {
         error.OutOfMemory => return err,
@@ -221,6 +285,8 @@ pub fn emitObjectBytesForArchFormatWithFunctionOptions(
         .fragments = eligible_fragments,
         .workers = function_options.workers,
         .blocked_functions = function_options.blocked_functions,
+        .budget = function_options.budget,
+        .ledger = function_options.ledger,
     };
     const compiled = try compileModuleForArchWithFunctionOptions(gpa, module, effective, arch, compile_options);
     defer freeCompiled(gpa, compiled);

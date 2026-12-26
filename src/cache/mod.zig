@@ -10,13 +10,15 @@ const Sha256 = std.crypto.hash.sha2.Sha256;
 
 pub const key_len: usize = 64;
 pub const Key = [key_len]u8;
-pub const schema_version: u32 = 1;
+pub const schema_version: u32 = 2;
 pub const entry_version: u32 = 1;
 
 pub const entry_magic = [_]u8{ 'I', 'G', 'O', 'C' };
 const key_domain = "ingot.object-cache.v1";
 const cpu_model_tag = "default";
 const max_entry_bytes: usize = 256 * 1024 * 1024;
+pub const default_memory_limit: usize = 64 * 1024 * 1024;
+pub const default_max_entries: usize = 4096;
 
 const magic_len = entry_magic.len;
 const version_len = 4;
@@ -36,12 +38,21 @@ pub const Stats = struct {
     misses: usize = 0,
     writes: usize = 0,
     corrupt: usize = 0,
+    entries: usize = 0,
+    evictions: usize = 0,
+    rejected: usize = 0,
+    memory_bytes: usize = 0,
 };
 
 pub const Cache = struct {
     gpa: std.mem.Allocator,
     directory: ?[]u8,
     memory: std.AutoHashMapUnmanaged(Key, []u8) = .empty,
+    memory_limit: usize = default_memory_limit,
+    max_entries: usize = default_max_entries,
+    memory_bytes: usize = 0,
+    order: std.ArrayListUnmanaged(Key) = .empty,
+    order_head: usize = 0,
     fragments: fragments_mod.Cache,
     stats: Stats = .{},
 
@@ -71,6 +82,8 @@ pub const Cache = struct {
         }
         self.memory.deinit(self.gpa);
         self.memory = .empty;
+        self.order.deinit(self.gpa);
+        self.memory_bytes = 0;
     }
 
     pub fn get(self: *Cache, key: *const Key) !?[]u8 {
@@ -100,16 +113,74 @@ pub const Cache = struct {
     }
 
     fn putToMemory(self: *Cache, key: *const Key, bytes: []const u8) !void {
+        if (bytes.len > self.memory_limit or self.max_entries == 0) {
+            self.stats.rejected += 1;
+            return;
+        }
+        if (self.memory.contains(key.*)) {
+            const old = self.memory.get(key.*).?;
+            const copy = try self.gpa.dupe(u8, bytes);
+            self.memory_bytes -= old.len;
+            self.memory_bytes += copy.len;
+            self.gpa.free(old);
+            self.memory.putAssumeCapacity(key.*, copy);
+            self.stats.writes += 1;
+            self.stats.memory_bytes = self.memory_bytes;
+            self.stats.entries = self.memory.count();
+            return;
+        }
+        while (self.memory_bytes + bytes.len > self.memory_limit or self.memory.count() >= self.max_entries) {
+            if (!self.evictOldestMemory()) break;
+        }
+        if (self.memory_bytes + bytes.len > self.memory_limit or self.memory.count() >= self.max_entries) {
+            self.stats.rejected += 1;
+            return;
+        }
         const copy = try self.gpa.dupe(u8, bytes);
-        const result = self.memory.getOrPut(self.gpa, key.*) catch |err| {
-            self.gpa.free(copy);
-            return err;
-        };
+        errdefer self.gpa.free(copy);
+        try self.order.ensureUnusedCapacity(self.gpa, 1);
+        const result = self.memory.getOrPut(self.gpa, key.*) catch |err| return err;
         if (result.found_existing) {
             self.gpa.free(result.value_ptr.*);
         }
         result.value_ptr.* = copy;
+        self.memory_bytes += copy.len;
+        self.order.appendAssumeCapacity(key.*);
         self.stats.writes += 1;
+        self.stats.memory_bytes = self.memory_bytes;
+        self.stats.entries = self.memory.count();
+    }
+
+    fn evictOldestMemory(self: *Cache) bool {
+        while (self.order_head < self.order.items.len) {
+            const key = self.order.items[self.order_head];
+            self.order_head += 1;
+            if (self.memory.fetchRemove(key)) |removed| {
+                self.memory_bytes -= removed.value.len;
+                self.gpa.free(removed.value);
+                self.stats.evictions += 1;
+                self.stats.memory_bytes = self.memory_bytes;
+                self.stats.entries = self.memory.count();
+                self.compactOrder();
+                return true;
+            }
+        }
+        self.compactOrder();
+        return false;
+    }
+
+    fn compactOrder(self: *Cache) void {
+        if (self.order_head == 0) return;
+        if (self.order_head >= self.order.items.len) {
+            self.order.clearRetainingCapacity();
+            self.order_head = 0;
+            return;
+        }
+        if (self.order_head < 1024 and self.order_head * 2 < self.order.items.len) return;
+        const remaining = self.order.items.len - self.order_head;
+        std.mem.copyForwards(Key, self.order.items[0..remaining], self.order.items[self.order_head..]);
+        self.order.items.len = remaining;
+        self.order_head = 0;
     }
 
     fn getFromDirectory(self: *Cache, directory: []const u8, key: *const Key) !?[]u8 {
@@ -211,6 +282,17 @@ pub fn computeObjectKey(
     arch: object_types.Arch,
     format: object_types.ObjectFormat,
 ) !Key {
+    return computeObjectKeyWithPolicy(gpa, module, options, arch, format, null);
+}
+
+pub fn computeObjectKeyWithPolicy(
+    gpa: std.mem.Allocator,
+    module: *ir.Module,
+    options: object_types.CompileOptions,
+    arch: object_types.Arch,
+    format: object_types.ObjectFormat,
+    policy_identity: ?*const [32]u8,
+) !Key {
     const ir_bytes = try binary.encodeModule(gpa, module);
     defer gpa.free(ir_bytes);
 
@@ -233,6 +315,12 @@ pub fn computeObjectKey(
     hashBool(&hasher, options.hardening.clear_call_clobbered);
     hashString(&hasher, @tagName(options.hardening.runtime));
     hashString(&hasher, cpu_model_tag);
+    if (policy_identity) |identity| {
+        hashU8(&hasher, 1);
+        hasher.update(identity);
+    } else {
+        hashU8(&hasher, 0);
+    }
     hashU64(&hasher, @intCast(ir_bytes.len));
     hasher.update(ir_bytes);
 

@@ -35,6 +35,8 @@ pub const FunctionCompileOptions = struct {
     fragments: ?*fragments_mod.Cache = null,
     workers: usize = 1,
     blocked_functions: []const bool = &.{},
+    budget: ?*opt.budget.Budget = null,
+    ledger: ?*opt.budget.Ledger = null,
 };
 
 fn targetVecUnit() ?*const vec_unit.VecUnit {
@@ -71,7 +73,13 @@ pub fn compileModuleWithFunctionOptions(
     module.lowered_for_windows = windows;
     if (windows) try windows_convention.useWindowsConvention(module);
     try abi_args.lowerModule(module, .x86_64);
-    if (options.opt_level > 0) {
+    if (function_options.budget) |active_budget| {
+        try opt.optimizeModuleWithOptions(gpa, module, options.opt_level, .{
+            .unit = targetVecUnit(),
+            .budget = active_budget,
+            .ledger = function_options.ledger,
+        });
+    } else if (options.opt_level > 0) {
         try opt.optimizeModuleWithVecUnit(gpa, module, options.opt_level, targetVecUnit());
     }
     _ = try legalize.legalizeModule(gpa, module, .{

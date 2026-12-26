@@ -12,6 +12,9 @@ const idiom = @import("idiom/mod.zig");
 const redundant_masks = @import("passes/redundant_masks.zig");
 const switch_lowering = @import("legalize/switch.zig");
 const switch_table = @import("legalize/switch_table.zig");
+const budget_mod = @import("budget.zig");
+
+pub const budget = budget_mod;
 
 const checks = passes.checks;
 const cfg = passes.cfg;
@@ -49,6 +52,8 @@ const max_iterations: usize = 16;
 pub const Options = struct {
     unit: ?*const vec_unit.VecUnit = null,
     remarks: ?*remarks.Recorder = null,
+    budget: ?*budget_mod.Budget = null,
+    ledger: ?*budget_mod.Ledger = null,
 };
 
 fn tabulateSwitches(gpa: std.mem.Allocator, func: *ir.Function) !void {
@@ -78,6 +83,10 @@ pub fn optimizeModuleWithOptions(
     opt_level: u8,
     options: Options,
 ) !void {
+    if (options.budget) |active_budget| {
+        try optimizeModuleAdaptive(gpa, module, active_budget, options);
+        return;
+    }
     for (module.functions.items) |func| {
         if (opt_level > 0) try tabulateSwitches(gpa, func);
         _ = try switch_lowering.lowerSwitches(func);
@@ -120,72 +129,260 @@ fn scratch(arena: *std.heap.ArenaAllocator) std.mem.Allocator {
     return arena.allocator();
 }
 
+fn fixedPlan(opt_level: u8) budget_mod.Plan {
+    return .{
+        .contract = .balanced,
+        .opt_level = opt_level,
+        .max_iterations = @intCast(max_iterations),
+        .tabulate = opt_level > 0,
+        .select = opt_level >= 2,
+        .idioms = opt_level >= 2,
+        .loop_opts = opt_level >= 2,
+        .loop_vector = opt_level >= 3,
+        .scalar_loop = opt_level >= 2,
+        .unroll = opt_level > 0,
+        .runtime_unroll = opt_level >= 2,
+        .rotate = opt_level >= 2,
+        .slp = opt_level >= 3,
+        .tail_recursion = opt_level >= 2,
+        .inlining = opt_level > 0,
+        .specialize = opt_level > 0,
+        .recursive_inline = opt_level >= 2,
+    };
+}
+
+fn chargeStage(
+    active_budget: ?*budget_mod.Budget,
+    features: budget_mod.Features,
+    pass: budget_mod.Pass,
+    skipped: *u32,
+) bool {
+    const active = active_budget orelse return true;
+    if (active.charge(features, pass)) return true;
+    skipped.* |= @as(u32, 1) << @backingInt(pass);
+    return false;
+}
+
+fn decisionReason(active_budget: *const budget_mod.Budget, plan: *const budget_mod.Plan) budget_mod.StopReason {
+    return switch (active_budget.stop_reason) {
+        .cancelled => .cancelled,
+        .work_credits => .work_credits,
+        .memory_limit => .memory_limit,
+        .completed, .baseline => if (plan.opt_level == 0) .baseline else .completed,
+    };
+}
+
+fn optimizeFunctionAdaptive(
+    gpa: std.mem.Allocator,
+    func: *ir.Function,
+    active_budget: *budget_mod.Budget,
+    options: Options,
+) !void {
+    const features = budget_mod.measureFunction(func);
+    const plan = active_budget.planFor(features);
+    if (plan.tabulate) try tabulateSwitches(gpa, func);
+    _ = try switch_lowering.lowerSwitches(func);
+    const before_used = active_budget.used_credits;
+    var skipped: u32 = 0;
+    if (plan.opt_level > 0) {
+        skipped = try optimizeFunctionWithPlan(gpa, func, &plan, features, active_budget, options);
+    }
+    if (options.ledger) |ledger| {
+        const after_features = budget_mod.measureFunction(func);
+        try ledger.record(
+            func.name,
+            &plan,
+            features,
+            after_features.instructions,
+            active_budget.used_credits - before_used,
+            skipped,
+            decisionReason(active_budget, &plan),
+        );
+    }
+}
+
+fn optimizeModuleAdaptive(
+    gpa: std.mem.Allocator,
+    module: *ir.Module,
+    active_budget: *budget_mod.Budget,
+    options: Options,
+) !void {
+    const module_features = budget_mod.measureModule(module);
+    const module_plan = active_budget.planFor(module_features);
+    for (module.functions.items) |func| {
+        if (module_plan.tabulate) try tabulateSwitches(gpa, func);
+        _ = try switch_lowering.lowerSwitches(func);
+    }
+    if (module_plan.opt_level == 0) {
+        if (options.ledger) |ledger| {
+            for (module.functions.items) |func| {
+                const features = budget_mod.measureFunction(func);
+                try ledger.record(
+                    func.name,
+                    &module_plan,
+                    features,
+                    features.instructions,
+                    0,
+                    0,
+                    decisionReason(active_budget, &module_plan),
+                );
+            }
+        }
+        return;
+    }
+
+    if (module_plan.inlining) {
+        if (active_budget.charge(module_features, .inlining)) {
+            _ = try inliner.inlineModuleWithRemarks(gpa, module, module_plan.opt_level, options.remarks);
+        }
+    }
+    if (module_plan.specialize) {
+        if (active_budget.charge(module_features, .specialize)) {
+            var specialize_arena = std.heap.ArenaAllocator.init(gpa);
+            defer specialize_arena.deinit();
+            _ = try specialize.specializeModule(specialize_arena.allocator(), module, module_plan.opt_level);
+        }
+    }
+
+    for (module.functions.items) |func| {
+        const features = budget_mod.measureFunction(func);
+        const plan = active_budget.planFor(features);
+        const before_used = active_budget.used_credits;
+        var skipped: u32 = 0;
+        if (plan.opt_level > 0) {
+            skipped = try optimizeFunctionWithPlan(gpa, func, &plan, features, active_budget, options);
+            if (plan.recursive_inline) {
+                if (active_budget.charge(features, .recursive_inline)) {
+                    var expansion_arena = std.heap.ArenaAllocator.init(gpa);
+                    defer expansion_arena.deinit();
+                    if (try recursive_inline.expandSelfRecursion(expansion_arena.allocator(), func)) {
+                        skipped |= try optimizeFunctionWithPlan(gpa, func, &plan, features, active_budget, options);
+                    }
+                } else {
+                    skipped |= @as(u32, 1) << @backingInt(budget_mod.Pass.recursive_inline);
+                }
+            }
+        }
+        if (options.ledger) |ledger| {
+            const after_features = budget_mod.measureFunction(func);
+            try ledger.record(
+                func.name,
+                &plan,
+                features,
+                after_features.instructions,
+                active_budget.used_credits - before_used,
+                skipped,
+                decisionReason(active_budget, &plan),
+            );
+        }
+    }
+}
+
 pub fn optimizeFunctionWithOptions(
     gpa: std.mem.Allocator,
     func: *ir.Function,
     opt_level: u8,
     options: Options,
 ) !void {
+    if (options.budget) |active_budget| {
+        try optimizeFunctionAdaptive(gpa, func, active_budget, options);
+        return;
+    }
     if (opt_level > 0) try tabulateSwitches(gpa, func);
     _ = try switch_lowering.lowerSwitches(func);
     if (opt_level == 0) return;
+    const plan = fixedPlan(opt_level);
+    _ = try optimizeFunctionWithPlan(gpa, func, &plan, .{}, null, options);
+}
+
+fn optimizeFunctionWithPlan(
+    gpa: std.mem.Allocator,
+    func: *ir.Function,
+    plan: *const budget_mod.Plan,
+    features: budget_mod.Features,
+    active_budget: ?*budget_mod.Budget,
+    options: Options,
+) !u32 {
+    if (plan.opt_level == 0) return 0;
 
     var arena_state = std.heap.ArenaAllocator.init(gpa);
     defer arena_state.deinit();
 
+    var skipped: u32 = 0;
     var iteration: usize = 0;
-    while (iteration < max_iterations) : (iteration += 1) {
+    while (iteration < plan.max_iterations) : (iteration += 1) {
         var changed = false;
 
+        if (!chargeStage(active_budget, features, .threading, &skipped)) break;
         const threaded = try threading.threadJumps(scratch(&arena_state), func);
         changed = changed or threaded;
 
-        if (opt_level >= 2) {
+        if (plan.select) {
+            if (!chargeStage(active_budget, features, .select, &skipped)) break;
             const selected = try select_form.formSelects(scratch(&arena_state), func);
             changed = changed or selected;
         }
 
+        if (!chargeStage(active_budget, features, .mem2reg, &skipped)) break;
         const promoted = try mem2reg.promoteScalarAllocas(scratch(&arena_state), func);
         changed = changed or promoted;
 
+        if (!chargeStage(active_budget, features, .sccp, &skipped)) break;
         const propagated = try sccp.propagate(scratch(&arena_state), func);
         changed = changed or propagated;
 
+        if (!chargeStage(active_budget, features, .const_fold, &skipped)) break;
         const folded = try const_fold.foldConstants(scratch(&arena_state), func);
         changed = changed or folded;
 
+        if (!chargeStage(active_budget, features, .cse, &skipped)) break;
         const deduped = try cse.globalCse(scratch(&arena_state), func);
         changed = changed or deduped;
 
+        if (!chargeStage(active_budget, features, .rewrite, &skipped)) break;
         const rewritten = try rewrite.rewriteFunction(func);
         changed = changed or rewritten;
 
+        if (!chargeStage(active_budget, features, .redundant_masks, &skipped)) break;
         const unmasked = try redundant_masks.removeRedundantMasks(scratch(&arena_state), func);
         changed = changed or unmasked;
 
+        if (!chargeStage(active_budget, features, .strength, &skipped)) break;
         const reduced = try strength.reduceStrength(scratch(&arena_state), func);
         changed = changed or reduced;
 
-        if (opt_level >= 2) {
+        if (plan.idioms) {
+            if (!chargeStage(active_budget, features, .idioms, &skipped)) break;
             const idiom_changed = try idiom.recognizeIdioms(scratch(&arena_state), func);
             changed = changed or idiom_changed;
+            if (!chargeStage(active_budget, features, .idioms, &skipped)) break;
             const bit_idiom_changed = try idiom.bit.recognizeIdioms(scratch(&arena_state), func);
             changed = changed or bit_idiom_changed;
+        }
 
+        if (plan.loop_opts) {
+            if (!chargeStage(active_budget, features, .licm, &skipped)) break;
             const hoisted_early = try licm.hoistLoopInvariants(scratch(&arena_state), func);
             changed = changed or hoisted_early;
+
+            if (!chargeStage(active_budget, features, .unswitch, &skipped)) break;
             const unswitched_early = try unswitch.unswitchLoops(scratch(&arena_state), func);
             changed = changed or unswitched_early;
 
+            if (!chargeStage(active_budget, features, .checks, &skipped)) break;
             const pre_checked = try checks.eliminateChecks(scratch(&arena_state), func);
             changed = changed or pre_checked;
+
+            if (!chargeStage(active_budget, features, .check_version, &skipped)) break;
             const versioned = try check_version.versionLoops(scratch(&arena_state), func);
             changed = changed or versioned;
+
+            if (!chargeStage(active_budget, features, .overflow, &skipped)) break;
             const merged_overflow = try overflow.mergeOverflowChecks(scratch(&arena_state), func);
             changed = changed or merged_overflow;
         }
 
-        if (opt_level >= 3) {
+        if (plan.loop_vector) {
             var has_loops = false;
             if (func.entry != null) {
                 if (loops_mod.Loops.compute(scratch(&arena_state), func)) |computed_value| {
@@ -198,22 +395,35 @@ pub fn optimizeFunctionWithOptions(
                 }
             }
             if (has_loops) {
+                if (!chargeStage(active_budget, features, .dce, &skipped)) break;
                 const pre_dce = try dce.deadCodeElimination(scratch(&arena_state), func);
                 changed = changed or pre_dce;
+
+                if (!chargeStage(active_budget, features, .cfg, &skipped)) break;
                 const pre_cfg = try cfg.simplifyCfg(scratch(&arena_state), func);
                 changed = changed or pre_cfg;
+
+                if (!chargeStage(active_budget, features, .mem2reg, &skipped)) break;
                 const pre_mem2reg = try mem2reg.promoteScalarAllocas(scratch(&arena_state), func);
                 changed = changed or pre_mem2reg;
+
+                if (!chargeStage(active_budget, features, .memory, &skipped)) break;
                 const pre_memory = try memory.optimizeMemory(scratch(&arena_state), func);
                 changed = changed or pre_memory;
+
+                if (!chargeStage(active_budget, features, .mem2reg, &skipped)) break;
                 const pre_mem2reg_again = try mem2reg.promoteScalarAllocas(scratch(&arena_state), func);
                 changed = changed or pre_mem2reg_again;
+
+                if (!chargeStage(active_budget, features, .cfg, &skipped)) break;
                 const pre_cfg_again = try cfg.simplifyCfg(scratch(&arena_state), func);
                 changed = changed or pre_cfg_again;
+
+                if (!chargeStage(active_budget, features, .loop_vector, &skipped)) break;
                 const loop_vectorized = try loop_vec.vectorizeLoopsWithRemarks(
                     scratch(&arena_state),
                     func,
-                    opt_level,
+                    plan.opt_level,
                     options.unit,
                     options.remarks,
                 );
@@ -221,69 +431,90 @@ pub fn optimizeFunctionWithOptions(
             }
         }
 
-        if (opt_level >= 2) {
+        if (plan.scalar_loop) {
+            if (!chargeStage(active_budget, features, .scalar_loop, &skipped)) break;
             const canonicalized = try canonicalize.canonicalizeLoops(scratch(&arena_state), func);
             changed = changed or canonicalized;
 
+            if (!chargeStage(active_budget, features, .scalar_loop, &skipped)) break;
             const scalar_replaced = try scalar_replace.replaceLoopScalars(scratch(&arena_state), func);
             changed = changed or scalar_replaced;
         }
 
-        const unrolled = try unroll.unrollLoops(scratch(&arena_state), func);
-        changed = changed or unrolled;
+        if (plan.unroll) {
+            if (!chargeStage(active_budget, features, .unroll, &skipped)) break;
+            const unrolled = try unroll.unrollLoops(scratch(&arena_state), func);
+            changed = changed or unrolled;
+        }
 
-        if (opt_level >= 2) {
+        if (plan.runtime_unroll) {
+            if (!chargeStage(active_budget, features, .runtime_unroll, &skipped)) break;
             const runtime_unrolled = try runtime_unroll.runtimeUnrollLoops(scratch(&arena_state), func);
             changed = changed or runtime_unrolled;
+        }
+        if (plan.rotate) {
+            if (!chargeStage(active_budget, features, .rotate, &skipped)) break;
             const rotated = try rotate.rotateLoops(scratch(&arena_state), func);
             changed = changed or rotated;
         }
 
-        if (opt_level >= 3) {
+        if (plan.slp) {
+            if (!chargeStage(active_budget, features, .slp, &skipped)) break;
             const vectorized = try slp.vectorizeSlpWithRemarks(
                 scratch(&arena_state),
                 func,
-                opt_level,
+                plan.opt_level,
                 options.unit,
                 options.remarks,
             );
             changed = changed or vectorized;
         }
 
+        if (!chargeStage(active_budget, features, .dce, &skipped)) break;
         const removed = try dce.deadCodeElimination(scratch(&arena_state), func);
         changed = changed or removed;
 
+        if (!chargeStage(active_budget, features, .cfg, &skipped)) break;
         const simplified = try cfg.simplifyCfg(scratch(&arena_state), func);
         changed = changed or simplified;
 
+        if (!chargeStage(active_budget, features, .mem2reg, &skipped)) break;
         const promoted_after = try mem2reg.promoteScalarAllocas(scratch(&arena_state), func);
         changed = changed or promoted_after;
 
+        if (!chargeStage(active_budget, features, .memory, &skipped)) break;
         const memory_optimized = try memory.optimizeMemory(scratch(&arena_state), func);
         changed = changed or memory_optimized;
 
+        if (!chargeStage(active_budget, features, .licm, &skipped)) break;
         const hoisted = try licm.hoistLoopInvariants(scratch(&arena_state), func);
         changed = changed or hoisted;
 
-        if (opt_level >= 2) {
+        if (plan.loop_opts) {
+            if (!chargeStage(active_budget, features, .unswitch, &skipped)) break;
             const unswitched = try unswitch.unswitchLoops(scratch(&arena_state), func);
             changed = changed or unswitched;
         }
 
+        if (!chargeStage(active_budget, features, .reassociate, &skipped)) break;
         const reassociated = try reassociate.reassociate(scratch(&arena_state), func);
         changed = changed or reassociated;
 
+        if (!chargeStage(active_budget, features, .checks, &skipped)) break;
         const checked = try checks.eliminateChecks(scratch(&arena_state), func);
         changed = changed or checked;
 
-        if (opt_level >= 2) {
+        if (plan.tail_recursion) {
+            if (!chargeStage(active_budget, features, .tail_recursion, &skipped)) break;
             const looped = try tail_recursion.eliminateTailRecursion(scratch(&arena_state), func);
             changed = changed or looped;
         }
 
+        if (!chargeStage(active_budget, features, .dce, &skipped)) break;
         const pre_placement_dce = try dce.deadCodeElimination(scratch(&arena_state), func);
         changed = changed or pre_placement_dce;
 
+        if (!chargeStage(active_budget, features, .gcm, &skipped)) break;
         const placed = try gcm.placeFloatingValues(scratch(&arena_state), func);
         changed = changed or placed;
 
@@ -293,4 +524,5 @@ pub fn optimizeFunctionWithOptions(
     if (func.gc_strategy != null) {
         _ = try safepoint_polls.insertPolls(scratch(&arena_state), func);
     }
+    return skipped;
 }

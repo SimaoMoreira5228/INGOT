@@ -30,30 +30,39 @@ pub const object_format_tag = "elf";
 pub const max_entry_bytes: usize = 64 * 1024 * 1024;
 pub const max_memory_bytes: usize = 64 * 1024 * 1024;
 
+pub const default_max_entries: usize = 4096;
+
 pub const Stats = struct {
     hits: usize = 0,
     misses: usize = 0,
     writes: usize = 0,
     entries: usize = 0,
     corrupt: usize = 0,
+    evictions: usize = 0,
+    rejected: usize = 0,
+    memory_bytes: usize = 0,
+};
+
+const StoredFragment = struct {
+    arena: std.heap.ArenaAllocator,
+    fragment: Fragment,
 };
 
 pub const Cache = struct {
     gpa: std.mem.Allocator,
-    arena: std.heap.ArenaAllocator,
-    entries: std.AutoHashMapUnmanaged(Key, *const Fragment) = .empty,
+    entries: std.AutoHashMapUnmanaged(Key, *StoredFragment) = .empty,
+    order: std.ArrayListUnmanaged(Key) = .empty,
+    order_head: usize = 0,
     memory_bytes: usize = 0,
     memory_limit: usize = max_memory_bytes,
     entry_limit: usize = max_entry_bytes,
+    max_entries: usize = default_max_entries,
     directory: ?[]u8 = null,
     mutex: std.atomic.Mutex = .unlocked,
     stats: Stats = .{},
 
     pub fn init(gpa: std.mem.Allocator) Cache {
-        return .{
-            .gpa = gpa,
-            .arena = std.heap.ArenaAllocator.init(gpa),
-        };
+        return .{ .gpa = gpa };
     }
 
     pub fn initPersistent(gpa: std.mem.Allocator, directory: []const u8) !Cache {
@@ -67,8 +76,13 @@ pub const Cache = struct {
     }
 
     pub fn deinit(self: *Cache) void {
+        var stored_values = self.entries.valueIterator();
+        while (stored_values.next()) |stored_ptr| {
+            stored_ptr.*.arena.deinit();
+            self.gpa.destroy(stored_ptr.*);
+        }
         self.entries.deinit(self.gpa);
-        self.arena.deinit();
+        self.order.deinit(self.gpa);
         if (self.directory) |directory| self.gpa.free(directory);
         self.* = undefined;
     }
@@ -86,7 +100,7 @@ pub const Cache = struct {
         defer self.unlock();
 
         if (self.entries.get(key)) |found| {
-            const fragment = try cloneFragment(arena, found);
+            const fragment = try cloneFragment(arena, &found.fragment);
             self.stats.hits += 1;
             return fragment;
         }
@@ -124,21 +138,14 @@ pub const Cache = struct {
         if (self.entries.contains(key)) return;
 
         var written = false;
-        const needed = fragmentBytes(code, relocs, traps, sites);
-        if (needed <= self.memory_limit and self.memory_bytes <= self.memory_limit - needed) {
-            const source = Fragment{
-                .code = code,
-                .relocs = relocs,
-                .traps = traps,
-                .sites = sites,
-                .unwind = unwind,
-            };
-            const copied = try cloneFragment(self.arena.allocator(), &source);
-            const stored = try self.arena.allocator().create(Fragment);
-            stored.* = copied;
-            try self.entries.put(self.gpa, key, stored);
-            self.memory_bytes += needed;
-            self.stats.entries = self.entries.count();
+        const source = Fragment{
+            .code = code,
+            .relocs = relocs,
+            .traps = traps,
+            .sites = sites,
+            .unwind = unwind,
+        };
+        if (try self.insertLocked(key, &source)) {
             written = true;
         }
         if (self.directory) |directory| {
@@ -151,14 +158,90 @@ pub const Cache = struct {
 
     fn cacheFragmentLocked(self: *Cache, key: Key, fragment: *const Fragment) !void {
         if (self.entries.contains(key)) return;
-        const needed = fragmentBytes(fragment.code, fragment.relocs, fragment.traps, fragment.sites);
-        if (needed > self.memory_limit or self.memory_bytes > self.memory_limit - needed) return;
-        const copied = try cloneFragment(self.arena.allocator(), fragment);
-        const stored = try self.arena.allocator().create(Fragment);
-        stored.* = copied;
-        try self.entries.put(self.gpa, key, stored);
+        _ = try self.insertLocked(key, fragment);
+    }
+
+    fn insertLocked(self: *Cache, key: Key, source: *const Fragment) !bool {
+        if (self.entries.contains(key)) return false;
+        const needed = fragmentBytes(source.code, source.relocs, source.traps, source.sites);
+        if (needed > self.memory_limit or needed > self.entry_limit or self.max_entries == 0) {
+            self.stats.rejected += 1;
+            return false;
+        }
+        while (self.entries.count() >= self.max_entries or
+            self.memory_bytes + needed > self.memory_limit)
+        {
+            if (!self.evictOldestLocked()) break;
+        }
+        if (self.entries.count() >= self.max_entries or
+            self.memory_bytes + needed > self.memory_limit)
+        {
+            self.stats.rejected += 1;
+            return false;
+        }
+        try self.order.ensureUnusedCapacity(self.gpa, 1);
+        const stored = try self.gpa.create(StoredFragment);
+        stored.* = .{
+            .arena = std.heap.ArenaAllocator.init(self.gpa),
+            .fragment = undefined,
+        };
+        errdefer {
+            stored.arena.deinit();
+            self.gpa.destroy(stored);
+        }
+        stored.fragment = try cloneFragment(stored.arena.allocator(), source);
+        const slot = try self.entries.getOrPut(self.gpa, key);
+        if (slot.found_existing) {
+            stored.arena.deinit();
+            self.gpa.destroy(stored);
+            return false;
+        }
+        slot.value_ptr.* = stored;
+        self.order.appendAssumeCapacity(key);
         self.memory_bytes += needed;
         self.stats.entries = self.entries.count();
+        self.stats.memory_bytes = self.memory_bytes;
+        return true;
+    }
+
+    fn evictOldestLocked(self: *Cache) bool {
+        while (self.order_head < self.order.items.len) {
+            const key = self.order.items[self.order_head];
+            self.order_head += 1;
+            if (self.entries.fetchRemove(key)) |removed| {
+                const stored = removed.value;
+                const needed = fragmentBytes(
+                    stored.fragment.code,
+                    stored.fragment.relocs,
+                    stored.fragment.traps,
+                    stored.fragment.sites,
+                );
+                self.memory_bytes -= @min(self.memory_bytes, needed);
+                stored.arena.deinit();
+                self.gpa.destroy(stored);
+                self.stats.evictions += 1;
+                self.stats.entries = self.entries.count();
+                self.stats.memory_bytes = self.memory_bytes;
+                self.compactOrderLocked();
+                return true;
+            }
+        }
+        self.compactOrderLocked();
+        return false;
+    }
+
+    fn compactOrderLocked(self: *Cache) void {
+        if (self.order_head == 0) return;
+        if (self.order_head >= self.order.items.len) {
+            self.order.clearRetainingCapacity();
+            self.order_head = 0;
+            return;
+        }
+        if (self.order_head < 1024 and self.order_head * 2 < self.order.items.len) return;
+        const remaining = self.order.items.len - self.order_head;
+        std.mem.copyForwards(Key, self.order.items[0..remaining], self.order.items[self.order_head..]);
+        self.order.items.len = remaining;
+        self.order_head = 0;
     }
 
     const LoadResult = union(enum) {
