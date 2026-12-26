@@ -254,10 +254,11 @@ pub fn build(b: *std.Build) void {
         \\test "$inode_before" = "$inode_after"
         \\count=$(find "$cache" -type f -name '*.igoc' | wc -l | tr -d ' ')
         \\test "$count" = "1"
-        \\if find "$cache" -type f ! -name '*.igoc' | grep -q .; then
+        \\if find "$cache" -type f ! -name '*.igoc' ! -name '*.igfr' | grep -q .; then
         \\  echo "stray cache temp file" >&2
         \\  exit 1
         \\fi
+        \\test "$(find "$cache" -type f -name '*.igfr' | wc -l | tr -d ' ')" -gt 0
         \\"$cli" compile -O1 --cache "$cache" "$fixture" -o "$work/o1.o"
         \\count=$(find "$cache" -type f -name '*.igoc' | wc -l | tr -d ' ')
         \\test "$count" = "2"

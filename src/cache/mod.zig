@@ -49,10 +49,12 @@ pub const Cache = struct {
         if (directory) |path| {
             if (path.len == 0) return error.InvalidCacheDirectory;
             const owned = try gpa.dupe(u8, path);
+            errdefer gpa.free(owned);
             var threaded = std.Io.Threaded.init_single_threaded;
             const io = threaded.io();
             std.Io.Dir.cwd().createDirPath(io, owned) catch {};
-            return .{ .gpa = gpa, .directory = owned, .fragments = fragments_mod.Cache.init(gpa) };
+            const fragments = try fragments_mod.Cache.initPersistent(gpa, owned);
+            return .{ .gpa = gpa, .directory = owned, .fragments = fragments };
         }
         return .{ .gpa = gpa, .directory = null, .fragments = fragments_mod.Cache.init(gpa) };
     }

@@ -71,6 +71,10 @@ fn freeCompiled(gpa: std.mem.Allocator, compiled: CompiledModule) void {
     }
     debug_info.freeDebug(gpa, &compiled.debug);
     if (compiled.stackmaps.len > 0) gpa.free(compiled.stackmaps);
+    if (compiled.owned_fragment_arena) |holder| {
+        holder.deinit();
+        gpa.destroy(holder);
+    }
 }
 
 pub fn emitObjectBytes(gpa: std.mem.Allocator, module: *ir.Module, options: CompileOptions) ![]u8 {

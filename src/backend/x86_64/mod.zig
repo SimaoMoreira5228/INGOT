@@ -101,6 +101,11 @@ pub fn compileModuleWithFragments(
         key_builder_ready = true;
     }
     defer if (key_builder_ready) key_builder.deinit();
+    var fragment_arena: ?*std.heap.ArenaAllocator = null;
+    errdefer if (fragment_arena) |holder| {
+        holder.deinit();
+        gpa.destroy(holder);
+    };
 
     for (module.functions.items, 0..) |func, func_index| {
         _ = arena_state.reset(.free_all);
@@ -119,8 +124,22 @@ pub fn compileModuleWithFragments(
         if (key_builder_ready) {
             const key = try key_builder.compute(func);
             fragment_key = key;
-            if (fragment_cache.?.get(key)) |fragment| {
-                const info = try appendFragment(gpa, &enc, &relocs, &traps, &stackmap_sites, func, fragment);
+            if (try fragment_cache.?.get(arena, key)) |fragment| {
+                if (fragment_arena == null) {
+                    const holder = try gpa.create(std.heap.ArenaAllocator);
+                    holder.* = std.heap.ArenaAllocator.init(gpa);
+                    fragment_arena = holder;
+                }
+                const info = try appendFragment(
+                    gpa,
+                    fragment_arena.?.allocator(),
+                    &enc,
+                    &relocs,
+                    &traps,
+                    &stackmap_sites,
+                    func,
+                    &fragment,
+                );
                 try functions.append(gpa, info);
                 continue;
             }
@@ -227,11 +246,13 @@ pub fn compileModuleWithFragments(
         .source_files = source_files,
         .debug = debug_data,
         .stackmaps = stackmap_bytes,
+        .owned_fragment_arena = fragment_arena,
     };
 }
 
 fn appendFragment(
     gpa: std.mem.Allocator,
+    owned: std.mem.Allocator,
     enc: *encode.Encoder,
     relocs: *std.ArrayList(Reloc),
     traps: *std.ArrayList(TrapInfo),
@@ -247,6 +268,7 @@ fn appendFragment(
 
     for (fragment.relocs) |reloc| {
         var adjusted = reloc;
+        adjusted.symbol = try owned.dupe(u8, reloc.symbol);
         adjusted.offset = std.math.add(u32, reloc.offset, base_offset) catch return error.OutputTooLarge;
         if (reloc.anchor) |anchor| {
             adjusted.anchor = std.math.add(u32, anchor, base_offset) catch return error.OutputTooLarge;
@@ -260,6 +282,8 @@ fn appendFragment(
     }
     for (fragment.sites) |site| {
         var adjusted = site;
+        adjusted.roots = try owned.dupe(i32, site.roots);
+        adjusted.derived = try owned.dupe(runtime_stackmap.DerivedPair, site.derived);
         adjusted.text_offset = std.math.add(u32, site.text_offset, base_offset) catch return error.OutputTooLarge;
         try stackmap_sites.append(gpa, adjusted);
     }

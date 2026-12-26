@@ -115,6 +115,7 @@ pub const UnwindInfo = struct {
     anchor_bias: u32 = 16,
     // NOTE: set where `sp` moves in the body. The canonical frame address is this register plus `cfa_offset`.
     cfa_register: ?u16 = null,
+    cfa_register_end: u32 = 0,
     saved_regs: [max_saved_regs]SavedReg = std.mem.zeroes([max_saved_regs]SavedReg),
     saved_count: u8 = 0,
 
@@ -297,4 +298,5 @@ pub const CompiledModule = struct {
     source_files: []const []const u8 = &.{},
     debug: DebugInfo = .{},
     stackmaps: []u8 = &.{},
+    owned_fragment_arena: ?*std.heap.ArenaAllocator = null,
 };

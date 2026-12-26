@@ -4,55 +4,11 @@ const text = @import("../../../src/ir/text/mod.zig");
 const verifier = @import("../../../src/ir/verifier.zig");
 const object = @import("../../../src/emit/mod.zig");
 const cache_mod = @import("../../../src/cache/mod.zig");
+const fixture = @import("fragment_fixture.zig");
 
-const alloc = std.testing.allocator;
-
-fn compile(
-    source: []const u8,
-    options: object.CompileOptions,
-    fragments: ?*object.FragmentCache,
-) ![]u8 {
-    var ctx = try ir.Context.init(alloc);
-    defer ctx.deinit();
-    const module = try text.parseModule(alloc, &ctx, source);
-    try verifier.verifyModule(alloc, module);
-    return object.emitObjectBytesForArchFormatWithFragments(
-        alloc,
-        module,
-        options,
-        .x86_64,
-        .elf,
-        fragments,
-    );
-}
-
-fn sourceFor(allocator: std.mem.Allocator, changed: ?usize) ![]u8 {
-    var source: std.ArrayList(u8) = .empty;
-    errdefer source.deinit(allocator);
-    for (0..5) |index| {
-        const value: usize = if (changed != null and changed.? == index) 99 else index + 1;
-        const product: usize = if (changed != null and changed.? == index) 3 else 2;
-        try source.print(allocator,
-            \\func @f{d}(%x: i64) -> i64 {{
-            \\entry:
-            \\  %a = add.i64 %x, {d}
-            \\  %b = mul.i64 %a, {d}
-            \\  ret %b
-            \\}}
-            \\
-        , .{ index, value, product });
-    }
-    try source.print(allocator,
-        \\func @caller(%x: i64) -> i64 {{
-        \\entry:
-        \\  %a = call.i64 @f0(%x)
-        \\  %b = call.i64 @f2(%a)
-        \\  ret %b
-        \\}}
-        \\
-    , .{});
-    return source.toOwnedSlice(allocator);
-}
+const alloc = fixture.alloc;
+const compile = fixture.compile;
+const sourceFor = fixture.sourceFor;
 
 const callee_f_source =
     \\func @f0(%x: i64) -> i64 {

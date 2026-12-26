@@ -45,6 +45,7 @@ test {
     _ = @import("tests/unit/emit/dwarf/dwarf_variables_test.zig");
     _ = @import("tests/unit/emit/elf_test.zig");
     _ = @import("tests/unit/emit/fragments_test.zig");
+    _ = @import("tests/unit/emit/fragment_store_test.zig");
     _ = @import("tests/unit/emit/rdi/rdi_locations_test.zig");
     _ = @import("tests/unit/emit/rdi/rdi_test.zig");
     _ = @import("tests/unit/emit/riscv64_test.zig");

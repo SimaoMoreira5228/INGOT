@@ -91,6 +91,10 @@ pub const Jit = struct {
             }
             debug_info.freeDebug(self.gpa, &compiled.debug);
             if (compiled.stackmaps.len > 0) self.gpa.free(compiled.stackmaps);
+            if (compiled.owned_fragment_arena) |holder| {
+                holder.deinit();
+                self.gpa.destroy(holder);
+            }
         }
 
         if (compiled.text.len == 0 and compiled.data.len == 0 and
