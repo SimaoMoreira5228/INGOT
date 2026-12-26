@@ -37,6 +37,7 @@ pub const KeyEncoder = struct {
         try writer.writeBytes(&format.magic);
         try writer.writeU32(format.version);
         try writer.writeString(module.name);
+        try encodeContractSection(&writer, module.target_contract);
         try encodeSourceFiles(&writer, module);
         try encodeCallConvs(&writer, module);
         try gc_binary.encodeStrategies(&writer, module);
@@ -72,6 +73,14 @@ fn encodeFunctionSignatures(
 }
 
 pub fn encodeModule(gpa: std.mem.Allocator, module: *ir.Module) ![]u8 {
+    return encodeModuleWithContract(gpa, module, module.target_contract);
+}
+
+pub fn encodeModuleWithContract(
+    gpa: std.mem.Allocator,
+    module: *ir.Module,
+    contract: ?ir.TargetContract,
+) ![]u8 {
     if (module.functions.items.len > std.math.maxInt(u32)) return error.ModuleTooLarge;
     if (module.globals.items.len > std.math.maxInt(u32)) return error.ModuleTooLarge;
     if (module.alias_names.items.len > std.math.maxInt(u32)) return error.ModuleTooLarge;
@@ -107,8 +116,46 @@ pub fn encodeModule(gpa: std.mem.Allocator, module: *ir.Module) ![]u8 {
     try struct_codec.encodeLayouts(&writer, module, &tables.layouts);
     try encodeGlobals(&writer, module);
     try encodeFunctions(&writer, module, &tables);
+    try encodeContractSection(&writer, contract);
     try writer.endSection(body_pos);
     return writer.toOwnedSlice();
+}
+
+fn encodeContractSection(writer: *format.Writer, contract: ?ir.TargetContract) !void {
+    const section_pos = try writer.beginSection();
+    if (contract) |value| {
+        if (value.semantic_contract.len > 64 or value.object_format.len == 0 or value.object_format.len > 32) {
+            return error.InvalidTargetContract;
+        }
+        try writer.writeU8(1);
+        try writer.writeU8(@backingInt(value.arch));
+        try writer.writeString(value.semantic_contract);
+        try writer.writeString(value.object_format);
+    } else {
+        try writer.writeU8(0);
+    }
+    try writer.endSection(section_pos);
+}
+
+fn decodeContract(reader: *format.Reader, module: *ir.Module) !void {
+    const tag = try reader.readU8();
+    switch (tag) {
+        0 => {},
+        1 => {
+            const arch_tag = try reader.readU8();
+            if (arch_tag > @backingInt(ir.TargetArch.riscv64)) return error.InvalidTargetContract;
+            const semantic = try reader.readString();
+            if (semantic.len > 64) return error.InvalidTargetContract;
+            const object_format = try reader.readString();
+            if (object_format.len == 0 or object_format.len > 32) return error.InvalidTargetContract;
+            module.target_contract = .{
+                .semantic_contract = try module.ctx.alloc.dupe(u8, semantic),
+                .arch = @fromBackingInt(@intCast(arch_tag)),
+                .object_format = try module.ctx.alloc.dupe(u8, object_format),
+            };
+        },
+        else => return error.InvalidTargetContract,
+    }
 }
 
 fn writeStringList(writer: *format.Writer, list: []const []const u8) !void {
@@ -308,6 +355,11 @@ pub fn decodeModule(
     var functions_reader = try body_reader.readSection();
     try decodeFunctions(&functions_reader, module, tmp);
     try functions_reader.expectEnd();
+    if (!body_reader.atEnd()) {
+        var contract_reader = try body_reader.readSection();
+        try decodeContract(&contract_reader, module);
+        try contract_reader.expectEnd();
+    }
     try body_reader.expectEnd();
 
     try verifier.verifyModule(gpa, module);

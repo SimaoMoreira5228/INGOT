@@ -2,6 +2,7 @@ const std = @import("std");
 const ir = @import("../ir/mod.zig");
 const object = @import("../emit/mod.zig");
 const summary = @import("../summary/mod.zig");
+const manifest_mod = @import("../manifest/mod.zig");
 
 pub const Error = error{
     OutOfMemory,
@@ -9,6 +10,7 @@ pub const Error = error{
     Cancelled,
     CompileFailed,
     AlreadyExecuted,
+    ManifestFailed,
 };
 
 pub const Limits = struct {
@@ -79,6 +81,8 @@ pub const Result = struct {
     peak_workers: usize,
     peak_instructions: u64,
     peak_bytes: u64,
+    compiled_modules: usize = 0,
+    reused_modules: usize = 0,
 
     pub fn deinit(self: *Result) void {
         for (self.outputs) |output| {
@@ -141,7 +145,10 @@ pub const Session = struct {
 
         var index = try self.summarize();
         defer index.deinit();
+        return self.buildPlan(&index);
+    }
 
+    fn buildPlan(self: *Session, index: *const summary.Index) Error!Plan {
         var total_functions: usize = 0;
         var total_instructions: u64 = 0;
         for (index.entries) |entry| {
@@ -236,6 +243,49 @@ pub const Session = struct {
         };
     }
 
+    fn buildManifest(
+        self: *Session,
+        index: *const summary.Index,
+        options: ExecuteOptions,
+    ) Error!manifest_mod.Manifest {
+        const environment = manifest_mod.environmentDigest(
+            options.arch,
+            options.format,
+            options.compile_options,
+        );
+        return manifest_mod.buildWithIndex(
+            self.gpa,
+            self.modules.items,
+            index,
+            environment,
+        ) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => return error.ManifestFailed,
+        };
+    }
+
+    pub fn manifest(self: *Session, options: ExecuteOptions) Error!manifest_mod.Manifest {
+        if (self.cancelled.load(.acquire)) return error.Cancelled;
+        if (self.executed) return error.AlreadyExecuted;
+        var index = try self.summarize();
+        defer index.deinit();
+        return self.buildManifest(&index, options);
+    }
+
+    pub fn invalidate(
+        self: *Session,
+        previous: *const manifest_mod.Manifest,
+        options: ExecuteOptions,
+    ) Error!manifest_mod.Changes {
+        if (self.cancelled.load(.acquire)) return error.Cancelled;
+        if (self.executed) return error.AlreadyExecuted;
+        var index = try self.summarize();
+        defer index.deinit();
+        var current = try self.buildManifest(&index, options);
+        defer current.deinit();
+        return try previous.diff(self.gpa, &current);
+    }
+
     pub fn execute(self: *Session, options: ExecuteOptions) Error!Result {
         if (self.cancelled.load(.acquire)) return error.Cancelled;
         if (self.executed) return error.AlreadyExecuted;
@@ -264,11 +314,120 @@ pub const Session = struct {
             };
         }
 
+        const stats = try self.runPlan(&execution_plan, options, outputs, null);
+        return .{
+            .gpa = self.gpa,
+            .outputs = outputs,
+            .peak_workers = stats.peak_workers,
+            .peak_instructions = stats.peak_instructions,
+            .peak_bytes = stats.peak_bytes,
+            .compiled_modules = execution_plan.tasks.len,
+        };
+    }
+
+    pub fn executeIncremental(
+        self: *Session,
+        options: ExecuteOptions,
+        previous_manifest: *const manifest_mod.Manifest,
+        previous_outputs: []const Output,
+    ) Error!Result {
+        if (self.cancelled.load(.acquire)) return error.Cancelled;
+        if (self.executed) return error.AlreadyExecuted;
+        if (self.limits.max_workers == 0) return error.ResourceLimit;
+
+        var index = try self.summarize();
+        defer index.deinit();
+        var execution_plan = try self.buildPlan(&index);
+        defer execution_plan.deinit();
+        var current_manifest = try self.buildManifest(&index, options);
+        defer current_manifest.deinit();
+        var changes = try previous_manifest.diff(self.gpa, &current_manifest);
+        defer changes.deinit();
+
+        const outputs = try self.gpa.alloc(Output, execution_plan.tasks.len);
+        for (execution_plan.tasks, outputs) |task, *output| {
+            output.* = .{ .module_index = task.module_index, .bytes = &.{} };
+        }
+        errdefer {
+            for (outputs) |output| {
+                if (output.bytes.len > 0) self.gpa.free(output.bytes);
+            }
+            if (outputs.len > 0) self.gpa.free(outputs);
+        }
+
+        const previous_by_module = try self.gpa.alloc(?[]const u8, self.modules.items.len);
+        defer self.gpa.free(previous_by_module);
+        for (previous_by_module) |*slot| slot.* = null;
+        for (previous_outputs) |output| {
+            if (output.module_index >= previous_by_module.len) continue;
+            previous_by_module[output.module_index] = output.bytes;
+        }
+
+        const compile_mask = try self.gpa.alloc(bool, execution_plan.tasks.len);
+        defer self.gpa.free(compile_mask);
+        var reused: usize = 0;
+        var compiled: usize = 0;
+        for (execution_plan.tasks, outputs, compile_mask) |task, *output, *should_compile| {
+            const reusable = !changes.moduleInvalid(task.module_index) and
+                task.module_index < previous_by_module.len and
+                previous_by_module[task.module_index] != null;
+            if (reusable) {
+                const previous = previous_by_module[task.module_index].?;
+                output.bytes = if (previous.len == 0) &.{} else try self.gpa.dupe(u8, previous);
+                should_compile.* = false;
+                reused += 1;
+            } else {
+                should_compile.* = true;
+                compiled += 1;
+            }
+        }
+
+        self.executed = true;
+        if (execution_plan.tasks.len == 0) {
+            return .{
+                .gpa = self.gpa,
+                .outputs = outputs,
+                .peak_workers = 0,
+                .peak_instructions = 0,
+                .peak_bytes = 0,
+                .compiled_modules = 0,
+                .reused_modules = 0,
+            };
+        }
+
+        const stats = try self.runPlan(&execution_plan, options, outputs, compile_mask);
+        return .{
+            .gpa = self.gpa,
+            .outputs = outputs,
+            .peak_workers = stats.peak_workers,
+            .peak_instructions = stats.peak_instructions,
+            .peak_bytes = stats.peak_bytes,
+            .compiled_modules = compiled,
+            .reused_modules = reused,
+        };
+    }
+
+    fn runPlan(
+        self: *Session,
+        execution_plan: *const Plan,
+        options: ExecuteOptions,
+        outputs: []Output,
+        compile_mask: ?[]const bool,
+    ) Error!ExecutionStats {
+        var enabled: usize = 0;
+        for (execution_plan.tasks, 0..) |_, task_index| {
+            if (compile_mask) |mask| {
+                if (!mask[task_index]) continue;
+            }
+            enabled += 1;
+        }
+        if (enabled == 0) return .{};
+
         const errors = try self.gpa.alloc(?Error, execution_plan.tasks.len);
         defer self.gpa.free(errors);
         for (errors) |*failure| failure.* = null;
 
-        const worker_count = execution_plan.workers;
+        const worker_count = @max(1, @min(self.limits.max_workers, enabled));
         const slots = try self.gpa.alloc(?*ir.Context, worker_count);
         defer self.gpa.free(slots);
         for (slots) |*slot| slot.* = null;
@@ -277,12 +436,13 @@ pub const Session = struct {
         const io = threaded.io();
         var state = ExecutorState{
             .session = self,
-            .plan = &execution_plan,
+            .plan = execution_plan,
             .options = options,
             .outputs = outputs,
             .errors = errors,
             .slots = slots,
             .worker_count = worker_count,
+            .task_mask = compile_mask,
             .io = io,
         };
 
@@ -301,8 +461,6 @@ pub const Session = struct {
             return found;
         }
         return .{
-            .gpa = self.gpa,
-            .outputs = outputs,
             .peak_workers = state.peak_workers,
             .peak_instructions = state.peak_instructions,
             .peak_bytes = state.peak_bytes,
@@ -324,6 +482,12 @@ fn estimateEntryBytes(entry: *const summary.Entry) u64 {
     return saturatingAdd(4096, saturatingAdd(instructions, blocks));
 }
 
+const ExecutionStats = struct {
+    peak_workers: usize = 0,
+    peak_instructions: u64 = 0,
+    peak_bytes: u64 = 0,
+};
+
 const ExecutorState = struct {
     session: *Session,
     plan: *const Plan,
@@ -332,6 +496,7 @@ const ExecutorState = struct {
     errors: []?Error,
     slots: []?*ir.Context,
     worker_count: usize,
+    task_mask: ?[]const bool,
     io: std.Io,
     mutex: std.Io.Mutex = .init,
     condition: std.Io.Condition = .init,
@@ -348,6 +513,9 @@ const ExecutorState = struct {
         defer self.mutex.unlock(self.io);
         while (true) {
             if (self.session.cancelled.load(.acquire)) return null;
+            while (self.next_task < self.plan.tasks.len and !self.taskEnabled(self.next_task)) {
+                self.next_task += 1;
+            }
             if (self.next_task >= self.plan.tasks.len) return null;
             const task = self.plan.tasks[self.next_task];
             const module = self.session.modules.items[task.module_index];
@@ -366,6 +534,10 @@ const ExecutorState = struct {
             self.peak_bytes = @max(self.peak_bytes, self.active_bytes);
             return index;
         }
+    }
+
+    fn taskEnabled(self: *const ExecutorState, task_index: usize) bool {
+        return if (self.task_mask) |mask| mask[task_index] else true;
     }
 
     fn canAdmit(self: *const ExecutorState, task: Task, context: *ir.Context) bool {

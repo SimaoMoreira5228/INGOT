@@ -128,4 +128,6 @@ test {
     _ = @import("tests/unit/runtime/stackmap_test.zig");
     _ = @import("tests/unit/session/session_test.zig");
     _ = @import("tests/unit/summary/summary_test.zig");
+    _ = @import("tests/unit/manifest/manifest_test.zig");
+    _ = @import("tests/unit/sidecar/sidecar_test.zig");
 }

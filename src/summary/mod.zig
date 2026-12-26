@@ -1,5 +1,6 @@
 const std = @import("std");
 const ir = @import("../ir/mod.zig");
+const ir_types = @import("../ir/types.zig");
 
 const ambiguous_symbol = std.math.maxInt(u32);
 
@@ -53,6 +54,7 @@ pub const Entry = struct {
     local_effects: Effects = .{},
     effects: Effects = .{},
     direct_callees: []const *const ir.Function = &.{},
+    call_symbols: []const []const u8 = &.{},
     unresolved_calls: u32 = 0,
     instructions: u32 = 0,
     blocks: u32 = 0,
@@ -151,7 +153,123 @@ pub const Index = struct {
         const entry = self.find(func) orelse return null;
         return entry.effects;
     }
+
+    pub fn resolveSymbol(self: *const Index, name: []const u8) SymbolResolution {
+        const index = self.by_symbol.get(name) orelse return .missing;
+        if (index == ambiguous_symbol) return .ambiguous;
+        return .{ .found = &self.entries[index] };
+    }
+
+    pub fn symbolFingerprint(self: *const Index, name: []const u8) [32]u8 {
+        var hasher = std.crypto.hash.sha2.Sha256.init(.{});
+        hasher.update("ingot.summary.symbol.v1");
+        hasher.update(&.{0});
+        switch (self.resolveSymbol(name)) {
+            .missing => hasher.update("missing"),
+            .ambiguous => hasher.update("ambiguous"),
+            .found => |entry| {
+                hasher.update("resolved");
+                const fp = fingerprint(entry);
+                hasher.update(&fp);
+            },
+        }
+        var digest: [32]u8 = undefined;
+        hasher.final(&digest);
+        return digest;
+    }
 };
+
+pub const SymbolResolution = union(enum) {
+    missing,
+    ambiguous,
+    found: *const Entry,
+};
+
+pub fn fingerprint(entry: *const Entry) [32]u8 {
+    var hasher = std.crypto.hash.sha2.Sha256.init(.{});
+    hasher.update("ingot.summary.v1");
+    hashU8(&hasher, @backingInt(entry.linkage));
+    hashU8(&hasher, @backingInt(entry.visibility));
+    hashBool(&hasher, entry.address_taken);
+    hashBool(&hasher, entry.bodyless);
+    hashEffects(&hasher, entry.effects);
+    hashFunctionSignature(&hasher, entry.function);
+    var digest: [32]u8 = undefined;
+    hasher.final(&digest);
+    return digest;
+}
+
+fn hashEffects(hasher: *std.crypto.hash.sha2.Sha256, effects: Effects) void {
+    var bits: u8 = 0;
+    if (effects.reads_memory) bits |= 1;
+    if (effects.writes_memory) bits |= 2;
+    if (effects.may_trap) bits |= 4;
+    if (effects.may_allocate) bits |= 8;
+    if (effects.may_collect) bits |= 16;
+    if (effects.unknown_call) bits |= 32;
+    if (effects.may_return) bits |= 64;
+    hashU8(hasher, bits);
+}
+
+fn hashFunctionSignature(hasher: *std.crypto.hash.sha2.Sha256, func: *const ir.Function) void {
+    hashU8(hasher, @backingInt(std.meta.activeTag(func.cc)));
+    switch (func.cc) {
+        .custom => |name| hashString(hasher, name),
+        else => {},
+    }
+    hashBool(hasher, func.variadic);
+    hashString(hasher, func.gc_strategy orelse "");
+    hashType(hasher, func.ret_type, 0);
+    if (func.ret_layout) |layout| {
+        hashBool(hasher, true);
+        hashU32(hasher, layout.size);
+        hashU32(hasher, layout.alignment);
+    } else {
+        hashBool(hasher, false);
+    }
+    hashU32(hasher, @intCast(func.params.items.len));
+    for (func.params.items) |param| hashType(hasher, param.ty, 0);
+}
+
+fn hashType(hasher: *std.crypto.hash.sha2.Sha256, ty: *const ir_types.Type, depth: usize) void {
+    if (depth > 64) {
+        hashU8(hasher, 255);
+        return;
+    }
+    hashU8(hasher, @backingInt(ty.kind));
+    hashU16(hasher, ty.bits);
+    hashU32(hasher, ty.lanes);
+    hashBool(hasher, ty.scalable);
+    hashU32(hasher, ty.address_space);
+    if (ty.elem) |elem| hashType(hasher, elem, depth + 1);
+    hashU32(hasher, @intCast(ty.elems.len));
+    for (ty.elems) |elem| hashType(hasher, elem, depth + 1);
+}
+
+fn hashU8(hasher: *std.crypto.hash.sha2.Sha256, value: u8) void {
+    hasher.update(&.{value});
+}
+
+fn hashBool(hasher: *std.crypto.hash.sha2.Sha256, value: bool) void {
+    hashU8(hasher, @intFromBool(value));
+}
+
+fn hashU16(hasher: *std.crypto.hash.sha2.Sha256, value: u16) void {
+    var bytes: [2]u8 = undefined;
+    std.mem.writeInt(u16, &bytes, value, .little);
+    hasher.update(&bytes);
+}
+
+fn hashU32(hasher: *std.crypto.hash.sha2.Sha256, value: u32) void {
+    var bytes: [4]u8 = undefined;
+    std.mem.writeInt(u32, &bytes, value, .little);
+    hasher.update(&bytes);
+}
+
+fn hashString(hasher: *std.crypto.hash.sha2.Sha256, text: []const u8) void {
+    hashU32(hasher, @intCast(text.len));
+    hasher.update(text);
+}
 
 fn symbolIndex(by_symbol: *const std.StringHashMapUnmanaged(u32), name: []const u8) ?u32 {
     const index = by_symbol.get(name) orelse return null;
@@ -166,6 +284,13 @@ fn appendUnique(list: *std.ArrayList(*const ir.Function), arena: std.mem.Allocat
     try list.append(arena, target);
 }
 
+fn appendUniqueName(list: *std.ArrayList([]const u8), arena: std.mem.Allocator, name: []const u8) !void {
+    for (list.items) |existing| {
+        if (std.mem.eql(u8, existing, name)) return;
+    }
+    try list.append(arena, name);
+}
+
 fn scanEntry(
     arena: std.mem.Allocator,
     entry: *Entry,
@@ -176,6 +301,7 @@ fn scanEntry(
     const func = entry.function;
     entry.blocks = std.math.cast(u32, func.blocks.items.len) orelse std.math.maxInt(u32);
     var callees: std.ArrayList(*const ir.Function) = .empty;
+    var call_symbols: std.ArrayList([]const u8) = .empty;
     var effects = Effects{};
 
     for (func.blocks.items) |block| {
@@ -216,6 +342,7 @@ fn scanEntry(
                     };
                     switch (info.callee) {
                         .function => |callee| {
+                            try appendUniqueName(&call_symbols, arena, callee.name);
                             if (by_function.contains(callee)) {
                                 try appendUnique(&callees, arena, callee);
                             } else {
@@ -224,6 +351,7 @@ fn scanEntry(
                             }
                         },
                         .symbol => |name| {
+                            try appendUniqueName(&call_symbols, arena, name);
                             if (symbolIndex(by_symbol, name)) |target| {
                                 try appendUnique(&callees, arena, entries[target].function);
                             } else {
@@ -243,6 +371,7 @@ fn scanEntry(
     }
 
     entry.direct_callees = try callees.toOwnedSlice(arena);
+    entry.call_symbols = try call_symbols.toOwnedSlice(arena);
     if (func.linkage == .available or func.entry == null or func.blocks.items.len == 0) {
         entry.bodyless = true;
         entry.local_effects = Effects.unknown();

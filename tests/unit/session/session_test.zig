@@ -270,3 +270,181 @@ test "session executor honors cancellation and memory rejection" {
     for (rejected_set.modules) |module| try rejected.addModule(module);
     try std.testing.expectError(error.ResourceLimit, rejected.execute(.{}));
 }
+
+const caller_source =
+    \\func @caller(%x: i64) -> i64 {
+    \\entry:
+    \\  %v = call.i64 @leaf(%x)
+    \\  ret %v
+    \\}
+    \\
+;
+
+const leaf_add_one_source =
+    \\func @leaf(%x: i64) -> i64 {
+    \\entry:
+    \\  %one = const.i64 1
+    \\  %value = add.i64 %x, %one
+    \\  ret %value
+    \\}
+    \\
+;
+
+const leaf_add_two_source =
+    \\func @leaf(%x: i64) -> i64 {
+    \\entry:
+    \\  %two = const.i64 2
+    \\  %value = add.i64 %x, %two
+    \\  ret %value
+    \\}
+    \\
+;
+
+const leaf_trap_source =
+    \\func @leaf(%x: i64) -> i64 {
+    \\entry:
+    \\  %value = sdiv.i64 %x, %x
+    \\  ret %value
+    \\}
+    \\
+;
+
+const IncrementalSet = struct {
+    contexts: [2]ir.Context = undefined,
+    modules: [2]*ir.Module = undefined,
+
+    fn init(self: *IncrementalSet, sources: []const []const u8) !void {
+        std.debug.assert(sources.len == 2);
+        self.contexts[0] = try ir.Context.init(std.heap.c_allocator);
+        errdefer self.contexts[0].deinit();
+        self.contexts[1] = try ir.Context.init(std.heap.c_allocator);
+        errdefer self.contexts[1].deinit();
+        for (sources, 0..) |source, index| {
+            self.modules[index] = try text.parseModule(std.heap.c_allocator, &self.contexts[index], source);
+            try verifier.verifyModule(std.heap.c_allocator, self.modules[index]);
+        }
+    }
+
+    fn deinit(self: *IncrementalSet) void {
+        self.contexts[1].deinit();
+        self.contexts[0].deinit();
+    }
+};
+
+test "session incremental execution reuses modules whose consumed summaries stay green" {
+    const options = session_mod.ExecuteOptions{ .compile_options = .{ .opt_level = 1 } };
+
+    var old_set = IncrementalSet{};
+    try old_set.init(&.{ caller_source, leaf_add_one_source });
+    defer old_set.deinit();
+    var old_session = session_mod.Session.init(std.heap.c_allocator, .{
+        .max_workers = 2,
+        .max_batch_instructions = 100_000,
+        .max_memory_bytes = 16 * 1024 * 1024,
+    });
+    defer old_session.deinit();
+    for (old_set.modules) |module| try old_session.addModule(module);
+    var old_manifest = try old_session.manifest(options);
+    defer old_manifest.deinit();
+    var old_result = try old_session.execute(options);
+    defer old_result.deinit();
+    try std.testing.expectEqual(@as(usize, 2), old_result.compiled_modules);
+
+    var changed_set = IncrementalSet{};
+    try changed_set.init(&.{ caller_source, leaf_add_two_source });
+    defer changed_set.deinit();
+    var changed_session = session_mod.Session.init(std.heap.c_allocator, .{
+        .max_workers = 2,
+        .max_batch_instructions = 100_000,
+        .max_memory_bytes = 16 * 1024 * 1024,
+    });
+    defer changed_session.deinit();
+    for (changed_set.modules) |module| try changed_session.addModule(module);
+
+    var changes = try changed_session.invalidate(&old_manifest, options);
+    defer changes.deinit();
+    try std.testing.expect(!changes.moduleInvalid(0));
+    try std.testing.expect(changes.moduleInvalid(1));
+    try std.testing.expectEqual(@as(usize, 1), changes.invalid_modules);
+
+    var incremental = try changed_session.executeIncremental(options, &old_manifest, old_result.outputs);
+    defer incremental.deinit();
+    try std.testing.expectEqual(@as(usize, 1), incremental.compiled_modules);
+    try std.testing.expectEqual(@as(usize, 1), incremental.reused_modules);
+    try std.testing.expectEqualSlices(u8, old_result.outputs[0].bytes, incremental.outputs[0].bytes);
+
+    var clean_set = IncrementalSet{};
+    try clean_set.init(&.{ caller_source, leaf_add_two_source });
+    defer clean_set.deinit();
+    var clean_session = session_mod.Session.init(std.heap.c_allocator, .{
+        .max_workers = 2,
+        .max_batch_instructions = 100_000,
+        .max_memory_bytes = 16 * 1024 * 1024,
+    });
+    defer clean_session.deinit();
+    for (clean_set.modules) |module| try clean_session.addModule(module);
+    var clean = try clean_session.execute(options);
+    defer clean.deinit();
+    for (incremental.outputs, clean.outputs) |incremental_output, clean_output| {
+        try std.testing.expectEqual(incremental_output.module_index, clean_output.module_index);
+        try std.testing.expectEqualSlices(u8, incremental_output.bytes, clean_output.bytes);
+    }
+
+    var semantic_set = IncrementalSet{};
+    try semantic_set.init(&.{ caller_source, leaf_trap_source });
+    defer semantic_set.deinit();
+    var semantic_session = session_mod.Session.init(std.heap.c_allocator, .{
+        .max_workers = 2,
+        .max_batch_instructions = 100_000,
+        .max_memory_bytes = 16 * 1024 * 1024,
+    });
+    defer semantic_session.deinit();
+    for (semantic_set.modules) |module| try semantic_session.addModule(module);
+    var semantic_changes = try semantic_session.invalidate(&old_manifest, options);
+    defer semantic_changes.deinit();
+    try std.testing.expect(semantic_changes.moduleInvalid(0));
+    try std.testing.expect(semantic_changes.moduleInvalid(1));
+    var semantic = try semantic_session.executeIncremental(options, &old_manifest, old_result.outputs);
+    defer semantic.deinit();
+    try std.testing.expectEqual(@as(usize, 2), semantic.compiled_modules);
+    try std.testing.expectEqual(@as(usize, 0), semantic.reused_modules);
+}
+
+test "session incremental execution invalidates every module when target options change" {
+    const first_options = session_mod.ExecuteOptions{ .compile_options = .{ .opt_level = 0 } };
+    const second_options = session_mod.ExecuteOptions{ .compile_options = .{ .opt_level = 2 } };
+
+    var set = IncrementalSet{};
+    try set.init(&.{ caller_source, leaf_add_one_source });
+    defer set.deinit();
+    var first_session = session_mod.Session.init(std.heap.c_allocator, .{
+        .max_workers = 2,
+        .max_batch_instructions = 100_000,
+        .max_memory_bytes = 16 * 1024 * 1024,
+    });
+    defer first_session.deinit();
+    for (set.modules) |module| try first_session.addModule(module);
+    var first_manifest = try first_session.manifest(first_options);
+    defer first_manifest.deinit();
+    var first_result = try first_session.execute(first_options);
+    defer first_result.deinit();
+
+    var second_set = IncrementalSet{};
+    try second_set.init(&.{ caller_source, leaf_add_one_source });
+    defer second_set.deinit();
+    var second_session = session_mod.Session.init(std.heap.c_allocator, .{
+        .max_workers = 2,
+        .max_batch_instructions = 100_000,
+        .max_memory_bytes = 16 * 1024 * 1024,
+    });
+    defer second_session.deinit();
+    for (second_set.modules) |module| try second_session.addModule(module);
+    var changes = try second_session.invalidate(&first_manifest, second_options);
+    defer changes.deinit();
+    try std.testing.expect(changes.environment_changed);
+    try std.testing.expectEqual(@as(usize, 2), changes.invalid_modules);
+    var result = try second_session.executeIncremental(second_options, &first_manifest, first_result.outputs);
+    defer result.deinit();
+    try std.testing.expectEqual(@as(usize, 2), result.compiled_modules);
+    try std.testing.expectEqual(@as(usize, 0), result.reused_modules);
+}

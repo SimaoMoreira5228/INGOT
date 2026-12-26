@@ -41,7 +41,7 @@ fn statusFromSessionError(err: session_mod.Error) Status {
         error.OutOfMemory => .out_of_memory,
         error.ResourceLimit => .resource_limit,
         error.Cancelled => .cancelled,
-        error.CompileFailed => .compile,
+        error.CompileFailed, error.ManifestFailed => .compile,
         error.AlreadyExecuted => .invalid_argument,
     };
 }

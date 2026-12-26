@@ -416,6 +416,12 @@ pub const Visibility = enum(u8) {
     protected,
 };
 
+pub const TargetContract = struct {
+    semantic_contract: []const u8 = "ingot-semantics-v1",
+    arch: TargetArch,
+    object_format: []const u8,
+};
+
 // NOTE: each relocation fills one pointer sized field of the initializer with a symbol's address.
 pub const GlobalReloc = struct {
     offset: u32,
@@ -456,6 +462,7 @@ pub const Module = struct {
     functions: std.ArrayList(*Function) = .empty,
     globals: std.ArrayList(*Global) = .empty,
     callconvs: std.ArrayList(*CallConvDesc) = .empty,
+    target_contract: ?TargetContract = null,
     // NOTE: lowering rewrites signatures, so afterwards only the same x86_64 ABI can be compiled.
     lowered_for_windows: ?bool = null,
     layouts: std.ArrayList(*const StructLayout) = .empty,
