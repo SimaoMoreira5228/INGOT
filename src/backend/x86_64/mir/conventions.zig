@@ -352,6 +352,8 @@ fn loadArguments(ctx: anytype, inst: mir.Inst, target: abi.Convention) !void {
             int_index = position;
             float_index = position;
         }
+        // NOTE: custom conventions describe scalar registers only.
+        if (ctx.func.vregs[arg].ty.kind == .vector) return error.Unsupported;
         if (ctx.func.vregs[arg].ty.kind == .float) {
             if (float_index >= target.fp_args.len) return error.Unsupported;
             const xmm = target.fp_args[float_index];

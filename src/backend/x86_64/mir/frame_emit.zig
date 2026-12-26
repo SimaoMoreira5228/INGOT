@@ -180,6 +180,12 @@ pub fn emitRet(ctx: anytype, inst: mir.Inst) !void {
                 keep_fprs |= hardening.registerBit(float_count);
                 float_count += 1;
             },
+            .vector => {
+                if (float_count >= 1) return error.Unsupported;
+                try ctx.loadVector(value, float_count);
+                keep_fprs |= hardening.registerBit(float_count);
+                float_count += 1;
+            },
             .int, .ptr, .ref => {
                 if (int_count >= int_return_regs.len) return error.Unsupported;
                 try ctx.loadRaw(value, int_return_regs[int_count]);

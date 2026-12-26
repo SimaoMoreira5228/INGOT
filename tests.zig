@@ -72,6 +72,7 @@ test {
     _ = @import("tests/unit/jit/jit_dynamic_stack_test.zig");
     _ = @import("tests/unit/jit/jit_shared_condition_test.zig");
     _ = @import("tests/unit/jit/jit_struct_test.zig");
+    _ = @import("tests/unit/jit/jit_vector_test.zig");
     _ = @import("tests/unit/jit/jit_checked_test.zig");
     _ = @import("tests/unit/jit/jit_float_test.zig");
     _ = @import("tests/unit/jit/jit_gc_test.zig");

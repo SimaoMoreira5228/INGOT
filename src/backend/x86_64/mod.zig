@@ -6,6 +6,7 @@ const ir = @import("../../ir/mod.zig");
 const types = @import("../../ir/types.zig");
 const verifier = @import("../../ir/verifier.zig");
 const opt = @import("../../opt/mod.zig");
+const vector_scalarize = @import("../../opt/legalize/vector_scalarize.zig");
 const legalize = @import("../../opt/legalize/mod.zig");
 const encode = @import("x86_64_gen");
 const ct = @import("types.zig");
@@ -82,6 +83,7 @@ pub fn compileModuleWithFunctionOptions(
     } else if (options.opt_level > 0) {
         try opt.optimizeModuleWithVecUnit(gpa, module, options.opt_level, targetVecUnit());
     }
+    _ = try vector_scalarize.run(gpa, module);
     _ = try legalize.legalizeModule(gpa, module, .{
         .legal_widths = mir_config.lower_config.int_widths,
         .arch = .x86_64,

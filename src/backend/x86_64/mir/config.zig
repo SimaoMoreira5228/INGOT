@@ -267,6 +267,7 @@ pub const lower_config = mir_lower.LowerConfig{
     .tail_calls = true,
     .custom_conventions = true,
     .win64_convention = true,
+    .c_vectors = true,
 };
 
 pub const opt_config = mir_opt.Config{

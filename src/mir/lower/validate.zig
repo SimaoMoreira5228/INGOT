@@ -21,6 +21,8 @@ pub const LowerConfig = struct {
     vector_gate: ?VectorGate = null,
     custom_conventions: bool = false,
     win64_convention: bool = false,
+    // NOTE: whether the C convention passes and returns vectors in vector registers.
+    c_vectors: bool = false,
     tail_calls: bool = false,
 };
 
@@ -106,10 +108,20 @@ pub fn callArgsSupported(args: []const *Value, config: *const LowerConfig) bool 
         const mt = mirTypeOf(arg.ty, config) orelse return false;
         switch (mt.kind) {
             .float, .int, .ptr, .ref => {},
+            .vector => if (!config.c_vectors) return false,
             else => return false,
         }
     }
     return true;
+}
+
+// NOTE: a vector in a signature has to fit one vector register.
+fn cVector(ty: *const Type, cc: ir.CallingConvention, config: *const LowerConfig) bool {
+    if (cc != .c or !config.c_vectors) return false;
+    const mt = mirTypeOf(ty, config) orelse return false;
+    if (mt.kind != .vector) return false;
+    const bits = ty.totalBits();
+    return bits == 64 or bits == 128;
 }
 
 fn vectorOpSupported(op: ir.Op, ty: *const Type, config: *const LowerConfig) bool {
@@ -128,7 +140,8 @@ pub fn valueSupported(v: *const Value, config: *const LowerConfig) bool {
         .stack_restore => return v.operands.len == 1 and v.operands[0].ty.isPtr(),
         .param => {
             if (scalarTypeSupported(v.ty, config)) return true;
-            if (v.block == null) return false;
+            // NOTE: `supports` decides which function parameters may be vectors.
+            if (v.block == null) return cVector(v.ty, .c, config);
             if (!vectorElemSupported(v.ty, config, false) and !vectorElemSupported(v.ty, config, true)) return false;
             return true;
         },
@@ -377,7 +390,8 @@ pub fn valueSupported(v: *const Value, config: *const LowerConfig) bool {
                 }
             } else {
                 if (mirTypeOf(v.ty, config) == null) return false;
-                const vector_result = v.ty.isVector() and info.cc == .win64;
+                const vector_result = v.ty.isVector() and
+                    (info.cc == .win64 or (info.cc == .c and config.c_vectors));
                 if (!v.ty.isVoid() and !vector_result and !scalarTypeSupported(v.ty, config)) return false;
             }
             const args: []const *Value = switch (info.callee) {
@@ -511,8 +525,7 @@ pub fn supports(func: *const Function, config: *const LowerConfig) bool {
         }
     } else {
         if (mirTypeOf(func.ret_type, config) == null) return false;
-        // NOTE: only `win64` returns a vector so far.
-        if (func.ret_type.isVector() and func.cc != .win64) return false;
+        if (func.ret_type.isVector() and func.cc != .win64 and !cVector(func.ret_type, func.cc, config)) return false;
     }
     if (func.entry == null) return false;
     if (func.next_block_id == 0) return false;
@@ -520,10 +533,14 @@ pub fn supports(func: *const Function, config: *const LowerConfig) bool {
     if (func.params.items.len > max_scalar_args) return false;
     for (func.params.items) |param| {
         if (param.op != .param or param.block != null) return false;
-        if (!scalarTypeSupported(param.ty, config)) return false;
-        switch (param.ty.kind) {
-            .float, .int, .ptr, .ref => {},
-            else => return false,
+        if (param.ty.isVector()) {
+            if (!cVector(param.ty, func.cc, config)) return false;
+        } else {
+            if (!scalarTypeSupported(param.ty, config)) return false;
+            switch (param.ty.kind) {
+                .float, .int, .ptr, .ref => {},
+                else => return false,
+            }
         }
     }
 

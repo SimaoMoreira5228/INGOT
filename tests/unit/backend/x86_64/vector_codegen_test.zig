@@ -131,9 +131,9 @@ test "x86 mir supports local fixed vectors and rejects unsupported vector forms"
     try std.testing.expect(mir_codegen.supports(module.findFunction("vec_mem_local").?));
     try std.testing.expect(mir_codegen.supports(module.findFunction("vec_v2_local").?));
 
-    try std.testing.expect(!mir_codegen.supports(module.findFunction("vec_param").?));
-    try std.testing.expect(!mir_codegen.supports(module.findFunction("vec_ret").?));
-    try std.testing.expect(!mir_codegen.supports(module.findFunction("vec_caller").?));
+    try std.testing.expect(mir_codegen.supports(module.findFunction("vec_param").?));
+    try std.testing.expect(mir_codegen.supports(module.findFunction("vec_ret").?));
+    try std.testing.expect(mir_codegen.supports(module.findFunction("vec_caller").?));
     try std.testing.expect(!mir_codegen.supports(module.findFunction("vec_udiv").?));
     try std.testing.expect(!mir_codegen.supports(module.findFunction("vec_icmp").?));
     try std.testing.expect(!mir_codegen.supports(module.findFunction("vec_select").?));
@@ -148,51 +148,19 @@ test "x86 mir supports local fixed vectors and rejects unsupported vector forms"
 
 test "x86 vector signatures and unsupported ops fail compilation cleanly" {
     try expectCompileUnsupported(
-        \\func @f(%a: v4xi32) -> i32 {
+        \\func @f(%a: v8xi32) -> i32 {
         \\  entry:
         \\    %x = extract.0 %a
         \\    ret %x
         \\}
     );
+    // NOTE: a comparison result has no register form, so it cannot leave the function.
     try expectCompileUnsupported(
-        \\func @f(%x: i32) -> v4xi32 {
+        \\func @f(%a: v4xi32, %p: ptr) -> void {
         \\  entry:
-        \\    %a = splat.v4xi32 %x
-        \\    ret %a
-        \\}
-    );
-    try expectCompileUnsupported(
-        \\func @callee(%a: v4xi32) -> i32 {
-        \\  entry:
-        \\    %x = extract.0 %a
-        \\    ret %x
-        \\}
-        \\func @caller(%p: ptr) -> i32 {
-        \\  entry:
-        \\    %a = load.v4xi32 %p, align 4
-        \\    %r = call.i32 @callee(%a)
-        \\    ret %r
-        \\}
-    );
-    try expectCompileUnsupported(
-        \\func @f(%x: i32) -> i32 {
-        \\  entry:
-        \\    %a = splat.v4xi32 %x
-        \\    %b = splat.v4xi32 %x
-        \\    %r = udiv.v4xi32 %a, %b
-        \\    %lane = extract.0 %r
-        \\    ret %lane
-        \\}
-    );
-    try expectCompileUnsupported(
-        \\func @f(%x: i32) -> i32 {
-        \\  entry:
-        \\    %a = splat.v4xi32 %x
-        \\    %b = splat.v4xi32 %x
-        \\    %c = icmp.slt.v4xi32 %a, %b
-        \\    %r = select %c, %a, %b
-        \\    %lane = extract.0 %r
-        \\    ret %lane
+        \\    %c = icmp.eq.v4xi32 %a, %a
+        \\    store.v4xi1 %p, %c
+        \\    ret
         \\}
     );
     try expectCompileUnsupported(

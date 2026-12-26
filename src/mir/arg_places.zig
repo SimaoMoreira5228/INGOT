@@ -48,6 +48,21 @@ pub const Assigner = struct {
         self.stack_used += 1;
         return .{ .stack = self.stack_used - 1 };
     }
+
+    // NOTE: a vector takes one vector register, or two slots of the stack aligned to 16 bytes.
+    pub fn nextVector(self: *Assigner) Place {
+        if (self.float_used < self.float_registers) {
+            self.float_used += 1;
+            return .{ .fpr = self.float_used - 1 };
+        }
+        self.stack_used = std.mem.alignForward(usize, self.stack_used, 2) + 2;
+        return .{ .stack = self.stack_used - 2 };
+    }
+
+    pub fn nextFor(self: *Assigner, kind: mir.TypeKind, mark: ir.ArgPlace) Place {
+        if (kind == .vector) return self.nextVector();
+        return self.next(kind == .float, mark);
+    }
 };
 
 pub fn markOf(marks: []const ir.ArgPlace, index: usize) ir.ArgPlace {
@@ -57,7 +72,7 @@ pub fn markOf(marks: []const ir.ArgPlace, index: usize) ir.ArgPlace {
 fn stackCount(func: *const mir.Function, vregs: []const mir.VReg, marks: []const ir.ArgPlace, config: *const target.Config) usize {
     var assigner = Assigner.init(config);
     for (vregs, 0..) |vreg, i| {
-        _ = assigner.next(func.vregs[vreg].ty.kind == .float, markOf(marks, i));
+        _ = assigner.nextFor(func.vregs[vreg].ty.kind, markOf(marks, i));
     }
     return assigner.stack_used;
 }

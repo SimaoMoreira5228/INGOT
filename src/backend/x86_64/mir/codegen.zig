@@ -454,7 +454,7 @@ pub const Emitter = struct {
             if (arg >= func.vregs.len) return null;
             const ty = func.vregs[arg].ty;
             switch (ty.kind) {
-                .float => {},
+                .float, .vector => {},
                 .int, .ptr, .ref => {
                     if (arg == vreg) return int_index;
                     int_index += 1;
