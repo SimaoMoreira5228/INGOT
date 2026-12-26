@@ -346,6 +346,12 @@ int main(void) {
     assert(ig_global_set_section(constructor_slot, ".symtab") == IG_ERROR_UNSUPPORTED);
     assert(ig_global_set_section(constructor_slot, NULL) == IG_ERROR_INVALID_ARGUMENT);
     assert(ig_global_set_section(constructor_slot, ".init_array") == IG_OK);
+    assert(ig_module_add_symbol_alias(section_mod, "marker_again", "marker", IG_LINKAGE_WEAK,
+                                      IG_VISIBILITY_HIDDEN) == IG_OK);
+    assert(ig_module_add_symbol_alias(section_mod, "marker_again", "marker", IG_LINKAGE_EXPORTED,
+                                      IG_VISIBILITY_DEFAULT) == IG_ERROR_INVALID_ARGUMENT);
+    assert(ig_module_add_symbol_alias(section_mod, "self", "self", IG_LINKAGE_EXPORTED,
+                                      IG_VISIBILITY_DEFAULT) == IG_ERROR_INVALID_ARGUMENT);
     assert(ig_global_set_initializer(constructor_slot, slot_bytes, sizeof slot_bytes) == IG_OK);
     assert(ig_global_add_reloc(constructor_slot, 0, "marker", 0) == IG_OK);
     assert(ig_module_verify(section_mod) == IG_OK);

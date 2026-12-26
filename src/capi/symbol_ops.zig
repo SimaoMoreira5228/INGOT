@@ -122,3 +122,24 @@ pub export fn ig_global_set_visibility(global: ?*ir.Global, visibility: Visibili
     target.visibility = visibility.toIr() orelse return .invalid_argument;
     return .ok;
 }
+
+pub export fn ig_module_add_symbol_alias(
+    module: ?*ir.Module,
+    name: ?[*:0]const u8,
+    target: ?[*:0]const u8,
+    linkage: Linkage,
+    visibility: Visibility,
+) Status {
+    const m = module orelse return .invalid_argument;
+    const alias = ir.symbol_alias.SymbolAlias{
+        .name = std.mem.span(name orelse return .invalid_argument),
+        .target = std.mem.span(target orelse return .invalid_argument),
+        .linkage = linkage.toIr() orelse return .invalid_argument,
+        .visibility = visibility.toIr() orelse return .invalid_argument,
+    };
+    ir.symbol_alias.add(m, alias) catch |err| return switch (err) {
+        error.OutOfMemory => .out_of_memory,
+        else => .invalid_argument,
+    };
+    return .ok;
+}

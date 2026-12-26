@@ -197,6 +197,14 @@ IG_API ig_status ig_global_set_visibility(ig_global *global, ig_visibility visib
 IG_API ig_status ig_func_set_linkage(ig_func *func, ig_linkage linkage);
 IG_API ig_status ig_global_set_linkage(ig_global *global, ig_linkage linkage);
 IG_API ig_status ig_global_set_section(ig_global *global, const char *section);
+/* NOTE: A second symbol for a function or global this module defines. The target is named, so it may be
+   added after the alias; ig_module_verify rejects an alias left without a definition. ELF only. */
+IG_API ig_status ig_module_add_symbol_alias(
+    ig_module *module,
+    const char *name,
+    const char *target,
+    ig_linkage linkage,
+    ig_visibility visibility);
 IG_API ig_status ig_global_set_initializer(ig_global *global, const void *bytes, size_t len);
 IG_API ig_status ig_global_add_reloc(ig_global *global, uint32_t offset, const char *symbol, int64_t addend);
 IG_API ig_status ig_global_set_const(ig_global *global, int is_const);

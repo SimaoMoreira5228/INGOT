@@ -527,6 +527,80 @@ test "a global cannot take a section the object writer owns" {
     );
 }
 
+test "symbol aliases share the section and value of their definition" {
+    var ctx = try ir.Context.init(std.testing.allocator);
+    defer ctx.deinit();
+    const module = try ir_text.parseModule(std.testing.allocator, &ctx,
+        \\module @aliased {
+        \\  local func @real() -> i64 {
+        \\  entry:
+        \\    %v = const.i64 7
+        \\    ret %v
+        \\  }
+        \\  local global @storage: i64 = 3, align 8
+        \\  symbol_alias @again = @other
+        \\  symbol_alias @other = @real
+        \\  weak hidden symbol_alias @value = @storage
+        \\}
+    );
+    const text = try ir_text.printModule(std.testing.allocator, module);
+    defer std.testing.allocator.free(text);
+    try std.testing.expect(std.mem.indexOf(u8, text, "weak hidden symbol_alias @value = @storage") != null);
+
+    const encoded = try binary.encodeModule(std.testing.allocator, module);
+    defer std.testing.allocator.free(encoded);
+    var binary_ctx = try ir.Context.init(std.testing.allocator);
+    defer binary_ctx.deinit();
+    const decoded = try binary.decodeModule(std.testing.allocator, &binary_ctx, encoded);
+    try std.testing.expectEqualStrings("real", decoded.symbol_aliases.get("other").?.target);
+
+    const object = try @import("../../../src/emit/mod.zig").emitObjectBytes(std.testing.allocator, decoded, .{});
+    defer std.testing.allocator.free(object);
+    const shoff: usize = @intCast(readU64(object, 40));
+    var symtab: ?ParsedSection = null;
+    for (1..readU16(object, 60)) |index| {
+        if (std.mem.eql(u8, sectionName(object, shoff, 8, index), ".symtab")) {
+            symtab = parseSection(object, shoff, index);
+        }
+    }
+    const table = symtab orelse return error.TestUnexpectedResult;
+    const strings = parseSection(object, shoff, table.link);
+    const names = object[@intCast(strings.offset)..][0..@intCast(strings.size)];
+
+    var real: ?[]const u8 = null;
+    var again: ?[]const u8 = null;
+    var storage: ?[]const u8 = null;
+    var value: ?[]const u8 = null;
+    var offset: usize = @intCast(table.offset);
+    while (offset < table.offset + table.size) : (offset += 24) {
+        const entry = object[offset..][0..24];
+        const name = std.mem.sliceTo(names[std.mem.readInt(u32, entry[0..4], .little)..], 0);
+        if (std.mem.eql(u8, name, "real")) real = entry;
+        if (std.mem.eql(u8, name, "again")) again = entry;
+        if (std.mem.eql(u8, name, "storage")) storage = entry;
+        if (std.mem.eql(u8, name, "value")) value = entry;
+    }
+    try std.testing.expectEqualSlices(u8, real.?[6..], again.?[6..]);
+    try std.testing.expectEqualSlices(u8, storage.?[6..], value.?[6..]);
+    try std.testing.expectEqual(@as(u8, 0x12), again.?[4]);
+    try std.testing.expectEqual(@as(u8, 0x21), value.?[4]);
+    try std.testing.expectEqual(@as(u8, 2), value.?[5]);
+}
+
+test "an alias needs a definition and a name of its own" {
+    const cases = [_]struct { []const u8, anyerror }{
+        .{ "symbol_alias @a = @missing\n", error.InvalidSymbolAlias },
+        .{ "extern @e: i64\nsymbol_alias @a = @e\n", error.InvalidSymbolAlias },
+        .{ "symbol_alias @a = @b\nsymbol_alias @b = @a\n", error.InvalidSymbolAlias },
+        .{ "global @g: i64 = 0\nglobal @a: i64 = 0\nsymbol_alias @a = @g\n", error.DuplicateSymbol },
+    };
+    for (cases) |entry| {
+        var ctx = try ir.Context.init(std.testing.allocator);
+        defer ctx.deinit();
+        try std.testing.expectError(entry[1], ir_text.parseModule(std.testing.allocator, &ctx, entry[0]));
+    }
+}
+
 test "extern weak globals pass IR verification" {
     var ctx = try ir.Context.init(std.testing.allocator);
     defer ctx.deinit();

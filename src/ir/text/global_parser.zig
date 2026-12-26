@@ -67,6 +67,16 @@ pub fn parseGlobal(self: *Parser, is_extern: bool, is_const: bool) Error!void {
     global.init = init;
 }
 
+pub fn parseSymbolAlias(self: *Parser) Error!void {
+    const name = try self.expect(.global);
+    _ = try self.expect(.equal);
+    const target = try self.expect(.global);
+    ir.symbol_alias.add(self.module, .{ .name = name.text, .target = target.text }) catch |err| return switch (err) {
+        error.OutOfMemory => error.OutOfMemory,
+        else => error.InvalidGlobal,
+    };
+}
+
 pub fn parseGlobalReloc(self: *Parser, global: *ir.Global) Error!void {
     _ = try self.expect(.lparen);
     const offset_tok = try self.expect(.int);

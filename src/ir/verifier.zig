@@ -17,6 +17,8 @@ const Module = ir.Module;
 const Type = types.Type;
 
 pub const Error = error{
+    DuplicateSymbol,
+    InvalidSymbolAlias,
     MissingEntry,
     MissingTerminator,
     InstructionAfterTerminator,
@@ -83,6 +85,8 @@ pub fn verifyModule(gpa: std.mem.Allocator, module: *Module) Error!void {
         if (seen_funcs.contains(f.name)) return error.DuplicateFunction;
         try seen_funcs.put(f.name, {});
     }
+
+    try ir.symbol_alias.verify(module);
 
     var seen_globals = std.StringHashMap(void).init(gpa);
     defer seen_globals.deinit();

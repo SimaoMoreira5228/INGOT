@@ -104,6 +104,7 @@ test {
     _ = @import("tests/unit/opt/mem/memory_cfg_test.zig");
     _ = @import("tests/unit/opt/mem/memory_pre_test.zig");
     _ = @import("tests/unit/opt/mem/memory_test.zig");
+    _ = @import("tests/unit/opt/mem/symbol_alias_test.zig");
     _ = @import("tests/unit/opt/opt_test.zig");
     _ = @import("tests/unit/opt/passes/reassociate_test.zig");
     _ = @import("tests/unit/opt/budget_test.zig");

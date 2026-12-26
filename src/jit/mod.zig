@@ -77,6 +77,7 @@ pub const Jit = struct {
     }
 
     fn addModulePosix(self: *Jit, module: *ir.Module, options: CompileOptions) !void {
+        if (module.symbol_aliases.count() > 0) return error.Unsupported;
         try lazy.materializeNeeded(self.gpa, module);
         const compiled = try codegen.compileModule(self.gpa, module, options);
         defer {

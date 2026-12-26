@@ -311,6 +311,8 @@ fn emitCompiledObject(
         }
     }
 
+    if (format != .elf and module.symbol_aliases.count() > 0) return error.Unsupported;
+
     // NOTE: COFF and RDI outputs do not carry stack maps yet.
     return switch (format) {
         .elf => elf.emitElf64ForArchDebugStackmaps(
@@ -321,6 +323,7 @@ fn emitCompiledObject(
             compiled.relocs,
             compiled.data,
             compiled.globals,
+            module.symbol_aliases.values(),
             compiled.traps,
             compiled.debug_lines,
             compiled.source_files,

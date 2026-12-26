@@ -68,6 +68,11 @@ pub fn materializeNeeded(gpa: std.mem.Allocator, module: *Module) !void {
         }
     }
 
+    for (module.symbol_aliases.values()) |alias| {
+        const definition = ir.symbol_alias.resolve(module, alias.target) orelse continue;
+        if (definition == .function) try resolver.mark(definition.function);
+    }
+
     var index: usize = 0;
     while (index < resolver.queue.items.len) : (index += 1) {
         try resolver.scan(resolver.queue.items[index]);

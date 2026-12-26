@@ -384,6 +384,9 @@ fn scanEntry(
 
 fn markAddressTaken(entries: []Entry, modules: []const *ir.Module, by_symbol: *const std.StringHashMapUnmanaged(u32)) void {
     for (modules) |module| {
+        for (module.symbol_aliases.values()) |alias| {
+            if (symbolIndex(by_symbol, alias.target)) |index| entries[index].address_taken = true;
+        }
         for (module.globals.items) |global| {
             if (symbolIndex(by_symbol, global.name)) |index| entries[index].address_taken = true;
             for (global.relocs) |reloc| {

@@ -408,6 +408,8 @@ pub fn hasAbiMarks(func: *const Function) bool {
     return false;
 }
 
+pub const symbol_alias = @import("symbol_alias.zig");
+
 pub const Linkage = enum(u8) {
     exported,
     local,
@@ -473,6 +475,11 @@ pub const Global = struct {
         return false;
     }
 
+    // NOTE: storage that has another name in this module cannot be told apart from it by name.
+    pub fn isSymbolAlias(self: *const Global) bool {
+        return self.module.symbol_aliases.contains(self.name);
+    }
+
     pub fn addReloc(self: *Global, reloc: GlobalReloc) !void {
         const alloc = self.module.ctx.alloc;
         const relocs = try alloc.alloc(GlobalReloc, self.relocs.len + 1);
@@ -500,6 +507,7 @@ pub const Module = struct {
     gc_strategies: std.ArrayList(*gc.Strategy) = .empty,
     func_map: std.StringHashMap(*Function),
     global_map: std.StringHashMap(*Global),
+    symbol_aliases: std.StringArrayHashMapUnmanaged(symbol_alias.SymbolAlias) = .empty,
     callconv_map: std.StringHashMap(*CallConvDesc),
     alias_names: std.ArrayList([]const u8) = .empty,
     alias_parents: std.ArrayList(u32) = .empty,

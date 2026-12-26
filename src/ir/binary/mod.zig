@@ -44,6 +44,7 @@ pub const KeyEncoder = struct {
         try encodeAliases(&writer, module);
         try struct_codec.encodeLayouts(&writer, module, &self.tables.layouts);
         try encodeGlobals(&writer, module);
+        try encodeSymbolAliases(&writer, module);
         try encodeFunctionSignatures(&writer, module, &self.tables);
         self.prefix = try writer.toOwnedSlice();
     }
@@ -115,6 +116,7 @@ pub fn encodeModuleWithContract(
     try encodeAliases(&writer, module);
     try struct_codec.encodeLayouts(&writer, module, &tables.layouts);
     try encodeGlobals(&writer, module);
+    try encodeSymbolAliases(&writer, module);
     try encodeFunctions(&writer, module, &tables);
     try encodeContractSection(&writer, contract);
     try writer.endSection(body_pos);
@@ -294,6 +296,35 @@ fn encodeGlobals(writer: *format.Writer, module: *ir.Module) !void {
     try writer.endSection(section_pos);
 }
 
+fn encodeSymbolAliases(writer: *format.Writer, module: *ir.Module) !void {
+    const section_pos = try writer.beginSection();
+    try writer.writeCount(module.symbol_aliases.count());
+    for (module.symbol_aliases.values()) |alias| {
+        try writer.writeString(alias.name);
+        try writer.writeString(alias.target);
+        try writer.writeU8(@backingInt(alias.linkage));
+        try writer.writeU8(@backingInt(alias.visibility));
+    }
+    try writer.endSection(section_pos);
+}
+
+fn decodeSymbolAliases(reader: *format.Reader, module: *ir.Module) !void {
+    const count = try reader.readCount(10);
+    for (0..count) |_| {
+        const name = try reader.readString();
+        const target = try reader.readString();
+        const linkage = std.enums.fromInt(ir.Linkage, try reader.readU8()) orelse return error.InvalidLinkage;
+        const visibility = std.enums.fromInt(ir.Visibility, try reader.readU8()) orelse
+            return error.InvalidVisibility;
+        try ir.symbol_alias.add(module, .{
+            .name = name,
+            .target = target,
+            .linkage = linkage,
+            .visibility = visibility,
+        });
+    }
+}
+
 fn encodeFunctions(
     writer: *format.Writer,
     module: *ir.Module,
@@ -352,6 +383,10 @@ pub fn decodeModule(
     var globals_reader = try body_reader.readSection();
     try decodeGlobals(&globals_reader, ctx, module);
     try globals_reader.expectEnd();
+
+    var symbol_alias_reader = try body_reader.readSection();
+    try decodeSymbolAliases(&symbol_alias_reader, module);
+    try symbol_alias_reader.expectEnd();
 
     var functions_reader = try body_reader.readSection();
     try decodeFunctions(&functions_reader, module, tmp);

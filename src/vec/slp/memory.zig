@@ -82,7 +82,10 @@ pub fn rootOf(value: *const Value) Root {
     return switch (value.op) {
         .alloca => .{ .kind = .alloca, .id = @intFromPtr(value) },
         .global_addr => switch (value.extra) {
-            .global => |global| .{ .kind = .global, .id = @intFromPtr(global) },
+            .global => |global| .{
+                .kind = if (global.isSymbolAlias()) .unknown else .global,
+                .id = @intFromPtr(global),
+            },
             else => .{ .kind = .unknown, .id = @intFromPtr(value) },
         },
         else => .{ .kind = .unknown, .id = @intFromPtr(value) },

@@ -232,6 +232,10 @@ pub const Parser = struct {
             self.pos += 1;
             return global_parser_mod.parseGlobal(self, true, false);
         }
+        if (eq(tok.text, "symbol_alias")) {
+            self.pos += 1;
+            return global_parser_mod.parseSymbolAlias(self);
+        }
         if (eq(tok.text, "const")) {
             self.pos += 1;
             const keyword = try self.expect(.ident);
@@ -246,12 +250,15 @@ pub const Parser = struct {
         self.pos += 1;
         const function_count = self.module.functions.items.len;
         const global_count = self.module.globals.items.len;
+        const alias_count = self.module.symbol_aliases.count();
         try self.parseTopLevel();
 
         if (self.module.functions.items.len > function_count) {
             self.module.functions.items[function_count].visibility = visibility;
         } else if (self.module.globals.items.len > global_count) {
             self.module.globals.items[global_count].visibility = visibility;
+        } else if (self.module.symbol_aliases.count() > alias_count) {
+            self.module.symbol_aliases.values()[alias_count].visibility = visibility;
         } else {
             return error.UnexpectedToken;
         }
@@ -269,12 +276,15 @@ pub const Parser = struct {
         self.pos += 1;
         const function_count = self.module.functions.items.len;
         const global_count = self.module.globals.items.len;
+        const alias_count = self.module.symbol_aliases.count();
         try self.parseTopLevel();
 
         if (self.module.functions.items.len > function_count) {
             self.module.functions.items[function_count].linkage = linkage;
         } else if (self.module.globals.items.len > global_count) {
             self.module.globals.items[global_count].linkage = linkage;
+        } else if (self.module.symbol_aliases.count() > alias_count) {
+            self.module.symbol_aliases.values()[alias_count].linkage = linkage;
         } else {
             return error.UnexpectedToken;
         }

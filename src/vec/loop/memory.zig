@@ -53,7 +53,10 @@ pub fn classifyRoot(value: *Value) Root {
 
     return switch (current.op) {
         .global_addr => switch (current.extra) {
-            .global => |global| .{ .kind = .global, .id = @intFromPtr(global) },
+            .global => |global| .{
+                .kind = if (global.isSymbolAlias()) .unknown else .global,
+                .id = @intFromPtr(global),
+            },
             else => .{ .kind = .unknown, .id = @intFromPtr(current) },
         },
         .alloca => .{ .kind = .alloca, .id = @intFromPtr(current) },

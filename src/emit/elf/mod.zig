@@ -19,12 +19,14 @@ const Arch = object_types.Arch;
 const FunctionInfo = object_types.FunctionInfo;
 const Reloc = object_types.Reloc;
 const GlobalInfo = object_types.GlobalInfo;
+const SymbolAlias = @import("../../ir/mod.zig").symbol_alias.SymbolAlias;
 const TrapInfo = object_types.TrapInfo;
 const DebugLine = object_types.DebugLine;
 
 pub const Error = error{
     DuplicateSymbol,
     InvalidStackMap,
+    InvalidSymbolAlias,
     OutputTooLarge,
     RelocationArchMismatch,
 } || std.mem.Allocator.Error;
@@ -126,6 +128,7 @@ pub fn emitElf64ForArchDebug(
         relocs,
         data,
         globals,
+        &.{},
         traps,
         debug_lines,
         source_files,
@@ -143,6 +146,7 @@ pub fn emitElf64ForArchDebugStackmaps(
     relocs: []const Reloc,
     data: []const u8,
     globals: []const GlobalInfo,
+    aliases: []const SymbolAlias,
     traps: []const TrapInfo,
     debug_lines: []const DebugLine,
     source_files: []const []const u8,
@@ -282,13 +286,16 @@ pub fn emitElf64ForArchDebugStackmaps(
     }
     var defined = std.StringHashMap(u32).init(arena);
     try appendDefinedSymbols(&symbols, &defined, arena, functions, &split, tdata_section, .locals);
+    const targets = try symbols_mod.aliasTargets(arena, functions, &split, tdata_section, aliases);
+    try symbols_mod.appendAliases(&symbols, &defined, arena, aliases, targets, .locals);
     const first_global_symbol: u32 = @intCast(symbols.items.len);
     try appendDefinedSymbols(&symbols, &defined, arena, functions, &split, tdata_section, .non_locals);
+    try symbols_mod.appendAliases(&symbols, &defined, arena, aliases, targets, .non_locals);
 
     var undefined_symbols = std.StringHashMap(u32).init(arena);
     for (split.globals) |global| {
         if (!global.is_extern or global.linkage != .weak) continue;
-        if (undefined_symbols.contains(global.name)) continue;
+        if (defined.contains(global.name) or undefined_symbols.contains(global.name)) continue;
         if (symbols.items.len >= std.math.maxInt(u32)) return error.OutputTooLarge;
         const index: u32 = @intCast(symbols.items.len);
         try symbols.append(arena, .{

@@ -3,6 +3,8 @@ const ir = @import("../../ir/mod.zig");
 const object_types = @import("../types.zig");
 const elf_sections = @import("sections.zig");
 const data_sections = @import("data_sections.zig");
+const SymbolAlias = ir.symbol_alias.SymbolAlias;
+const GlobalInfo = object_types.GlobalInfo;
 const FunctionInfo = object_types.FunctionInfo;
 const section_index = elf_sections.section_index;
 const elf = @import("mod.zig");
@@ -62,32 +64,95 @@ pub fn appendDefinedSymbols(
 ) !void {
     for (functions) |func| {
         if (func.linkage == .available or (func.linkage == .local) != (pass == .locals)) continue;
-        try appendDefinedSymbol(symbols, defined, arena, .{
-            .name = func.name,
-            .info = symbolInfo(func.linkage, 2),
-            .other = elfVisibility(func.visibility),
-            .shndx = section_index.text,
-            .value = func.offset,
-            .size = func.size,
-        });
+        try appendDefinedSymbol(symbols, defined, arena, functionSymbol(func));
     }
     for (split.globals) |global| {
         if (global.is_extern) continue;
         if ((global.linkage == .local) != (pass == .locals)) continue;
-        var section_ndx: u16 = section_index.data;
-        if (global.thread_local) {
-            section_ndx = tdata_section;
-        } else if (global.section) |name| {
-            section_ndx = split.sectionOf(name) orelse section_index.data;
+        try appendDefinedSymbol(symbols, defined, arena, globalSymbol(global, split, tdata_section));
+    }
+}
+
+fn functionSymbol(func: FunctionInfo) ElfSym {
+    return .{
+        .name = func.name,
+        .info = symbolInfo(func.linkage, 2),
+        .other = elfVisibility(func.visibility),
+        .shndx = section_index.text,
+        .value = func.offset,
+        .size = func.size,
+    };
+}
+
+fn globalSymbol(global: GlobalInfo, split: *const data_sections.Split, tdata_section: u16) ElfSym {
+    var section_ndx: u16 = section_index.data;
+    if (global.thread_local) {
+        section_ndx = tdata_section;
+    } else if (global.section) |name| {
+        section_ndx = split.sectionOf(name) orelse section_index.data;
+    }
+    return .{
+        .name = global.name,
+        .info = symbolInfo(global.linkage, if (global.thread_local) 6 else 1),
+        .other = elfVisibility(global.visibility),
+        .shndx = section_ndx,
+        .value = global.offset,
+        .size = global.size,
+    };
+}
+
+// NOTE: the symbol each alias repeats, found by following the chain to a definition.
+pub fn aliasTargets(
+    arena: std.mem.Allocator,
+    functions: []const FunctionInfo,
+    split: *const data_sections.Split,
+    tdata_section: u16,
+    aliases: []const SymbolAlias,
+) Error![]const ElfSym {
+    if (aliases.len == 0) return &.{};
+
+    var definitions: std.StringHashMapUnmanaged(ElfSym) = .empty;
+    for (functions) |func| {
+        if (func.linkage == .available) continue;
+        try definitions.put(arena, func.name, functionSymbol(func));
+    }
+    for (split.globals) |global| {
+        if (global.is_extern) continue;
+        try definitions.put(arena, global.name, globalSymbol(global, split, tdata_section));
+    }
+    var chain: std.StringHashMapUnmanaged([]const u8) = .empty;
+    for (aliases) |alias| {
+        try chain.put(arena, alias.name, alias.target);
+    }
+
+    const targets = try arena.alloc(ElfSym, aliases.len);
+    for (aliases, targets) |alias, *target| {
+        var name = alias.target;
+        var steps: usize = 0;
+        while (chain.get(name)) |next| : (steps += 1) {
+            if (steps == aliases.len) return error.InvalidSymbolAlias;
+            name = next;
         }
-        try appendDefinedSymbol(symbols, defined, arena, .{
-            .name = global.name,
-            .info = symbolInfo(global.linkage, if (global.thread_local) 6 else 1),
-            .other = elfVisibility(global.visibility),
-            .shndx = section_ndx,
-            .value = global.offset,
-            .size = global.size,
-        });
+        target.* = definitions.get(name) orelse return error.InvalidSymbolAlias;
+    }
+    return targets;
+}
+
+pub fn appendAliases(
+    symbols: *std.ArrayList(ElfSym),
+    defined: *std.StringHashMap(u32),
+    arena: std.mem.Allocator,
+    aliases: []const SymbolAlias,
+    targets: []const ElfSym,
+    pass: SymbolPass,
+) !void {
+    for (aliases, targets) |alias, target| {
+        if ((alias.linkage == .local) != (pass == .locals)) continue;
+        var symbol = target;
+        symbol.name = alias.name;
+        symbol.info = symbolInfo(alias.linkage, target.info & 0x0f);
+        symbol.other = elfVisibility(alias.visibility);
+        try appendDefinedSymbol(symbols, defined, arena, symbol);
     }
 }
 

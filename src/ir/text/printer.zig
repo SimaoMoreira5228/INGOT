@@ -139,6 +139,12 @@ pub const Printer = struct {
         for (self.module.globals.items) |global| {
             try self.writeGlobal(global, indent);
         }
+        for (self.module.symbol_aliases.values()) |alias| {
+            try self.writeSpaces(indent);
+            try self.writeLinkage(alias.linkage);
+            try self.writeVisibility(alias.visibility);
+            try self.print("symbol_alias @{s} = @{s}\n", .{ alias.name, alias.target });
+        }
 
         if (wrapped) try self.write("}\n");
     }
