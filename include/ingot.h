@@ -129,6 +129,13 @@ IG_API ig_context *ig_context_new(void);
 IG_API void ig_context_free(ig_context *ctx);
 
 IG_API ig_module *ig_module_new(ig_context *ctx, const char *name);
+typedef ig_status (*ig_body_materialize_fn)(void *user_data, ig_func *func);
+IG_API ig_status ig_module_set_body_provider(
+    ig_module *module,
+    ig_body_materialize_fn materialize,
+    void *user_data
+);
+IG_API ig_status ig_func_set_lazy(ig_func *func, int lazy);
 IG_API ig_func *ig_func_new(
     ig_module *module,
     const char *name,

@@ -51,6 +51,7 @@ pub const Error = error{
     InvalidSafepoint,
     UndefinedGcStrategy,
     InvalidLinkage,
+    InvalidLazy,
     InvalidBarrier,
     InvalidAliasClass,
     OutOfMemory,
@@ -159,6 +160,11 @@ pub fn verifyFunction(gpa: std.mem.Allocator, func: *Function) Error!void {
         if (p.param_index != i) return error.InvalidParam;
         if (p.ty.isVoid() or p.ty.isTuple()) return error.InvalidFunctionType;
         try verifySourceLoc(func.module, p);
+    }
+
+    if (func.lazy) {
+        if (func.blocks.items.len != 0 or func.entry != null) return error.InvalidLazy;
+        return;
     }
 
     for (func.blocks.items) |block| {

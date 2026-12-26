@@ -3,6 +3,7 @@ const builtin = @import("builtin");
 const ir = @import("../ir/mod.zig");
 const codegen = @import("../backend/x86_64/mod.zig");
 const debug_info = @import("../emit/dwarf/debug_info.zig");
+const lazy = @import("../ir/lazy.zig");
 
 pub const CompileOptions = codegen.CompileOptions;
 
@@ -76,6 +77,7 @@ pub const Jit = struct {
     }
 
     fn addModulePosix(self: *Jit, module: *ir.Module, options: CompileOptions) !void {
+        try lazy.materializeNeeded(self.gpa, module);
         const compiled = try codegen.compileModule(self.gpa, module, options);
         defer {
             self.gpa.free(compiled.text);

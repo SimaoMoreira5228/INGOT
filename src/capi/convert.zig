@@ -109,6 +109,7 @@ pub fn statusFromError(err: anyerror) Status {
             error.InvalidCall,
             error.InvalidTerminator,
             error.InvalidFunctionType,
+            error.InvalidLazy,
             error.InvalidGlobalType,
             error.DuplicateFunction,
             error.DuplicateGlobal,

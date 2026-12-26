@@ -60,6 +60,7 @@ fn statusFromError(err: anyerror) Status {
     return switch (err) {
         error.OutOfMemory => .out_of_memory,
         error.Unsupported, error.UnsupportedType, error.UnsupportedSignature, error.UnsupportedCall, error.UnsupportedGlobal => .unsupported,
+        error.MissingBodyProvider, error.MissingBody, error.ProviderFailed => .compile,
         error.SymbolNotFound, error.FunctionNotFound => .not_found,
         else => .compile,
     };

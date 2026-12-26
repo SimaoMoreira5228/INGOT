@@ -14,6 +14,105 @@ static int64_t invoke_inc(void *addr) {
     return fn();
 }
 
+typedef struct {
+    ig_type *i64;
+    ig_func *one;
+    ig_func *two;
+    ig_func *dead;
+    int one_calls;
+    int two_calls;
+    int dead_calls;
+} LazyState;
+
+static void build_times_two(ig_func *func, ig_type *i64) {
+    ig_builder *b = ig_builder_new(func);
+    assert(b != NULL);
+    ig_value *x = ig_builder_use(b, ig_builder_param_var(b, 0));
+    ig_value *two = ig_const_int(b, i64, 2);
+    ig_value *product = ig_mul(b, x, two, 0);
+    assert(product != NULL);
+    assert(ig_builder_ret(b, product) == IG_OK);
+}
+
+static void build_plus_one(ig_func *func, ig_type *i64, ig_func *two) {
+    ig_builder *b = ig_builder_new(func);
+    assert(b != NULL);
+    ig_value *x = ig_builder_use(b, ig_builder_param_var(b, 0));
+    ig_value *args[1] = { x };
+    ig_value *inner = ig_call(b, two, args, 1);
+    assert(inner != NULL);
+    ig_value *one = ig_const_int(b, i64, 1);
+    ig_value *sum = ig_add(b, inner, one, 0);
+    assert(sum != NULL);
+    assert(ig_builder_ret(b, sum) == IG_OK);
+}
+
+static ig_status materialize_lazy(void *data, ig_func *func) {
+    LazyState *state = (LazyState *)data;
+    if (func == state->one) {
+        state->one_calls++;
+        build_plus_one(func, state->i64, state->two);
+        return IG_OK;
+    }
+    if (func == state->two) {
+        state->two_calls++;
+        build_times_two(func, state->i64);
+        return IG_OK;
+    }
+    state->dead_calls++;
+    return IG_ERROR_UNSUPPORTED;
+}
+
+static ig_module *build_lazy_module(
+    ig_context *ctx,
+    ig_type *i64,
+    LazyState *state,
+    int lazy,
+    int with_dead
+) {
+    ig_module *m = ig_module_new(ctx, lazy ? "lazy_module" : "eager_module");
+    assert(m != NULL);
+    state->i64 = i64;
+    ig_func *root = ig_func_new(m, "root", IG_CC_C, &i64, 1, i64);
+    ig_func *one = ig_func_new(m, "lazy_one", IG_CC_C, &i64, 1, i64);
+    ig_func *two = ig_func_new(m, "lazy_two", IG_CC_C, &i64, 1, i64);
+    ig_func *dead = with_dead ? ig_func_new(m, "lazy_dead", IG_CC_C, &i64, 1, i64) : NULL;
+    assert(root && one && two && (!with_dead || dead));
+    assert(ig_func_set_linkage(one, IG_LINKAGE_LOCAL) == IG_OK);
+    assert(ig_func_set_linkage(two, IG_LINKAGE_LOCAL) == IG_OK);
+    if (dead) assert(ig_func_set_linkage(dead, IG_LINKAGE_LOCAL) == IG_OK);
+    state->one = one;
+    state->two = two;
+    state->dead = dead;
+
+    ig_builder *b = ig_builder_new(root);
+    assert(b != NULL);
+    ig_value *x = ig_builder_use(b, ig_builder_param_var(b, 0));
+    ig_value *args[1] = { x };
+    ig_value *result = ig_call_symbol(b, "lazy_one", i64, args, 1, IG_CC_C);
+    assert(result != NULL);
+    assert(ig_builder_ret(b, result) == IG_OK);
+
+    if (lazy) {
+        assert(ig_func_set_lazy(one, 1) == IG_OK);
+        assert(ig_func_set_lazy(two, 1) == IG_OK);
+        if (dead) assert(ig_func_set_lazy(dead, 1) == IG_OK);
+        assert(ig_func_set_lazy(root, 1) != IG_OK);
+        assert(ig_module_set_body_provider(m, materialize_lazy, state) == IG_OK);
+    } else {
+        build_plus_one(one, i64, two);
+        build_times_two(two, i64);
+        if (dead) build_times_two(dead, i64);
+    }
+    assert(ig_module_verify(m) == IG_OK);
+    return m;
+}
+
+static int64_t invoke_root(void *addr, int64_t x) {
+    int64_t (*fn)(int64_t) = (int64_t (*)(int64_t))addr;
+    return fn(x);
+}
+
 static void build_atomics(ig_context *ctx, ig_module *m) {
     ig_type *i64 = ig_type_int(ctx, 64);
     ig_func *f = ig_func_new(m, "atomics", IG_CC_C, NULL, 0, i64);
@@ -268,6 +367,36 @@ int main(void) {
     assert(atomics_addr != NULL);
     assert(invoke_inc(atomics_addr) == 5 + 12 + 12 + 40);
 
+    LazyState lazy_state = {0};
+    LazyState eager_state = {0};
+    ig_module *lazy_module = build_lazy_module(ctx, i64, &lazy_state, 1, 1);
+    ig_module *eager_module = build_lazy_module(ctx, i64, &eager_state, 0, 0);
+    uint8_t *lazy_object = NULL;
+    size_t lazy_size = 0;
+    uint8_t *eager_object = NULL;
+    size_t eager_size = 0;
+    assert(ig_compile_object_mem(lazy_module, target, NULL, &lazy_object, &lazy_size) == IG_OK);
+    assert(ig_compile_object_mem(eager_module, target, NULL, &eager_object, &eager_size) == IG_OK);
+    assert(lazy_state.one_calls == 1);
+    assert(lazy_state.two_calls == 1);
+    assert(lazy_state.dead_calls == 0);
+    assert(eager_state.one_calls == 0 && eager_state.two_calls == 0 && eager_state.dead_calls == 0);
+    assert(lazy_size > 64 && lazy_size == eager_size);
+    assert(memcmp(lazy_object, eager_object, lazy_size) == 0);
+    assert(lazy_object[0] == 0x7f && lazy_object[1] == 'E' && lazy_object[2] == 'L' && lazy_object[3] == 'F');
+    assert(ig_module_verify(lazy_module) == IG_OK);
+    ig_free(lazy_object);
+    ig_free(eager_object);
+
+    ig_jit *lazy_jit = ig_jit_new(ctx, target);
+    assert(lazy_jit != NULL);
+    assert(ig_jit_add_module(lazy_jit, lazy_module, NULL) == IG_OK);
+    void *root_addr = ig_jit_lookup(lazy_jit, "root");
+    assert(root_addr != NULL);
+    assert(invoke_root(root_addr, 20) == 41);
+    assert(ig_jit_lookup(lazy_jit, "lazy_dead") == NULL);
+    assert(lazy_state.one_calls == 1 && lazy_state.two_calls == 1 && lazy_state.dead_calls == 0);
+    ig_jit_free(lazy_jit);
     ig_jit_free(jit);
     ig_target_free(target);
     ig_context_free(ctx);

@@ -213,6 +213,11 @@ pub const Block = struct {
     }
 };
 
+pub const BodyProvider = struct {
+    context: *anyopaque,
+    materialize: *const fn (context: *anyopaque, func: *Function) anyerror!void,
+};
+
 pub const Function = struct {
     id: u32,
     module: *Module,
@@ -220,6 +225,7 @@ pub const Function = struct {
     cc: CallingConvention = .c,
     linkage: Linkage = .exported,
     visibility: Visibility = .default,
+    lazy: bool = false,
     gc_strategy: ?[]const u8 = null,
     ret_type: *const Type,
     ret_layout: ?*const StructLayout = null,
@@ -462,6 +468,7 @@ pub const Module = struct {
     functions: std.ArrayList(*Function) = .empty,
     globals: std.ArrayList(*Global) = .empty,
     callconvs: std.ArrayList(*CallConvDesc) = .empty,
+    body_provider: ?BodyProvider = null,
     target_contract: ?TargetContract = null,
     // NOTE: lowering rewrites signatures, so afterwards only the same x86_64 ABI can be compiled.
     lowered_for_windows: ?bool = null,

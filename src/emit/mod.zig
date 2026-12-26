@@ -12,6 +12,7 @@ const object_types = types;
 const dwarf = @import("dwarf/mod.zig");
 const debug_info = dwarf.debug_info;
 const cache_mod = @import("../cache/mod.zig");
+const lazy = @import("../ir/lazy.zig");
 const fragments_mod = @import("fragments.zig");
 
 pub const FragmentCache = fragments_mod.Cache;
@@ -34,6 +35,7 @@ pub const GlobalInfo = object_types.GlobalInfo;
 pub const TrapInfo = object_types.TrapInfo;
 
 pub fn compileModuleToText(gpa: std.mem.Allocator, module: *ir.Module, options: CompileOptions) !CompiledModule {
+    try lazy.materializeNeeded(gpa, module);
     return x86_codegen.compileModule(gpa, module, options);
 }
 
@@ -69,6 +71,7 @@ pub fn compileModuleForArchWithFunctionOptions(
     arch: Arch,
     function_options: FunctionCompileOptions,
 ) !CompiledModule {
+    try lazy.materializeNeeded(gpa, module);
     return switch (arch) {
         .x86_64 => x86_codegen.compileModuleWithFunctionOptions(gpa, module, options, .{
             .fragments = function_options.fragments,
@@ -149,6 +152,7 @@ pub fn emitObjectBytesForArchFormatCached(
     const cache_ptr = cache orelse return emitObjectBytesForArchFormat(gpa, module, options, arch, format);
     try validateTarget(options, arch, format);
     const effective = effectiveOptions(options, format);
+    try lazy.materializeNeeded(gpa, module);
 
     // NOTE: the key is computed before codegen mutates the module; hits leave it untouched.
     const key = try cache_mod.computeObjectKey(gpa, module, effective, arch, format);
@@ -277,6 +281,7 @@ fn emitCompiledObject(
 }
 
 pub fn emitRdiBytes(gpa: std.mem.Allocator, module: *ir.Module, options: CompileOptions) ![]u8 {
+    try lazy.materializeNeeded(gpa, module);
     const compiled = try x86_codegen.compileModule(
         gpa,
         module,
