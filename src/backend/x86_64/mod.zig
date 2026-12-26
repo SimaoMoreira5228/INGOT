@@ -14,6 +14,7 @@ const mir_codegen = mir.codegen;
 const mir_config = mir.config;
 const debug_info = @import("../../emit/dwarf/debug_info.zig");
 const runtime_stackmap = @import("../../runtime/stackmap.zig");
+const fragments_mod = @import("../../emit/fragments.zig");
 const vec_unit = @import("vec_unit");
 
 const Function = ir.Function;
@@ -36,6 +37,15 @@ fn targetVecUnit() ?*const vec_unit.VecUnit {
 }
 
 pub fn compileModule(gpa: std.mem.Allocator, module: *ir.Module, options: CompileOptions) Error!CompiledModule {
+    return compileModuleWithFragments(gpa, module, options, null);
+}
+
+pub fn compileModuleWithFragments(
+    gpa: std.mem.Allocator,
+    module: *ir.Module,
+    options: CompileOptions,
+    fragment_cache: ?*fragments_mod.Cache,
+) Error!CompiledModule {
     try verifier.verifyModule(gpa, module);
     try constant_time.enforce(gpa, module);
     const windows = options.hardening.runtime == .windows;
@@ -83,6 +93,15 @@ pub fn compileModule(gpa: std.mem.Allocator, module: *ir.Module, options: Compil
     }
     defer if (debug_locations.len > 0) debug_info.freeFunctionLocations(gpa, debug_locations);
 
+    const use_fragments = fragment_cache != null and !options.debug_info;
+    var key_builder: fragments_mod.KeyBuilder = undefined;
+    var key_builder_ready = false;
+    if (use_fragments) {
+        try key_builder.init(gpa, module, options);
+        key_builder_ready = true;
+    }
+    defer if (key_builder_ready) key_builder.deinit();
+
     for (module.functions.items, 0..) |func, func_index| {
         _ = arena_state.reset(.free_all);
         const recorder = debug_info.Recorder{
@@ -96,6 +115,19 @@ pub fn compileModule(gpa: std.mem.Allocator, module: *ir.Module, options: Compil
             try functions.append(gpa, .{ .name = func.name, .linkage = .available, .offset = offset, .size = 0 });
             continue;
         }
+        var fragment_key: ?fragments_mod.Key = null;
+        if (key_builder_ready) {
+            const key = try key_builder.compute(func);
+            fragment_key = key;
+            if (fragment_cache.?.get(key)) |fragment| {
+                const info = try appendFragment(gpa, &enc, &relocs, &traps, &stackmap_sites, func, fragment);
+                try functions.append(gpa, info);
+                continue;
+            }
+        }
+        const reloc_start = relocs.items.len;
+        const trap_start = traps.items.len;
+        const site_start = stackmap_sites.items.len;
         const info = try compileFunction(
             gpa,
             arena,
@@ -109,6 +141,35 @@ pub fn compileModule(gpa: std.mem.Allocator, module: *ir.Module, options: Compil
             options.hardening,
             options.pic,
         );
+        if (fragment_key) |key| {
+            const code = enc.code.items[info.offset..][0..info.size];
+            const relative_relocs = try arena.alloc(fragments_mod.Reloc, relocs.items.len - reloc_start);
+            for (relocs.items[reloc_start..], relative_relocs) |reloc, *dest| {
+                dest.* = reloc;
+                dest.offset = std.math.sub(u32, reloc.offset, info.offset) catch return error.OutputTooLarge;
+                if (reloc.anchor) |anchor| {
+                    dest.anchor = std.math.sub(u32, anchor, info.offset) catch return error.OutputTooLarge;
+                }
+            }
+            const relative_traps = try arena.alloc(fragments_mod.TrapInfo, traps.items.len - trap_start);
+            for (traps.items[trap_start..], relative_traps) |trap, *dest| {
+                dest.* = trap;
+                dest.offset = std.math.sub(u32, trap.offset, info.offset) catch return error.OutputTooLarge;
+            }
+            const relative_sites = try arena.alloc(runtime_stackmap.Site, stackmap_sites.items.len - site_start);
+            for (stackmap_sites.items[site_start..], relative_sites) |site, *dest| {
+                dest.* = site;
+                dest.text_offset = std.math.sub(u32, site.text_offset, info.offset) catch return error.OutputTooLarge;
+            }
+            try fragment_cache.?.put(
+                key,
+                code,
+                relative_relocs,
+                relative_traps,
+                relative_sites,
+                info.unwind,
+            );
+        }
         if (options.debug_info) try debug_info.ownFunctionLocations(gpa, &debug_locations[func_index]);
         var linked = info;
         linked.linkage = func.linkage;
@@ -166,6 +227,49 @@ pub fn compileModule(gpa: std.mem.Allocator, module: *ir.Module, options: Compil
         .source_files = source_files,
         .debug = debug_data,
         .stackmaps = stackmap_bytes,
+    };
+}
+
+fn appendFragment(
+    gpa: std.mem.Allocator,
+    enc: *encode.Encoder,
+    relocs: *std.ArrayList(Reloc),
+    traps: *std.ArrayList(TrapInfo),
+    stackmap_sites: *std.ArrayList(runtime_stackmap.Site),
+    func: *const Function,
+    fragment: *const fragments_mod.Fragment,
+) Error!FunctionInfo {
+    try encode.padTo(enc, 16);
+    const base_offset = std.math.cast(u32, enc.len()) orelse return error.OutputTooLarge;
+    const end = std.math.add(usize, enc.len(), fragment.code.len) catch return error.OutputTooLarge;
+    if (end > std.math.maxInt(u32)) return error.OutputTooLarge;
+    try enc.code.appendSlice(gpa, fragment.code);
+
+    for (fragment.relocs) |reloc| {
+        var adjusted = reloc;
+        adjusted.offset = std.math.add(u32, reloc.offset, base_offset) catch return error.OutputTooLarge;
+        if (reloc.anchor) |anchor| {
+            adjusted.anchor = std.math.add(u32, anchor, base_offset) catch return error.OutputTooLarge;
+        }
+        try relocs.append(gpa, adjusted);
+    }
+    for (fragment.traps) |trap| {
+        var adjusted = trap;
+        adjusted.offset = std.math.add(u32, trap.offset, base_offset) catch return error.OutputTooLarge;
+        try traps.append(gpa, adjusted);
+    }
+    for (fragment.sites) |site| {
+        var adjusted = site;
+        adjusted.text_offset = std.math.add(u32, site.text_offset, base_offset) catch return error.OutputTooLarge;
+        try stackmap_sites.append(gpa, adjusted);
+    }
+    return .{
+        .name = func.name,
+        .linkage = func.linkage,
+        .visibility = func.visibility,
+        .offset = base_offset,
+        .size = @intCast(fragment.code.len),
+        .unwind = fragment.unwind,
     };
 }
 

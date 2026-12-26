@@ -12,6 +12,9 @@ const object_types = types;
 const dwarf = @import("dwarf/mod.zig");
 const debug_info = dwarf.debug_info;
 const cache_mod = @import("../cache/mod.zig");
+const fragments_mod = @import("fragments.zig");
+
+pub const FragmentCache = fragments_mod.Cache;
 
 pub const Arch = object_types.Arch;
 pub const ObjectFormat = object_types.ObjectFormat;
@@ -34,8 +37,21 @@ pub fn compileModuleForArch(
     options: CompileOptions,
     arch: Arch,
 ) !CompiledModule {
+    return compileModuleForArchWithFragments(gpa, module, options, arch, null);
+}
+
+pub fn compileModuleForArchWithFragments(
+    gpa: std.mem.Allocator,
+    module: *ir.Module,
+    options: CompileOptions,
+    arch: Arch,
+    fragments: ?*FragmentCache,
+) !CompiledModule {
     return switch (arch) {
-        .x86_64 => x86_codegen.compileModule(gpa, module, options),
+        .x86_64 => if (fragments) |cache|
+            x86_codegen.compileModuleWithFragments(gpa, module, options, cache)
+        else
+            x86_codegen.compileModule(gpa, module, options),
         .aarch64 => aarch64_codegen.compileModule(gpa, module, options),
         .riscv64 => riscv64_codegen.compileModule(gpa, module, options),
     };
@@ -114,7 +130,11 @@ pub fn emitObjectBytesForArchFormatCached(
         return gpa.dupe(u8, cached);
     }
 
-    const bytes = try emitObjectBytesForArchFormat(gpa, module, effective, arch, format);
+    const fragments: ?*FragmentCache = if (arch == .x86_64 and format == .elf and !effective.debug_info)
+        &cache_ptr.fragments
+    else
+        null;
+    const bytes = try emitObjectBytesForArchFormatWithFragments(gpa, module, effective, arch, format, fragments);
     errdefer gpa.free(bytes);
     cache_ptr.put(&key, bytes) catch |err| switch (err) {
         error.OutOfMemory => return err,
@@ -130,10 +150,25 @@ pub fn emitObjectBytesForArchFormat(
     arch: Arch,
     format: ObjectFormat,
 ) ![]u8 {
+    return emitObjectBytesForArchFormatWithFragments(gpa, module, options, arch, format, null);
+}
+
+pub fn emitObjectBytesForArchFormatWithFragments(
+    gpa: std.mem.Allocator,
+    module: *ir.Module,
+    options: CompileOptions,
+    arch: Arch,
+    format: ObjectFormat,
+    fragments: ?*FragmentCache,
+) ![]u8 {
     try validateTarget(options, arch, format);
 
     const effective = effectiveOptions(options, format);
-    const compiled = try compileModuleForArch(gpa, module, effective, arch);
+    const use_fragments: ?*FragmentCache = if (arch == .x86_64 and format == .elf and !effective.debug_info)
+        fragments
+    else
+        null;
+    const compiled = try compileModuleForArchWithFragments(gpa, module, effective, arch, use_fragments);
     defer freeCompiled(gpa, compiled);
 
     // NOTE: the RDI writer has no data relocations, so dropping them silently would produce a wrong image.

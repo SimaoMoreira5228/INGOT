@@ -30,7 +30,7 @@ pub const FunctionHeader = struct {
     next_block_id: u32,
 };
 
-pub fn encodeFunction(
+pub fn encodeFunctionSignature(
     writer: *format.Writer,
     func: *ir.Function,
     tables: *const EncodeTables,
@@ -44,6 +44,14 @@ pub fn encodeFunction(
     try writer.writeU8(@backingInt(func.visibility));
     try struct_codec.writeReference(writer, func.ret_layout, &tables.layouts);
     try writer.writeBool(func.variadic);
+}
+
+pub fn encodeFunction(
+    writer: *format.Writer,
+    func: *ir.Function,
+    tables: *const EncodeTables,
+) !void {
+    try encodeFunctionSignature(writer, func, tables);
 
     if (func.entry) |entry| {
         if (entry.func != func) return error.InvalidBlockReference;

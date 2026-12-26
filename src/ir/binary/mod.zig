@@ -6,6 +6,71 @@ const gc_binary = @import("gc.zig");
 const fn_codec = @import("function.zig");
 const struct_codec = @import("structs.zig");
 
+pub const KeyEncoder = struct {
+    gpa: std.mem.Allocator,
+    tmp_arena: std.heap.ArenaAllocator,
+    tables: fn_codec.EncodeTables,
+    prefix: []u8,
+
+    pub fn init(self: *KeyEncoder, gpa: std.mem.Allocator, module: *ir.Module) !void {
+        if (module.functions.items.len > std.math.maxInt(u32)) return error.ModuleTooLarge;
+        if (module.globals.items.len > std.math.maxInt(u32)) return error.ModuleTooLarge;
+
+        self.gpa = gpa;
+        self.tmp_arena = std.heap.ArenaAllocator.init(gpa);
+        errdefer self.tmp_arena.deinit();
+        const tmp = self.tmp_arena.allocator();
+        self.tables = .{
+            .functions = std.AutoHashMap(*ir.Function, u32).init(tmp),
+            .globals = std.AutoHashMap(*ir.Global, u32).init(tmp),
+            .layouts = struct_codec.LayoutIndices.init(tmp),
+        };
+        for (module.functions.items, 0..) |item, i| {
+            try self.tables.functions.put(item, @intCast(i));
+        }
+        for (module.globals.items, 0..) |item, i| {
+            try self.tables.globals.put(item, @intCast(i));
+        }
+
+        var writer = format.Writer.init(gpa);
+        errdefer writer.deinit();
+        try writer.writeBytes(&format.magic);
+        try writer.writeU32(format.version);
+        try writer.writeString(module.name);
+        try encodeSourceFiles(&writer, module);
+        try encodeCallConvs(&writer, module);
+        try gc_binary.encodeStrategies(&writer, module);
+        try encodeAliases(&writer, module);
+        try struct_codec.encodeLayouts(&writer, module, &self.tables.layouts);
+        try encodeGlobals(&writer, module);
+        try encodeFunctionSignatures(&writer, module, &self.tables);
+        self.prefix = try writer.toOwnedSlice();
+    }
+
+    pub fn deinit(self: *KeyEncoder) void {
+        self.gpa.free(self.prefix);
+        self.tmp_arena.deinit();
+        self.* = undefined;
+    }
+
+    pub fn encodeFunction(self: *const KeyEncoder, writer: *format.Writer, func: *ir.Function) !void {
+        try fn_codec.encodeFunction(writer, func, &self.tables);
+    }
+};
+
+fn encodeFunctionSignatures(
+    writer: *format.Writer,
+    module: *ir.Module,
+    tables: *const fn_codec.EncodeTables,
+) !void {
+    const section_pos = try writer.beginSection();
+    try writer.writeCount(module.functions.items.len);
+    for (module.functions.items) |func| {
+        try fn_codec.encodeFunctionSignature(writer, func, tables);
+    }
+    try writer.endSection(section_pos);
+}
+
 pub fn encodeModule(gpa: std.mem.Allocator, module: *ir.Module) ![]u8 {
     if (module.functions.items.len > std.math.maxInt(u32)) return error.ModuleTooLarge;
     if (module.globals.items.len > std.math.maxInt(u32)) return error.ModuleTooLarge;

@@ -4,6 +4,7 @@ const ir = @import("../ir/mod.zig");
 const binary = @import("../ir/binary/mod.zig");
 const binary_format = @import("../ir/binary/format.zig");
 const object_types = @import("../emit/types.zig");
+const fragments_mod = @import("../emit/fragments.zig");
 
 const Sha256 = std.crypto.hash.sha2.Sha256;
 
@@ -41,6 +42,7 @@ pub const Cache = struct {
     gpa: std.mem.Allocator,
     directory: ?[]u8,
     memory: std.AutoHashMapUnmanaged(Key, []u8) = .empty,
+    fragments: fragments_mod.Cache,
     stats: Stats = .{},
 
     pub fn init(gpa: std.mem.Allocator, directory: ?[]const u8) !Cache {
@@ -50,12 +52,13 @@ pub const Cache = struct {
             var threaded = std.Io.Threaded.init_single_threaded;
             const io = threaded.io();
             std.Io.Dir.cwd().createDirPath(io, owned) catch {};
-            return .{ .gpa = gpa, .directory = owned };
+            return .{ .gpa = gpa, .directory = owned, .fragments = fragments_mod.Cache.init(gpa) };
         }
-        return .{ .gpa = gpa, .directory = null };
+        return .{ .gpa = gpa, .directory = null, .fragments = fragments_mod.Cache.init(gpa) };
     }
 
     pub fn deinit(self: *Cache) void {
+        self.fragments.deinit();
         if (self.directory) |directory| {
             self.gpa.free(directory);
             self.directory = null;
