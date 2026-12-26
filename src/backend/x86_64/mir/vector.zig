@@ -206,24 +206,25 @@ fn emitIntMul64(ctx: anytype, inst: mir.Inst) !void {
     try loadVectorFromScratch(ctx, dst, 32);
 }
 
-fn constSplatAmount(ctx: anytype, vreg: mir.VReg) ?u8 {
+// NOTE: lowered code may write a register more than once, as a select does, so only a lone write counts.
+fn soleDefinition(ctx: anytype, vreg: mir.VReg) ?mir.Inst {
+    var found: ?mir.Inst = null;
     for (ctx.func.blocks) |block| {
         for (block.insts) |def| {
             if (def.dst != vreg) continue;
-            if (def.op != .splat or def.operands.len != 1) return null;
-            const scalar = def.operands[0];
-            for (ctx.func.blocks) |scalar_block| {
-                for (scalar_block.insts) |scalar_def| {
-                    if (scalar_def.dst != scalar) continue;
-                    if (scalar_def.op != .const_int) return null;
-                    if (scalar_def.imm > std.math.maxInt(u8)) return null;
-                    return @intCast(scalar_def.imm);
-                }
-            }
-            return null;
+            if (found != null) return null;
+            found = def;
         }
     }
-    return null;
+    return found;
+}
+
+fn constSplatAmount(ctx: anytype, vreg: mir.VReg) ?u8 {
+    const splat = soleDefinition(ctx, vreg) orelse return null;
+    if (splat.op != .splat or splat.operands.len != 1) return null;
+    const scalar = soleDefinition(ctx, splat.operands[0]) orelse return null;
+    if (scalar.op != .const_int or scalar.imm > std.math.maxInt(u8)) return null;
+    return @intCast(scalar.imm);
 }
 
 fn emitShiftImm(ctx: anytype, inst: mir.Inst, amount: u8) !void {

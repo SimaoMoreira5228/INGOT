@@ -239,3 +239,33 @@ test "vectors pass in registers and on the stack in both directions" {
         try std.testing.expectEqual(expected, forward(v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], 5, v[9], &hostSum));
     }
 }
+
+test "a shift count chosen at run time is not taken for a constant" {
+    const source =
+        \\module @m {
+        \\func @shift(%a: v4xi32, %count: i32) -> v4xi32 {
+        \\entry:
+        \\  %width = const.i32 32
+        \\  %last = const.i32 31
+        \\  %inside = icmp.ult.i32 %count, %width
+        \\  %clamped = select %inside, %count, %last
+        \\  %amounts = splat.v4xi32 %clamped
+        \\  %r = shl.v4xi32 %a, %amounts
+        \\  ret %r
+        \\}
+        \\}
+    ;
+    const V4 = @Vector(4, u32);
+    for ([_]u8{ 0, 2 }) |level| {
+        var ctx = try ir.Context.init(gpa);
+        defer ctx.deinit();
+        const module = try text.parseModule(gpa, &ctx, source);
+        var jit = Jit.init(gpa);
+        defer jit.deinit();
+        try jit.addModule(module, .{ .opt_level = level });
+        const shift: *const fn (V4, u32) callconv(.c) V4 = @ptrCast(@alignCast(jit.lookup("shift").?));
+        const value: V4 = .{ 1, 2, 3, 0x80000001 };
+        try std.testing.expectEqual(value << @as(@Vector(4, u5), @splat(3)), shift(value, 3));
+        try std.testing.expectEqual(value, shift(value, 0));
+    }
+}
