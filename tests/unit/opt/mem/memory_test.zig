@@ -586,9 +586,9 @@ test "optimized memory modules round-trip and match interpreter and jit" {
     try optimizeChecked(opt);
 
     const local_chain = opt.findFunction("local_chain").?;
-    try std.testing.expectEqual(@as(usize, 1), countOp(local_chain, .alloca));
+    try std.testing.expectEqual(@as(usize, 0), countOp(local_chain, .alloca));
     try std.testing.expectEqual(@as(usize, 0), countOp(local_chain, .load));
-    try std.testing.expectEqual(@as(usize, 1), countOp(local_chain, .store));
+    try std.testing.expectEqual(@as(usize, 0), countOp(local_chain, .store));
 
     const accum = opt.findFunction("accum").?;
     try std.testing.expectEqual(@as(usize, 1), countOp(accum, .load));

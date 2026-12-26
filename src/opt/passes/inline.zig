@@ -594,6 +594,7 @@ pub fn performInline(
     }
 
     const cloned_entry = block_map.get(callee_entry).?;
+    try hoistAllocas(caller, cloned_entry);
     const previous = call.prev;
     const next = call.next.?;
     const old_last = call_block.last.?;
@@ -631,6 +632,29 @@ pub fn performInline(
     );
     branch.source_loc = call.source_loc;
     try caller.appendInst(call_block, branch);
+}
+
+// NOTE: only an `alloca` in the entry block is promoted, and a callee's locals end with the call, so
+// one slot in the caller's frame serves every execution of the inlined body.
+fn hoistAllocas(caller: *Function, cloned_entry: *Block) !void {
+    const entry = caller.entry.?;
+    if (cloned_entry == entry) return;
+    var cur = cloned_entry.first;
+    while (cur) |v| {
+        cur = v.next;
+        if (v.op != .alloca) continue;
+        const head = entry.first.?;
+        if (v.operands.len == 1) {
+            const count = v.operands[0];
+            if (count.op != .const_int) continue;
+            const copy = try caller.newValue(.const_int, count.ty, &.{}, count.flags, count.extra);
+            copy.source_loc = count.source_loc;
+            edit.insertBefore(entry, head, copy);
+            v.operands[0] = copy;
+        }
+        edit.unlinkInstruction(cloned_entry, v);
+        edit.insertBefore(entry, entry.first.?, v);
+    }
 }
 
 fn convertReturnToBranch(

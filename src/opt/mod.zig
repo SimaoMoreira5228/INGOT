@@ -54,6 +54,8 @@ pub const Options = struct {
     remarks: ?*remarks.Recorder = null,
     budget: ?*budget_mod.Budget = null,
     ledger: ?*budget_mod.Ledger = null,
+    // NOTE: the target reads and writes integers at any address.
+    unaligned_memory: bool = false,
 };
 
 fn tabulateSwitches(gpa: std.mem.Allocator, func: *ir.Function) !void {
@@ -324,6 +326,12 @@ fn optimizeFunctionWithPlan(
         }
 
         if (!chargeStage(active_budget, features, .mem2reg, &skipped)) break;
+        if (options.unaligned_memory) {
+            const expanded = try mem.expand.expandMemoryCalls(func);
+            changed = changed or expanded;
+        }
+        const split = try mem.sroa.splitAggregates(scratch(&arena_state), func);
+        changed = changed or split;
         const promoted = try mem2reg.promoteScalarAllocas(scratch(&arena_state), func);
         changed = changed or promoted;
 

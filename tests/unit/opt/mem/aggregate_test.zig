@@ -1,0 +1,106 @@
+const std = @import("std");
+const ir = @import("../../../../src/ir/mod.zig");
+const text = @import("../../../../src/ir/text/mod.zig");
+const verifier = @import("../../../../src/ir/verifier.zig");
+const optimize = @import("../../../../src/opt/mod.zig");
+const Jit = @import("../../../../src/jit/mod.zig").Jit;
+
+const alloc = std.testing.allocator;
+
+fn countOp(func: *ir.Function, op: ir.Op) usize {
+    var count: usize = 0;
+    for (func.blocks.items) |block| {
+        var cur = block.first;
+        while (cur) |v| : (cur = v.next) {
+            if (v.op == op) count += 1;
+        }
+    }
+    return count;
+}
+
+const source =
+    \\module @m {
+    \\func @fields(%a: i64, %b: i32) -> i64 {
+    \\entry:
+    \\  %s = alloca.i64 2, align 8
+    \\  %eight = const.i64 8
+    \\  %twelve = const.i64 12
+    \\  %p = ptradd %s, %eight
+    \\  %q = ptradd %s, %twelve
+    \\  store.i64 %s, %a, align 8
+    \\  store.i32 %p, %b, align 4
+    \\  store.i32 %q, 5, align 4
+    \\  %x = load.i64 %s, align 8
+    \\  %y = load.i32 %p, align 4
+    \\  %z = load.i32 %q, align 4
+    \\  %w = add.i32 %y, %z
+    \\  %e = sext.i64 %w
+    \\  %r = add.i64 %x, %e
+    \\  ret %r
+    \\}
+    \\func @overlapping(%a: i64, %b: i32) -> i64 {
+    \\entry:
+    \\  %s = alloca.i64, align 8
+    \\  %four = const.i64 4
+    \\  %p = ptradd %s, %four
+    \\  store.i64 %s, %a, align 8
+    \\  store.i32 %p, %b, align 4
+    \\  %x = load.i64 %s, align 8
+    \\  ret %x
+    \\}
+    \\func @moves(%a: i64, %b: i32) -> i64 {
+    \\entry:
+    \\  %s = alloca.i64 4, align 8
+    \\  %fill = const.i64 32
+    \\  %seven = const.i64 7
+    \\  %three = const.i64 3
+    \\  %fifteen = const.i64 15
+    \\  %sixteen = const.i64 16
+    \\  %m = call.ptr @memset(%s, %b, %fill)
+    \\  store.i64 %s, %a, align 8
+    \\  %to = ptradd %s, %three
+    \\  %n = call.ptr @memmove(%to, %s, %fifteen)
+    \\  %high = ptradd %s, %sixteen
+    \\  %c = call.ptr @memcpy(%high, %s, %seven)
+    \\  %x = load.i64 %to, align 1
+    \\  %y = load.i64 %high, align 8
+    \\  %r = xor.i64 %x, %y
+    \\  ret %r
+    \\}
+    \\}
+;
+
+test "aggregates are split and small memory calls expanded without changing results" {
+    const Fn = *const fn (u64, u32) callconv(.c) u64;
+    const names = [_][:0]const u8{ "fields", "overlapping", "moves" };
+    const inputs = [_]struct { u64, u32 }{ .{ 1, 2 }, .{ 0x1122334455667788, 0xffffffff }, .{ std.math.maxInt(u64), 0x1a5 } };
+    var expected: [names.len][inputs.len]u64 = undefined;
+    for ([_]u8{ 0, 2 }) |level| {
+        var ctx = try ir.Context.init(alloc);
+        defer ctx.deinit();
+        const module = try text.parseModule(alloc, &ctx, source);
+        try verifier.verifyModule(alloc, module);
+        var jit = Jit.init(alloc);
+        defer jit.deinit();
+        try jit.addModule(module, .{ .opt_level = level });
+        for (names, 0..) |name, i| {
+            const function: Fn = @ptrCast(@alignCast(jit.lookup(name).?));
+            for (inputs, 0..) |input, j| {
+                if (level == 0) {
+                    expected[i][j] = function(input[0], input[1]);
+                } else {
+                    try std.testing.expectEqual(expected[i][j], function(input[0], input[1]));
+                }
+            }
+        }
+    }
+
+    var ctx = try ir.Context.init(alloc);
+    defer ctx.deinit();
+    const module = try text.parseModule(alloc, &ctx, source);
+    try optimize.optimizeModuleWithOptions(alloc, module, 2, .{ .unaligned_memory = true });
+    try verifier.verifyModule(alloc, module);
+    try std.testing.expectEqual(@as(usize, 0), countOp(module.findFunction("fields").?, .alloca));
+    try std.testing.expectEqual(@as(usize, 1), countOp(module.findFunction("overlapping").?, .alloca));
+    try std.testing.expectEqual(@as(usize, 0), countOp(module.findFunction("moves").?, .call));
+}

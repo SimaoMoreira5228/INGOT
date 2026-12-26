@@ -489,7 +489,6 @@ test "mem2reg leaves escaping volatile and incompatible allocas untouched" {
 
     const untouched = [_][]const u8{
         "escape_call",
-        "escape_ptradd",
         "escape_store_ptr",
         "volatile_local",
         "wrong_type",
@@ -502,11 +501,13 @@ test "mem2reg leaves escaping volatile and incompatible allocas untouched" {
         const func = opt.findFunction(name).?;
         try std.testing.expectEqual(@as(usize, 1), countOp(func, .alloca));
     }
+    // NOTE: an address at a constant offset is split off and promoted.
+    try std.testing.expectEqual(@as(usize, 0), countOp(opt.findFunction("escape_ptradd").?, .alloca));
 
     try std.testing.expectEqual(@as(usize, 1), countOp(opt.findFunction("escape_call").?, .load));
     try std.testing.expectEqual(@as(usize, 1), countOp(opt.findFunction("escape_call").?, .store));
     try std.testing.expectEqual(@as(usize, 0), countOp(opt.findFunction("escape_ptradd").?, .load));
-    try std.testing.expectEqual(@as(usize, 1), countOp(opt.findFunction("escape_ptradd").?, .store));
+    try std.testing.expectEqual(@as(usize, 0), countOp(opt.findFunction("escape_ptradd").?, .store));
     try std.testing.expectEqual(@as(usize, 2), countOp(opt.findFunction("escape_store_ptr").?, .store));
     try std.testing.expectEqual(@as(usize, 1), countOp(opt.findFunction("volatile_local").?, .load));
     try std.testing.expectEqual(@as(usize, 1), countOp(opt.findFunction("volatile_local").?, .store));

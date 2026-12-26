@@ -100,6 +100,7 @@ test {
     _ = @import("tests/unit/opt/loop/unswitch_test.zig");
     _ = @import("tests/unit/opt/loop/unroll_test.zig");
     _ = @import("tests/unit/opt/mem/mem2reg_qbe_test.zig");
+    _ = @import("tests/unit/opt/mem/aggregate_test.zig");
     _ = @import("tests/unit/opt/mem/mem2reg_test.zig");
     _ = @import("tests/unit/opt/mem/scalar_replace_test.zig");
     _ = @import("tests/unit/opt/mem/memory_cfg_test.zig");

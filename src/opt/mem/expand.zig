@@ -1,0 +1,135 @@
+const std = @import("std");
+const ir = @import("../../ir/mod.zig");
+const edit = @import("../../ir/edit.zig");
+
+const Value = ir.Value;
+const Block = ir.Block;
+const Function = ir.Function;
+
+const max_bytes: u64 = 64;
+const max_chunks: usize = max_bytes / 8 + 3;
+
+const Kind = enum { copy, set };
+
+// NOTE: turns `memcpy`, `memmove` and `memset` of a small constant length into unaligned loads and
+// stores, so the target has to allow those. Every load comes before the first store, which makes one
+// expansion serve overlapping and disjoint operands alike.
+pub fn expandMemoryCalls(func: *Function) error{OutOfMemory}!bool {
+    var changed = false;
+    for (func.blocks.items) |block| {
+        var cur = block.first;
+        while (cur) |v| {
+            cur = v.next;
+            const expanded = expandCall(func, block, v) catch |err| switch (err) {
+                error.OutOfMemory => return error.OutOfMemory,
+                // NOTE: only integer types of 8 to 64 bits are asked for.
+                else => unreachable,
+            };
+            if (expanded) changed = true;
+        }
+    }
+    if (changed) edit.compactValues(func);
+    return changed;
+}
+
+fn expandCall(func: *Function, block: *Block, call: *Value) !bool {
+    if (call.op != .call or call.extra != .call) return false;
+    const info = call.extra.call;
+    if (info.tail or !info.cc.isC() or call.secret or call.frame_state.len != 0) return false;
+    const name = switch (info.callee) {
+        .symbol => |symbol| symbol,
+        else => return false,
+    };
+    const kind: Kind = if (std.mem.eql(u8, name, "memcpy") or std.mem.eql(u8, name, "memmove"))
+        .copy
+    else if (std.mem.eql(u8, name, "memset"))
+        .set
+    else
+        return false;
+    // NOTE: a module that defines the name means its own function by it.
+    if (func.module.findFunction(name) != null) return false;
+    if (call.operands.len != 3) return false;
+    for (call.operands) |operand| {
+        if (operand.secret) return false;
+    }
+    const destination = call.operands[0];
+    const source = call.operands[1];
+    if (!destination.ty.isPointer()) return false;
+    if (kind == .copy and !source.ty.isPointer()) return false;
+    if (kind == .set and !source.ty.isInt()) return false;
+    if (!call.ty.isVoid() and !call.ty.eql(destination.ty)) return false;
+    const length = constant(call.operands[2]) orelse return false;
+    if (length > max_bytes) return false;
+
+    const context = func.module.ctx;
+    var emitter = Emitter{ .func = func, .block = block, .before = call };
+    var values: [max_chunks]*Value = undefined;
+    var sizes: [max_chunks]u32 = undefined;
+    var count: usize = 0;
+    var offset: u64 = 0;
+    while (offset < length) : (count += 1) {
+        const rest = length - offset;
+        const size: u32 = if (rest >= 8) 8 else if (rest >= 4) 4 else if (rest >= 2) 2 else 1;
+        sizes[count] = size;
+        const ty = try context.typeInt(size * 8);
+        values[count] = switch (kind) {
+            .copy => try emitter.emit(.load, ty, &.{try emitter.address(source, offset)}, .{ .memory = .{} }),
+            .set => try emitter.pattern(source, ty),
+        };
+        offset += size;
+    }
+    offset = 0;
+    for (values[0..count], sizes[0..count]) |value, size| {
+        const address = try emitter.address(destination, offset);
+        _ = try emitter.emit(.store, try context.typeVoid(), &.{ address, value }, .{ .memory = .{} });
+        offset += size;
+    }
+
+    if (!call.ty.isVoid()) func.replaceAllUses(call, destination);
+    edit.removeInstruction(block, call);
+    return true;
+}
+
+const Emitter = struct {
+    func: *Function,
+    block: *Block,
+    before: *Value,
+
+    fn emit(self: *Emitter, op: ir.Op, ty: *const ir.Type, operands: []const *Value, extra: ir.Extra) !*Value {
+        const v = try self.func.newValue(op, ty, operands, .{}, extra);
+        v.source_loc = self.before.source_loc;
+        edit.insertBefore(self.block, self.before, v);
+        return v;
+    }
+
+    fn number(self: *Emitter, ty: *const ir.Type, value: u64) !*Value {
+        const bytes = try ir.intConstFromI128(self.func.module.ctx.alloc, ty, value);
+        return self.emit(.const_int, ty, &.{}, .{ .int_const = bytes });
+    }
+
+    fn address(self: *Emitter, base: *Value, offset: u64) !*Value {
+        if (offset == 0) return base;
+        const step = try self.number(try self.func.module.ctx.typeInt(64), offset);
+        return self.emit(.ptradd, base.ty, &.{ base, step }, .none);
+    }
+
+    // NOTE: the low byte of `fill` repeated through an integer of type `ty`.
+    fn pattern(self: *Emitter, fill: *Value, ty: *const ir.Type) !*Value {
+        if (constant(fill)) |known| {
+            return self.number(ty, (known & 0xff) *% 0x0101010101010101);
+        }
+        const byte_type = try self.func.module.ctx.typeInt(8);
+        const byte = if (fill.ty.bits == 8) fill else try self.emit(.trunc, byte_type, &.{fill}, .none);
+        if (ty.bits == 8) return byte;
+        const wide = try self.emit(.zext, ty, &.{byte}, .none);
+        return self.emit(.mul, ty, &.{ wide, try self.number(ty, 0x0101010101010101) }, .none);
+    }
+};
+
+fn constant(v: *const Value) ?u64 {
+    if (v.op != .const_int) return null;
+    return switch (v.extra) {
+        .int_const => |bytes| ir.intConstToU64(bytes),
+        else => null,
+    };
+}

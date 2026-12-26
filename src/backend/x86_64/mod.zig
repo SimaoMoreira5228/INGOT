@@ -77,11 +77,15 @@ pub fn compileModuleWithFunctionOptions(
     if (function_options.budget) |active_budget| {
         try opt.optimizeModuleWithOptions(gpa, module, options.opt_level, .{
             .unit = targetVecUnit(),
+            .unaligned_memory = true,
             .budget = active_budget,
             .ledger = function_options.ledger,
         });
     } else if (options.opt_level > 0) {
-        try opt.optimizeModuleWithVecUnit(gpa, module, options.opt_level, targetVecUnit());
+        try opt.optimizeModuleWithOptions(gpa, module, options.opt_level, .{
+            .unit = targetVecUnit(),
+            .unaligned_memory = true,
+        });
     }
     _ = try vector_scalarize.run(gpa, module);
     _ = try legalize.legalizeModule(gpa, module, .{
