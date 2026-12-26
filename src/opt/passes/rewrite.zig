@@ -162,6 +162,41 @@ fn canRewrite(v: *const Value) bool {
     };
 }
 
+const TruthTest = struct { truth: *Value, negated: bool };
+
+// NOTE: `v` asks whether a truth value, perhaps widened, is or is not zero. The rule language has no
+// casts, so these are written out.
+fn truthTest(v: *const Value) ?TruthTest {
+    if (v.op != .icmp or v.extra != .cmp or v.operands.len != 2) return null;
+    if (v.extra.cmp != .eq and v.extra.cmp != .ne) return null;
+    var truth = v.operands[0];
+    const zero = v.operands[1];
+    if (zero.op != .const_int or zero.extra != .int_const) return null;
+    for (zero.extra.int_const) |byte| {
+        if (byte != 0) return null;
+    }
+    if (truth.op == .zext) truth = truth.operands[0];
+    if (!truth.ty.isInt() or truth.ty.bits != 1) return null;
+    return .{ .truth = truth, .negated = v.extra.cmp == .eq };
+}
+
+fn inverse(predicate: ir.CmpPred) ir.CmpPred {
+    return switch (predicate) {
+        .eq => .ne,
+        .ne => .eq,
+        .slt => .sge,
+        .sle => .sgt,
+        .sgt => .sle,
+        .sge => .slt,
+        .ult => .uge,
+        .ule => .ugt,
+        .ugt => .ule,
+        .uge => .ult,
+        // NOTE: `icmp` carries none of the float predicates.
+        else => unreachable,
+    };
+}
+
 pub fn rewriteFunction(func: *ir.Function) !bool {
     const alloc = func.module.ctx.alloc;
     var changed = false;
@@ -173,7 +208,18 @@ pub fn rewriteFunction(func: *ir.Function) !bool {
             const next = v.next;
             if (canRewrite(v)) {
                 var replacement: ?*Value = null;
-                for (0..generated.rules.len) |rule_index| {
+                if (truthTest(v)) |found| {
+                    // NOTE: a negated comparison is rewritten in place, over the opposite predicate.
+                    if (!found.negated) {
+                        replacement = found.truth;
+                    } else if (found.truth.op == .icmp) {
+                        v.operands[0] = found.truth.operands[0];
+                        v.operands[1] = found.truth.operands[1];
+                        v.extra = .{ .cmp = inverse(found.truth.extra.cmp) };
+                        changed = true;
+                    }
+                }
+                if (replacement == null) for (0..generated.rules.len) |rule_index| {
                     bindings = .{};
                     if (!generated.match(rule_index, v, &bindings)) continue;
                     var builder: Builder = .{
@@ -190,7 +236,7 @@ pub fn rewriteFunction(func: *ir.Function) !bool {
                         replacement = built;
                         break;
                     }
-                }
+                };
                 if (replacement) |new_value| {
                     func.replaceAllUses(v, new_value);
                     changed = true;

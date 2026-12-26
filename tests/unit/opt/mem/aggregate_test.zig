@@ -104,3 +104,27 @@ test "aggregates are split and small memory calls expanded without changing resu
     try std.testing.expectEqual(@as(usize, 1), countOp(module.findFunction("overlapping").?, .alloca));
     try std.testing.expectEqual(@as(usize, 0), countOp(module.findFunction("moves").?, .call));
 }
+
+test "comparing a truth value with zero folds into the comparison" {
+    var ctx = try ir.Context.init(alloc);
+    defer ctx.deinit();
+    const module = try text.parseModule(alloc, &ctx,
+        \\module @m {
+        \\func @f(%a: i32, %b: i32) -> i1 {
+        \\entry:
+        \\  %c = icmp.slt.i32 %a, %b
+        \\  %w = zext.i32 %c
+        \\  %zero = const.i32 0
+        \\  %t = icmp.ne.i32 %w, %zero
+        \\  %f = const.i1 0
+        \\  %n = icmp.eq.i1 %t, %f
+        \\  ret %n
+        \\}
+        \\}
+    );
+    try optimize.optimizeModule(alloc, module, 2);
+    try verifier.verifyModule(alloc, module);
+    const func = module.findFunction("f").?;
+    try std.testing.expectEqual(@as(usize, 1), countOp(func, .icmp));
+    try std.testing.expectEqual(@as(usize, 0), countOp(func, .zext));
+}

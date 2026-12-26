@@ -18,7 +18,9 @@ pub fn build(b: *std.Build) void {
     const gen_run = b.addRunArtifact(igrc);
     gen_run.addArg("--zig");
     const generated_file = gen_run.addOutputFileArg("rules_generated.zig");
-    gen_run.addDirectoryArg(b.path("src/opt/rules"));
+    // NOTE: files, not the directory, so that editing a rule runs the generator again.
+    const rule_files = [_][]const u8{ "src/opt/rules/float.igr", "src/opt/rules/integer.igr" };
+    for (rule_files) |file| gen_run.addFileArg(b.path(file));
 
     const generated_mod = b.createModule(.{
         .root_source_file = generated_file,
@@ -180,7 +182,7 @@ pub fn build(b: *std.Build) void {
 
     const verify_run = b.addRunArtifact(igrc);
     verify_run.addArg("--smt");
-    verify_run.addDirectoryArg(b.path("src/opt/rules"));
+    for (rule_files) |file| verify_run.addFileArg(b.path(file));
     const verify_step = b.step("verify-rules", "Verify rewrite rules with Z3");
     verify_step.dependOn(&verify_run.step);
 
