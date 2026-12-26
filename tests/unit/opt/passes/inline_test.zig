@@ -531,8 +531,8 @@ test "inliner tier cost limits and caller growth cap" {
     try std.testing.expect(try inliner.inlineModule(alloc, opt, 1));
     try verifier.verifyModule(alloc, opt);
     const caller = opt.findFunction("caller").?;
-    try std.testing.expectEqual(@as(usize, 29), countCalls(caller));
-    try std.testing.expectEqual(@as(usize, 3), caller.blocks.items.len);
+    try std.testing.expectEqual(@as(usize, 9), countCalls(caller));
+    try std.testing.expectEqual(@as(usize, 43), caller.blocks.items.len);
     const growth_args = [_][]const i64{ &.{5}, &.{-3} };
     try expectSameIntCalls(&orig_ctx, orig, &opt_ctx, opt, "caller", &growth_args);
 

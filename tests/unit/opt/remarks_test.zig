@@ -611,7 +611,7 @@ test "inliner remarks report cost and caller growth limits" {
     const growth = try explainSource(growth_source, 1, null, "inlined", "@caller -> @small");
     defer alloc.free(growth);
     try expectContains(growth, "cost: caller growth");
-    try expectContains(growth, "exceeds limit 256");
+    try expectContains(growth, "exceeds limit 482");
 }
 
 const differential_source =

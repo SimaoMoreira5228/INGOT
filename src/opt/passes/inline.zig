@@ -318,10 +318,13 @@ fn inlineFunctionCalls(
 
     const reporter = inline_remarks.Reporter.init(temp, caller, recorder);
     var caller_cost = analyzeFunction(caller).cost;
+    // NOTE: a large function may double, so that its size alone does not keep small helpers as calls.
+    var caller_limits = limits;
+    caller_limits.caller_growth_limit = @max(limits.caller_growth_limit, caller_cost *| 2);
     var changed = false;
     for (sites.items) |call| {
         if (call.block == null) continue;
-        if (!try maybeInlineCall(temp, caller, call, caller_index, graph, limits, &caller_cost, &reporter)) continue;
+        if (!try maybeInlineCall(temp, caller, call, caller_index, graph, caller_limits, &caller_cost, &reporter)) continue;
         changed = true;
     }
 
