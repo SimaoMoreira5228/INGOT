@@ -62,6 +62,65 @@ test "compile add to text and ELF object" {
     try std.testing.expectEqual(@as(u8, 1), object_file[5]);
 }
 
+test "dynamic x64 COFF objects include unwind data" {
+    var ctx = try ir.Context.init(std.testing.allocator);
+    defer ctx.deinit();
+    const mod = try ctx.createModule("dynamic_windows");
+    const i64_ty = try ctx.typeInt(64);
+    const func = try mod.createFunction("dynamic_windows", .c, &.{i64_ty}, i64_ty);
+    {
+        var fb = try FunctionBuilder.init(func);
+        const count_var = try fb.paramVar(0, "count");
+        const count = try fb.use(count_var);
+        const buffer = try fb.alloca(i64_ty, count, 8);
+        _ = try fb.store(buffer, count, .{ .alignment = 8 });
+        _ = try fb.ret(try fb.load(i64_ty, buffer, .{ .alignment = 8 }));
+    }
+
+    const coff_bytes = try object.emitObjectBytesForArchFormat(
+        std.testing.allocator,
+        mod,
+        .{},
+        .x86_64,
+        .coff,
+    );
+    defer std.testing.allocator.free(coff_bytes);
+    try std.testing.expect(std.mem.indexOf(u8, coff_bytes, ".xdata") != null);
+    try std.testing.expect(std.mem.indexOf(u8, coff_bytes, ".pdata") != null);
+}
+
+test "dynamic x64 frames record the frame register and its prologue point" {
+    var ctx = try ir.Context.init(std.testing.allocator);
+    defer ctx.deinit();
+    const mod = try ctx.createModule("dynamic_frame");
+    const i64_ty = try ctx.typeInt(64);
+    const func = try mod.createFunction("dynamic_frame", .c, &.{i64_ty}, i64_ty);
+    {
+        var fb = try FunctionBuilder.init(func);
+        const count_var = try fb.paramVar(0, "count");
+        const count = try fb.use(count_var);
+        const buffer = try fb.alloca(i64_ty, count, 8);
+        _ = try fb.store(buffer, count, .{ .alignment = 8 });
+        _ = try fb.ret(try fb.load(i64_ty, buffer, .{ .alignment = 8 }));
+    }
+
+    const compiled = try codegen.compileModule(std.testing.allocator, mod, .{});
+    defer {
+        std.testing.allocator.free(compiled.text);
+        std.testing.allocator.free(compiled.functions);
+        std.testing.allocator.free(compiled.relocs);
+        std.testing.allocator.free(compiled.data);
+        std.testing.allocator.free(compiled.globals);
+        std.testing.allocator.free(compiled.traps);
+    }
+    try std.testing.expectEqual(@as(usize, 1), compiled.functions.len);
+    try std.testing.expect(compiled.functions[0].unwind.cfa_register != null);
+    try std.testing.expect(compiled.functions[0].unwind.cfa_register_end > 0);
+    try std.testing.expect(
+        compiled.functions[0].unwind.cfa_register_end < compiled.functions[0].unwind.prologue_end,
+    );
+}
+
 test "compile direct and external call relocations" {
     var ctx = try ir.Context.init(std.testing.allocator);
     defer ctx.deinit();

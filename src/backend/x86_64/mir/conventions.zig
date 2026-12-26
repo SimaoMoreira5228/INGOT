@@ -103,6 +103,68 @@ fn resolve(arena: std.mem.Allocator, module: *const ir.Module, cc: ir.CallingCon
     };
 }
 
+fn mentionsRegister(regs: []const encode.Reg, wanted: encode.Reg) bool {
+    for (regs) |reg| {
+        if (reg == wanted) return true;
+    }
+    return false;
+}
+
+fn usesRegister(own: abi.Convention, wanted: encode.Reg) bool {
+    return mentionsRegister(own.args, wanted) or mentionsRegister(own.returns_gpr, wanted);
+}
+
+// NOTE: a frame register must survive every call and return, since the frame is addressed through it.
+pub fn frameRegisterSafe(
+    arena: std.mem.Allocator,
+    conventions: Conventions,
+    func: *const mir.Function,
+    wanted: encode.Reg,
+) !bool {
+    if (conventions.own) |own| {
+        if (usesRegister(own, wanted)) return false;
+    }
+    for (func.blocks) |block| {
+        for (block.insts) |inst| {
+            if (inst.op != .call or !inst.call_cc.hasRegisterAssignment()) continue;
+            const target = resolve(arena, conventions.module, inst.call_cc) catch |err| switch (err) {
+                error.OutOfMemory => return error.OutOfMemory,
+                else => return false,
+            };
+            if (usesRegister(target, wanted)) return false;
+        }
+    }
+    return true;
+}
+
+pub fn dropFrameRegister(
+    arena: std.mem.Allocator,
+    conventions: *Conventions,
+    reg: encode.Reg,
+) !void {
+    var count: usize = 0;
+    for (conventions.saved) |item| {
+        const same = switch (item) {
+            .gpr => |candidate| candidate == reg,
+            else => false,
+        };
+        if (!same) count += 1;
+    }
+    if (count == conventions.saved.len) return;
+    const filtered = try arena.alloc(abi.Preserved, count);
+    var index: usize = 0;
+    for (conventions.saved) |item| {
+        const same = switch (item) {
+            .gpr => |candidate| candidate == reg,
+            else => false,
+        };
+        if (same) continue;
+        filtered[index] = item;
+        index += 1;
+    }
+    conventions.saved = filtered;
+}
+
 pub fn analyze(arena: std.mem.Allocator, func: *const ir.Function) !Conventions {
     var result = Conventions{ .module = func.module };
     if (func.cc.hasRegisterAssignment()) {
@@ -160,8 +222,18 @@ fn saveAddress(ctx: anytype, index: usize) !i32 {
     return ctx.frame.save_disp + @as(i32, @intCast(index * save_slot_size));
 }
 
+fn savedItem(ctx: anytype, index: usize) ?abi.Preserved {
+    const item = ctx.conventions.saved[index];
+    switch (item) {
+        .gpr => |reg| if (ctx.base != .rsp and reg == ctx.base) return null,
+        else => {},
+    }
+    return item;
+}
+
 pub fn saveRegisters(ctx: anytype) !void {
-    for (ctx.conventions.saved, 0..) |item, index| {
+    for (0..ctx.conventions.saved.len) |index| {
+        const item = savedItem(ctx, index) orelse continue;
         const disp = try saveAddress(ctx, index);
         switch (item) {
             .gpr => |reg| try encode.encode_MOV64mr(ctx.enc, reg, .{ .base = ctx.base, .disp = disp }),
@@ -178,7 +250,8 @@ pub fn restoreRegisters(ctx: anytype) !void {
 }
 
 pub fn restoreSaved(ctx: anytype) !void {
-    for (ctx.conventions.saved, 0..) |item, index| {
+    for (0..ctx.conventions.saved.len) |index| {
+        const item = savedItem(ctx, index) orelse continue;
         const disp = try saveAddress(ctx, index);
         switch (item) {
             .gpr => |reg| try encode.encode_MOV64rm(ctx.enc, reg, .{ .base = ctx.base, .disp = disp }),

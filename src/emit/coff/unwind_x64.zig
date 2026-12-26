@@ -14,6 +14,7 @@ const Operation = enum(u4) {
     push_nonvol = 0,
     alloc_large = 1,
     alloc_small = 2,
+    set_fpreg = 3,
     save_nonvol = 4,
     save_nonvol_far = 5,
     save_xmm128 = 8,
@@ -34,7 +35,7 @@ pub const Tables = struct {
 
 // NOTE: a function without a prologue records no offsets, so it gets no entry.
 fn describesFrame(unwind: *const ct.UnwindInfo) bool {
-    if (unwind.alloc_end != 0) return true;
+    if (unwind.alloc_end != 0 or unwind.cfa_register != null) return true;
     for (unwind.saved()) |saved| {
         if (saved.code_offset != 0) return true;
     }
@@ -95,10 +96,13 @@ const Codes = struct {
 
 // NOTE: codes are listed from the last prologue instruction back to the first.
 fn appendInfo(arena: Allocator, xdata: *std.ArrayList(u8), unwind: *const ct.UnwindInfo) !void {
-    // TODO: a frame register, for functions that allocate on the stack as they run.
-    if (unwind.cfa_register != null) return error.Unsupported;
     var codes = Codes{ .arena = arena };
     const saved = unwind.saved();
+
+    if (unwind.cfa_register != null) {
+        if (unwind.cfa_register_end == 0) return error.Unsupported;
+        try codes.add(unwind.cfa_register_end, .set_fpreg, 0);
+    }
 
     var index = saved.len;
     while (index > 0) {
@@ -116,7 +120,11 @@ fn appendInfo(arena: Allocator, xdata: *std.ArrayList(u8), unwind: *const ct.Unw
 
     const slots = std.math.cast(u8, codes.bytes.items.len / 2) orelse return error.OutputTooLarge;
     const prologue = std.math.cast(u8, codes.prologue) orelse return error.OutputTooLarge;
-    try xdata.appendSlice(arena, &.{ unwind_version, prologue, slots, 0 });
+    const frame_register: u8 = if (unwind.cfa_register) |register|
+        try registerNumber(register)
+    else
+        0;
+    try xdata.appendSlice(arena, &.{ unwind_version, prologue, slots, frame_register });
     try xdata.appendSlice(arena, codes.bytes.items);
     while (xdata.items.len % 4 != 0) try xdata.append(arena, 0);
 }
@@ -142,4 +150,22 @@ pub fn build(arena: Allocator, functions: []const ct.FunctionInfo) !Tables {
         try appendWord(arena, &tables, .xdata, info_offset);
     }
     return tables;
+}
+
+test "dynamic x64 frames encode a Windows unwind frame register" {
+    var scratch: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer scratch.deinit();
+    const functions = [_]ct.FunctionInfo{.{
+        .name = "dynamic",
+        .offset = 0,
+        .size = 16,
+        .unwind = .{
+            .cfa_register = 15,
+            .cfa_register_end = 7,
+        },
+    }};
+    const tables = try build(scratch.allocator(), &functions);
+
+    try std.testing.expectEqualSlices(u8, &.{ 1, 7, 1, 15, 7, 3, 0, 0 }, tables.xdata.items);
+    try std.testing.expectEqual(@as(usize, runtime_function_size), tables.pdata.items.len);
 }

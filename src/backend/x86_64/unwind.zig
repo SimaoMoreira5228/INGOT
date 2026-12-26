@@ -47,6 +47,7 @@ pub const PrologueMarks = struct {
     saves: [@typeInfo(@FieldType(ct.UnwindInfo, "saved_regs")).array.len]u32 = undefined,
     count: usize = 0,
     alloc_end: usize = 0,
+    cfa_register_end: usize = 0,
 
     pub fn save(self: *PrologueMarks, offset: usize) void {
         if (self.count >= self.saves.len) return;

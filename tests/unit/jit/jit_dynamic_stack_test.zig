@@ -1,4 +1,5 @@
 const std = @import("std");
+const builtin = @import("builtin");
 const ir = @import("../../../src/ir/mod.zig");
 const text = @import("../../../src/ir/text/mod.zig");
 const Jit = @import("../../../src/jit/mod.zig").Jit;
@@ -54,5 +55,43 @@ test "arrays sized at run time are filled, passed on and freed in a loop" {
         const f: F = @ptrCast(@alignCast(jit.lookup("f") orelse return error.TestUnexpectedResult));
         // NOTE: without the restores this would take more than any stack holds.
         try std.testing.expectEqual(@as(i64, 4000 * 4001 / 2 + 4000), f(4000));
+    }
+}
+
+test "win64 functions handle dynamic frames, calls and stack arguments" {
+    if (builtin.cpu.arch != .x86_64 or builtin.os.tag == .windows) return error.SkipZigTest;
+
+    var ctx = try ir.Context.init(alloc);
+    defer ctx.deinit();
+    const module = try text.parseModule(alloc, &ctx,
+        \\func win64 @sum4(%a: i64, %b: i64, %c: i64, %d: i64) -> i64 {
+        \\entry:
+        \\  %ab = add.i64 %a, %b
+        \\  %cd = add.i64 %c, %d
+        \\  %r = add.i64 %ab, %cd
+        \\  ret %r
+        \\}
+        \\func win64 @f(%n: i64, %a: i64, %b: i64, %c: i64, %d: i64, %e: i64, %f: i64) -> i64 {
+        \\entry:
+        \\  %buf = alloca.i64 %n, align 16
+        \\  %eight = const.i64 8
+        \\  %at = ptradd %buf, %eight
+        \\  store.i64 %at, %a
+        \\  %x = load.i64 %at
+        \\  %r = call.i64 win64 @sum4(%x, %b, %c, %d)
+        \\  %s = add.i64 %r, %e
+        \\  %t = add.i64 %s, %f
+        \\  ret %t
+        \\}
+        \\
+    );
+
+    for ([_]u8{ 0, 2 }) |optimization| {
+        var jit = Jit.init(alloc);
+        defer jit.deinit();
+        try jit.addModule(module, .{ .opt_level = optimization });
+        const F = *const fn (i64, i64, i64, i64, i64, i64, i64) callconv(.{ .x86_64_win = .{} }) i64;
+        const f: F = @ptrCast(@alignCast(jit.lookup("f") orelse return error.TestUnexpectedResult));
+        try std.testing.expectEqual(@as(i64, 21), f(3, 1, 2, 3, 4, 5, 6));
     }
 }

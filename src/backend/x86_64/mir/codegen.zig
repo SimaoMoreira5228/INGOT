@@ -670,7 +670,9 @@ pub fn compileFunction(
     const dynamic = mir_func.hasDynamicFrame();
     var registers = target_config.*;
     if (dynamic) {
-        if (conventions.needsFullFrame() or mir_func.gc_strategy != null) return error.Unsupported;
+        if (mir_func.gc_strategy != null or conventions.realignment() != null) return error.Unsupported;
+        if (conventions.own != null and !conventions.own.?.positional) return error.Unsupported;
+        if (!try conventions_emit.frameRegisterSafe(arena, conventions, mir_func, frame_register)) return error.Unsupported;
         registers = registers.withoutLastCalleeGpr();
     }
     var alloc = try regalloc.allocateWithOptions(
@@ -686,6 +688,7 @@ pub fn compileFunction(
         alloc.callee_used = used;
     }
     try conventions_emit.narrowSaved(arena, &conventions, mir_func, &alloc);
+    if (dynamic) try conventions_emit.dropFrameRegister(arena, &conventions, frame_register);
     try conventions_emit.releaseOutgoingRegisters(
         arena,
         conventions,
@@ -777,7 +780,10 @@ pub fn compileFunction(
     if (size > std.math.maxInt(u32)) return error.OutputTooLarge;
     const realigned = conventions.realignment() != null;
     var unwind = try unwind_mod.buildMirUnwind(&alloc, frame.frame_size, self.prologue_end, realigned);
-    if (dynamic) unwind.cfa_register = unwind_mod.dwarfReg(frame_register);
+    if (dynamic) {
+        unwind.cfa_register = unwind_mod.dwarfReg(frame_register);
+        unwind.cfa_register_end = @intCast(self.marks.cfa_register_end - start);
+    }
     for (conventions.saved, 0..) |item, index| {
         if (realigned and item == .gpr and item.gpr == .rbp) continue;
         const slot: u32 = @intCast(frame.save_disp + @as(i32, @intCast(index * conventions_emit.save_slot_size)));

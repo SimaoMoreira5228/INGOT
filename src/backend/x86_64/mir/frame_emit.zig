@@ -126,9 +126,12 @@ pub fn emitPrologue(ctx: anytype) !void {
         return;
     }
     try emitFramePrologue(ctx);
+    if (ctx.base != .rsp) {
+        try encode.encode_MOV64rr(ctx.enc, ctx.base, .rsp);
+        ctx.marks.cfa_register_end = ctx.enc.len();
+    }
     try conventions.saveRegisters(ctx);
     try realignFrame(ctx);
-    if (ctx.base != .rsp) try encode.encode_MOV64rr(ctx.enc, ctx.base, .rsp);
     try storeParams(ctx);
     try emitCanaryInit(ctx);
 }
