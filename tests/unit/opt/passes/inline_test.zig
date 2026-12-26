@@ -6,6 +6,7 @@ const interp = @import("../../../../src/interp/mod.zig");
 const optimize = @import("../../../../src/opt/mod.zig");
 const inliner = @import("../../../../src/opt/passes/inline.zig");
 const binary = @import("../../../../src/ir/binary/mod.zig");
+const builder = @import("../../../../src/ir/builder.zig");
 
 const alloc = std.testing.allocator;
 
@@ -775,4 +776,26 @@ test "a callee no bigger than its call is inlined into a caller past the growth 
     _ = try inliner.inlineModule(alloc, module, 2);
     try verifier.verifyModule(alloc, module);
     try std.testing.expectEqual(@as(usize, 0), countCalls(module.findFunction("main").?));
+}
+
+test "a call by name to a function defined later is inlined" {
+    var ctx = try ir.Context.init(alloc);
+    defer ctx.deinit();
+    const module = try ctx.createModule("later");
+    const i64_ty = try ctx.typeInt(64);
+    const caller = try module.createFunction("caller", .c, &.{i64_ty}, i64_ty);
+    var first = try builder.FunctionBuilder.init(caller);
+    const called = try first.call(.{ .symbol = "twice" }, &.{caller.params.items[0]}, i64_ty, .c);
+    _ = try first.ret(called);
+    try first.finish();
+
+    const twice = try module.createFunction("twice", .c, &.{i64_ty}, i64_ty);
+    var second = try builder.FunctionBuilder.init(twice);
+    _ = try second.ret(twice.params.items[0]);
+    try second.finish();
+
+    try verifier.verifyModule(alloc, module);
+    try std.testing.expect(try inliner.inlineModule(alloc, module, 2));
+    try verifier.verifyModule(alloc, module);
+    try std.testing.expectEqual(@as(usize, 0), countCalls(caller));
 }

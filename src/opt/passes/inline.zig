@@ -95,6 +95,7 @@ pub fn inlineModuleWithRemarks(
     defer arena_state.deinit();
     const temp = arena_state.allocator();
 
+    bindSymbolCalls(module);
     const limits = limitsFor(opt_level);
     var graph = try buildCallGraph(temp, module);
 
@@ -107,6 +108,31 @@ pub fn inlineModuleWithRemarks(
         }
     }
     return changed;
+}
+
+// NOTE: a front end that emits a body after its callers can only name it, so bind those calls here.
+// Without this the callee is invisible to the call graph.
+fn bindSymbolCalls(module: *Module) void {
+    for (module.functions.items) |func| {
+        for (func.values.items) |v| {
+            if (v.op != .call or v.extra != .call) continue;
+            const name = switch (v.extra.call.callee) {
+                .symbol => |symbol| symbol,
+                else => continue,
+            };
+            const callee = module.findFunction(name) orelse continue;
+            if (matchesSignature(v, callee)) v.extra.call.callee = .{ .function = callee };
+        }
+    }
+}
+
+fn matchesSignature(call: *const Value, callee: *const Function) bool {
+    if (callee.variadic or !call.ty.eql(callee.ret_type)) return false;
+    if (call.operands.len != callee.params.items.len) return false;
+    for (call.operands, callee.params.items) |arg, param| {
+        if (!arg.ty.eql(param.ty)) return false;
+    }
+    return true;
 }
 
 fn limitsFor(opt_level: u8) InlineLimits {
