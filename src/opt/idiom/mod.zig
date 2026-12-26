@@ -70,18 +70,15 @@ fn recognizeOnce(temp: std.mem.Allocator, func: *Function) std.mem.Allocator.Err
     if (func.entry == null) return false;
     try edit.rebuildPreds(func);
 
-    var loops = Loops.compute(temp, func) catch |err| switch (err) {
-        error.OutOfMemory => return error.OutOfMemory,
-        error.MissingEntry => return false,
-    };
-    defer loops.deinit();
-    if (loops.loops.len == 0) return false;
-
     var dom = dominators.Dominators.compute(temp, func) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         error.MissingEntry => return false,
     };
     defer dom.deinit();
+
+    var loops = try Loops.computeWithDominators(temp, func, &dom);
+    defer loops.deinit();
+    if (loops.loops.len == 0) return false;
 
     const block_count: usize = @intCast(func.next_block_id);
     const blocks_by_id = try temp.alloc(?*Block, block_count);

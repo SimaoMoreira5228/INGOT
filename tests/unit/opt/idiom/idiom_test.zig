@@ -5,6 +5,7 @@ const verifier = @import("../../../../src/ir/verifier.zig");
 const interp = @import("../../../../src/interp/mod.zig");
 const jit_mod = @import("../../../../src/jit/mod.zig");
 const optimize = @import("../../../../src/opt/mod.zig");
+const idiom = @import("../../../../src/opt/idiom/mod.zig");
 
 const alloc = std.testing.allocator;
 
@@ -62,6 +63,43 @@ const fill_source =
     \\  ret %res
     \\}
 ;
+
+test "memory idiom rejects loops whose values escape" {
+    const source =
+        \\func @fill_and_return_index(%n: i64, %v: i64) -> i64 {
+        \\entry:
+        \\  %buf = alloca.i8 16, align 16
+        \\  %zero = const.i64 0
+        \\  %one = const.i64 1
+        \\  br loop(%zero)
+        \\loop(%i: i64):
+        \\  %cond = icmp.ult.i64 %i, %n
+        \\  brif %cond, body, exit
+        \\body:
+        \\  %vb = trunc.i8 %v
+        \\  %addr = ptradd %buf, %i
+        \\  store.i8 %addr, %vb, align 1
+        \\  br latch
+        \\latch:
+        \\  %next = add.i64 %i, %one
+        \\  br loop(%next)
+        \\exit:
+        \\  ret %i
+        \\}
+        \\
+    ;
+    var ctx = try ir.Context.init(alloc);
+    defer ctx.deinit();
+    const module = try parseValid(&ctx, source);
+    var arena = std.heap.ArenaAllocator.init(alloc);
+    defer arena.deinit();
+    const func = module.findFunction("fill_and_return_index").?;
+    try std.testing.expect(!try idiom.recognizeIdioms(arena.allocator(), func));
+    try verifier.verifyModule(alloc, module);
+    const result = try evalInt(&ctx, module, "fill_and_return_index", &.{ 8, 65 });
+    defer result.deinit(alloc);
+    try std.testing.expectEqual(@as(u128, 8), result.bits);
+}
 
 test "recognizes memset loop with direct call and preserves results" {
     var orig_ctx = try ir.Context.init(alloc);

@@ -79,3 +79,44 @@ test "global cse reuses dominated values and not sibling values" {
         }
     }
 }
+
+test "global cse forwards chained expressions and branch arguments" {
+    const chained =
+        \\func @chained(%x: i64) -> i64 {
+        \\entry:
+        \\  %a = add.i64 %x, 5
+        \\  %b = add.i64 %x, 5
+        \\  %c = mul.i64 %a, 2
+        \\  %d = mul.i64 %b, 2
+        \\  %keep = add.i64 %d, 1, frame_state(%b, %d)
+        \\  br done(%keep)
+        \\done(%result: i64):
+        \\  ret %result
+        \\}
+        \\
+    ;
+    var ctx = try ir.Context.init(alloc);
+    defer ctx.deinit();
+    const module = try text.parseModule(alloc, &ctx, chained);
+    try verifier.verifyModule(alloc, module);
+    var arena = std.heap.ArenaAllocator.init(alloc);
+    defer arena.deinit();
+    const func = module.findFunction("chained").?;
+    try std.testing.expect(try cse.globalCse(arena.allocator(), func));
+    _ = try dce.deadCodeElimination(arena.allocator(), func);
+    try verifier.verifyModule(alloc, module);
+    try std.testing.expectEqual(@as(usize, 2), countOp(func, .add));
+    try std.testing.expectEqual(@as(usize, 1), countOp(func, .mul));
+    var checked_frame = false;
+    for (func.values.items) |value| {
+        if (value.frame_state.len != 2) continue;
+        try std.testing.expect(value.frame_state[1] == value.operands[0]);
+        try std.testing.expect(value.frame_state[0] == value.operands[0].operands[0]);
+        checked_frame = true;
+    }
+    try std.testing.expect(checked_frame);
+    const ty = try ctx.typeInt(64);
+    const result = try interp.evalFunction(alloc, func, &.{.{ .ty = ty, .bits = 7 }});
+    defer result.deinit(alloc);
+    try std.testing.expectEqual(@as(u64, 25), @as(u64, @truncate(result.bits)));
+}

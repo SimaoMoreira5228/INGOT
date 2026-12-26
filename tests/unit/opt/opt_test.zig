@@ -591,6 +591,47 @@ test "cfg simplification folds branches removes blocks and trivial params" {
     try expectSameCalls(&orig_ctx, orig, &opt_ctx, opt, "inv_loop", &loop_args);
 }
 
+test "cfg batches trivial loop parameters and preserves frame states" {
+    const source =
+        \\func @loop(%n: i64, %x: i64) -> i64 {
+        \\entry:
+        \\  br body(%x, %x, %n)
+        \\body(%a: i64, %b: i64, %i: i64):
+        \\  %sum = add.i64 %a, %b, frame_state(%a, %b)
+        \\  %next = sub.i64 %i, 1
+        \\  %more = icmp.sgt.i64 %next, 0
+        \\  brif %more, body(%a, %b, %next), done(%sum)
+        \\done(%result: i64):
+        \\  ret %result
+        \\}
+        \\
+    ;
+    var original_ctx = try ir.Context.init(alloc);
+    defer original_ctx.deinit();
+    var simplified_ctx = try ir.Context.init(alloc);
+    defer simplified_ctx.deinit();
+    const original = try parseModule(&original_ctx, source);
+    const simplified = try parseModule(&simplified_ctx, source);
+    const func = simplified.findFunction("loop").?;
+    var arena = std.heap.ArenaAllocator.init(alloc);
+    defer arena.deinit();
+
+    try std.testing.expect(try cfg.simplifyCfg(arena.allocator(), func));
+    try verifier.verifyModule(alloc, simplified);
+    const body = func.findBlock("body").?;
+    try std.testing.expectEqual(@as(usize, 1), body.params.items.len);
+    var checked_frame = false;
+    for (func.values.items) |value| {
+        if (value.frame_state.len != 2) continue;
+        try std.testing.expect(value.frame_state[0] == func.params.items[1]);
+        try std.testing.expect(value.frame_state[1] == func.params.items[1]);
+        checked_frame = true;
+    }
+    try std.testing.expect(checked_frame);
+    const inputs = [_][]const i64{ &.{ 1, 7 }, &.{ 4, -3 } };
+    try expectSameCalls(&original_ctx, original, &simplified_ctx, simplified, "loop", &inputs);
+}
+
 const memory_source =
     \\global @counter: i64 = 7
     \\func @bump(%x: i64) -> i64 {

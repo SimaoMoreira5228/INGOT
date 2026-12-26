@@ -6,8 +6,8 @@ const Value = ir.Value;
 
 const GlobalCse = struct {
     temp: std.mem.Allocator,
-    func: *ir.Function,
     buckets: std.AutoHashMap(u64, std.ArrayList(*Value)),
+    forwards: std.AutoHashMapUnmanaged(*Value, *Value) = .empty,
     added: std.ArrayList(u64) = .empty,
     children: []const std.ArrayList(u32),
     blocks_by_id: []const ?*ir.Block,
@@ -20,6 +20,11 @@ const GlobalCse = struct {
 
         var cur = block.first;
         while (cur) |v| : (cur = v.next) {
+            for (v.operands) |*operand| {
+                while (self.forwards.get(operand.*)) |replacement| {
+                    operand.* = replacement;
+                }
+            }
             if (!eligible(v)) continue;
             const hash = hashDefinition(v);
             const gop = try self.buckets.getOrPut(hash);
@@ -35,7 +40,7 @@ const GlobalCse = struct {
                 }
             }
             if (duplicate) |earlier| {
-                self.func.replaceAllUses(v, earlier);
+                try self.forwards.put(self.temp, v, earlier);
                 self.changed = true;
                 continue;
             }
@@ -89,7 +94,6 @@ pub fn globalCse(temp: std.mem.Allocator, func: *ir.Function) !bool {
 
     var state = GlobalCse{
         .temp = temp,
-        .func = func,
         .buckets = std.AutoHashMap(u64, std.ArrayList(*Value)).init(temp),
         .children = children,
         .blocks_by_id = blocks_by_id,
@@ -101,9 +105,11 @@ pub fn globalCse(temp: std.mem.Allocator, func: *ir.Function) !bool {
         }
         state.buckets.deinit();
         state.added.deinit(temp);
+        state.forwards.deinit(temp);
     }
 
     try state.visit(dom.entry_id);
+    if (state.changed) func.replaceAllUsesMapped(&state.forwards);
     return state.changed;
 }
 

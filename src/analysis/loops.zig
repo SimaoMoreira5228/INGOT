@@ -23,11 +23,14 @@ pub const Loops = struct {
     block_loop: []?u32,
 
     pub fn compute(alloc: std.mem.Allocator, func: *Function) !Loops {
-        _ = func.entry orelse return error.MissingEntry;
-        const count: usize = @intCast(func.next_block_id);
-
         var dom = try Dominators.compute(alloc, func);
         defer dom.deinit();
+        return computeWithDominators(alloc, func, &dom);
+    }
+
+    pub fn computeWithDominators(alloc: std.mem.Allocator, func: *Function, dom: *const Dominators) std.mem.Allocator.Error!Loops {
+        std.debug.assert(func.entry != null and func.entry.?.id == dom.entry_id);
+        const count: usize = @intCast(func.next_block_id);
 
         const blocks_by_id = try alloc.alloc(?*Block, count);
         defer alloc.free(blocks_by_id);
@@ -50,7 +53,7 @@ pub const Loops = struct {
             var edge_index: u32 = 0;
             while (successorAt(block, edge_index)) |successor| : (edge_index += 1) {
                 if (successor.id >= count) continue;
-                if (!isReachable(&dom, successor)) continue;
+                if (!isReachable(dom, successor)) continue;
                 try preds[successor.id].append(alloc, pred_id);
             }
         }
@@ -74,7 +77,7 @@ pub const Loops = struct {
             var edge_index: u32 = 0;
             while (successorAt(block, edge_index)) |successor| : (edge_index += 1) {
                 if (successor.id >= count) continue;
-                if (!isReachable(&dom, successor)) continue;
+                if (!isReachable(dom, successor)) continue;
                 if (!dom.dominatesId(successor.id, pred_id)) continue;
                 const header_id = successor.id;
                 if (!containsId(header_preds[header_id].items, pred_id)) {

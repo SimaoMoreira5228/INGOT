@@ -67,6 +67,45 @@ fn countOp(func: *ir.Function, op: ir.Op) usize {
     return count;
 }
 
+test "sccp replaces multiple constants in operands edges and frame states" {
+    const input =
+        \\func @constants(%x: i64) -> i64 {
+        \\entry:
+        \\  %a = add.i64 2, 3
+        \\  %b = mul.i64 %a, 4
+        \\  %sum = add.i64 %x, %a, frame_state(%a, %b)
+        \\  br done(%sum, %b)
+        \\done(%p: i64, %q: i64):
+        \\  %result = add.i64 %p, %q
+        \\  ret %result
+        \\}
+        \\
+    ;
+    var before_ctx = try ir.Context.init(alloc);
+    defer before_ctx.deinit();
+    var after_ctx = try ir.Context.init(alloc);
+    defer after_ctx.deinit();
+    const before = try parseModule(&before_ctx, input);
+    const after = try parseModule(&after_ctx, input);
+    var arena = std.heap.ArenaAllocator.init(alloc);
+    defer arena.deinit();
+    const func = after.findFunction("constants").?;
+    try std.testing.expect(try sccp.propagate(arena.allocator(), func));
+    try verifier.verifyModule(alloc, after);
+
+    var checked = false;
+    for (func.values.items) |value| {
+        if (value.frame_state.len != 2) continue;
+        try std.testing.expectEqual(ir.Op.const_int, value.frame_state[0].op);
+        try std.testing.expectEqual(ir.Op.const_int, value.frame_state[1].op);
+        try std.testing.expect(value.operands[1] == value.frame_state[0]);
+        checked = true;
+    }
+    try std.testing.expect(checked);
+    const args = [_][]const i64{ &.{0}, &.{7}, &.{-4} };
+    try expectSameCalls(&before_ctx, before, &after_ctx, after, "constants", &args);
+}
+
 const source =
     \\func @chain() -> i64 {
     \\entry:

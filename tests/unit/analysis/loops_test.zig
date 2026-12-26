@@ -2,6 +2,7 @@ const std = @import("std");
 const ir = @import("../../../src/ir/mod.zig");
 const text = @import("../../../src/ir/text/mod.zig");
 const loops_mod = @import("../../../src/analysis/loops.zig");
+const dominators = @import("../../../src/analysis/dominators.zig");
 
 const alloc = std.testing.allocator;
 const Loops = loops_mod.Loops;
@@ -115,6 +116,29 @@ fn findLoop(loops: *const Loops, header_id: u32) ?u32 {
         if (loop.header_id == header_id) return @intCast(index);
     }
     return null;
+}
+
+test "loop analysis reuses dominators without changing results" {
+    var ctx = try ir.Context.init(alloc);
+    defer ctx.deinit();
+    const module = try parse(&ctx);
+    for (module.functions.items) |func| {
+        var dom = try dominators.Dominators.compute(alloc, func);
+        defer dom.deinit();
+        var independent = try Loops.compute(alloc, func);
+        defer independent.deinit();
+        var reused = try Loops.computeWithDominators(alloc, func, &dom);
+        defer reused.deinit();
+
+        try std.testing.expectEqual(independent.loops.len, reused.loops.len);
+        try std.testing.expectEqualSlices(?u32, independent.block_loop, reused.block_loop);
+        for (independent.loops, reused.loops) |expected, actual| {
+            try std.testing.expectEqual(expected.header_id, actual.header_id);
+            try std.testing.expectEqual(expected.parent, actual.parent);
+            try std.testing.expectEqual(expected.depth, actual.depth);
+            try std.testing.expectEqualSlices(u32, expected.blocks, actual.blocks);
+        }
+    }
 }
 
 test "loop analysis finds a natural loop" {

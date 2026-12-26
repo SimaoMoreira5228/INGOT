@@ -307,10 +307,7 @@ pub fn placeFloatingValues(temp: std.mem.Allocator, func: *ir.Function) !bool {
     };
     defer dom.deinit();
 
-    var loops = Loops.compute(temp, func) catch |err| switch (err) {
-        error.OutOfMemory => return error.OutOfMemory,
-        error.MissingEntry => return false,
-    };
+    var loops = try Loops.computeWithDominators(temp, func, &dom);
     defer loops.deinit();
 
     const blocks_by_id = try temp.alloc(?*Block, block_count);

@@ -636,7 +636,8 @@ const Solver = struct {
         var constants = std.AutoHashMap(ConstKey, *Value).init(self.temp);
         defer constants.deinit();
 
-        var changed = false;
+        var forwards: std.AutoHashMapUnmanaged(*Value, *Value) = .empty;
+        defer forwards.deinit(self.temp);
         for (originals.items) |value| {
             if (isConstOp(value.op)) continue;
             if (value.op == .param and value.block == null) continue;
@@ -659,10 +660,11 @@ const Solver = struct {
                 break :blk created;
             };
 
-            self.func.replaceAllUses(value, replacement);
-            changed = true;
+            try forwards.put(self.temp, value, replacement);
         }
-        return changed;
+        if (forwards.count() == 0) return false;
+        self.func.replaceAllUsesMapped(&forwards);
+        return true;
     }
 
     fn createConstant(self: *Solver, entry: *Block, before: *Value, key: ConstKey) error{OutOfMemory}!*Value {
