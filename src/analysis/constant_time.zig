@@ -33,6 +33,7 @@ pub const Violation = struct {
 // through any other memory, so a front end marks the loads that read a secret back.
 const Taint = struct {
     gpa: std.mem.Allocator,
+    module: *const ir.Module,
     values: std.AutoHashMapUnmanaged(*const Value, void) = .empty,
     buffers: std.AutoHashMapUnmanaged(*const Value, void) = .empty,
     returns: std.AutoHashMapUnmanaged(*const Function, void) = .empty,
@@ -126,6 +127,14 @@ const Taint = struct {
         return null;
     }
 
+    fn brokenFunctionCall(self: *const Taint, v: *const Value, callee: *const Function) ?Rule {
+        for (v.operands, 0..) |argument, index| {
+            const declared = index < callee.params.items.len and callee.params.items[index].secret;
+            if (self.is(argument) and !declared) return .argument;
+        }
+        return null;
+    }
+
     fn brokenCall(self: *const Taint, v: *const Value) ?Rule {
         switch (v.extra.call.callee) {
             .indirect => {
@@ -134,16 +143,16 @@ const Taint = struct {
                     if (self.is(argument)) return .argument;
                 }
             },
-            .function => |callee| for (v.operands, 0..) |argument, index| {
-                const declared = index < callee.params.items.len and callee.params.items[index].secret;
-                if (self.is(argument) and !declared) return .argument;
-            },
+            .function => |callee| return self.brokenFunctionCall(v, callee),
             .symbol => |name| {
                 // NOTE: filling memory with a secret byte takes the same time whatever the byte is.
                 if (std.mem.eql(u8, name, "memset") and v.operands.len == 3) {
                     return if (self.is(v.operands[0]) or self.is(v.operands[2])) .address else null;
                 }
                 if (isMemoryCopy(name)) return if (self.anyOperand(v)) .address else null;
+                for (self.module.functions.items) |callee| {
+                    if (std.mem.eql(u8, callee.name, name)) return self.brokenFunctionCall(v, callee);
+                }
                 if (self.anyOperand(v)) return .argument;
             },
         }
@@ -180,7 +189,7 @@ fn hasSecrets(module: *const ir.Module) bool {
 pub fn check(gpa: std.mem.Allocator, module: *const ir.Module, out: *std.ArrayList(Violation)) Error!void {
     if (!hasSecrets(module)) return;
 
-    var taint = Taint{ .gpa = gpa };
+    var taint = Taint{ .gpa = gpa, .module = module };
     defer taint.deinit();
 
     taint.changed = true;
