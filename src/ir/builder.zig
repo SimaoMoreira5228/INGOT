@@ -45,6 +45,11 @@ pub const BuildError = error{
     InvalidIndex,
 };
 
+pub const UninitializedPolicy = enum {
+    reject,
+    zero,
+};
+
 pub const FunctionBuilder = struct {
     func: *Function,
     alloc: std.mem.Allocator,
@@ -57,6 +62,7 @@ pub const FunctionBuilder = struct {
     phis: std.ArrayList(*Value) = .empty,
     next_var_id: u32 = 0,
     source_loc: ?SourceLoc = null,
+    uninitialized_policy: UninitializedPolicy = .reject,
 
     pub fn init(func: *Function) !FunctionBuilder {
         const alloc = func.module.ctx.alloc;
@@ -81,6 +87,10 @@ pub const FunctionBuilder = struct {
 
     pub fn setSourceLoc(self: *FunctionBuilder, loc: ?SourceLoc) void {
         self.source_loc = loc;
+    }
+
+    pub fn setUninitializedPolicy(self: *FunctionBuilder, policy: UninitializedPolicy) void {
+        self.uninitialized_policy = policy;
     }
 
     pub fn newVar(self: *FunctionBuilder, ty: *const Type, name: ?[]const u8) !*Var {
@@ -156,6 +166,7 @@ pub const FunctionBuilder = struct {
         }
 
         if (block.preds.items.len == 0) {
+            if (self.uninitialized_policy == .reject) return error.UndefinedVariable;
             const zero = try self.zeroAtStart(v.ty, block);
             try self.defs.put(key, zero);
             return zero;
@@ -167,7 +178,6 @@ pub const FunctionBuilder = struct {
         return self.addPhiOperands(v, block, phi);
     }
 
-    // NOTE: a variable read before any write, as C allows and dead code does, holds zero.
     fn zeroAtStart(self: *FunctionBuilder, ty: *const Type, block: *Block) BuildError!*Value {
         const extra: Extra = switch (ty.kind) {
             .int => .{ .int_const = try ir.intConstFromI128(self.alloc, ty, 0) },

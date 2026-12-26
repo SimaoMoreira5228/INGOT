@@ -73,6 +73,19 @@ int main(void) {
     assert(ig_builder_seal(b, body) == IG_OK);
     assert(ig_builder_seal(b, done) == IG_OK);
 
+    ig_func *policy_fn = ig_func_new(m, "uninitialized_policy", IG_CC_C, NULL, 0, i64);
+    assert(policy_fn != NULL);
+    ig_builder *policy_builder = ig_builder_new(policy_fn);
+    assert(policy_builder != NULL);
+    ig_var *uninitialized = ig_builder_var(policy_builder, i64);
+    assert(uninitialized != NULL);
+    assert(ig_builder_use(policy_builder, uninitialized) == NULL);
+    assert(ig_builder_set_uninitialized_policy(policy_builder, UINT32_MAX) == IG_ERROR_INVALID_ARGUMENT);
+    assert(ig_builder_set_uninitialized_policy(policy_builder, IG_UNINITIALIZED_ZERO) == IG_OK);
+    ig_value *zero = ig_builder_use(policy_builder, uninitialized);
+    assert(zero != NULL);
+    assert(ig_builder_ret(policy_builder, zero) == IG_OK);
+
     ig_status status = ig_module_verify(m);
     if (status != IG_OK) {
         fprintf(stderr, "verify failed: %s\n", ig_status_string(status));

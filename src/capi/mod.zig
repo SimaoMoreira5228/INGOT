@@ -196,6 +196,17 @@ pub export fn ig_builder_new(func: ?*Function) ?*Builder {
     return b;
 }
 
+pub export fn ig_builder_set_uninitialized_policy(builder: ?*Builder, policy: u32) Status {
+    const b = builder orelse return .invalid_argument;
+    const selected: builder_mod.UninitializedPolicy = switch (policy) {
+        0 => .reject,
+        1 => .zero,
+        else => return .invalid_argument,
+    };
+    b.fb.setUninitializedPolicy(selected);
+    return .ok;
+}
+
 pub export fn ig_builder_at(builder: ?*Builder, block: ?*Block) void {
     const b = builder orelse return;
     const blk = block orelse return;

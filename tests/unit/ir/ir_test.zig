@@ -50,6 +50,38 @@ test "build sum loop with variables" {
     try verifier.verifyModule(std.testing.allocator, mod);
 }
 
+test "builder rejects variables without a reaching definition" {
+    var ctx = try ir.Context.init(std.testing.allocator);
+    defer ctx.deinit();
+
+    const module = try ctx.createModule("undefined");
+    const i32_ty = try ctx.typeInt(32);
+    const f64_ty = try ctx.typeFloat(64);
+    const function = try module.createFunction("f", .c, &.{}, i32_ty);
+    var builder = try builder_mod.FunctionBuilder.init(function);
+    const integer = try builder.newVar(i32_ty, "integer");
+    const floating = try builder.newVar(f64_ty, "floating");
+
+    try std.testing.expectError(error.UndefinedVariable, builder.use(integer));
+    try std.testing.expectError(error.UndefinedVariable, builder.use(floating));
+}
+
+test "builder can explicitly select zero for variables without a reaching definition" {
+    var ctx = try ir.Context.init(std.testing.allocator);
+    defer ctx.deinit();
+
+    const module = try ctx.createModule("zero-policy");
+    const i32_ty = try ctx.typeInt(32);
+    const function = try module.createFunction("f", .c, &.{}, i32_ty);
+    var builder = try builder_mod.FunctionBuilder.init(function);
+    builder.setUninitializedPolicy(.zero);
+    const variable = try builder.newVar(i32_ty, "value");
+
+    const value = try builder.use(variable);
+    try std.testing.expectEqual(ir.Op.const_int, value.op);
+    try std.testing.expectEqualSlices(u8, &.{ 0, 0, 0, 0 }, value.extra.int_const);
+}
+
 test "verifier rejects missing terminator" {
     var ctx = try ir.Context.init(std.testing.allocator);
     defer ctx.deinit();

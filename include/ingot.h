@@ -49,6 +49,11 @@ typedef enum ig_status {
     IG_ERROR_CANCELLED = 12
 } ig_status;
 
+typedef enum ig_uninitialized_policy {
+    IG_UNINITIALIZED_REJECT = 0,
+    IG_UNINITIALIZED_ZERO = 1
+} ig_uninitialized_policy;
+
 typedef enum ig_cc {
     IG_CC_C = 0,
     IG_CC_FAST = 1,
@@ -195,6 +200,7 @@ IG_API ig_type *ig_type_vector(ig_context *ctx, uint32_t lanes, ig_type *elem, i
 IG_API ig_type *ig_type_tuple(ig_context *ctx, ig_type **elems, size_t count);
 
 IG_API ig_builder *ig_builder_new(ig_func *func);
+IG_API ig_status ig_builder_set_uninitialized_policy(ig_builder *builder, uint32_t policy);
 IG_API ig_status ig_builder_set_loc(ig_builder *builder, uint32_t file, uint32_t line, uint32_t column);
 IG_API void ig_builder_at(ig_builder *builder, ig_block *block);
 IG_API ig_block *ig_builder_current(ig_builder *b);
