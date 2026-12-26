@@ -15,9 +15,22 @@ pub const DataReloc = struct {
     symbol_index: u32 = 0,
 };
 
-pub fn collect(arena: std.mem.Allocator, globals: []const GlobalInfo) ![]DataReloc {
+fn belongs(global: GlobalInfo, section: ?[]const u8) bool {
+    if (global.is_extern) return false;
+    if (section) |wanted| {
+        return if (global.section) |name| std.mem.eql(u8, name, wanted) else false;
+    }
+    return global.section == null and !global.thread_local;
+}
+
+pub fn collect(
+    arena: std.mem.Allocator,
+    globals: []const GlobalInfo,
+    section: ?[]const u8,
+) ![]DataReloc {
     var list: std.ArrayList(DataReloc) = .empty;
     for (globals) |global| {
+        if (!belongs(global, section)) continue;
         for (global.relocs) |reloc| {
             try list.append(arena, .{
                 .offset = @as(u64, global.offset) + reloc.offset,

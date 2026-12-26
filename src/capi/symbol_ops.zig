@@ -58,6 +58,17 @@ pub export fn ig_global_set_alignment(global: ?*ir.Global, alignment: u32) Statu
     return .ok;
 }
 
+pub export fn ig_global_set_section(global: ?*ir.Global, section: ?[*:0]const u8) Status {
+    const g = global orelse return .invalid_argument;
+    const name = std.mem.span(section orelse return .invalid_argument);
+    if (name.len == 0 or g.is_extern or g.thread_local) return .invalid_argument;
+    if (!std.mem.eql(u8, name, ".init_array") and !std.mem.eql(u8, name, ".fini_array")) {
+        return .unsupported;
+    }
+    g.section = g.module.ctx.alloc.dupe(u8, name) catch return .out_of_memory;
+    return .ok;
+}
+
 pub export fn ig_global_add_reloc(global: ?*ir.Global, offset: u32, symbol: ?[*:0]const u8, addend: i64) Status {
     const g = global orelse return .invalid_argument;
     const name = std.mem.span(symbol orelse return .invalid_argument);

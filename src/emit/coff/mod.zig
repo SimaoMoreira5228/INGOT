@@ -384,7 +384,7 @@ pub fn emitCoff64ForArch(
 
     for (globals) |global| {
         if (global.is_extern) continue;
-        if (global.thread_local) return error.Unsupported;
+        if (global.thread_local or global.section != null) return error.Unsupported;
     }
     for (relocs) |reloc| {
         if (reloc.kind.isThreadLocal()) return error.Unsupported;

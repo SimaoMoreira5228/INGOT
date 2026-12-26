@@ -652,6 +652,7 @@ pub const Printer = struct {
         }
         try self.print("@{s}: ", .{global.name});
         try self.writeType(global.ty);
+        if (global.section) |section| try self.print(", section \"{s}\"", .{section});
         if (global.init) |init| {
             try self.write(" = ");
             try self.writeGlobalInit(global.ty, init);

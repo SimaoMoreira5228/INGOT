@@ -422,6 +422,66 @@ test "undefined weak globals keep weak ELF binding" {
     try std.testing.expectEqual(symbol, @as(u32, @intCast(readU64(bytes, rela_offset + 8) >> 32)));
 }
 
+test "constructor array globals emit dedicated ELF sections and relocations" {
+    var ctx = try ir.Context.init(std.testing.allocator);
+    defer ctx.deinit();
+    const module = try ir_text.parseModule(std.testing.allocator, &ctx,
+        \\module @m {
+        \\  local func @init() -> i64 {
+        \\  entry:
+        \\    %v = const.i64 0
+        \\    ret %v
+        \\  }
+        \\  local global @init_slot: i64 = 0, section ".init_array", align 8, reloc(0, @init)
+        \\  local global @fini_slot: i64 = 0, section ".fini_array", align 8, reloc(0, @init)
+        \\}
+    );
+    try verifier.verifyModule(std.testing.allocator, module);
+    const bytes = try ir_text.printModule(std.testing.allocator, module);
+    defer std.testing.allocator.free(bytes);
+    try std.testing.expect(std.mem.indexOf(u8, bytes, "section \".init_array\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, bytes, "section \".fini_array\"") != null);
+
+    var round_ctx = try ir.Context.init(std.testing.allocator);
+    defer round_ctx.deinit();
+    const reparsed = try ir_text.parseModule(std.testing.allocator, &round_ctx, bytes);
+    try std.testing.expectEqualStrings(".init_array", reparsed.global_map.get("init_slot").?.section.?);
+    const encoded = try binary.encodeModule(std.testing.allocator, module);
+    defer std.testing.allocator.free(encoded);
+    var binary_ctx = try ir.Context.init(std.testing.allocator);
+    defer binary_ctx.deinit();
+    const decoded = try binary.decodeModule(std.testing.allocator, &binary_ctx, encoded);
+    try std.testing.expectEqualStrings(".fini_array", decoded.global_map.get("fini_slot").?.section.?);
+
+    const object = try @import("../../../src/emit/mod.zig").emitObjectBytes(std.testing.allocator, module, .{});
+    defer std.testing.allocator.free(object);
+    const shoff: usize = @intCast(readU64(object, 40));
+    const section_count: usize = readU16(object, 60);
+    var init_index: ?usize = null;
+    var fini_index: ?usize = null;
+    var rela_init_index: ?usize = null;
+    var rela_fini_index: ?usize = null;
+    for (1..section_count) |index| {
+        const name = sectionName(object, shoff, 8, index);
+        if (std.mem.eql(u8, name, ".init_array")) init_index = index;
+        if (std.mem.eql(u8, name, ".fini_array")) fini_index = index;
+        if (std.mem.eql(u8, name, ".rela.init_array")) rela_init_index = index;
+        if (std.mem.eql(u8, name, ".rela.fini_array")) rela_fini_index = index;
+    }
+    const init = parseSection(object, shoff, init_index orelse return error.TestUnexpectedResult);
+    const fini = parseSection(object, shoff, fini_index orelse return error.TestUnexpectedResult);
+    try std.testing.expectEqual(@as(u32, 14), init.section_type);
+    try std.testing.expectEqual(@as(u32, 15), fini.section_type);
+    try std.testing.expectEqual(@as(u64, 3), init.flags);
+    try std.testing.expectEqual(@as(u64, 8), init.size);
+    const rela_init = parseSection(object, shoff, rela_init_index orelse return error.TestUnexpectedResult);
+    const rela_fini = parseSection(object, shoff, rela_fini_index orelse return error.TestUnexpectedResult);
+    try std.testing.expectEqual(@as(u32, 4), rela_init.section_type);
+    try std.testing.expectEqual(@as(u32, @intCast(init_index.?)), rela_init.info);
+    try std.testing.expectEqual(@as(u64, 24), rela_init.size);
+    try std.testing.expectEqual(@as(u32, @intCast(fini_index.?)), rela_fini.info);
+}
+
 test "extern weak globals pass IR verification" {
     var ctx = try ir.Context.init(std.testing.allocator);
     defer ctx.deinit();

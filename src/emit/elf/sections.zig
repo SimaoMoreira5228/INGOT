@@ -85,6 +85,26 @@ pub const Layout = struct {
     tdata_bytes: usize,
     tdata_alignment: u32,
 
+    init_array_section: u16,
+    init_array_name_off: u32,
+    init_array_offset: usize,
+    init_array_bytes: usize,
+    init_array_alignment: u32,
+    rela_init_array_section: u16,
+    rela_init_array_name_off: u32,
+    rela_init_array_offset: usize,
+    rela_init_array_bytes: usize,
+
+    fini_array_section: u16,
+    fini_array_name_off: u32,
+    fini_array_offset: usize,
+    fini_array_bytes: usize,
+    fini_array_alignment: u32,
+    rela_fini_array_section: u16,
+    rela_fini_array_name_off: u32,
+    rela_fini_array_offset: usize,
+    rela_fini_array_bytes: usize,
+
     rela_data_section: u16,
     rela_data_name_off: u32,
     rela_data_offset: usize,
@@ -171,6 +191,70 @@ pub fn write(out: []u8, layout: Layout) void {
             0,
             layout.tdata_alignment,
             0,
+        );
+    }
+
+    if (layout.init_array_section != 0) {
+        putSectionHeader(
+            out,
+            headerAt(layout, layout.init_array_section),
+            layout.init_array_name_off,
+            14,
+            shf_alloc | shf_write,
+            layout.init_array_offset,
+            layout.init_array_bytes,
+            0,
+            0,
+            layout.init_array_alignment,
+            8,
+        );
+    }
+
+    if (layout.rela_init_array_section != 0) {
+        putSectionHeader(
+            out,
+            headerAt(layout, layout.rela_init_array_section),
+            layout.rela_init_array_name_off,
+            4,
+            shf_info_link,
+            layout.rela_init_array_offset,
+            layout.rela_init_array_bytes,
+            section_index.symtab,
+            layout.init_array_section,
+            8,
+            rela_size,
+        );
+    }
+
+    if (layout.fini_array_section != 0) {
+        putSectionHeader(
+            out,
+            headerAt(layout, layout.fini_array_section),
+            layout.fini_array_name_off,
+            15,
+            shf_alloc | shf_write,
+            layout.fini_array_offset,
+            layout.fini_array_bytes,
+            0,
+            0,
+            layout.fini_array_alignment,
+            8,
+        );
+    }
+
+    if (layout.rela_fini_array_section != 0) {
+        putSectionHeader(
+            out,
+            headerAt(layout, layout.rela_fini_array_section),
+            layout.rela_fini_array_name_off,
+            4,
+            shf_info_link,
+            layout.rela_fini_array_offset,
+            layout.rela_fini_array_bytes,
+            section_index.symtab,
+            layout.fini_array_section,
+            8,
+            rela_size,
         );
     }
 

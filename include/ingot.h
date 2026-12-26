@@ -196,6 +196,7 @@ IG_API ig_status ig_func_set_visibility(ig_func *func, ig_visibility visibility)
 IG_API ig_status ig_global_set_visibility(ig_global *global, ig_visibility visibility);
 IG_API ig_status ig_func_set_linkage(ig_func *func, ig_linkage linkage);
 IG_API ig_status ig_global_set_linkage(ig_global *global, ig_linkage linkage);
+IG_API ig_status ig_global_set_section(ig_global *global, const char *section);
 IG_API ig_status ig_global_set_initializer(ig_global *global, const void *bytes, size_t len);
 IG_API ig_status ig_global_add_reloc(ig_global *global, uint32_t offset, const char *symbol, int64_t addend);
 IG_API ig_status ig_global_set_const(ig_global *global, int is_const);

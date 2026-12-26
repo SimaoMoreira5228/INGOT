@@ -57,7 +57,10 @@ pub fn appendDefinedSymbols(
     arena: std.mem.Allocator,
     functions: []const FunctionInfo,
     globals: []const GlobalInfo,
+    data_section: u16,
     tdata_section: u16,
+    init_array_section: u16,
+    fini_array_section: u16,
     pass: SymbolPass,
 ) !void {
     for (functions) |func| {
@@ -74,11 +77,17 @@ pub fn appendDefinedSymbols(
     for (globals) |global| {
         if (global.is_extern) continue;
         if ((global.linkage == .local) != (pass == .locals)) continue;
+        const section_ndx: u16 = if (global.thread_local)
+            tdata_section
+        else if (global.section) |name|
+            if (std.mem.eql(u8, name, ".init_array")) init_array_section else fini_array_section
+        else
+            data_section;
         try appendDefinedSymbol(symbols, defined, arena, .{
             .name = global.name,
             .info = symbolInfo(global.linkage, if (global.thread_local) 6 else 1),
             .other = elfVisibility(global.visibility),
-            .shndx = if (global.thread_local) tdata_section else section_index.data,
+            .shndx = section_ndx,
             .value = global.offset,
             .size = global.size,
         });

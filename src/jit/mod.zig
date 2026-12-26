@@ -147,7 +147,7 @@ pub const Jit = struct {
         // NOTE: mapped code has no thread-local block of its own.
         for (compiled.globals) |global| {
             if (global.is_extern) continue;
-            if (global.thread_local) return error.Unsupported;
+            if (global.thread_local or global.section != null) return error.Unsupported;
         }
 
         for (compiled.relocs) |reloc| {

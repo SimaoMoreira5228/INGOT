@@ -273,6 +273,7 @@ fn encodeGlobals(writer: *format.Writer, module: *ir.Module) !void {
         try writer.writeU8((flags) | @as(u8, @intFromBool(global.thread_local)) << 4);
 
         try writer.writeU8(@backingInt(global.visibility));
+        try writer.writeOptionalString(global.section);
 
         try writer.writeU32(global.alignment);
         if (global.init) |init_bytes| {
@@ -405,6 +406,7 @@ fn decodeGlobals(
         if (linkage_tag > @backingInt(ir.Linkage.weak)) return error.InvalidGlobalFlags;
         const visibility_tag = try reader.readU8();
         if (visibility_tag > @backingInt(ir.Visibility.protected)) return error.InvalidGlobalFlags;
+        const section = try reader.readOptionalString();
         const alignment = try reader.readU32();
 
         const init_tag = try reader.readU8();
@@ -423,6 +425,7 @@ fn decodeGlobals(
         global.thread_local = (flags & 16) != 0;
         global.linkage = @fromBackingInt(@intCast(linkage_tag));
         global.visibility = @fromBackingInt(@intCast(visibility_tag));
+        global.section = if (section) |section_name| try ctx.alloc.dupe(u8, section_name) else null;
 
         const reloc_count = try reader.readCount(16);
         var reloc_index: u32 = 0;

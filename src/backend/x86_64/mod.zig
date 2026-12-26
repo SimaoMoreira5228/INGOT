@@ -620,6 +620,7 @@ fn compileGlobals(
             .name = global.name,
             .linkage = global.linkage,
             .visibility = global.visibility,
+            .section = global.section,
             .is_extern = false,
             .thread_local = global.thread_local,
             .relocs = global.relocs,

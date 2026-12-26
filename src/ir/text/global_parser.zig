@@ -33,6 +33,12 @@ pub fn parseGlobal(self: *Parser, is_extern: bool, is_const: bool) Error!void {
                 try parseGlobalReloc(self, global);
                 continue;
             }
+            if (eq(attr.text, "section")) {
+                if (global.section != null) return error.InvalidAttribute;
+                const section = try self.expect(.string);
+                global.section = try self.ctx.alloc.dupe(u8, section.text);
+                continue;
+            }
             if (!eq(attr.text, "align") or got_align) return error.InvalidAttribute;
             const num = try self.expect(.int);
             alignment = parseUnsigned(u32, num.text) catch return error.InvalidNumber;

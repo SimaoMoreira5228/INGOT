@@ -7,7 +7,7 @@ const elf_sections = @import("sections.zig");
 const gnu_property = @import("gnu_property.zig");
 const elf_stackmaps = @import("stackmaps.zig");
 const elf_data_relocs = @import("data_relocs.zig");
-const elf_tls = @import("tls.zig");
+const elf_data_sections = @import("data_sections.zig");
 const target = @import("target.zig");
 const symbols_mod = @import("symbols.zig");
 const ElfSym = symbols_mod.ElfSym;
@@ -191,13 +191,35 @@ pub fn emitElf64ForArchDebugStackmaps(
         stackmaps_section = next_section;
         next_section += 2;
     }
-    const split = try elf_tls.split(arena, data, globals);
+    const split = try elf_data_sections.split(arena, data, globals);
     var tdata_section: u16 = 0;
     if (split.thread_data.len > 0) {
         tdata_section = next_section;
         next_section += 1;
     }
-    const data_relocs = try elf_data_relocs.collect(arena, split.globals);
+    const data_relocs = try elf_data_relocs.collect(arena, split.globals, null);
+    const init_array_relocs = try elf_data_relocs.collect(arena, split.globals, ".init_array");
+    const fini_array_relocs = try elf_data_relocs.collect(arena, split.globals, ".fini_array");
+    var init_array_section: u16 = 0;
+    var rela_init_array_section: u16 = 0;
+    if (split.init_array.len > 0) {
+        init_array_section = next_section;
+        next_section += 1;
+        if (init_array_relocs.len > 0) {
+            rela_init_array_section = next_section;
+            next_section += 1;
+        }
+    }
+    var fini_array_section: u16 = 0;
+    var rela_fini_array_section: u16 = 0;
+    if (split.fini_array.len > 0) {
+        fini_array_section = next_section;
+        next_section += 1;
+        if (fini_array_relocs.len > 0) {
+            rela_fini_array_section = next_section;
+            next_section += 1;
+        }
+    }
     var rela_data_section: u16 = 0;
     if (data_relocs.len > 0) {
         rela_data_section = next_section;
@@ -271,9 +293,9 @@ pub fn emitElf64ForArchDebugStackmaps(
         }
     }
     var defined = std.StringHashMap(u32).init(arena);
-    try appendDefinedSymbols(&symbols, &defined, arena, functions, split.globals, tdata_section, .locals);
+    try appendDefinedSymbols(&symbols, &defined, arena, functions, split.globals, section_index.data, tdata_section, init_array_section, fini_array_section, .locals);
     const first_global_symbol: u32 = @intCast(symbols.items.len);
-    try appendDefinedSymbols(&symbols, &defined, arena, functions, split.globals, tdata_section, .non_locals);
+    try appendDefinedSymbols(&symbols, &defined, arena, functions, split.globals, section_index.data, tdata_section, init_array_section, fini_array_section, .non_locals);
 
     var undefined_symbols = std.StringHashMap(u32).init(arena);
     for (split.globals) |global| {
@@ -313,21 +335,23 @@ pub fn emitElf64ForArchDebugStackmaps(
         reloc_symbol_indices[i] = index;
     }
 
-    for (data_relocs) |*reloc| {
-        if (defined.get(reloc.symbol) orelse undefined_symbols.get(reloc.symbol)) |index| {
-            reloc.symbol_index = index;
-            continue;
+    for ([_][]elf_data_relocs.DataReloc{ data_relocs, init_array_relocs, fini_array_relocs }) |reloc_list| {
+        for (reloc_list) |*reloc| {
+            if (defined.get(reloc.symbol) orelse undefined_symbols.get(reloc.symbol)) |index| {
+                reloc.symbol_index = index;
+                continue;
+            }
+            if (symbols.items.len >= std.math.maxInt(u32)) return error.OutputTooLarge;
+            reloc.symbol_index = @intCast(symbols.items.len);
+            try symbols.append(arena, .{
+                .name = reloc.symbol,
+                .info = 0x10,
+                .shndx = 0,
+                .value = 0,
+                .size = 0,
+            });
+            try undefined_symbols.put(reloc.symbol, reloc.symbol_index);
         }
-        if (symbols.items.len >= std.math.maxInt(u32)) return error.OutputTooLarge;
-        reloc.symbol_index = @intCast(symbols.items.len);
-        try symbols.append(arena, .{
-            .name = reloc.symbol,
-            .info = 0x10,
-            .shndx = 0,
-            .value = 0,
-            .size = 0,
-        });
-        try undefined_symbols.put(reloc.symbol, reloc.symbol_index);
     }
 
     var strtab: std.ArrayList(u8) = .empty;
@@ -366,7 +390,23 @@ pub fn emitElf64ForArchDebugStackmaps(
     else
         0;
     const tdata_name_off = if (split.thread_data.len > 0)
-        try appendName(&shstrtab, arena, elf_tls.section_name)
+        try appendName(&shstrtab, arena, ".tdata")
+    else
+        0;
+    const init_array_name_off = if (split.init_array.len > 0)
+        try appendName(&shstrtab, arena, ".init_array")
+    else
+        0;
+    const rela_init_array_name_off = if (init_array_relocs.len > 0)
+        try appendName(&shstrtab, arena, ".rela.init_array")
+    else
+        0;
+    const fini_array_name_off = if (split.fini_array.len > 0)
+        try appendName(&shstrtab, arena, ".fini_array")
+    else
+        0;
+    const rela_fini_array_name_off = if (fini_array_relocs.len > 0)
+        try appendName(&shstrtab, arena, ".rela.fini_array")
     else
         0;
     const property_name_off = if (property_note != null)
@@ -402,7 +442,18 @@ pub fn emitElf64ForArchDebugStackmaps(
     const rela_text_offset = try alignUp(try addSize(text_offset, text.len), 8);
     const rela_text_bytes = try mulSize(relocs.len, rela_size);
     const data_offset = try alignUp(try addSize(rela_text_offset, rela_text_bytes), 16);
-    const traps_offset = try alignUp(try addSize(data_offset, split.data.len), 8);
+    var after_data = try addSize(data_offset, split.data.len);
+    var init_array_offset: usize = 0;
+    if (split.init_array.len > 0) {
+        init_array_offset = try alignUp(after_data, 8);
+        after_data = try addSize(init_array_offset, split.init_array.len);
+    }
+    var fini_array_offset: usize = 0;
+    if (split.fini_array.len > 0) {
+        fini_array_offset = try alignUp(after_data, 8);
+        after_data = try addSize(fini_array_offset, split.fini_array.len);
+    }
+    const traps_offset = try alignUp(after_data, 8);
     const traps_bytes = try mulSize(traps.len, trap_entry_size);
     const rela_traps_offset = try alignUp(try addSize(traps_offset, traps_bytes), 8);
     const rela_traps_bytes = try mulSize(traps.len, rela_size);
@@ -429,6 +480,18 @@ pub fn emitElf64ForArchDebugStackmaps(
     if (data_relocs.len > 0) {
         rela_data_offset = try alignUp(after_debug, 8);
         after_debug = try addSize(rela_data_offset, rela_data_bytes);
+    }
+    var rela_init_array_offset: usize = 0;
+    const rela_init_array_bytes = try mulSize(init_array_relocs.len, rela_size);
+    if (init_array_relocs.len > 0) {
+        rela_init_array_offset = try alignUp(after_debug, 8);
+        after_debug = try addSize(rela_init_array_offset, rela_init_array_bytes);
+    }
+    var rela_fini_array_offset: usize = 0;
+    const rela_fini_array_bytes = try mulSize(fini_array_relocs.len, rela_size);
+    if (fini_array_relocs.len > 0) {
+        rela_fini_array_offset = try alignUp(after_debug, 8);
+        after_debug = try addSize(rela_fini_array_offset, rela_fini_array_bytes);
     }
     var tdata_offset: usize = 0;
     if (split.thread_data.len > 0) {
@@ -514,11 +577,23 @@ pub fn emitElf64ForArchDebugStackmaps(
     if (split.thread_data.len > 0) {
         @memcpy(out[tdata_offset..][0..split.thread_data.len], split.thread_data);
     }
+    if (split.init_array.len > 0) {
+        @memcpy(out[init_array_offset..][0..split.init_array.len], split.init_array);
+    }
+    if (split.fini_array.len > 0) {
+        @memcpy(out[fini_array_offset..][0..split.fini_array.len], split.fini_array);
+    }
     if (eh_frame_bytes > 0) {
         @memcpy(out[eh_frame_offset..][0..eh_frame_bytes], eh_frame_data.items);
     }
     if (rela_data_bytes > 0) {
         elf_data_relocs.write(out[rela_data_offset..][0..rela_data_bytes], data_relocs, arch);
+    }
+    if (rela_init_array_bytes > 0) {
+        elf_data_relocs.write(out[rela_init_array_offset..][0..rela_init_array_bytes], init_array_relocs, arch);
+    }
+    if (rela_fini_array_bytes > 0) {
+        elf_data_relocs.write(out[rela_fini_array_offset..][0..rela_fini_array_bytes], fini_array_relocs, arch);
     }
     if (stackmaps_bytes > 0) {
         @memcpy(out[stackmaps_offset..][0..stackmaps_bytes], stackmap_section.data);
@@ -642,6 +717,24 @@ pub fn emitElf64ForArchDebugStackmaps(
         .tdata_offset = tdata_offset,
         .tdata_bytes = split.thread_data.len,
         .tdata_alignment = split.thread_alignment,
+        .init_array_section = init_array_section,
+        .init_array_name_off = init_array_name_off,
+        .init_array_offset = init_array_offset,
+        .init_array_bytes = split.init_array.len,
+        .init_array_alignment = split.init_alignment,
+        .rela_init_array_section = rela_init_array_section,
+        .rela_init_array_name_off = rela_init_array_name_off,
+        .rela_init_array_offset = rela_init_array_offset,
+        .rela_init_array_bytes = rela_init_array_bytes,
+        .fini_array_section = fini_array_section,
+        .fini_array_name_off = fini_array_name_off,
+        .fini_array_offset = fini_array_offset,
+        .fini_array_bytes = split.fini_array.len,
+        .fini_array_alignment = split.fini_alignment,
+        .rela_fini_array_section = rela_fini_array_section,
+        .rela_fini_array_name_off = rela_fini_array_name_off,
+        .rela_fini_array_offset = rela_fini_array_offset,
+        .rela_fini_array_bytes = rela_fini_array_bytes,
         .rela_data_section = rela_data_section,
         .rela_data_name_off = rela_data_name_off,
         .rela_data_offset = rela_data_offset,

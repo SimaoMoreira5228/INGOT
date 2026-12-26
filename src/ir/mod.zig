@@ -445,6 +445,7 @@ pub const Global = struct {
     thread_local: bool = false,
     linkage: Linkage = .exported,
     visibility: Visibility = .default,
+    section: ?[]const u8 = null,
     alignment: u32 = 1,
     init: ?[]const u8 = null,
     relocs: []const GlobalReloc = &.{},

@@ -332,6 +332,27 @@ int main(void) {
     assert(ig_func_set_visibility(keep, IG_VISIBILITY_PROTECTED) == IG_OK);
     assert(ig_func_set_linkage(forward, IG_LINKAGE_AVAILABLE) == IG_OK);
 
+    ig_module *section_mod = ig_module_new(ctx, "section_capi");
+    assert(section_mod != NULL);
+    ig_func *section_marker = ig_func_new(section_mod, "marker", IG_CC_C, NULL, 0, i64);
+    assert(section_marker != NULL);
+    ig_builder *marker_builder = ig_builder_new(section_marker);
+    assert(marker_builder != NULL);
+    assert(ig_builder_ret(marker_builder, ig_const_int(marker_builder, i64, 0)) == IG_OK);
+    ig_global *constructor_slot = ig_global_new(section_mod, "constructor_slot", i64, 0);
+    assert(constructor_slot != NULL);
+    uint8_t slot_bytes[8] = {0};
+    assert(ig_global_set_alignment(constructor_slot, 8) == IG_OK);
+    assert(ig_global_set_section(constructor_slot, ".bogus") == IG_ERROR_UNSUPPORTED);
+    assert(ig_global_set_section(constructor_slot, NULL) == IG_ERROR_INVALID_ARGUMENT);
+    assert(ig_global_set_section(constructor_slot, ".init_array") == IG_OK);
+    assert(ig_global_set_initializer(constructor_slot, slot_bytes, sizeof slot_bytes) == IG_OK);
+    assert(ig_global_add_reloc(constructor_slot, 0, "marker", 0) == IG_OK);
+    assert(ig_module_verify(section_mod) == IG_OK);
+    ig_global *external_slot = ig_global_new(section_mod, "external_slot", i64, 1);
+    assert(external_slot != NULL);
+    assert(ig_global_set_section(external_slot, ".fini_array") == IG_ERROR_INVALID_ARGUMENT);
+
     ig_module *cross = ig_module_new(ctx, "cross");
     ig_func *reader = ig_func_new(cross, "reader", IG_CC_C, &ptr, 1, i64);
     ig_builder *reader_builder = ig_builder_new(reader);
