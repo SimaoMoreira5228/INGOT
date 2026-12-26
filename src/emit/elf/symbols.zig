@@ -2,8 +2,8 @@ const std = @import("std");
 const ir = @import("../../ir/mod.zig");
 const object_types = @import("../types.zig");
 const elf_sections = @import("sections.zig");
+const data_sections = @import("data_sections.zig");
 const FunctionInfo = object_types.FunctionInfo;
-const GlobalInfo = object_types.GlobalInfo;
 const section_index = elf_sections.section_index;
 const elf = @import("mod.zig");
 const Error = elf.Error;
@@ -56,11 +56,8 @@ pub fn appendDefinedSymbols(
     defined: *std.StringHashMap(u32),
     arena: std.mem.Allocator,
     functions: []const FunctionInfo,
-    globals: []const GlobalInfo,
-    data_section: u16,
+    split: *const data_sections.Split,
     tdata_section: u16,
-    init_array_section: u16,
-    fini_array_section: u16,
     pass: SymbolPass,
 ) !void {
     for (functions) |func| {
@@ -74,15 +71,15 @@ pub fn appendDefinedSymbols(
             .size = func.size,
         });
     }
-    for (globals) |global| {
+    for (split.globals) |global| {
         if (global.is_extern) continue;
         if ((global.linkage == .local) != (pass == .locals)) continue;
-        const section_ndx: u16 = if (global.thread_local)
-            tdata_section
-        else if (global.section) |name|
-            if (std.mem.eql(u8, name, ".init_array")) init_array_section else fini_array_section
-        else
-            data_section;
+        var section_ndx: u16 = section_index.data;
+        if (global.thread_local) {
+            section_ndx = tdata_section;
+        } else if (global.section) |name| {
+            section_ndx = split.sectionOf(name) orelse section_index.data;
+        }
         try appendDefinedSymbol(symbols, defined, arena, .{
             .name = global.name,
             .info = symbolInfo(global.linkage, if (global.thread_local) 6 else 1),

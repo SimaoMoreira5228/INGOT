@@ -217,6 +217,7 @@ fn compileGlobals(
             .linkage = global.linkage,
             .visibility = global.visibility,
             .section = global.section,
+            .is_const = global.is_const,
             .is_extern = false,
             .thread_local = global.thread_local,
             .relocs = global.relocs,

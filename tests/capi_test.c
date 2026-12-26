@@ -343,7 +343,7 @@ int main(void) {
     assert(constructor_slot != NULL);
     uint8_t slot_bytes[8] = {0};
     assert(ig_global_set_alignment(constructor_slot, 8) == IG_OK);
-    assert(ig_global_set_section(constructor_slot, ".bogus") == IG_ERROR_UNSUPPORTED);
+    assert(ig_global_set_section(constructor_slot, ".symtab") == IG_ERROR_UNSUPPORTED);
     assert(ig_global_set_section(constructor_slot, NULL) == IG_ERROR_INVALID_ARGUMENT);
     assert(ig_global_set_section(constructor_slot, ".init_array") == IG_OK);
     assert(ig_global_set_initializer(constructor_slot, slot_bytes, sizeof slot_bytes) == IG_OK);

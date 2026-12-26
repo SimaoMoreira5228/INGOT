@@ -450,6 +450,29 @@ pub const Global = struct {
     init: ?[]const u8 = null,
     relocs: []const GlobalReloc = &.{},
 
+    // NOTE: names the object writer lays out itself cannot hold data.
+    pub fn acceptsSection(name: []const u8) bool {
+        if (name.len == 0 or std.mem.findScalar(u8, name, 0) != null) return false;
+        const reserved = [_][]const u8{
+            ".text",   ".tdata",          ".tbss",          ".symtab",
+            ".strtab", ".shstrtab",       ".eh_frame",      ".ingot_traps",
+            ".rela",   ".note.GNU-stack", ".debug",         "ingot_stackmaps",
+            ".rel.",   ".group",          ".note.gnu.prop",
+        };
+        for (reserved) |prefix| {
+            if (std.mem.startsWith(u8, name, prefix)) return false;
+        }
+        return true;
+    }
+
+    pub fn isArraySection(name: []const u8) bool {
+        for ([_][]const u8{ ".init_array", ".fini_array", ".preinit_array" }) |prefix| {
+            if (!std.mem.startsWith(u8, name, prefix)) continue;
+            if (name.len == prefix.len or name[prefix.len] == '.') return true;
+        }
+        return false;
+    }
+
     pub fn addReloc(self: *Global, reloc: GlobalReloc) !void {
         const alloc = self.module.ctx.alloc;
         const relocs = try alloc.alloc(GlobalReloc, self.relocs.len + 1);

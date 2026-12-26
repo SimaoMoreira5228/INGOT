@@ -62,9 +62,7 @@ pub export fn ig_global_set_section(global: ?*ir.Global, section: ?[*:0]const u8
     const g = global orelse return .invalid_argument;
     const name = std.mem.span(section orelse return .invalid_argument);
     if (name.len == 0 or g.is_extern or g.thread_local) return .invalid_argument;
-    if (!std.mem.eql(u8, name, ".init_array") and !std.mem.eql(u8, name, ".fini_array")) {
-        return .unsupported;
-    }
+    if (!ir.Global.acceptsSection(name)) return .unsupported;
     g.section = g.module.ctx.alloc.dupe(u8, name) catch return .out_of_memory;
     return .ok;
 }

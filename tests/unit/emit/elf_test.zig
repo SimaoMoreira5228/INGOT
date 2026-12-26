@@ -482,6 +482,51 @@ test "constructor array globals emit dedicated ELF sections and relocations" {
     try std.testing.expectEqual(@as(u32, @intCast(fini_index.?)), rela_fini.info);
 }
 
+test "named data sections keep their type, permissions and relocations" {
+    var ctx = try ir.Context.init(std.testing.allocator);
+    defer ctx.deinit();
+    const module = try ir_text.parseModule(std.testing.allocator, &ctx,
+        \\module @named {
+        \\  global @table: i64 = 5, section "my_table", align 16
+        \\  global @second: i64 = 6, section "my_table", align 8
+        \\  const global @frozen: i64 = 7, section "frozen", align 8
+        \\  const global @pointer: i64 = 0, section "pointers", align 8, reloc(0, @table)
+        \\  local global @early: i64 = 0, section ".init_array.00101", align 8, reloc(0, @table)
+        \\}
+    );
+    const object = try @import("../../../src/emit/mod.zig").emitObjectBytes(std.testing.allocator, module, .{});
+    defer std.testing.allocator.free(object);
+
+    const shoff: usize = @intCast(readU64(object, 40));
+    const expected = [_]struct { []const u8, u32, u64, u64 }{
+        .{ "my_table", 1, 3, 16 },
+        .{ "frozen", 1, 2, 8 },
+        .{ "pointers", 1, 3, 8 },
+        .{ ".init_array.00101", 14, 3, 8 },
+    };
+    for (expected) |entry| {
+        var found = false;
+        for (1..readU16(object, 60)) |index| {
+            if (!std.mem.eql(u8, sectionName(object, shoff, 8, index), entry[0])) continue;
+            const section = parseSection(object, shoff, index);
+            try std.testing.expectEqual(entry[1], section.section_type);
+            try std.testing.expectEqual(entry[2], section.flags);
+            try std.testing.expectEqual(entry[3], section.size);
+            found = true;
+        }
+        try std.testing.expect(found);
+    }
+}
+
+test "a global cannot take a section the object writer owns" {
+    var ctx = try ir.Context.init(std.testing.allocator);
+    defer ctx.deinit();
+    try std.testing.expectError(
+        error.InvalidSection,
+        ir_text.parseModule(std.testing.allocator, &ctx, "global @x: i64 = 0, section \".symtab\"\n"),
+    );
+}
+
 test "extern weak globals pass IR verification" {
     var ctx = try ir.Context.init(std.testing.allocator);
     defer ctx.deinit();

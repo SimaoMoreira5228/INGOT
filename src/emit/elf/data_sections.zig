@@ -1,64 +1,108 @@
 const std = @import("std");
 const object_types = @import("../types.zig");
+const data_relocs = @import("data_relocs.zig");
 
 const GlobalInfo = object_types.GlobalInfo;
+const DataReloc = data_relocs.DataReloc;
+
+const sht_progbits: u32 = 1;
+const sht_note: u32 = 7;
+const sht_init_array: u32 = 14;
+const sht_fini_array: u32 = 15;
+const sht_preinit_array: u32 = 16;
+
+// NOTE: a data section other than `.data` and `.tdata`, named by the globals placed in it.
+pub const Named = struct {
+    name: []const u8,
+    section_type: u32,
+    writable: bool,
+    alignment: u32 = 1,
+    bytes: std.ArrayList(u8) = .empty,
+    relocs: std.ArrayList(DataReloc) = .empty,
+    index: u16 = 0,
+    rela_index: u16 = 0,
+    name_off: u32 = 0,
+    rela_name_off: u32 = 0,
+    offset: usize = 0,
+    rela_offset: usize = 0,
+};
 
 pub const Split = struct {
     data: []const u8,
+    data_relocs: []DataReloc,
     thread_data: []const u8,
-    init_array: []const u8,
-    fini_array: []const u8,
+    thread_alignment: u32,
+    named: []Named,
+    by_name: std.StringArrayHashMapUnmanaged(void),
     globals: []const GlobalInfo,
-    thread_alignment: u32 = 1,
-    init_alignment: u32 = 8,
-    fini_alignment: u32 = 8,
+
+    pub fn sectionOf(self: *const Split, name: []const u8) ?u16 {
+        const position = self.by_name.getIndex(name) orelse return null;
+        return self.named[position].index;
+    }
 };
 
-fn targetFor(global: GlobalInfo) enum { data, thread, init, fini } {
-    if (global.section) |section| {
-        if (std.mem.eql(u8, section, ".init_array")) return .init;
-        if (std.mem.eql(u8, section, ".fini_array")) return .fini;
-    }
-    if (global.thread_local) return .thread;
-    return .data;
+fn sectionType(name: []const u8) u32 {
+    if (std.mem.startsWith(u8, name, ".init_array")) return sht_init_array;
+    if (std.mem.startsWith(u8, name, ".fini_array")) return sht_fini_array;
+    if (std.mem.startsWith(u8, name, ".preinit_array")) return sht_preinit_array;
+    if (std.mem.startsWith(u8, name, ".note")) return sht_note;
+    return sht_progbits;
+}
+
+// NOTE: `.data` and `.bss` ask for what an unnamed global gets anyway.
+fn namedSection(global: GlobalInfo) ?[]const u8 {
+    const name = global.section orelse return null;
+    if (std.mem.eql(u8, name, ".data") or std.mem.eql(u8, name, ".bss")) return null;
+    return name;
 }
 
 pub fn split(arena: std.mem.Allocator, data: []const u8, globals: []const GlobalInfo) !Split {
     var shared: std.ArrayList(u8) = .empty;
+    var shared_relocs: std.ArrayList(DataReloc) = .empty;
     var per_thread: std.ArrayList(u8) = .empty;
-    var init_array: std.ArrayList(u8) = .empty;
-    var fini_array: std.ArrayList(u8) = .empty;
     var thread_alignment: u32 = 1;
-    var init_alignment: u32 = 8;
-    var fini_alignment: u32 = 8;
+    var named: std.ArrayList(Named) = .empty;
+    var by_name: std.StringArrayHashMapUnmanaged(void) = .empty;
     const moved = try arena.dupe(GlobalInfo, globals);
     for (moved) |*global| {
         if (global.is_extern) continue;
-        const target = switch (targetFor(global.*)) {
-            .data => &shared,
-            .thread => &per_thread,
-            .init => &init_array,
-            .fini => &fini_array,
-        };
+        var target = &shared;
+        var relocs: ?*std.ArrayList(DataReloc) = &shared_relocs;
+        if (global.thread_local) {
+            target = &per_thread;
+            relocs = null;
+            thread_alignment = @max(thread_alignment, global.alignment);
+        } else if (namedSection(global.*)) |name| {
+            const entry = try by_name.getOrPut(arena, name);
+            if (!entry.found_existing) {
+                const section_type = sectionType(name);
+                try named.append(arena, .{
+                    .name = name,
+                    .section_type = section_type,
+                    .writable = section_type != sht_progbits and section_type != sht_note,
+                });
+            }
+            const section = &named.items[entry.index];
+            section.alignment = @max(section.alignment, global.alignment);
+            section.writable = section.writable or !global.is_const or global.relocs.len > 0;
+            target = &section.bytes;
+            relocs = &section.relocs;
+        }
+
         const offset = std.mem.alignForward(usize, target.items.len, global.alignment);
         try target.appendNTimes(arena, 0, offset - target.items.len);
         try target.appendSlice(arena, data[global.offset..][0..global.size]);
         global.offset = std.math.cast(u32, offset) orelse return error.OutputTooLarge;
-        switch (targetFor(global.*)) {
-            .thread => thread_alignment = @max(thread_alignment, global.alignment),
-            .init => init_alignment = @max(init_alignment, global.alignment),
-            .fini => fini_alignment = @max(fini_alignment, global.alignment),
-            .data => {},
-        }
+        if (relocs) |list| try data_relocs.append(arena, list, global.*);
     }
     return .{
         .data = shared.items,
+        .data_relocs = shared_relocs.items,
         .thread_data = per_thread.items,
-        .init_array = init_array.items,
-        .fini_array = fini_array.items,
-        .globals = moved,
         .thread_alignment = thread_alignment,
-        .init_alignment = init_alignment,
-        .fini_alignment = fini_alignment,
+        .named = named.items,
+        .by_name = by_name,
+        .globals = moved,
     };
 }

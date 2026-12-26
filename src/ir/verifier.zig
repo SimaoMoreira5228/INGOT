@@ -97,10 +97,9 @@ pub fn verifyModule(gpa: std.mem.Allocator, module: *Module) Error!void {
         if (g.linkage == .available or (g.linkage == .local and g.visibility != .default)) return error.InvalidLinkage;
         if (g.section) |section| {
             if (g.is_extern or g.thread_local) return error.InvalidSection;
-            if (!std.mem.eql(u8, section, ".init_array") and !std.mem.eql(u8, section, ".fini_array")) {
-                return error.InvalidSection;
-            }
-            if (g.ty.sizeBytes() == 0 or g.ty.sizeBytes() % 8 != 0) return error.InvalidSection;
+            if (!ir.Global.acceptsSection(section)) return error.InvalidSection;
+            const size = g.ty.sizeBytes();
+            if (ir.Global.isArraySection(section) and (size == 0 or size % 8 != 0)) return error.InvalidSection;
         }
         try verifyGlobalRelocs(g);
         if (g.init) |init| {
