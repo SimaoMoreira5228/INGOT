@@ -311,6 +311,7 @@ pub const Session = struct {
             ) catch |err| switch (err) {
                 error.OutOfMemory => return error.OutOfMemory,
                 error.ManifestMismatch => return error.ManifestFailed,
+                error.Unsupported => return error.CompileFailed,
             };
             defer result.deinit();
             total += result.imported.len;

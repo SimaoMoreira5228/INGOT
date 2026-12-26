@@ -252,3 +252,275 @@ test "manifest invalidation and fragment cache track imported bodies" {
     try std.testing.expectEqual(@as(usize, 2), result.outputs.len);
     try std.testing.expect(cache.stats.hits > hits_before);
 }
+
+const SplitPair = struct {
+    destination_ctx: ir.Context = undefined,
+    source_ctx: ir.Context = undefined,
+    destination: *ir.Module = undefined,
+    source: *ir.Module = undefined,
+    destination_ready: bool = false,
+    source_ready: bool = false,
+
+    fn init(self: *SplitPair, source_text: []const u8) !void {
+        return self.initWith(destination_source, source_text);
+    }
+
+    fn initWith(self: *SplitPair, destination_text: []const u8, source_text: []const u8) !void {
+        self.destination_ctx = try ir.Context.init(alloc);
+        self.destination_ready = true;
+        errdefer self.deinit();
+        self.source_ctx = try ir.Context.init(alloc);
+        self.source_ready = true;
+        self.destination = try text.parseModule(alloc, &self.destination_ctx, destination_text);
+        self.source = try text.parseModule(alloc, &self.source_ctx, source_text);
+    }
+
+    fn deinit(self: *SplitPair) void {
+        if (self.source_ready) self.source_ctx.deinit();
+        if (self.destination_ready) self.destination_ctx.deinit();
+        self.destination_ready = false;
+        self.source_ready = false;
+    }
+};
+
+test "cross-context import remaps types into the destination context" {
+    var pair = SplitPair{};
+    try pair.init(source_one);
+    defer pair.deinit();
+    const modules = [_]*ir.Module{ pair.destination, pair.source };
+    var index = try summary.Index.build(alloc, &modules);
+    defer index.deinit();
+    const environment = manifest_mod.environmentDigest(.x86_64, .elf, .{});
+    var manifest = try manifest_mod.Manifest.build(alloc, &modules, environment);
+    defer manifest.deinit();
+
+    var imported = try import_mod.importForModule(alloc, pair.destination, &index, &manifest, .{});
+    defer imported.deinit();
+    try std.testing.expectEqual(@as(usize, 1), imported.imported.len);
+    const clone = imported.imported[0].target;
+    const i64_ty = try pair.destination_ctx.typeInt(64);
+    try std.testing.expect(clone.ret_type == i64_ty);
+    try std.testing.expect(clone.params.items[0].ty == i64_ty);
+    try verifier.verifyModule(alloc, pair.destination);
+    try opt.optimizeModuleWithOptions(alloc, pair.destination, 2, .{});
+    try verifier.verifyModule(alloc, pair.destination);
+    const caller = pair.destination.findFunction("caller").?;
+    var args = [_]interp.Result{.{
+        .ty = i64_ty,
+        .bits = @as(u128, 7),
+    }};
+    const result = try interp.evalFunction(alloc, caller, args[0..1]);
+    defer result.deinit(alloc);
+    try std.testing.expectEqual(@as(u128, 16), @as(u64, @truncate(result.bits)));
+}
+
+test "cross-module import rejects local helper calls and local globals" {
+    const local_helper_source =
+        \\module @src {
+        \\local func @helper(%x: i64) -> i64 {
+        \\entry:
+        \\  %a = add.i64 %x, 1
+        \\  ret %a
+        \\}
+        \\hidden func @leaf(%x: i64) -> i64 {
+        \\entry:
+        \\  %r = call.i64 @helper(%x)
+        \\  ret %r
+        \\}
+        \\}
+        \\
+    ;
+    var helper_pair = Pair{};
+    try helper_pair.init(local_helper_source);
+    defer helper_pair.deinit();
+    const helper_modules = [_]*ir.Module{ helper_pair.destination, helper_pair.source };
+    const environment = manifest_mod.environmentDigest(.x86_64, .elf, .{});
+    var helper_index = try summary.Index.build(alloc, &helper_modules);
+    defer helper_index.deinit();
+    var helper_manifest = try manifest_mod.Manifest.build(alloc, &helper_modules, environment);
+    defer helper_manifest.deinit();
+    var helper_import = try import_mod.importForModule(
+        alloc,
+        helper_pair.destination,
+        &helper_index,
+        &helper_manifest,
+        .{},
+    );
+    defer helper_import.deinit();
+    try std.testing.expectEqual(@as(usize, 0), helper_import.imported.len);
+
+    const local_global_source =
+        \\module @src {
+        \\local global @g: i64 = 1
+        \\hidden func @leaf(%x: i64) -> i64 {
+        \\entry:
+        \\  %p = global.addr @g
+        \\  %r = add.i64 %x, 2
+        \\  ret %r
+        \\}
+        \\}
+        \\
+    ;
+    var global_pair = Pair{};
+    try global_pair.init(local_global_source);
+    defer global_pair.deinit();
+    const global_modules = [_]*ir.Module{ global_pair.destination, global_pair.source };
+    var global_index = try summary.Index.build(alloc, &global_modules);
+    defer global_index.deinit();
+    var global_manifest = try manifest_mod.Manifest.build(alloc, &global_modules, environment);
+    defer global_manifest.deinit();
+    var global_import = try import_mod.importForModule(
+        alloc,
+        global_pair.destination,
+        &global_index,
+        &global_manifest,
+        .{},
+    );
+    defer global_import.deinit();
+    try std.testing.expectEqual(@as(usize, 0), global_import.imported.len);
+}
+
+test "cross-context import keeps global and symbol names alive after source teardown" {
+    const destination_text =
+        \\module @dest {
+        \\func @caller(%x: i64) -> i64 {
+        \\entry:
+        \\  %r = call.i64 @inc(%x)
+        \\  ret %r
+        \\}
+        \\}
+        \\
+    ;
+    const source_text =
+        \\module @src {
+        \\hidden global @counter: i64 = 7
+        \\hidden func @helper(%x: i64) -> i64 {
+        \\entry:
+        \\  %a = add.i64 %x, 1
+        \\  ret %a
+        \\}
+        \\hidden func @inc(%x: i64) -> i64 {
+        \\entry:
+        \\  %p = global.addr @counter
+        \\  %old = load.i64 %p, align 8
+        \\  %new = add.i64 %old, %x
+        \\  store.i64 %p, %new, align 8
+        \\  %r = call.i64 @helper(%new)
+        \\  ret %r
+        \\}
+        \\}
+        \\
+    ;
+    var pair = SplitPair{};
+    try pair.initWith(destination_text, source_text);
+    defer pair.deinit();
+    const modules = [_]*ir.Module{ pair.destination, pair.source };
+    var index = try summary.Index.build(alloc, &modules);
+    const environment = manifest_mod.environmentDigest(.x86_64, .elf, .{});
+    var manifest = try manifest_mod.Manifest.build(alloc, &modules, environment);
+    var imported = try import_mod.importForModule(alloc, pair.destination, &index, &manifest, .{});
+    try std.testing.expectEqual(@as(usize, 1), imported.imported.len);
+    const clone = imported.imported[0].target;
+    try std.testing.expectEqualStrings("inc", clone.name);
+    imported.deinit();
+    manifest.deinit();
+    index.deinit();
+    pair.source_ctx.deinit();
+    pair.source_ready = false;
+
+    try verifier.verifyModule(alloc, pair.destination);
+    try opt.optimizeModuleWithOptions(alloc, pair.destination, 2, .{});
+    try verifier.verifyModule(alloc, pair.destination);
+    const global = pair.destination.global_map.get("counter") orelse return error.TestUnexpectedResult;
+    try std.testing.expect(global.is_extern);
+    try std.testing.expect(global.ty == try pair.destination_ctx.typeInt(64));
+    try std.testing.expect(global.module == pair.destination);
+    var found_ext = false;
+    for (pair.destination.functions.items) |func| {
+        for (func.values.items) |value| {
+            if (value.op != .call or value.extra != .call) continue;
+            switch (value.extra.call.callee) {
+                .symbol => |name| if (std.mem.eql(u8, name, "helper")) {
+                    found_ext = true;
+                },
+                else => {},
+            }
+        }
+    }
+    try std.testing.expect(found_ext);
+}
+
+test "cross-module import skips conflicting or duplicate global definitions" {
+    const destination_text =
+        \\module @dest {
+        \\func @caller(%x: i64) -> i64 {
+        \\entry:
+        \\  %a = call.i64 @a(%x)
+        \\  %b = call.i64 @b(%x)
+        \\  %c = call.i64 @c(%x)
+        \\  %ab = add.i64 %a, %b
+        \\  %r = add.i64 %ab, %c
+        \\  ret %r
+        \\}
+        \\}
+        \\
+    ;
+    const source_a =
+        \\module @src_a {
+        \\global @g: i64 = 1
+        \\hidden func @a(%x: i64) -> i64 {
+        \\entry:
+        \\  %p = global.addr @g
+        \\  %r = add.i64 %x, 2
+        \\  ret %r
+        \\}
+        \\}
+        \\
+    ;
+    const source_b =
+        \\module @src_b {
+        \\global @g: i32 = 1
+        \\hidden func @b(%x: i64) -> i64 {
+        \\entry:
+        \\  %p = global.addr @g
+        \\  %r = add.i64 %x, 3
+        \\  ret %r
+        \\}
+        \\}
+        \\
+    ;
+    const source_c =
+        \\module @src_c {
+        \\global @g: i64 = 1
+        \\hidden func @c(%x: i64) -> i64 {
+        \\entry:
+        \\  %p = global.addr @g
+        \\  %r = add.i64 %x, 4
+        \\  ret %r
+        \\}
+        \\}
+        \\
+    ;
+    var ctx = try ir.Context.init(alloc);
+    defer ctx.deinit();
+    const destination = try text.parseModule(alloc, &ctx, destination_text);
+    const module_a = try text.parseModule(alloc, &ctx, source_a);
+    const module_b = try text.parseModule(alloc, &ctx, source_b);
+    const module_c = try text.parseModule(alloc, &ctx, source_c);
+    const modules = [_]*ir.Module{ destination, module_a, module_b, module_c };
+    var index = try summary.Index.build(alloc, &modules);
+    defer index.deinit();
+    const environment = manifest_mod.environmentDigest(.x86_64, .elf, .{});
+    var manifest = try manifest_mod.Manifest.build(alloc, &modules, environment);
+    defer manifest.deinit();
+    var imported = try import_mod.importForModule(alloc, destination, &index, &manifest, .{});
+    defer imported.deinit();
+    try std.testing.expectEqual(@as(usize, 1), imported.imported.len);
+    try std.testing.expectEqualStrings("a", imported.imported[0].name);
+    try std.testing.expect(destination.findFunction("a") != null);
+    try std.testing.expect(destination.findFunction("b") == null);
+    try std.testing.expect(destination.findFunction("c") == null);
+    const global = destination.global_map.get("g") orelse return error.TestUnexpectedResult;
+    try std.testing.expect(global.ty == try ctx.typeInt(64));
+    try verifier.verifyModule(alloc, destination);
+}
