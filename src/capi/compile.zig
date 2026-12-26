@@ -42,7 +42,7 @@ const CacheHandle = struct {
     gpa: std.mem.Allocator,
 };
 
-fn mapOptions(options: ?*const Options) object.CompileOptions {
+pub fn mapOptions(options: ?*const Options) object.CompileOptions {
     const opts = options orelse return .{};
     const level: u8 = if (opts.opt_level < 0) 0 else if (opts.opt_level > 3) 3 else @intCast(opts.opt_level);
     return .{

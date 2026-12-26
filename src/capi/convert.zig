@@ -17,6 +17,8 @@ pub const Status = enum(c_int) {
     io = 8,
     undefined_behavior = 9,
     not_found = 10,
+    resource_limit = 11,
+    cancelled = 12,
 };
 
 pub const CmpPred = enum(c_int) {

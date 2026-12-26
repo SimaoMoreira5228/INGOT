@@ -1,5 +1,6 @@
 const std = @import("std");
 const elf = @import("../../../src/emit/elf/mod.zig");
+const object_types = @import("../../../src/emit/types.zig");
 const codegen = @import("../../../src/backend/x86_64/mod.zig");
 const ir = @import("../../../src/ir/mod.zig");
 const ir_text = @import("../../../src/ir/text/mod.zig");
@@ -380,7 +381,7 @@ test "symbol linkage survives text, binary and the elf symbol table" {
 
 test "undefined weak globals keep weak ELF binding" {
     const text = [_]u8{ 0xE8, 0, 0, 0, 0 };
-    const relocs = [_]elf.Reloc{
+    const relocs = [_]object_types.Reloc{
         .{ .offset = 0, .symbol = "optional_data", .kind = .call32, .addend = -4 },
     };
     const bytes = try elf.emitElf64(

@@ -228,6 +228,24 @@ pub fn build(b: *std.Build) void {
     const run_capi_compile_test = b.addRunArtifact(capi_compile_test);
     test_step.dependOn(&run_capi_compile_test.step);
 
+    const capi_session_mod = b.createModule(.{
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    capi_session_mod.addIncludePath(b.path("include"));
+    capi_session_mod.addCSourceFile(.{
+        .file = b.path("tests/capi_session_test.c"),
+        .flags = &.{ "-std=c11", "-Wall", "-Wextra" },
+    });
+    capi_session_mod.linkLibrary(static_lib);
+    const capi_session_test = b.addExecutable(.{
+        .name = "capi_session_test",
+        .root_module = capi_session_mod,
+    });
+    const run_capi_session_test = b.addRunArtifact(capi_session_test);
+    test_step.dependOn(&run_capi_session_test.step);
+
     const cli_cache_check = b.addSystemCommand(&.{
         "sh",
         "-c",

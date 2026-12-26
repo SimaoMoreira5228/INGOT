@@ -44,6 +44,8 @@ pub export fn ig_status_string(status: Status) [*:0]const u8 {
         .io => "io error",
         .undefined_behavior => "undefined behavior",
         .not_found => "not found",
+        .resource_limit => "resource limit exceeded",
+        .cancelled => "cancelled",
     };
 }
 

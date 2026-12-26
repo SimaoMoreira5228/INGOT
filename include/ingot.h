@@ -27,6 +27,8 @@ typedef struct ig_struct ig_struct;
 typedef struct ig_target ig_target;
 typedef struct ig_jit ig_jit;
 typedef struct ig_cache ig_cache;
+typedef struct ig_session ig_session;
+typedef struct ig_artifact ig_artifact;
 
 typedef enum ig_status {
     IG_OK = 0,
@@ -39,7 +41,9 @@ typedef enum ig_status {
     IG_ERROR_UNSUPPORTED = 7,
     IG_ERROR_IO = 8,
     IG_ERROR_UNDEFINED_BEHAVIOR = 9,
-    IG_ERROR_NOT_FOUND = 10
+    IG_ERROR_NOT_FOUND = 10,
+    IG_ERROR_RESOURCE_LIMIT = 11,
+    IG_ERROR_CANCELLED = 12
 } ig_status;
 
 typedef enum ig_cc {
@@ -570,6 +574,45 @@ IG_API ig_status ig_compile_object_mem_cached(
     uint8_t **out_data,
     size_t *out_size
 );
+
+typedef struct ig_session_desc {
+    uint32_t size;
+    uint32_t max_workers;
+    uint64_t max_modules;
+    uint64_t max_functions;
+    uint64_t max_instructions;
+    uint64_t max_batch_instructions;
+    uint64_t max_memory_bytes;
+} ig_session_desc;
+
+typedef struct ig_compile_request {
+    uint32_t size;
+    uint32_t reserved;
+    ig_target *target;
+    const ig_options *options;
+} ig_compile_request;
+
+IG_API ig_status ig_session_create(
+    ig_context *ctx,
+    const ig_session_desc *desc,
+    ig_session **out_session
+);
+IG_API void ig_session_destroy(ig_session *session);
+IG_API void ig_session_cancel(ig_session *session);
+IG_API ig_status ig_session_add_module(ig_session *session, ig_module *module);
+IG_API ig_status ig_session_compile(
+    ig_session *session,
+    const ig_compile_request *request,
+    ig_artifact **out_artifact
+);
+IG_API size_t ig_artifact_count(const ig_artifact *artifact);
+IG_API ig_status ig_artifact_data(
+    const ig_artifact *artifact,
+    size_t index,
+    const uint8_t **out_data,
+    size_t *out_size
+);
+IG_API void ig_artifact_free(ig_artifact *artifact);
 
 IG_API ig_jit *ig_jit_new(ig_context *ctx, ig_target *target);
 IG_API void ig_jit_free(ig_jit *jit);

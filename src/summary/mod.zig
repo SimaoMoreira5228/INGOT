@@ -243,7 +243,7 @@ fn scanEntry(
     }
 
     entry.direct_callees = try callees.toOwnedSlice(arena);
-    if (func.linkage == .available or func.lazy or func.entry == null or func.blocks.items.len == 0) {
+    if (func.linkage == .available or func.entry == null or func.blocks.items.len == 0) {
         entry.bodyless = true;
         entry.local_effects = Effects.unknown();
         entry.effects = Effects.unknown();
