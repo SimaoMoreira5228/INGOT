@@ -163,6 +163,18 @@ IG_API ig_func *ig_module_find_func(ig_module *module, const char *name);
 IG_API ig_global *ig_global_new(ig_module *module, const char *name, ig_type *ty, int is_extern);
 IG_API int ig_module_add_source_file(ig_module *module, const char *path);
 IG_API ig_status ig_module_verify(ig_module *module);
+typedef struct ig_ct_violation {
+    const char *file;
+    size_t file_len;
+    const char *function;
+    size_t function_len;
+    const char *rule;
+    uint32_t line;
+    uint32_t column;
+} ig_ct_violation;
+/* NOTE: Conservative constant-time check on the module as written. Returns IG_OK when clean, or
+   IG_ERROR_UNDEFINED_BEHAVIOR with the first violation in out. Strings are owned by the module. */
+IG_API ig_status ig_module_check_constant_time(ig_module *module, ig_ct_violation *out);
 /* The number ig_builder_set_loc knows a source file by, adding the file if the module has not seen it. */
 IG_API ig_status ig_module_add_file(ig_module *module, const char *name, uint32_t *out_file);
 

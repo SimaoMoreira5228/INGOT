@@ -1,6 +1,7 @@
 #include <ingot.h>
 #include <assert.h>
 #include <stdio.h>
+#include <string.h>
 
 int main(void) {
     ig_context *ctx = ig_context_new();
@@ -366,6 +367,42 @@ int main(void) {
     assert(ig_compile_object_mem(cross, arm, NULL, &object_bytes, &object_size) == IG_OK);
     assert(object_size > 20 && object_bytes[18] == 183);
     ig_free(object_bytes);
+
+    ig_module *ct = ig_module_new(ctx, "constant_time");
+    assert(ct != NULL);
+    uint32_t ct_file = 0;
+    assert(ig_module_add_file(ct, "ct.c", &ct_file) == IG_OK);
+    ig_func *plain = ig_func_new(ct, "plain", IG_CC_C, &i64, 1, i64);
+    ig_builder *plain_builder = ig_builder_new(plain);
+    ig_value *plain_x = ig_builder_use(plain_builder, ig_builder_param_var(plain_builder, 0));
+    ig_value *plain_sum = ig_add(plain_builder, plain_x, ig_const_int(plain_builder, i64, 1), 0);
+    assert(plain_sum != NULL && ig_builder_ret(plain_builder, plain_sum) == IG_OK);
+    ig_ct_violation violation = {0};
+    assert(ig_module_check_constant_time(ct, &violation) == IG_OK);
+    assert(ig_module_check_constant_time(NULL, &violation) == IG_ERROR_INVALID_ARGUMENT);
+    assert(ig_module_check_constant_time(ct, NULL) == IG_ERROR_INVALID_ARGUMENT);
+
+    ig_func *leak = ig_func_new(ct, "leak", IG_CC_C, &i64, 1, i64);
+    ig_builder *leak_builder = ig_builder_new(leak);
+    assert(ig_builder_set_loc(leak_builder, ct_file, 7, 3) == IG_OK);
+    ig_value *secret = ig_builder_use(leak_builder, ig_builder_param_var(leak_builder, 0));
+    assert(ig_mark_secret(leak_builder, secret) == IG_OK);
+    ig_value *ct_zero = ig_const_int(leak_builder, i64, 0);
+    ig_value *choose = ig_icmp(leak_builder, IG_CMP_EQ, secret, ct_zero);
+    ig_block *yes = ig_block_new_named(leak_builder, "yes");
+    ig_block *no = ig_block_new_named(leak_builder, "no");
+    assert(yes && no && ig_builder_brif(leak_builder, choose, yes, no) == IG_OK);
+    ig_builder_at(leak_builder, yes);
+    assert(ig_builder_ret(leak_builder, ct_zero) == IG_OK);
+    ig_builder_at(leak_builder, no);
+    assert(ig_builder_ret(leak_builder, ct_zero) == IG_OK);
+    assert(ig_module_check_constant_time(ct, &violation) == IG_ERROR_UNDEFINED_BEHAVIOR);
+    assert(violation.rule != NULL && strcmp(violation.rule, "a secret value decides a branch") == 0);
+    assert(violation.function != NULL && violation.function_len == 4 &&
+        memcmp(violation.function, "leak", 4) == 0);
+    assert(violation.file != NULL && violation.file_len == 4 &&
+        memcmp(violation.file, "ct.c", 4) == 0);
+    assert(violation.line == 7 && violation.column == 3);
 
     ig_context_free(ctx);
     return 0;

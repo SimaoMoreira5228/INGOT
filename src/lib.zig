@@ -38,6 +38,7 @@ pub const capi = @import("capi/mod.zig");
 pub const capi_builder_ops = @import("capi/builder_ops.zig");
 pub const capi_compile = @import("capi/compile.zig");
 pub const capi_callconv = @import("capi/callconv_ops.zig");
+pub const capi_constant_time = @import("capi/constant_time_ops.zig");
 pub const capi_gc = @import("capi/gc_ops.zig");
 pub const capi_symbol = @import("capi/symbol_ops.zig");
 pub const capi_struct = @import("capi/struct_ops.zig");
@@ -52,6 +53,7 @@ comptime {
     _ = capi_builder_ops;
     _ = capi_compile;
     _ = capi_callconv;
+    _ = capi_constant_time;
     _ = capi_gc;
     _ = capi_symbol;
     _ = capi_struct;
