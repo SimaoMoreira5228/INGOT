@@ -68,6 +68,8 @@ pub const ExecuteOptions = struct {
     arch: object.Arch = .x86_64,
     format: object.ObjectFormat = .elf,
     compile_options: object.CompileOptions = .{},
+    fragments: ?*object.FragmentCache = null,
+    function_workers: usize = 1,
 };
 
 pub const Output = struct {
@@ -314,7 +316,7 @@ pub const Session = struct {
             };
         }
 
-        const stats = try self.runPlan(&execution_plan, options, outputs, null);
+        const stats = try self.runPlan(&execution_plan, options, outputs, null, null);
         return .{
             .gpa = self.gpa,
             .outputs = outputs,
@@ -363,6 +365,22 @@ pub const Session = struct {
             previous_by_module[output.module_index] = output.bytes;
         }
 
+        var import_arena = std.heap.ArenaAllocator.init(self.gpa);
+        defer import_arena.deinit();
+        var blocked_by_module: ?[][]bool = null;
+        if (options.fragments != null) {
+            const import_allocator = import_arena.allocator();
+            const masks = try import_allocator.alloc([]bool, self.modules.items.len);
+            for (self.modules.items, 0..) |module, module_index| {
+                masks[module_index] = try changes.blockedFunctions(
+                    import_allocator,
+                    @intCast(module_index),
+                    module.functions.items.len,
+                );
+            }
+            blocked_by_module = masks;
+        }
+
         const compile_mask = try self.gpa.alloc(bool, execution_plan.tasks.len);
         defer self.gpa.free(compile_mask);
         var reused: usize = 0;
@@ -395,7 +413,7 @@ pub const Session = struct {
             };
         }
 
-        const stats = try self.runPlan(&execution_plan, options, outputs, compile_mask);
+        const stats = try self.runPlan(&execution_plan, options, outputs, compile_mask, blocked_by_module);
         return .{
             .gpa = self.gpa,
             .outputs = outputs,
@@ -413,6 +431,7 @@ pub const Session = struct {
         options: ExecuteOptions,
         outputs: []Output,
         compile_mask: ?[]const bool,
+        import_blocked: ?[][]bool,
     ) Error!ExecutionStats {
         var enabled: usize = 0;
         for (execution_plan.tasks, 0..) |_, task_index| {
@@ -443,6 +462,7 @@ pub const Session = struct {
             .slots = slots,
             .worker_count = worker_count,
             .task_mask = compile_mask,
+            .import_blocked = import_blocked,
             .io = io,
         };
 
@@ -497,6 +517,7 @@ const ExecutorState = struct {
     slots: []?*ir.Context,
     worker_count: usize,
     task_mask: ?[]const bool,
+    import_blocked: ?[][]bool,
     io: std.Io,
     mutex: std.Io.Mutex = .init,
     condition: std.Io.Condition = .init,
@@ -589,12 +610,18 @@ fn workerMain(state: *ExecutorState, slot: usize) void {
     while (state.waitForTask(slot)) |task_index| {
         const task = state.plan.tasks[task_index];
         const module = state.session.modules.items[task.module_index];
-        const bytes = object.emitObjectBytesForArchFormat(
+        const blocked = if (state.import_blocked) |masks| masks[task.module_index] else &.{};
+        const bytes = object.emitObjectBytesForArchFormatWithFunctionOptions(
             state.session.gpa,
             module,
             state.options.compile_options,
             state.options.arch,
             state.options.format,
+            .{
+                .fragments = state.options.fragments,
+                .workers = state.options.function_workers,
+                .blocked_functions = blocked,
+            },
         ) catch |err| switch (err) {
             error.OutOfMemory => {
                 state.finishTask(slot, task_index, null, error.OutOfMemory);

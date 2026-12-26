@@ -284,6 +284,27 @@ pub const Changes = struct {
         }
         return true;
     }
+
+    pub fn blockedFunctions(
+        self: *const Changes,
+        gpa: std.mem.Allocator,
+        module_index: u32,
+        function_count: usize,
+    ) ![]bool {
+        const mask = try gpa.alloc(bool, function_count);
+        @memset(mask, true);
+        if (self.environment_changed) return mask;
+        for (self.modules) |module| {
+            if (module.index != module_index) continue;
+            for (0..function_count) |index| {
+                if (index < module.functions.len) {
+                    mask[index] = module.functions[index].invalid();
+                }
+            }
+            return mask;
+        }
+        return mask;
+    }
 };
 
 pub const ModuleChange = struct {

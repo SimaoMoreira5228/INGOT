@@ -4,6 +4,7 @@ const text = @import("../../../src/ir/text/mod.zig");
 const verifier = @import("../../../src/ir/verifier.zig");
 const object = @import("../../../src/emit/mod.zig");
 const cache_mod = @import("../../../src/cache/mod.zig");
+const manifest_mod = @import("../../../src/manifest/mod.zig");
 const fixture = @import("fragment_fixture.zig");
 
 const alloc = fixture.alloc;
@@ -257,4 +258,179 @@ test "debug objects bypass fragment caching" {
     defer alloc.free(cached);
     try std.testing.expectEqualSlices(u8, uncached, cached);
     try std.testing.expectEqual(@as(usize, 0), cache.stats.entries);
+}
+
+test "per-function parallel compilation matches serial output and reuses fragments" {
+    const gpa = std.heap.c_allocator;
+    const source = try fixture.sourceFor(gpa, null);
+    defer gpa.free(source);
+    const options: object.CompileOptions = .{ .opt_level = 1 };
+
+    const serial = try fixture.compileWithAllocator(gpa, source, options, null);
+    defer gpa.free(serial);
+    const parallel = try fixture.compileWithFunctionOptions(gpa, source, options, .{ .workers = 4 });
+    defer gpa.free(parallel);
+    try std.testing.expectEqualSlices(u8, serial, parallel);
+
+    var cache = object.FragmentCache.init(gpa);
+    defer cache.deinit();
+    const cold = try fixture.compileWithFunctionOptions(gpa, source, options, .{
+        .fragments = &cache,
+        .workers = 4,
+    });
+    defer gpa.free(cold);
+    try std.testing.expectEqualSlices(u8, serial, cold);
+    try std.testing.expectEqual(@as(usize, 6), cache.stats.misses);
+    try std.testing.expectEqual(@as(usize, 6), cache.stats.writes);
+    try std.testing.expectEqual(@as(usize, 0), cache.stats.hits);
+
+    const warm = try fixture.compileWithFunctionOptions(gpa, source, options, .{
+        .fragments = &cache,
+        .workers = 4,
+    });
+    defer gpa.free(warm);
+    try std.testing.expectEqualSlices(u8, serial, warm);
+    try std.testing.expectEqual(@as(usize, 6), cache.stats.hits);
+    try std.testing.expectEqual(@as(usize, 6), cache.stats.misses);
+}
+
+test "manifest invalidation blocks selective fragment import for affected callers" {
+    const gpa = std.heap.c_allocator;
+    const source_a =
+        \\func @leaf(%x: i64) -> i64 {
+        \\entry:
+        \\  %r = add.i64 %x, 1
+        \\  ret %r
+        \\}
+        \\func @caller(%x: i64) -> i64 {
+        \\entry:
+        \\  %r = call.i64 @leaf(%x)
+        \\  ret %r
+        \\}
+        \\
+    ;
+    const source_b =
+        \\func @leaf(%x: i64) -> i64 {
+        \\entry:
+        \\  %r = sdiv.i64 %x, %x
+        \\  ret %r
+        \\}
+        \\func @caller(%x: i64) -> i64 {
+        \\entry:
+        \\  %r = call.i64 @leaf(%x)
+        \\  ret %r
+        \\}
+        \\
+    ;
+    const options: object.CompileOptions = .{ .opt_level = 0 };
+    const environment = manifest_mod.environmentDigest(.x86_64, .elf, options);
+
+    var ctx_a = try ir.Context.init(gpa);
+    defer ctx_a.deinit();
+    const module_a = try text.parseModule(gpa, &ctx_a, source_a);
+    try verifier.verifyModule(gpa, module_a);
+    var manifest_a = try manifest_mod.Manifest.build(gpa, &.{module_a}, environment);
+    defer manifest_a.deinit();
+
+    var ctx_b = try ir.Context.init(gpa);
+    defer ctx_b.deinit();
+    const module_b = try text.parseModule(gpa, &ctx_b, source_b);
+    try verifier.verifyModule(gpa, module_b);
+    var manifest_b = try manifest_mod.Manifest.build(gpa, &.{module_b}, environment);
+    defer manifest_b.deinit();
+
+    var changes = try manifest_a.diff(gpa, &manifest_b);
+    defer changes.deinit();
+    const blocked = try changes.blockedFunctions(gpa, 0, 2);
+    defer gpa.free(blocked);
+    try std.testing.expect(blocked[0]);
+    try std.testing.expect(blocked[1]);
+
+    const uncached_b = try fixture.compileWithAllocator(gpa, source_b, options, null);
+    defer gpa.free(uncached_b);
+
+    var cache = object.FragmentCache.init(gpa);
+    defer cache.deinit();
+    const cold_a = try fixture.compileWithFunctionOptions(gpa, source_a, options, .{
+        .fragments = &cache,
+        .workers = 2,
+    });
+    defer gpa.free(cold_a);
+    try std.testing.expectEqual(@as(usize, 2), cache.stats.misses);
+
+    const blocked_b = try fixture.compileWithFunctionOptions(gpa, source_b, options, .{
+        .fragments = &cache,
+        .workers = 2,
+        .blocked_functions = blocked,
+    });
+    defer gpa.free(blocked_b);
+    try std.testing.expectEqualSlices(u8, uncached_b, blocked_b);
+    try std.testing.expectEqual(@as(usize, 0), cache.stats.hits);
+    try std.testing.expectEqual(@as(usize, 2), cache.stats.misses);
+    try std.testing.expectEqual(@as(usize, 3), cache.stats.writes);
+
+    const unblocked_b = try fixture.compileWithFunctionOptions(gpa, source_b, options, .{
+        .fragments = &cache,
+        .workers = 2,
+    });
+    defer gpa.free(unblocked_b);
+    try std.testing.expectEqualSlices(u8, uncached_b, unblocked_b);
+    try std.testing.expect(cache.stats.hits >= 1);
+}
+
+test "manifest invalidation imports only unaffected function fragments" {
+    const gpa = std.heap.c_allocator;
+    const source_a = try fixture.sourceFor(gpa, null);
+    defer gpa.free(source_a);
+    const source_b = try fixture.sourceFor(gpa, 1);
+    defer gpa.free(source_b);
+    const options: object.CompileOptions = .{ .opt_level = 0 };
+    const environment = manifest_mod.environmentDigest(.x86_64, .elf, options);
+
+    var ctx_a = try ir.Context.init(gpa);
+    defer ctx_a.deinit();
+    const module_a = try text.parseModule(gpa, &ctx_a, source_a);
+    try verifier.verifyModule(gpa, module_a);
+    var manifest_a = try manifest_mod.Manifest.build(gpa, &.{module_a}, environment);
+    defer manifest_a.deinit();
+
+    var ctx_b = try ir.Context.init(gpa);
+    defer ctx_b.deinit();
+    const module_b = try text.parseModule(gpa, &ctx_b, source_b);
+    try verifier.verifyModule(gpa, module_b);
+    var manifest_b = try manifest_mod.Manifest.build(gpa, &.{module_b}, environment);
+    defer manifest_b.deinit();
+
+    var changes = try manifest_a.diff(gpa, &manifest_b);
+    defer changes.deinit();
+    const blocked = try changes.blockedFunctions(gpa, 0, 6);
+    defer gpa.free(blocked);
+    try std.testing.expect(!blocked[0]);
+    try std.testing.expect(blocked[1]);
+    try std.testing.expect(!blocked[2]);
+    try std.testing.expect(!blocked[3]);
+    try std.testing.expect(!blocked[4]);
+    try std.testing.expect(!blocked[5]);
+
+    const uncached_b = try fixture.compileWithAllocator(gpa, source_b, options, null);
+    defer gpa.free(uncached_b);
+
+    var cache = object.FragmentCache.init(gpa);
+    defer cache.deinit();
+    const cold_a = try fixture.compileWithFunctionOptions(gpa, source_a, options, .{
+        .fragments = &cache,
+        .workers = 4,
+    });
+    defer gpa.free(cold_a);
+
+    const mixed_b = try fixture.compileWithFunctionOptions(gpa, source_b, options, .{
+        .fragments = &cache,
+        .workers = 4,
+        .blocked_functions = blocked,
+    });
+    defer gpa.free(mixed_b);
+    try std.testing.expectEqualSlices(u8, uncached_b, mixed_b);
+    try std.testing.expectEqual(@as(usize, 5), cache.stats.hits);
+    try std.testing.expectEqual(@as(usize, 6), cache.stats.misses);
+    try std.testing.expectEqual(@as(usize, 7), cache.stats.writes);
 }

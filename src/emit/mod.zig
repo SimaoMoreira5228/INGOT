@@ -16,6 +16,12 @@ const fragments_mod = @import("fragments.zig");
 
 pub const FragmentCache = fragments_mod.Cache;
 
+pub const FunctionCompileOptions = struct {
+    fragments: ?*FragmentCache = null,
+    workers: usize = 1,
+    blocked_functions: []const bool = &.{},
+};
+
 pub const Arch = object_types.Arch;
 pub const ObjectFormat = object_types.ObjectFormat;
 pub const HardeningOptions = object_types.HardeningOptions;
@@ -47,11 +53,28 @@ pub fn compileModuleForArchWithFragments(
     arch: Arch,
     fragments: ?*FragmentCache,
 ) !CompiledModule {
+    return compileModuleForArchWithFunctionOptions(
+        gpa,
+        module,
+        options,
+        arch,
+        .{ .fragments = fragments },
+    );
+}
+
+pub fn compileModuleForArchWithFunctionOptions(
+    gpa: std.mem.Allocator,
+    module: *ir.Module,
+    options: CompileOptions,
+    arch: Arch,
+    function_options: FunctionCompileOptions,
+) !CompiledModule {
     return switch (arch) {
-        .x86_64 => if (fragments) |cache|
-            x86_codegen.compileModuleWithFragments(gpa, module, options, cache)
-        else
-            x86_codegen.compileModule(gpa, module, options),
+        .x86_64 => x86_codegen.compileModuleWithFunctionOptions(gpa, module, options, .{
+            .fragments = function_options.fragments,
+            .workers = function_options.workers,
+            .blocked_functions = function_options.blocked_functions,
+        }),
         .aarch64 => aarch64_codegen.compileModule(gpa, module, options),
         .riscv64 => riscv64_codegen.compileModule(gpa, module, options),
     };
@@ -165,16 +188,49 @@ pub fn emitObjectBytesForArchFormatWithFragments(
     format: ObjectFormat,
     fragments: ?*FragmentCache,
 ) ![]u8 {
+    return emitObjectBytesForArchFormatWithFunctionOptions(
+        gpa,
+        module,
+        options,
+        arch,
+        format,
+        .{ .fragments = fragments },
+    );
+}
+
+pub fn emitObjectBytesForArchFormatWithFunctionOptions(
+    gpa: std.mem.Allocator,
+    module: *ir.Module,
+    options: CompileOptions,
+    arch: Arch,
+    format: ObjectFormat,
+    function_options: FunctionCompileOptions,
+) ![]u8 {
     try validateTarget(options, arch, format);
 
     const effective = effectiveOptions(options, format);
-    const use_fragments: ?*FragmentCache = if (arch == .x86_64 and format == .elf and !effective.debug_info)
-        fragments
+    const eligible_fragments: ?*FragmentCache = if (arch == .x86_64 and format == .elf and !effective.debug_info)
+        function_options.fragments
     else
         null;
-    const compiled = try compileModuleForArchWithFragments(gpa, module, effective, arch, use_fragments);
+    const compile_options = FunctionCompileOptions{
+        .fragments = eligible_fragments,
+        .workers = function_options.workers,
+        .blocked_functions = function_options.blocked_functions,
+    };
+    const compiled = try compileModuleForArchWithFunctionOptions(gpa, module, effective, arch, compile_options);
     defer freeCompiled(gpa, compiled);
+    return emitCompiledObject(gpa, module, arch, format, effective, compiled);
+}
 
+fn emitCompiledObject(
+    gpa: std.mem.Allocator,
+    module: *ir.Module,
+    arch: Arch,
+    format: ObjectFormat,
+    options: CompileOptions,
+    compiled: CompiledModule,
+) ![]u8 {
     // NOTE: the RDI writer has no data relocations, so dropping them silently would produce a wrong image.
     if (format == .rdi) {
         for (compiled.globals) |global| {
@@ -200,7 +256,7 @@ pub fn emitObjectBytesForArchFormatWithFragments(
             compiled.source_files,
             compiled.debug,
             compiled.stackmaps,
-            gnu_property.build(arch, effective.hardening),
+            gnu_property.build(arch, options.hardening),
         ),
         .coff => coff.emitCoff64ForArch(
             gpa,

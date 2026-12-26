@@ -35,6 +35,26 @@ pub fn compile(
     return compileWithAllocator(alloc, source, options, fragments);
 }
 
+pub fn compileWithFunctionOptions(
+    gpa: std.mem.Allocator,
+    source: []const u8,
+    options: object.CompileOptions,
+    function_options: object.FunctionCompileOptions,
+) ![]u8 {
+    var ctx = try ir.Context.init(gpa);
+    defer ctx.deinit();
+    const module = try text.parseModule(gpa, &ctx, source);
+    try verifier.verifyModule(gpa, module);
+    return object.emitObjectBytesForArchFormatWithFunctionOptions(
+        gpa,
+        module,
+        options,
+        .x86_64,
+        .elf,
+        function_options,
+    );
+}
+
 pub fn sourceFor(allocator: std.mem.Allocator, changed: ?usize) ![]u8 {
     var source: std.ArrayList(u8) = .empty;
     errdefer source.deinit(allocator);

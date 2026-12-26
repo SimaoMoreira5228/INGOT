@@ -3,6 +3,7 @@ const ir = @import("../../../src/ir/mod.zig");
 const text = @import("../../../src/ir/text/mod.zig");
 const verifier = @import("../../../src/ir/verifier.zig");
 const session_mod = @import("../../../src/session/mod.zig");
+const object = @import("../../../src/emit/mod.zig");
 
 const alloc = std.testing.allocator;
 
@@ -447,4 +448,102 @@ test "session incremental execution invalidates every module when target options
     defer result.deinit();
     try std.testing.expectEqual(@as(usize, 2), result.compiled_modules);
     try std.testing.expectEqual(@as(usize, 0), result.reused_modules);
+}
+
+const combined_source_one = caller_source ++ leaf_add_one_source;
+const combined_source_trap = caller_source ++ leaf_trap_source;
+
+const SingleSet = struct {
+    ctx: ir.Context = undefined,
+    module: *ir.Module = undefined,
+    initialized: bool = false,
+
+    fn init(self: *SingleSet, source: []const u8) !void {
+        self.ctx = try ir.Context.init(std.heap.c_allocator);
+        self.initialized = true;
+        errdefer self.deinit();
+        self.module = try text.parseModule(std.heap.c_allocator, &self.ctx, source);
+        try verifier.verifyModule(std.heap.c_allocator, self.module);
+    }
+
+    fn deinit(self: *SingleSet) void {
+        if (!self.initialized) return;
+        self.ctx.deinit();
+        self.initialized = false;
+    }
+};
+
+test "session compiles functions in parallel with manifest-guided fragment import" {
+    var cache = object.FragmentCache.init(std.heap.c_allocator);
+    defer cache.deinit();
+    const options = session_mod.ExecuteOptions{
+        .compile_options = .{ .opt_level = 1 },
+        .fragments = &cache,
+        .function_workers = 2,
+    };
+
+    var serial_one_set = SingleSet{};
+    try serial_one_set.init(combined_source_one);
+    defer serial_one_set.deinit();
+    const serial_one = try object.emitObjectBytesForArchFormat(
+        std.heap.c_allocator,
+        serial_one_set.module,
+        options.compile_options,
+        .x86_64,
+        .elf,
+    );
+    defer std.heap.c_allocator.free(serial_one);
+
+    var old_set = SingleSet{};
+    try old_set.init(combined_source_one);
+    defer old_set.deinit();
+    var old_session = session_mod.Session.init(std.heap.c_allocator, .{
+        .max_workers = 1,
+        .max_batch_instructions = 100_000,
+        .max_memory_bytes = 16 * 1024 * 1024,
+    });
+    defer old_session.deinit();
+    try old_session.addModule(old_set.module);
+    var old_manifest = try old_session.manifest(options);
+    defer old_manifest.deinit();
+    var old_result = try old_session.execute(options);
+    defer old_result.deinit();
+    try std.testing.expectEqualSlices(u8, serial_one, old_result.outputs[0].bytes);
+    try std.testing.expectEqual(@as(usize, 2), cache.stats.misses);
+
+    var serial_trap_set = SingleSet{};
+    try serial_trap_set.init(combined_source_trap);
+    defer serial_trap_set.deinit();
+    const serial_trap = try object.emitObjectBytesForArchFormat(
+        std.heap.c_allocator,
+        serial_trap_set.module,
+        options.compile_options,
+        .x86_64,
+        .elf,
+    );
+    defer std.heap.c_allocator.free(serial_trap);
+
+    var new_set = SingleSet{};
+    try new_set.init(combined_source_trap);
+    defer new_set.deinit();
+    var new_session = session_mod.Session.init(std.heap.c_allocator, .{
+        .max_workers = 1,
+        .max_batch_instructions = 100_000,
+        .max_memory_bytes = 16 * 1024 * 1024,
+    });
+    defer new_session.deinit();
+    try new_session.addModule(new_set.module);
+    var changes = try new_session.invalidate(&old_manifest, options);
+    defer changes.deinit();
+    try std.testing.expect(changes.moduleInvalid(0));
+    try std.testing.expectEqual(@as(usize, 2), changes.invalid_functions);
+
+    var result = try new_session.executeIncremental(options, &old_manifest, old_result.outputs);
+    defer result.deinit();
+    try std.testing.expectEqual(@as(usize, 1), result.compiled_modules);
+    try std.testing.expectEqual(@as(usize, 0), result.reused_modules);
+    try std.testing.expectEqualSlices(u8, serial_trap, result.outputs[0].bytes);
+    try std.testing.expectEqual(@as(usize, 0), cache.stats.hits);
+    try std.testing.expectEqual(@as(usize, 2), cache.stats.misses);
+    try std.testing.expect(cache.stats.writes >= 3);
 }
