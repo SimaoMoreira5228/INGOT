@@ -8,6 +8,8 @@ const mir_isel = @import("isel.zig");
 const frame_emit = @import("frame_emit.zig");
 const conventions = @import("conventions.zig");
 
+const parallel = @import("parallel.zig");
+
 const int_arg_regs = [_]encode.Reg{ .rdi, .rsi, .rdx, .rcx, .r8, .r9 };
 
 pub fn emitCall(ctx: anytype, inst: mir.Inst) !void {
@@ -33,6 +35,17 @@ pub fn emitCall(ctx: anytype, inst: mir.Inst) !void {
         try storeStackArgument(ctx, arg, place.stack);
     }
 
+    // NOTE: an argument may sit in the register another one goes to, so register to register moves
+    // happen together, and what comes from memory follows them.
+    var moves: [int_arg_regs.len + 1]parallel.Move = undefined;
+    var move_count: usize = 0;
+    var loads: [int_arg_regs.len + 1]struct { vreg: mir.VReg, reg: encode.Reg } = undefined;
+    var load_count: usize = 0;
+    var indirect: encode.Reg = .r11;
+    if (inst.tail and target == .indirect) {
+        indirect = try conventions.targetRegister(&int_arg_regs, ctx.conventions.saved);
+    }
+
     var assigner = arg_places.Assigner.init(&mir_config.target_config);
     for (inst.operands, 0..) |arg, i| {
         const ty = ctx.func.vregs[arg].ty;
@@ -50,13 +63,36 @@ pub fn emitCall(ctx: anytype, inst: mir.Inst) !void {
             .gpr => |index| {
                 const reg = int_arg_regs[index];
                 if (inst.tail and custom_calls.preservedHasGpr(ctx.conventions.saved, reg)) return error.Unsupported;
-                try ctx.loadRaw(arg, reg);
+                switch (try ctx.locationOf(arg)) {
+                    .gpr => |id| {
+                        moves[move_count] = .{ .dst = reg, .src = try mir_config.regFromId(id) };
+                        move_count += 1;
+                    },
+                    else => {
+                        loads[load_count] = .{ .vreg = arg, .reg = reg };
+                        load_count += 1;
+                    },
+                }
             },
             .stack => {},
             .result_register => return error.Unsupported,
         }
     }
     const float_count = assigner.float_used;
+    if (target == .indirect) {
+        switch (try ctx.locationOf(target.indirect)) {
+            .gpr => |id| {
+                moves[move_count] = .{ .dst = indirect, .src = try mir_config.regFromId(id) };
+                move_count += 1;
+            },
+            else => {
+                loads[load_count] = .{ .vreg = target.indirect, .reg = indirect };
+                load_count += 1;
+            },
+        }
+    }
+    try parallel.emit(ctx.enc, moves[0..move_count]);
+    for (loads[0..load_count]) |load| try ctx.loadRaw(load.vreg, load.reg);
 
     if (float_count == 0) {
         _ = try mir_isel.requireInst(.XOR32rr);
@@ -66,7 +102,7 @@ pub fn emitCall(ctx: anytype, inst: mir.Inst) !void {
         try encode.encode_MOV32ri(ctx.enc, .rax, @intCast(float_count));
     }
     if (inst.tail) {
-        try emitTailJump(ctx, target);
+        try emitTailJump(ctx, target, indirect);
         return;
     }
     switch (target) {
@@ -74,10 +110,9 @@ pub fn emitCall(ctx: anytype, inst: mir.Inst) !void {
             _ = try mir_isel.requireOpName("call", 1, &.{.CALLrel32});
             try custom_calls.emitCallSymbol(ctx, symbol);
         },
-        .indirect => |callee| {
+        .indirect => {
             _ = try mir_isel.requireOpName("call", 1, &.{.CALL64r});
-            try ctx.loadRaw(callee, .r11);
-            try encode.encode_CALL64r(ctx.enc, .r11);
+            try encode.encode_CALL64r(ctx.enc, indirect);
         },
     }
 
@@ -97,15 +132,7 @@ pub fn emitCall(ctx: anytype, inst: mir.Inst) !void {
     }
 }
 
-fn emitTailJump(ctx: anytype, target: mir.CallTarget) !void {
-    var indirect: encode.Reg = .r11;
-    switch (target) {
-        .symbol => {},
-        .indirect => |callee| {
-            indirect = try conventions.targetRegister(&int_arg_regs, ctx.conventions.saved);
-            try ctx.loadRaw(callee, indirect);
-        },
-    }
+fn emitTailJump(ctx: anytype, target: mir.CallTarget, indirect: encode.Reg) !void {
     if (!ctx.plan.isFast(ctx.current_block)) {
         try frame_emit.emitEpilogue(ctx);
     }
@@ -116,6 +143,10 @@ fn emitTailJump(ctx: anytype, target: mir.CallTarget) !void {
 }
 
 pub fn storeParams(ctx: anytype) !void {
+    // NOTE: a parameter may be given the register another one arrives in, so the stores to memory go
+    // first and the register moves happen together.
+    var moves: [int_arg_regs.len]parallel.Move = undefined;
+    var move_count: usize = 0;
     var assigner = arg_places.Assigner.init(&mir_config.target_config);
     for (ctx.func.params, 0..) |vreg, i| {
         if (vreg >= ctx.func.vregs.len) return error.MissingSlot;
@@ -164,8 +195,8 @@ pub fn storeParams(ctx: anytype) !void {
                 const src = int_arg_regs[place.gpr];
                 switch (location) {
                     .gpr => |id| {
-                        const dst = try mir_config.regFromId(id);
-                        if (dst != src) try encode.encode_MOV64rr(ctx.enc, dst, src);
+                        moves[move_count] = .{ .dst = try mir_config.regFromId(id), .src = src };
+                        move_count += 1;
                     },
                     .slot => {
                         const disp = try ctx.valueDisp(vreg);
@@ -179,9 +210,8 @@ pub fn storeParams(ctx: anytype) !void {
                 const src = int_arg_regs[place.gpr];
                 switch (location) {
                     .gpr => |id| {
-                        const dst = try mir_config.regFromId(id);
-                        if (dst != src) try encode.encode_MOV64rr(ctx.enc, dst, src);
-                        try ctx.canonicalizeReg(dst, ty.bits);
+                        moves[move_count] = .{ .dst = try mir_config.regFromId(id), .src = src };
+                        move_count += 1;
                     },
                     .slot => {
                         const disp = try ctx.valueDisp(vreg);
@@ -198,6 +228,18 @@ pub fn storeParams(ctx: anytype) !void {
                 }
             },
             else => return error.Unsupported,
+        }
+    }
+
+    try parallel.emit(ctx.enc, moves[0..move_count]);
+    var narrow = arg_places.Assigner.init(&mir_config.target_config);
+    for (ctx.func.params, 0..) |vreg, i| {
+        const ty = ctx.func.vregs[vreg].ty;
+        const place = narrow.nextFor(ty.kind, arg_places.markOf(ctx.func.param_places, i));
+        if (place == .stack or ty.kind != .int) continue;
+        switch (try ctx.locationOf(vreg)) {
+            .gpr => |id| try ctx.canonicalizeReg(try mir_config.regFromId(id), ty.bits),
+            else => {},
         }
     }
 

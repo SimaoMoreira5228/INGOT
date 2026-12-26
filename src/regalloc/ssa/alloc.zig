@@ -209,6 +209,44 @@ fn buildOrder(
     return order[0..len];
 }
 
+// NOTE: the argument register a parameter arrives in, or a call argument leaves in.
+fn argumentHints(
+    arena: std.mem.Allocator,
+    func: *const mir.Function,
+    config: *const target.Config,
+    vcount: usize,
+) ![]?u8 {
+    const hints = try arena.alloc(?u8, vcount);
+    @memset(hints, null);
+    for (func.blocks) |block| {
+        for (block.insts) |inst| {
+            if (inst.op != .call) continue;
+            hintInOrder(func, config, hints, inst.operands);
+        }
+    }
+    // NOTE: a parameter is hinted by where it arrives, whatever later calls it is passed to.
+    hintInOrder(func, config, hints, func.params);
+    return hints;
+}
+
+fn hintInOrder(func: *const mir.Function, config: *const target.Config, hints: []?u8, values: []const mir.VReg) void {
+    var next: usize = 0;
+    for (values) |vreg| {
+        if (vreg >= hints.len) return;
+        if (ssa_spill.usesFpr(func.vregs[vreg].ty)) continue;
+        if (next >= config.int_arg_regs.len) return;
+        hints[vreg] = config.int_arg_regs[next];
+        next += 1;
+    }
+}
+
+fn tryHint(hint: ?u8, pool: []const u8, used: []const bool) ?Location {
+    const reg = hint orelse return null;
+    const index = poolIndex(reg, pool) orelse return null;
+    if (used[index]) return null;
+    return .{ .gpr = reg };
+}
+
 fn tryPreferred(
     prefs: []const mir.VReg,
     vcount: usize,
@@ -332,6 +370,7 @@ fn color(
 
     const prefs = try buildPreferences(arena, func, analysis, active);
     const order = try buildOrder(arena, func, analysis, active);
+    const hints = try argumentHints(arena, func, config, vcount);
     const pools = ssa_spill.classPools(func, config);
     const max_pool = @max(pools.gpr.len, pools.fpr.len);
     const used_buf = try arena.alloc(bool, max_pool);
@@ -370,6 +409,12 @@ fn color(
         )) |preferred| {
             locations[v] = preferred;
             continue;
+        }
+        if (!is_fpr and !crossing) {
+            if (tryHint(hints[v], pool, used)) |hinted| {
+                locations[v] = hinted;
+                continue;
+            }
         }
         if (pickFreshColor(config, is_fpr, crossing, pool, used)) |fresh| {
             locations[v] = fresh;

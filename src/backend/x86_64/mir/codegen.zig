@@ -38,6 +38,15 @@ const no_disp = mir_frame.no_disp;
 const FrameInfo = mir_frame.FrameInfo;
 const int_arg_regs = [_]encode.Reg{ .rdi, .rsi, .rdx, .rcx, .r8, .r9 };
 
+fn hasAssignedCall(func: *const mir.Function) bool {
+    for (func.blocks) |block| {
+        for (block.insts) |inst| {
+            if (inst.op == .call and inst.call_cc.hasRegisterAssignment()) return true;
+        }
+    }
+    return false;
+}
+
 const Fixup = struct {
     patch: usize,
     label: u32,
@@ -493,6 +502,13 @@ pub const Emitter = struct {
         };
     }
 
+    fn lives(self: *const Emitter, vreg: mir.VReg, reg: encode.Reg) Error!bool {
+        return switch (try self.locationOf(vreg)) {
+            .gpr => |id| id == @backingInt(reg),
+            else => false,
+        };
+    }
+
     fn emitFusedCallArg(self: *Emitter, inst: mir.Inst, next: mir.Inst) Error!bool {
         if (self.func.gc_strategy != null) return false;
         if (next.op != .call) return false;
@@ -505,6 +521,19 @@ pub const Emitter = struct {
         const int_index = callArgIntIndex(self.func, next, dst) orelse return false;
         if (int_index >= 2) return false;
         const arg_reg = int_arg_regs[int_index];
+        // NOTE: writing the register early must not destroy a value the instruction or the call reads.
+        for (inst.operands) |operand| {
+            if (try self.lives(operand, arg_reg)) return false;
+        }
+        if (inst.addr_index) |index| {
+            if (try self.lives(index, arg_reg)) return false;
+        }
+        for (next.operands) |operand| {
+            if (operand != dst and try self.lives(operand, arg_reg)) return false;
+        }
+        if (next.extra == .call and next.extra.call == .indirect) {
+            if (try self.lives(next.extra.call.indirect, arg_reg)) return false;
+        }
 
         self.override_vreg = dst;
         self.override_location = .{ .gpr = @backingInt(arg_reg) };
@@ -674,6 +703,12 @@ pub fn compileFunction(
         if (conventions.own != null and !conventions.own.?.positional) return error.Unsupported;
         if (!try conventions_emit.frameRegisterSafe(arena, conventions, mir_func, frame_register)) return error.Unsupported;
         registers = registers.withoutLastCalleeGpr();
+    }
+    // NOTE: the argument registers are only free to hold values where calls and parameters use the
+    // moves of `call.zig`.
+    if (conventions.own == null and mir_func.gc_strategy == null and !hasAssignedCall(mir_func)) {
+        registers.gpr_pool = registers.leaf_gpr_pool;
+        registers.gpr_caller_count = registers.leaf_gpr_caller_count;
     }
     var alloc = try regalloc.allocateWithOptions(
         arena,

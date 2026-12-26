@@ -7,6 +7,9 @@ pub const max_frame_size: u64 = @intCast(std.math.maxInt(i32) - 16);
 pub const Config = struct {
     gpr_pool: []const u8,
     leaf_gpr_pool: []const u8,
+    // NOTE: the integer argument registers in order, for a value to prefer the one it arrives or leaves
+    // in. Empty where the allocator gets no such hint.
+    int_arg_regs: []const u8 = &.{},
     fpr_pool: []const u8,
     callee_gprs: []const u8,
     callee_fprs: []const u8 = &.{},
