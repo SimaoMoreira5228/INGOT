@@ -131,6 +131,7 @@ pub fn importForModule(
         clone.linkage = .available;
         clone.visibility = candidate.source.visibility;
         clone.variadic = candidate.source.variadic;
+        clone.inlining = candidate.source.inlining;
         clone.ret_layout = null;
         ir_clone.cloneInto(clone, candidate.source) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,

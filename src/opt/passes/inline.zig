@@ -241,7 +241,7 @@ fn calleeRejectReason(func: *const Function) ?CalleeReject {
 
 pub fn calleeAllowed(func: *const Function) bool {
     if (func.gc_strategy != null) return false;
-    if (func.linkage == .weak or func.variadic) return false;
+    if (func.linkage == .weak or func.variadic or func.inlining == .never) return false;
     if (!func.cc.isC()) return false;
     if (func.ret_type.isTuple()) return false;
     const entry = func.entry orelse return false;
@@ -369,6 +369,10 @@ fn maybeInlineCall(
         try reporter.missedRecursionMutual(label, loc);
         return false;
     }
+    if (callee.inlining == .never) {
+        try reporter.missedNeverInline(label, loc);
+        return false;
+    }
     if (!graph.callee_allowed[callee_index]) {
         if (reporter.rec != null) {
             if (graph.recursive[callee_index]) {
@@ -416,6 +420,26 @@ fn maybeInlineCall(
         try reporter.missedEntryShape(label, loc);
         return false;
     }
+    if (callee.inlining != .always and !try withinLimits(call, stats, graph.call_counts[callee_index], limits, caller_cost.*, label, reporter)) {
+        return false;
+    }
+
+    try performInline(temp, caller, call, callee);
+    try reporter.applied(label, stats.cost, stats.blocks, stats.values, loc);
+    caller_cost.* = saturatingAdd(u64, caller_cost.*, stats.cost);
+    return true;
+}
+
+fn withinLimits(
+    call: *const Value,
+    stats: FunctionStats,
+    call_count: u32,
+    limits: InlineLimits,
+    caller_cost: u64,
+    label: []const u8,
+    reporter: *const inline_remarks.Reporter,
+) !bool {
+    const loc = call.source_loc;
     if (stats.blocks > max_callee_blocks) {
         try reporter.missedBlocks(label, stats.blocks, max_callee_blocks, loc);
         return false;
@@ -428,27 +452,21 @@ fn maybeInlineCall(
         try reporter.missedZeroCost(label, loc);
         return false;
     }
+    // NOTE: a body no bigger than the call, its arguments and the return does not grow the caller.
+    if (stats.cost <= instructionWeight(call) + call.operands.len + 1) return true;
 
     var callee_limit = limits.callee_cost_limit;
-    if (graph.call_counts[callee_index] == 1) {
+    if (call_count == 1) {
         callee_limit = callee_limit *| single_site_multiplier;
     }
     if (stats.cost > callee_limit) {
         try reporter.missedCostLimit(label, stats.cost, callee_limit, loc);
         return false;
     }
-    if (caller_cost.* > limits.caller_growth_limit) {
-        try reporter.missedGrowth(label, caller_cost.*, stats.cost, limits.caller_growth_limit, loc);
+    if (stats.cost > limits.caller_growth_limit -| caller_cost) {
+        try reporter.missedGrowth(label, caller_cost, stats.cost, limits.caller_growth_limit, loc);
         return false;
     }
-    if (stats.cost > limits.caller_growth_limit - caller_cost.*) {
-        try reporter.missedGrowth(label, caller_cost.*, stats.cost, limits.caller_growth_limit, loc);
-        return false;
-    }
-
-    try performInline(temp, caller, call, callee);
-    try reporter.applied(label, stats.cost, stats.blocks, stats.values, loc);
-    caller_cost.* += stats.cost;
     return true;
 }
 

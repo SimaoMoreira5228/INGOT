@@ -25,6 +25,7 @@ pub const FunctionHeader = struct {
     visibility: ir.Visibility,
     ret_layout: ?*const ir.StructLayout = null,
     variadic: bool = false,
+    inlining: ir.Inlining,
     entry: ?u32,
     next_value_id: u32,
     next_block_id: u32,
@@ -44,6 +45,7 @@ pub fn encodeFunctionSignature(
     try writer.writeU8(@backingInt(func.visibility));
     try struct_codec.writeReference(writer, func.ret_layout, &tables.layouts);
     try writer.writeBool(func.variadic);
+    try writer.writeU8(@backingInt(func.inlining));
 }
 
 pub fn encodeFunction(
@@ -159,6 +161,8 @@ pub fn readFunctionHeader(reader: *format.Reader, module: *const ir.Module) !Fun
     if (visibility_tag > @backingInt(ir.Visibility.protected)) return error.InvalidLinkage;
     const ret_layout = try struct_codec.readReference(reader, module);
     const variadic = try reader.readBool();
+    const inlining_tag = try reader.readU8();
+    if (inlining_tag > @backingInt(ir.Inlining.never)) return error.InvalidAttribute;
 
     const entry_tag = try reader.readU8();
     const entry: ?u32 = switch (entry_tag) {
@@ -178,6 +182,7 @@ pub fn readFunctionHeader(reader: *format.Reader, module: *const ir.Module) !Fun
         .visibility = @fromBackingInt(@intCast(visibility_tag)),
         .ret_layout = ret_layout,
         .variadic = variadic,
+        .inlining = @fromBackingInt(@intCast(inlining_tag)),
         .gc_strategy = if (gc_strategy) |strategy| try ctx.alloc.dupe(u8, strategy) else null,
         .entry = entry,
         .next_value_id = next_value_id,

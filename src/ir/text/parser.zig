@@ -487,12 +487,21 @@ pub const Parser = struct {
             if (strategy_tok.text.len == 0) return error.InvalidAttribute;
             gc_strategy = try self.ctx.alloc.dupe(u8, strategy_tok.text);
         }
+        var inlining: ir.Inlining = .automatic;
+        if (self.peek().kind == .ident and eq(self.peek().text, "inline")) {
+            self.pos += 1;
+            _ = try self.expect(.lparen);
+            const mode = try self.expect(.ident);
+            inlining = if (eq(mode.text, "always")) .always else if (eq(mode.text, "never")) .never else return error.InvalidAttribute;
+            _ = try self.expect(.rparen);
+        }
         _ = try self.expect(.lbrace);
 
         const func = try self.module.createFunction(name_tok.text, cc, param_types.items, ret_ty);
         func.gc_strategy = gc_strategy;
         func.ret_layout = ret_abi.layout;
         func.variadic = variadic;
+        func.inlining = inlining;
         for (secret_params.items) |index| func.params.items[index].secret = true;
         for (func.params.items, param_abis.items) |param, abi| {
             if (abi.layout != null or abi.place != .assigned) param.extra = .{ .param_abi = abi };

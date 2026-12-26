@@ -110,6 +110,10 @@ pub const Reporter = struct {
         );
     }
 
+    pub fn missedNeverInline(self: *const Reporter, label: []const u8, loc: ?ir.SourceLoc) !void {
+        try self.missed(label, "attribute: callee is never inlined", "drop the attribute to allow it", loc);
+    }
+
     pub fn missedRecursionSelf(self: *const Reporter, label: []const u8, loc: ?ir.SourceLoc) !void {
         try self.missed(
             label,

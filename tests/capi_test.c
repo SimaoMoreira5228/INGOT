@@ -331,6 +331,8 @@ int main(void) {
     assert(ig_global_set_visibility(per_thread, IG_VISIBILITY_HIDDEN) == IG_OK);
     assert(ig_func_set_visibility(keep, IG_VISIBILITY_PROTECTED) == IG_OK);
     assert(ig_func_set_linkage(forward, IG_LINKAGE_AVAILABLE) == IG_OK);
+    assert(ig_func_set_inlining(keep, IG_INLINING_NEVER) == IG_OK);
+    assert(ig_func_set_inlining(keep, (ig_inlining)3) == IG_ERROR_INVALID_ARGUMENT);
 
     ig_module *section_mod = ig_module_new(ctx, "section_capi");
     assert(section_mod != NULL);

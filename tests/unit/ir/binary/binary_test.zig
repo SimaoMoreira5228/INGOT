@@ -193,7 +193,7 @@ test "binary round-trip empty module" {
     defer alloc.free(bytes);
     try std.testing.expect(bytes.len > 12);
     try std.testing.expectEqualSlices(u8, bytes[0..4], &format.magic);
-    try std.testing.expectEqual(@as(u8, 25), bytes[4]);
+    try std.testing.expectEqual(@as(u8, 26), bytes[4]);
     try std.testing.expectEqual(@as(u8, 0), bytes[5]);
     try std.testing.expectEqual(@as(u8, 0), bytes[6]);
     try std.testing.expectEqual(@as(u8, 0), bytes[7]);
@@ -490,6 +490,7 @@ pub fn buildRawModule(gpa: std.mem.Allocator, spec: RawModule) ![]u8 {
     try writer.writeU8(0);
     try writer.writeU32(0);
     try writer.writeBool(false);
+    try writer.writeU8(0);
     try writer.writeU8(spec.entry_tag);
     if (spec.entry_tag == 1) {
         try writer.writeU32(spec.entry_block_id);

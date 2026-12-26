@@ -227,6 +227,7 @@ pub const Function = struct {
     visibility: Visibility = .default,
     lazy: bool = false,
     gc_strategy: ?[]const u8 = null,
+    inlining: Inlining = .automatic,
     ret_type: *const Type,
     ret_layout: ?*const StructLayout = null,
     variadic: bool = false,
@@ -416,6 +417,13 @@ pub const Linkage = enum(u8) {
     weak,
     // NOTE: the body may be inlined here, but the symbol is defined elsewhere, as for C99 `inline`.
     available,
+};
+
+// NOTE: `always` lifts the cost and growth limits of the inliner; what cannot be inlined stays a call.
+pub const Inlining = enum(u8) {
+    automatic,
+    always,
+    never,
 };
 
 pub const Visibility = enum(u8) {

@@ -5,6 +5,7 @@ const verifier = @import("../../../../src/ir/verifier.zig");
 const interp = @import("../../../../src/interp/mod.zig");
 const optimize = @import("../../../../src/opt/mod.zig");
 const inliner = @import("../../../../src/opt/passes/inline.zig");
+const binary = @import("../../../../src/ir/binary/mod.zig");
 
 const alloc = std.testing.allocator;
 
@@ -108,9 +109,12 @@ fn buildGrowthSource(gpa: std.mem.Allocator, calls: usize) ![]u8 {
     errdefer buf.deinit(gpa);
 
     try buf.appendSlice(gpa, "func @small(%x: i64) -> i64 {\nentry:\n");
-    try buf.appendSlice(gpa, "  %a = add.i64 %x, 1\n");
-    try buf.appendSlice(gpa, "  %b = add.i64 %a, 2\n");
-    try buf.appendSlice(gpa, "  ret %b\n");
+    // NOTE: bigger than a call to it, so the caller growth limit applies.
+    try buf.appendSlice(gpa, "  %v0 = add.i64 %x, 1\n");
+    for (1..5) |i| {
+        try appendFormat(&buf, gpa, "  %v{d} = add.i64 %v{d}, 2\n", .{ i, i - 1 });
+    }
+    try buf.appendSlice(gpa, "  ret %v4\n");
     try buf.appendSlice(gpa, "}\n");
     try buf.appendSlice(gpa, "func @caller(%x: i64) -> i64 {\nentry:\n");
     for (0..calls) |i| {
@@ -526,8 +530,8 @@ test "inliner tier cost limits and caller growth cap" {
     try std.testing.expect(try inliner.inlineModule(alloc, opt, 1));
     try verifier.verifyModule(alloc, opt);
     const caller = opt.findFunction("caller").?;
-    try std.testing.expectEqual(@as(usize, 27), countCalls(caller));
-    try std.testing.expectEqual(@as(usize, 7), caller.blocks.items.len);
+    try std.testing.expectEqual(@as(usize, 29), countCalls(caller));
+    try std.testing.expectEqual(@as(usize, 3), caller.blocks.items.len);
     const growth_args = [_][]const i64{ &.{5}, &.{-3} };
     try expectSameIntCalls(&orig_ctx, orig, &opt_ctx, opt, "caller", &growth_args);
 
@@ -703,4 +707,72 @@ test "inliner is idempotent once calls are gone and optimizer converges" {
     const second = try text.printModule(alloc, module);
     defer alloc.free(second);
     try std.testing.expectEqualStrings(first, second);
+}
+
+test "inline(always) lifts the limits and inline(never) keeps the call, through text and binary" {
+    var source: std.Io.Writer.Allocating = .init(alloc);
+    defer source.deinit();
+    const w = &source.writer;
+    try w.writeAll("module @m {\n");
+    inline for (.{ .{ "big", " inline(always)" }, .{ "plain", "" }, .{ "kept", " inline(never)" } }) |entry| {
+        try w.print("local func @{s}(%a0: i64) -> i64{s} {{\nentry:\n", .{ entry[0], entry[1] });
+        const length: usize = if (std.mem.eql(u8, entry[0], "kept")) 1 else 200;
+        for (0..length) |i| try w.print("  %a{d} = add.i64 %a{d}, %a0\n", .{ i + 1, i });
+        try w.print("  ret %a{d}\n}}\n", .{length});
+    }
+    try w.writeAll(
+        \\func @main(%x: i64) -> i64 {
+        \\entry:
+        \\  %a = call.i64 @big(%x)
+        \\  %b = call.i64 @big(%a)
+        \\  %c = call.i64 @plain(%b)
+        \\  %d = call.i64 @plain(%c)
+        \\  %e = call.i64 @kept(%d)
+        \\  ret %e
+        \\}
+        \\}
+        \\
+    );
+
+    var ctx = try ir.Context.init(alloc);
+    defer ctx.deinit();
+    const parsed = try parseModule(&ctx, source.written());
+    const bytes = try binary.encodeModule(alloc, parsed);
+    defer alloc.free(bytes);
+    var other = try ir.Context.init(alloc);
+    defer other.deinit();
+    const module = try binary.decodeModule(alloc, &other, bytes);
+    try std.testing.expectEqual(ir.Inlining.always, module.findFunction("big").?.inlining);
+    try std.testing.expectEqual(ir.Inlining.never, module.findFunction("kept").?.inlining);
+
+    _ = try inliner.inlineModule(alloc, module, 2);
+    try verifier.verifyModule(alloc, module);
+    // NOTE: the two calls of `plain` are over the cost limit, and `kept` is small but may not be inlined.
+    try std.testing.expectEqual(@as(usize, 3), countCalls(module.findFunction("main").?));
+}
+
+test "a callee no bigger than its call is inlined into a caller past the growth limit" {
+    var source: std.Io.Writer.Allocating = .init(alloc);
+    defer source.deinit();
+    const w = &source.writer;
+    try w.writeAll(
+        \\module @m {
+        \\local func @tiny(%a: i64) -> i64 {
+        \\entry:
+        \\  %r = add.i64 %a, %a
+        \\  ret %r
+        \\}
+        \\func @main(%a0: i64) -> i64 {
+        \\entry:
+        \\
+    );
+    for (0..1500) |i| try w.print("  %a{d} = add.i64 %a{d}, %a0\n", .{ i + 1, i });
+    try w.writeAll("  %r = call.i64 @tiny(%a1500)\n  ret %r\n}\n}\n");
+
+    var ctx = try ir.Context.init(alloc);
+    defer ctx.deinit();
+    const module = try parseModule(&ctx, source.written());
+    _ = try inliner.inlineModule(alloc, module, 2);
+    try verifier.verifyModule(alloc, module);
+    try std.testing.expectEqual(@as(usize, 0), countCalls(module.findFunction("main").?));
 }

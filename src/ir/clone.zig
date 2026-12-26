@@ -9,6 +9,7 @@ const Allocator = std.mem.Allocator;
 
 pub fn cloneInto(dest: *Function, source: *const Function) !void {
     const alloc = dest.module.ctx.alloc;
+    dest.inlining = source.inlining;
     if (source.gc_strategy) |strategy| {
         dest.gc_strategy = try alloc.dupe(u8, strategy);
     }

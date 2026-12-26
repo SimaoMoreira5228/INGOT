@@ -111,6 +111,13 @@ pub const Visibility = enum(c_int) {
     }
 };
 
+pub export fn ig_func_set_inlining(func: ?*ir.Function, inlining: c_int) Status {
+    const target = func orelse return .invalid_argument;
+    if (inlining < 0 or inlining > @backingInt(ir.Inlining.never)) return .invalid_argument;
+    target.inlining = @fromBackingInt(@intCast(inlining));
+    return .ok;
+}
+
 pub export fn ig_func_set_visibility(func: ?*ir.Function, visibility: Visibility) Status {
     const target = func orelse return .invalid_argument;
     target.visibility = visibility.toIr() orelse return .invalid_argument;

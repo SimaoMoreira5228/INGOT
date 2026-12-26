@@ -580,9 +580,12 @@ fn buildGrowthSource(calls: usize) ![]u8 {
     errdefer buf.deinit(alloc);
 
     try buf.appendSlice(alloc, "func @small(%x: i64) -> i64 {\nentry:\n");
-    try buf.appendSlice(alloc, "  %a = add.i64 %x, 1\n");
-    try buf.appendSlice(alloc, "  %b = add.i64 %a, 2\n");
-    try buf.appendSlice(alloc, "  ret %b\n");
+    // NOTE: bigger than a call to it, so the caller growth limit applies.
+    try buf.appendSlice(alloc, "  %v0 = add.i64 %x, 1\n");
+    for (1..5) |i| {
+        try appendFormat(&buf, "  %v{d} = add.i64 %v{d}, 2\n", .{ i, i - 1 });
+    }
+    try buf.appendSlice(alloc, "  ret %v4\n");
     try buf.appendSlice(alloc, "}\n");
     try buf.appendSlice(alloc, "func @caller(%x: i64) -> i64 {\nentry:\n");
     for (0..calls) |i| {

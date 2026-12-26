@@ -219,6 +219,7 @@ fn hashFunctionSignature(hasher: *std.crypto.hash.sha2.Sha256, func: *const ir.F
     }
     hashBool(hasher, func.variadic);
     hashString(hasher, func.gc_strategy orelse "");
+    hashString(hasher, @tagName(func.inlining));
     hashType(hasher, func.ret_type, 0);
     if (func.ret_layout) |layout| {
         hashBool(hasher, true);
