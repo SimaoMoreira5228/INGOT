@@ -2,129 +2,20 @@ const std = @import("std");
 const mir = @import("../../mir/mod.zig");
 const ssa_cfg = @import("cfg.zig");
 const ssa_verify = @import("verify.zig");
+const live_store = @import("live_store.zig");
 
 const max_u32: u32 = std.math.maxInt(u32);
 
 pub const Successors = ssa_cfg.Successors;
 pub const Loop = ssa_cfg.Loop;
 
-pub const Bits = struct {
-    words: []u64,
-    bit_count: usize,
-
-    pub fn init(arena: std.mem.Allocator, bit_count: usize) !Bits {
-        const word_count = (bit_count + 63) / 64;
-        const words = try arena.alloc(u64, word_count);
-        @memset(words, 0);
-        return .{
-            .words = words,
-            .bit_count = bit_count,
-        };
-    }
-
-    pub fn wrap(words: []u64, bit_count: usize) Bits {
-        return .{
-            .words = words,
-            .bit_count = bit_count,
-        };
-    }
-
-    pub fn set(self: Bits, index: usize) void {
-        if (index >= self.bit_count) return;
-        self.words[index / 64] |= @as(u64, 1) << @intCast(index % 64);
-    }
-
-    pub fn clear(self: Bits, index: usize) void {
-        if (index >= self.bit_count) return;
-        self.words[index / 64] &= ~(@as(u64, 1) << @intCast(index % 64));
-    }
-
-    pub fn has(self: Bits, index: usize) bool {
-        if (index >= self.bit_count) return false;
-        return (self.words[index / 64] & (@as(u64, 1) << @intCast(index % 64))) != 0;
-    }
-
-    pub const Iterator = struct {
-        words: []const u64,
-        index: usize = 0,
-        current: u64 = 0,
-
-        // NOTE: the set bits in ascending order.
-        pub fn next(self: *Iterator) ?usize {
-            while (self.current == 0) {
-                if (self.index == self.words.len) return null;
-                self.current = self.words[self.index];
-                self.index += 1;
-            }
-            const bit = @ctz(self.current);
-            self.current &= self.current - 1;
-            return (self.index - 1) * 64 + bit;
-        }
-    };
-
-    pub fn iterator(self: Bits) Iterator {
-        return .{ .words = self.words };
-    }
-
-    pub fn expand(self: Bits, flags: []bool) void {
-        @memset(flags, false);
-        var set_bits = self.iterator();
-        while (set_bits.next()) |index| {
-            flags[index] = true;
-        }
-    }
-
-    pub fn clearAll(self: Bits) void {
-        @memset(self.words, 0);
-    }
-
-    pub fn copyFrom(self: Bits, other: Bits) void {
-        @memcpy(self.words, other.words);
-    }
-
-    pub fn unionWith(self: Bits, other: Bits) void {
-        for (self.words, other.words) |*word, addend| {
-            word.* |= addend;
-        }
-    }
-
-    pub fn equals(self: Bits, other: Bits) bool {
-        return std.mem.eql(u64, self.words, other.words);
-    }
-};
+pub const Bits = live_store.Bits;
+pub const LiveSpan = live_store.LiveSpan;
+pub const LiveSet = live_store.LiveSet;
+pub const Interference = live_store.Interference;
 
 pub const DefKind = ssa_verify.DefKind;
 pub const DefRef = ssa_verify.DefRef;
-
-pub const Interference = struct {
-    words: usize,
-    bits: []u64,
-
-    pub fn init(arena: std.mem.Allocator, count: usize) !Interference {
-        const words = (count + 63) / 64;
-        const bits = try arena.alloc(u64, count * words);
-        @memset(bits, 0);
-        return .{
-            .words = words,
-            .bits = bits,
-        };
-    }
-
-    pub fn add(self: *Interference, a: usize, b: usize) void {
-        if (a == b) return;
-        self.bits[a * self.words + b / 64] |= @as(u64, 1) << @intCast(b % 64);
-        self.bits[b * self.words + a / 64] |= @as(u64, 1) << @intCast(a % 64);
-    }
-
-    pub fn has(self: *const Interference, a: usize, b: usize) bool {
-        if (a == b) return false;
-        return (self.bits[a * self.words + b / 64] & (@as(u64, 1) << @intCast(b % 64))) != 0;
-    }
-
-    pub fn row(self: *const Interference, a: usize) []const u64 {
-        return self.bits[a * self.words ..][0..self.words];
-    }
-};
 
 pub const Analysis = struct {
     vcount: usize,
@@ -134,8 +25,13 @@ pub const Analysis = struct {
     defs: []DefRef,
     use_count: []u32,
     block_inst_base: []u32,
+    sparse_live: bool,
     live_before_words: []u64,
+    live_before_sparse: []u32,
+    live_before_spans: []LiveSpan,
     entry_live_words: []u64,
+    entry_live_sparse: []u32,
+    entry_live_spans: []LiveSpan,
     interference: Interference,
     successors: []Successors,
     rpo: []u32,
@@ -148,15 +44,35 @@ pub const Analysis = struct {
     call_crossing: []bool,
     entry: u32,
 
-    pub fn liveBefore(self: *const Analysis, block: u32, index: u32) Bits {
+    pub fn liveBefore(self: *const Analysis, block: u32, index: u32) LiveSet {
         const flat_index = @as(usize, self.block_inst_base[block]) + index;
+        if (self.sparse_live) {
+            const span = self.live_before_spans[flat_index];
+            return .{
+                .sparse = self.live_before_sparse[span.start..][0..span.len],
+                .bit_count = self.vcount,
+            };
+        }
         const start = flat_index * self.words;
-        return Bits.wrap(self.live_before_words[start..][0..self.words], self.vcount);
+        return .{
+            .words = self.live_before_words[start..][0..self.words],
+            .bit_count = self.vcount,
+        };
     }
 
-    pub fn entryLive(self: *const Analysis, block: u32) Bits {
+    pub fn entryLive(self: *const Analysis, block: u32) LiveSet {
+        if (self.sparse_live) {
+            const span = self.entry_live_spans[block];
+            return .{
+                .sparse = self.entry_live_sparse[span.start..][0..span.len],
+                .bit_count = self.vcount,
+            };
+        }
         const start = @as(usize, block) * self.words;
-        return Bits.wrap(self.entry_live_words[start..][0..self.words], self.vcount);
+        return .{
+            .words = self.entry_live_words[start..][0..self.words],
+            .bit_count = self.vcount,
+        };
     }
 
     pub fn dominates(self: *const Analysis, a: u32, b: u32) bool {
@@ -288,86 +204,60 @@ fn addBlockFlow(inst: mir.Inst, ignored: []const bool, defined: Bits, use_set: B
     }
 }
 
-fn addEdgeLiveUses(edge: mir.Edge, ignored: []const bool, live: Bits) void {
-    for (edge.args) |arg| {
-        if (arg < live.bit_count and !ignored[arg]) live.set(arg);
-    }
-}
-
-fn addInstLiveUses(inst: mir.Inst, ignored: []const bool, live: Bits) void {
-    for (inst.operands) |operand| {
-        if (operand < live.bit_count and !ignored[operand]) live.set(operand);
-    }
-    if (inst.addr_index) |index| {
-        if (index < live.bit_count and !ignored[index]) live.set(index);
-    }
-    switch (inst.extra) {
-        .call => |target| switch (target) {
-            .indirect => |callee| {
-                if (callee < live.bit_count and !ignored[callee]) live.set(callee);
-            },
-            .symbol => {},
-        },
-        .edge => |edge| addEdgeLiveUses(edge, ignored, live),
-        .brif => |info| {
-            addEdgeLiveUses(info.then_edge, ignored, live);
-            addEdgeLiveUses(info.else_edge, ignored, live);
-        },
-        else => {},
-    }
-}
-
-fn addBitInterference(interference: *Interference, a: usize, b: usize, ignored: []const bool) void {
+fn addBitInterference(
+    arena: std.mem.Allocator,
+    interference: *Interference,
+    a: usize,
+    b: usize,
+    ignored: []const bool,
+) !void {
     if (a == b) return;
     if (a < ignored.len and ignored[a]) return;
     if (b < ignored.len and ignored[b]) return;
-    interference.add(a, b);
+    try interference.add(arena, a, b);
 }
 
 fn addLiveInterference(
+    arena: std.mem.Allocator,
     interference: *Interference,
     live: Bits,
     dst: usize,
     ignored: []const bool,
     skip_partner: ?usize,
-) void {
-    for (live.words, 0..) |word_value, word_index| {
-        var word = word_value;
-        while (word != 0) {
-            const bit: usize = @intCast(@ctz(word));
-            word &= word - 1;
-            const other = word_index * 64 + bit;
-            if (other >= live.bit_count or other == dst) continue;
-            if (skip_partner) |partner| {
-                if (other == partner) continue;
-            }
-            addBitInterference(interference, dst, other, ignored);
+) !void {
+    var set_bits = live.iterator();
+    while (set_bits.next()) |other| {
+        if (other >= live.bit_count or other == dst) continue;
+        if (skip_partner) |partner| {
+            if (other == partner) continue;
         }
+        try addBitInterference(arena, interference, dst, other, ignored);
     }
 }
 
 fn addDstSafetyInterference(
+    arena: std.mem.Allocator,
     interference: *Interference,
     inst: mir.Inst,
     dst: mir.VReg,
     vregs: []const mir.VRegInfo,
     ignored: []const bool,
     copied_src: ?usize,
-) void {
+) !void {
     for (inst.operands) |operand| {
         if (operand == dst or operand >= vregs.len) continue;
         if (copied_src) |src| {
             if (operand == src) continue;
         }
         if (!sameType(vregs[dst].ty, vregs[operand].ty) or !aliasSafe(&inst, operand)) {
-            addBitInterference(interference, dst, operand, ignored);
+            try addBitInterference(arena, interference, dst, operand, ignored);
         }
     }
     if (inst.addr_index) |index| {
         if (index != dst and index < vregs.len) {
             if (copied_src == null or copied_src.? != index) {
                 if (!sameType(vregs[dst].ty, vregs[index].ty) or !aliasSafe(&inst, index)) {
-                    addBitInterference(interference, dst, index, ignored);
+                    try addBitInterference(arena, interference, dst, index, ignored);
                 }
             }
         }
@@ -378,7 +268,7 @@ fn addDstSafetyInterference(
                 if (callee != dst and callee < vregs.len) {
                     if (copied_src == null or copied_src.? != callee) {
                         if (!sameType(vregs[dst].ty, vregs[callee].ty) or !aliasSafe(&inst, callee)) {
-                            addBitInterference(interference, dst, callee, ignored);
+                            try addBitInterference(arena, interference, dst, callee, ignored);
                         }
                     }
                 }
@@ -466,48 +356,6 @@ fn computePositions(
         .start = start_pos,
         .end = end_pos,
     };
-}
-
-fn addCliqueInterference(
-    interference: *Interference,
-    members: Bits,
-    ignored: []const bool,
-) void {
-    const word_count = members.words.len;
-    for (0..word_count) |word_index| {
-        var word = members.words[word_index];
-        while (word != 0) {
-            const bit: usize = @intCast(@ctz(word));
-            word &= word - 1;
-            const a = word_index * 64 + bit;
-            if (a >= members.bit_count or ignored[a]) continue;
-
-            if (bit < 63) {
-                const mask = ~((@as(u64, 1) << @intCast(bit + 1)) - 1);
-                var same = members.words[word_index] & mask;
-                while (same != 0) {
-                    const other_bit: usize = @intCast(@ctz(same));
-                    same &= same - 1;
-                    const b = word_index * 64 + other_bit;
-                    if (b < members.bit_count and !ignored[b]) {
-                        interference.add(a, b);
-                    }
-                }
-            }
-
-            for (word_index + 1..word_count) |later_index| {
-                var later = members.words[later_index];
-                while (later != 0) {
-                    const other_bit: usize = @intCast(@ctz(later));
-                    later &= later - 1;
-                    const b = later_index * 64 + other_bit;
-                    if (b < members.bit_count and !ignored[b]) {
-                        interference.add(a, b);
-                    }
-                }
-            }
-        }
-    }
 }
 
 pub fn analyze(arena: std.mem.Allocator, func: *const mir.Function) !?Analysis {
@@ -619,96 +467,174 @@ pub fn analyze(arena: std.mem.Allocator, func: *const mir.Function) !?Analysis {
         total_insts += block.insts.len;
     }
 
-    const live_before_words = try arena.alloc(u64, total_insts * word_count);
-    @memset(live_before_words, 0);
-    const entry_live_words = try arena.alloc(u64, block_count * word_count);
-    @memset(entry_live_words, 0);
+    const live_rows = total_insts + block_count;
+    const dense_words_total = live_rows * word_count;
+    const small_dense = dense_words_total <= (1 << 20) / @sizeOf(u64);
+    var sparse_live = false;
+    var live_before_words: []u64 = &.{};
+    var live_before_sparse: []u32 = &.{};
+    var live_before_spans: []LiveSpan = &.{};
+    var entry_live_words: []u64 = &.{};
+    var entry_live_sparse: []u32 = &.{};
+    var entry_live_spans: []LiveSpan = &.{};
     var interference = try Interference.init(arena, vcount);
 
     const live = try Bits.init(arena, vcount);
     const block_out = try Bits.init(arena, vcount);
+    const entry_scratch = try Bits.init(arena, vcount);
 
-    for (func.blocks, 0..) |block, block_index| {
-        block_out.clearAll();
-        for (successors[block_index].slice()) |target| {
-            const target_in = Bits.wrap(live_in_words[target * word_count ..][0..word_count], vcount);
-            block_out.unionWith(target_in);
-        }
-        live.copyFrom(block_out);
+    if (small_dense) {
+        live_before_words = try arena.alloc(u64, total_insts * word_count);
+        @memset(live_before_words, 0);
+        entry_live_words = try arena.alloc(u64, block_count * word_count);
+        @memset(entry_live_words, 0);
 
-        var inst_index = block.insts.len;
-        while (inst_index > 0) {
-            inst_index -= 1;
-            const inst = block.insts[inst_index];
-            if (inst.dst) |dst| {
-                if (dst < vcount and !ignored[dst]) {
-                    var copied_src: ?usize = null;
-                    if (isCopyOp(inst.op) and inst.operands.len == 1) {
-                        const src = inst.operands[0];
-                        if (src < vcount and sameType(func.vregs[dst].ty, func.vregs[src].ty)) {
-                            copied_src = src;
-                        }
-                    }
-                    addLiveInterference(&interference, live, dst, ignored, copied_src);
-                    addDstSafetyInterference(
-                        &interference,
-                        inst,
-                        dst,
-                        func.vregs,
-                        ignored,
-                        copied_src,
-                    );
-                    live.clear(dst);
-                }
+        for (func.blocks, 0..) |block, block_index| {
+            block_out.clearAll();
+            for (successors[block_index].slice()) |target| {
+                const target_in = Bits.wrap(live_in_words[target * word_count ..][0..word_count], vcount);
+                block_out.unionWith(target_in);
             }
-            addInstLiveUses(inst, ignored, live);
-            const flat_index = @as(usize, block_inst_base[block_index]) + inst_index;
-            @memcpy(
-                live_before_words[flat_index * word_count ..][0..word_count],
-                live.words,
+            live.copyFrom(block_out);
+
+            var inst_index = block.insts.len;
+            while (inst_index > 0) {
+                inst_index -= 1;
+                const inst = block.insts[inst_index];
+                if (inst.dst) |dst| {
+                    if (dst < vcount and !ignored[dst]) {
+                        var copied_src: ?usize = null;
+                        if (isCopyOp(inst.op) and inst.operands.len == 1) {
+                            const src = inst.operands[0];
+                            if (src < vcount and sameType(func.vregs[dst].ty, func.vregs[src].ty)) {
+                                copied_src = src;
+                            }
+                        }
+                        try addLiveInterference(arena, &interference, live, dst, ignored, copied_src);
+                        try addDstSafetyInterference(
+                            arena,
+                            &interference,
+                            inst,
+                            dst,
+                            func.vregs,
+                            ignored,
+                            copied_src,
+                        );
+                        live.clear(dst);
+                    }
+                }
+                live_store.addInstLiveUses(inst, ignored, live);
+                const flat_index = @as(usize, block_inst_base[block_index]) + inst_index;
+                @memcpy(
+                    live_before_words[flat_index * word_count ..][0..word_count],
+                    live.words,
+                );
+            }
+
+            const entry_live = Bits.wrap(entry_live_words[block_index * word_count ..][0..word_count], vcount);
+            live_store.fillEntryLive(entry_live, live_in_words, block_index, entry, func, &block, ignored, vcount, word_count);
+            try live_store.addCliqueInterference(arena, &interference, entry_live, ignored);
+        }
+    } else {
+        var live_entries: usize = 0;
+        var entry_entries: usize = 0;
+        for (func.blocks, 0..) |block, block_index| {
+            block_out.clearAll();
+            for (successors[block_index].slice()) |target| {
+                const target_in = Bits.wrap(live_in_words[target * word_count ..][0..word_count], vcount);
+                block_out.unionWith(target_in);
+            }
+            live.copyFrom(block_out);
+
+            var inst_index = block.insts.len;
+            while (inst_index > 0) {
+                inst_index -= 1;
+                const inst = block.insts[inst_index];
+                if (inst.dst) |dst| {
+                    if (dst < vcount and !ignored[dst]) {
+                        var copied_src: ?usize = null;
+                        if (isCopyOp(inst.op) and inst.operands.len == 1) {
+                            const src = inst.operands[0];
+                            if (src < vcount and sameType(func.vregs[dst].ty, func.vregs[src].ty)) {
+                                copied_src = src;
+                            }
+                        }
+                        try addLiveInterference(arena, &interference, live, dst, ignored, copied_src);
+                        try addDstSafetyInterference(
+                            arena,
+                            &interference,
+                            inst,
+                            dst,
+                            func.vregs,
+                            ignored,
+                            copied_src,
+                        );
+                        live.clear(dst);
+                    }
+                }
+                live_store.addInstLiveUses(inst, ignored, live);
+                for (live.words) |word| live_entries += @popCount(word);
+            }
+
+            live_store.fillEntryLive(entry_scratch, live_in_words, block_index, entry, func, &block, ignored, vcount, word_count);
+            try live_store.addCliqueInterference(arena, &interference, entry_scratch, ignored);
+            for (entry_scratch.words) |word| entry_entries += @popCount(word);
+        }
+
+        const sparse_bytes = (live_entries + entry_entries) * @sizeOf(u32) + live_rows * @sizeOf(LiveSpan);
+        const dense_bytes = dense_words_total * @sizeOf(u64);
+        sparse_live = sparse_bytes < dense_bytes;
+        if (sparse_live) {
+            live_before_sparse = try arena.alloc(u32, live_entries);
+            live_before_spans = try arena.alloc(LiveSpan, total_insts);
+            entry_live_sparse = try arena.alloc(u32, entry_entries);
+            entry_live_spans = try arena.alloc(LiveSpan, block_count);
+        } else {
+            live_before_words = try arena.alloc(u64, total_insts * word_count);
+            entry_live_words = try arena.alloc(u64, block_count * word_count);
+        }
+        if (sparse_live) {
+            live_store.fillSparseLive(
+                func,
+                successors,
+                live_in_words,
+                ignored,
+                block_inst_base,
+                vcount,
+                word_count,
+                entry,
+                live,
+                block_out,
+                entry_scratch,
+                live_before_sparse,
+                live_before_spans,
+                entry_live_sparse,
+                entry_live_spans,
+            );
+        } else {
+            live_store.fillDenseLive(
+                func,
+                successors,
+                live_in_words,
+                ignored,
+                block_inst_base,
+                vcount,
+                word_count,
+                entry,
+                live,
+                block_out,
+                entry_scratch,
+                live_before_words,
+                entry_live_words,
             );
         }
-
-        const entry_live = Bits.wrap(entry_live_words[block_index * word_count ..][0..word_count], vcount);
-        const clean_in = Bits.wrap(live_in_words[block_index * word_count ..][0..word_count], vcount);
-        entry_live.copyFrom(clean_in);
-        for (block.params) |param| {
-            if (param < vcount and !ignored[param]) entry_live.set(param);
-        }
-        if (block_index == entry) {
-            for (func.params) |param| {
-                if (param < vcount and !ignored[param]) entry_live.set(param);
-            }
-        }
-        addCliqueInterference(&interference, entry_live, ignored);
     }
+    interference.finalize();
 
     const positions = try computePositions(arena, func, rpo);
     const call_crossing = try arena.alloc(bool, vcount);
     @memset(call_crossing, false);
-    for (func.blocks, 0..) |block, block_index| {
-        for (block.insts, 0..) |inst, inst_index| {
-            if (!inst.op.isCallLike()) continue;
-            if (inst_index + 1 >= block.insts.len) continue;
-            const flat_index = @as(usize, block_inst_base[block_index]) + inst_index + 1;
-            const after_words = live_before_words[flat_index * word_count ..][0..word_count];
-            for (after_words, 0..) |word_value, word_index| {
-                var word = word_value;
-                while (word != 0) {
-                    const bit: usize = @intCast(@ctz(word));
-                    word &= word - 1;
-                    const vreg = word_index * 64 + bit;
-                    if (vreg >= vcount or ignored[vreg]) continue;
-                    if (inst.dst) |dst| {
-                        if (vreg == dst) continue;
-                    }
-                    call_crossing[vreg] = true;
-                }
-            }
-        }
-    }
-
-    return Analysis{
+    var analysis = Analysis{
         .vcount = vcount,
         .block_count = block_count,
         .words = word_count,
@@ -716,8 +642,13 @@ pub fn analyze(arena: std.mem.Allocator, func: *const mir.Function) !?Analysis {
         .defs = defs,
         .use_count = use_count,
         .block_inst_base = block_inst_base,
+        .sparse_live = sparse_live,
         .live_before_words = live_before_words,
+        .live_before_sparse = live_before_sparse,
+        .live_before_spans = live_before_spans,
         .entry_live_words = entry_live_words,
+        .entry_live_sparse = entry_live_sparse,
+        .entry_live_spans = entry_live_spans,
         .interference = interference,
         .successors = successors,
         .rpo = rpo,
@@ -730,4 +661,20 @@ pub fn analyze(arena: std.mem.Allocator, func: *const mir.Function) !?Analysis {
         .call_crossing = call_crossing,
         .entry = entry,
     };
+    for (func.blocks, 0..) |block, block_index| {
+        for (block.insts, 0..) |inst, inst_index| {
+            if (!inst.op.isCallLike()) continue;
+            if (inst_index + 1 >= block.insts.len) continue;
+            const after = analysis.liveBefore(@intCast(block_index), @intCast(inst_index + 1));
+            var set_bits = after.iterator();
+            while (set_bits.next()) |vreg| {
+                if (vreg >= vcount or ignored[vreg]) continue;
+                if (inst.dst) |dst| {
+                    if (vreg == dst) continue;
+                }
+                call_crossing[vreg] = true;
+            }
+        }
+    }
+    return analysis;
 }

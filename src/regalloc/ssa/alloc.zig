@@ -276,24 +276,18 @@ fn markUsedNeighbors(
     used: []bool,
 ) void {
     @memset(used, false);
-    const row = interference.row(vreg);
-    for (row, 0..) |word_value, word_index| {
-        var word = word_value;
-        while (word != 0) {
-            const bit: usize = @intCast(@ctz(word));
-            word &= word - 1;
-            const other = word_index * 64 + bit;
-            if (other >= vcount or other == vreg) continue;
-            const reg: u8 = if (is_fpr) switch (locations[other]) {
-                .fpr => |value| value,
-                else => continue,
-            } else switch (locations[other]) {
-                .gpr => |value| value,
-                else => continue,
-            };
-            if (poolIndex(reg, pool)) |index| {
-                used[index] = true;
-            }
+    for (interference.row(vreg)) |other_u32| {
+        const other: usize = other_u32;
+        if (other >= vcount or other == vreg) continue;
+        const reg: u8 = if (is_fpr) switch (locations[other]) {
+            .fpr => |value| value,
+            else => continue,
+        } else switch (locations[other]) {
+            .gpr => |value| value,
+            else => continue,
+        };
+        if (poolIndex(reg, pool)) |index| {
+            used[index] = true;
         }
     }
 }
@@ -475,5 +469,6 @@ pub fn tryAllocate(
             if (flags[v]) final_spilled[v] = true;
         }
     }
-    return try color(arena, func, &final_analysis, final_spilled, config);
+    const result = try color(arena, func, &final_analysis, final_spilled, config);
+    return result;
 }

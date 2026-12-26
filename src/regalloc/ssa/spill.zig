@@ -162,14 +162,8 @@ fn computeCosts(
     return costs;
 }
 
-fn bitHas(words: []const u64, index: usize) bool {
-    const word_index = index / 64;
-    if (word_index >= words.len) return false;
-    return (words[word_index] & (@as(u64, 1) << @intCast(index % 64))) != 0;
-}
-
 fn classCount(
-    words: []const u64,
+    live: ssa_flow.LiveSet,
     spilled: []const bool,
     is_fpr: []const bool,
     want_fpr: bool,
@@ -177,25 +171,20 @@ fn classCount(
     extra: ?usize,
 ) usize {
     var count: usize = 0;
-    for (words, 0..) |word_value, word_index| {
-        var word = word_value;
-        while (word != 0) {
-            const bit: usize = @intCast(@ctz(word));
-            word &= word - 1;
-            const vreg = word_index * 64 + bit;
-            if (vreg >= spilled.len) continue;
-            if (skip) |skipped| {
-                if (vreg == skipped) continue;
-            }
-            if (is_fpr[vreg] != want_fpr) continue;
-            if (spilled[vreg]) continue;
-            count += 1;
+    var set_bits = live.iterator();
+    while (set_bits.next()) |vreg| {
+        if (vreg >= spilled.len) continue;
+        if (skip) |skipped| {
+            if (vreg == skipped) continue;
         }
+        if (is_fpr[vreg] != want_fpr) continue;
+        if (spilled[vreg]) continue;
+        count += 1;
     }
     if (extra) |extra_vreg| {
         if (extra_vreg < spilled.len and is_fpr[extra_vreg] == want_fpr and !spilled[extra_vreg]) {
             if (skip == null or skip.? != extra_vreg) {
-                if (!bitHas(words, extra_vreg)) count += 1;
+                if (!live.has(extra_vreg)) count += 1;
             }
         }
     }
@@ -203,7 +192,7 @@ fn classCount(
 }
 
 fn pickMin(
-    words: []const u64,
+    live: ssa_flow.LiveSet,
     spilled: []const bool,
     is_fpr: []const bool,
     costs: []const u64,
@@ -213,29 +202,24 @@ fn pickMin(
 ) ?usize {
     var best: ?usize = null;
     var best_cost: u64 = std.math.maxInt(u64);
-    for (words, 0..) |word_value, word_index| {
-        var word = word_value;
-        while (word != 0) {
-            const bit: usize = @intCast(@ctz(word));
-            word &= word - 1;
-            const vreg = word_index * 64 + bit;
-            if (vreg >= spilled.len) continue;
-            if (skip) |skipped| {
-                if (vreg == skipped) continue;
-            }
-            if (is_fpr[vreg] != want_fpr or spilled[vreg]) continue;
-            if (costs[vreg] < best_cost or (costs[vreg] == best_cost and best != null and vreg < best.?)) {
-                best = vreg;
-                best_cost = costs[vreg];
-            } else if (best == null) {
-                best = vreg;
-                best_cost = costs[vreg];
-            }
+    var set_bits = live.iterator();
+    while (set_bits.next()) |vreg| {
+        if (vreg >= spilled.len) continue;
+        if (skip) |skipped| {
+            if (vreg == skipped) continue;
+        }
+        if (is_fpr[vreg] != want_fpr or spilled[vreg]) continue;
+        if (costs[vreg] < best_cost or (costs[vreg] == best_cost and best != null and vreg < best.?)) {
+            best = vreg;
+            best_cost = costs[vreg];
+        } else if (best == null) {
+            best = vreg;
+            best_cost = costs[vreg];
         }
     }
     if (extra) |extra_vreg| {
         if (extra_vreg < spilled.len and is_fpr[extra_vreg] == want_fpr and !spilled[extra_vreg]) {
-            if ((skip == null or skip.? != extra_vreg) and !bitHas(words, extra_vreg)) {
+            if ((skip == null or skip.? != extra_vreg) and !live.has(extra_vreg)) {
                 if (best == null or costs[extra_vreg] < best_cost or
                     (costs[extra_vreg] == best_cost and extra_vreg < best.?))
                 {
@@ -249,7 +233,7 @@ fn pickMin(
 }
 
 fn spillExcess(
-    words: []const u64,
+    live: ssa_flow.LiveSet,
     spilled: []bool,
     is_fpr: []const bool,
     costs: []const u64,
@@ -259,9 +243,9 @@ fn spillExcess(
     extra: ?usize,
 ) bool {
     var changed = false;
-    while (classCount(words, spilled, is_fpr, want_fpr, skip, extra) > capacity) {
-        const victim = pickMin(words, spilled, is_fpr, costs, want_fpr, skip, extra) orelse {
-            forceSpill(words, spilled, is_fpr, want_fpr, skip, extra);
+    while (classCount(live, spilled, is_fpr, want_fpr, skip, extra) > capacity) {
+        const victim = pickMin(live, spilled, is_fpr, costs, want_fpr, skip, extra) orelse {
+            forceSpill(live, spilled, is_fpr, want_fpr, skip, extra);
             changed = true;
             break;
         };
@@ -273,25 +257,20 @@ fn spillExcess(
 }
 
 fn forceSpill(
-    words: []const u64,
+    live: ssa_flow.LiveSet,
     spilled: []bool,
     is_fpr: []const bool,
     want_fpr: bool,
     skip: ?usize,
     extra: ?usize,
 ) void {
-    for (words, 0..) |word_value, word_index| {
-        var word = word_value;
-        while (word != 0) {
-            const bit: usize = @intCast(@ctz(word));
-            word &= word - 1;
-            const vreg = word_index * 64 + bit;
-            if (vreg >= spilled.len) continue;
-            if (skip) |skipped| {
-                if (vreg == skipped) continue;
-            }
-            if (is_fpr[vreg] == want_fpr) spilled[vreg] = true;
+    var set_bits = live.iterator();
+    while (set_bits.next()) |vreg| {
+        if (vreg >= spilled.len) continue;
+        if (skip) |skipped| {
+            if (vreg == skipped) continue;
         }
+        if (is_fpr[vreg] == want_fpr) spilled[vreg] = true;
     }
     if (extra) |extra_vreg| {
         if (extra_vreg < spilled.len and is_fpr[extra_vreg] == want_fpr) {
@@ -304,8 +283,8 @@ fn canShareForUse(
     func: *const mir.Function,
     analysis: *const ssa_flow.Analysis,
     inst: mir.Inst,
-    live_before: ssa_flow.Bits,
-    live_after: ssa_flow.Bits,
+    live_before: ssa_flow.LiveSet,
+    live_after: ssa_flow.LiveSet,
     use_vreg: mir.VReg,
     dst: mir.VReg,
     spilled: []const bool,
@@ -325,8 +304,8 @@ fn canShareDef(
     func: *const mir.Function,
     analysis: *const ssa_flow.Analysis,
     inst: mir.Inst,
-    live_before: ssa_flow.Bits,
-    live_after: ssa_flow.Bits,
+    live_before: ssa_flow.LiveSet,
+    live_after: ssa_flow.LiveSet,
     dst: mir.VReg,
     spilled: []const bool,
 ) bool {
@@ -393,20 +372,20 @@ pub fn reducePressure(
     while (changed) {
         changed = false;
         for (func.blocks, 0..) |block, block_index| {
-            const entry_words = analysis.entryLive(@intCast(block_index)).words;
-            if (spillExcess(entry_words, spilled, is_fpr, costs, false, gpr_capacity, null, null)) {
+            const entry_live = analysis.entryLive(@intCast(block_index));
+            if (spillExcess(entry_live, spilled, is_fpr, costs, false, gpr_capacity, null, null)) {
                 changed = true;
             }
-            if (spillExcess(entry_words, spilled, is_fpr, costs, true, fpr_capacity, null, null)) {
+            if (spillExcess(entry_live, spilled, is_fpr, costs, true, fpr_capacity, null, null)) {
                 changed = true;
             }
 
             for (block.insts, 0..) |inst, inst_index| {
                 const before = analysis.liveBefore(@intCast(block_index), @intCast(inst_index));
-                if (spillExcess(before.words, spilled, is_fpr, costs, false, gpr_capacity, null, null)) {
+                if (spillExcess(before, spilled, is_fpr, costs, false, gpr_capacity, null, null)) {
                     changed = true;
                 }
-                if (spillExcess(before.words, spilled, is_fpr, costs, true, fpr_capacity, null, null)) {
+                if (spillExcess(before, spilled, is_fpr, costs, true, fpr_capacity, null, null)) {
                     changed = true;
                 }
 
@@ -430,7 +409,7 @@ pub fn reducePressure(
                                 const dst_fpr = is_fpr[dst];
                                 const capacity = if (dst_fpr) fpr_capacity else gpr_capacity;
                                 if (spillExcess(
-                                    before.words,
+                                    before,
                                     spilled,
                                     is_fpr,
                                     costs,
@@ -447,7 +426,7 @@ pub fn reducePressure(
                     if (inst.op == .call) {
                         const skip: ?usize = if (inst.dst) |dst| @intCast(dst) else null;
                         if (spillExcess(
-                            after.words,
+                            after,
                             spilled,
                             is_fpr,
                             costs,
@@ -459,7 +438,7 @@ pub fn reducePressure(
                             changed = true;
                         }
                         if (spillExcess(
-                            after.words,
+                            after,
                             spilled,
                             is_fpr,
                             costs,
