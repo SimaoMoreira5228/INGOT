@@ -118,6 +118,12 @@ pub export fn ig_func_set_inlining(func: ?*ir.Function, inlining: c_int) Status 
     return .ok;
 }
 
+pub export fn ig_func_set_used(func: ?*ir.Function, used: c_int) Status {
+    const target = func orelse return .invalid_argument;
+    target.used = used != 0;
+    return .ok;
+}
+
 pub export fn ig_func_set_visibility(func: ?*ir.Function, visibility: Visibility) Status {
     const target = func orelse return .invalid_argument;
     target.visibility = visibility.toIr() orelse return .invalid_argument;

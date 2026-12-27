@@ -799,3 +799,36 @@ test "a call by name to a function defined later is inlined" {
     try verifier.verifyModule(alloc, module);
     try std.testing.expectEqual(@as(usize, 0), countCalls(caller));
 }
+
+const unreferenced_source =
+    \\local func @helper(%x: i64) -> i64 {
+    \\entry:
+    \\  %r = add.i64 %x, 1
+    \\  ret %r
+    \\}
+    \\local func @kept(%x: i64) -> i64 used {
+    \\entry:
+    \\  ret %x
+    \\}
+    \\local func @orphan(%x: i64) -> i64 {
+    \\entry:
+    \\  %r = call.i64 @orphan(%x)
+    \\  ret %r
+    \\}
+    \\func @caller(%x: i64) -> i64 {
+    \\entry:
+    \\  %v = call.i64 @helper(%x)
+    \\  ret %v
+    \\}
+;
+
+test "a local function that nothing reaches is dropped unless it is marked used" {
+    var ctx = try ir.Context.init(alloc);
+    defer ctx.deinit();
+    const module = try parseModule(&ctx, unreferenced_source);
+    try optimizeAt(module, 2);
+    try std.testing.expect(module.findFunction("helper") == null);
+    try std.testing.expect(module.findFunction("orphan") == null);
+    try std.testing.expect(module.findFunction("kept") != null);
+    try std.testing.expect(module.findFunction("caller") != null);
+}

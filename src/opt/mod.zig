@@ -22,6 +22,7 @@ const const_fold = passes.const_fold;
 const cse = passes.cse;
 const dce = passes.dce;
 const gcm = passes.gcm;
+const lazy = @import("../ir/lazy.zig");
 const inliner = passes.inliner;
 const overflow = passes.overflow;
 const reassociate = passes.reassociate;
@@ -98,6 +99,8 @@ pub fn optimizeModuleWithOptions(
     var specialize_arena = std.heap.ArenaAllocator.init(gpa);
     defer specialize_arena.deinit();
     _ = try specialize.specializeModule(specialize_arena.allocator(), module, opt_level);
+    // NOTE: what inlining left without a reference is neither optimized nor emitted.
+    try lazy.removeUnreferenced(gpa, module);
     for (module.functions.items) |func| {
         try optimizeFunctionWithOptions(gpa, func, opt_level, options);
         if (opt_level < 2) continue;
@@ -245,6 +248,7 @@ fn optimizeModuleAdaptive(
             _ = try specialize.specializeModule(specialize_arena.allocator(), module, module_plan.opt_level);
         }
     }
+    try lazy.removeUnreferenced(gpa, module);
 
     for (module.functions.items) |func| {
         const features = budget_mod.measureFunction(func);

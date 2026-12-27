@@ -228,6 +228,8 @@ pub const Function = struct {
     lazy: bool = false,
     gc_strategy: ?[]const u8 = null,
     inlining: Inlining = .automatic,
+    // NOTE: keeps a local function that nothing refers to.
+    used: bool = false,
     ret_type: *const Type,
     ret_layout: ?*const StructLayout = null,
     variadic: bool = false,

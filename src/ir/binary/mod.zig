@@ -501,6 +501,7 @@ fn decodeFunctions(
         func.ret_layout = header.ret_layout;
         func.variadic = header.variadic;
         func.inlining = header.inlining;
+        func.used = header.used;
     }
 
     for (slices, 0..) |slice, index| {

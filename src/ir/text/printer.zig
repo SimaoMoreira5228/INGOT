@@ -227,6 +227,7 @@ pub const Printer = struct {
             try self.print(" gc \"{s}\"", .{strategy});
         }
         if (func.inlining != .automatic) try self.print(" inline({s})", .{@tagName(func.inlining)});
+        if (func.used) try self.write(" used");
         try self.write(" {\n");
 
         const order = try block_order.definitionsFirst(self.gpa, func);

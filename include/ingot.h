@@ -204,6 +204,8 @@ typedef enum ig_inlining {
 } ig_inlining;
 
 IG_API ig_status ig_func_set_inlining(ig_func *func, ig_inlining inlining);
+/* Keeps a local function that nothing in the module refers to. */
+IG_API ig_status ig_func_set_used(ig_func *func, int used);
 IG_API ig_status ig_global_set_linkage(ig_global *global, ig_linkage linkage);
 IG_API ig_status ig_global_set_section(ig_global *global, const char *section);
 /* NOTE: A second symbol for a function or global this module defines. The target is named, so it may be
