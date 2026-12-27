@@ -40,6 +40,13 @@ const source =
     \\  %r = asm "pushq %%rbx\ncpuid\nmovq %%rbx, %%rsi\npopq %%rbx" out("=S" i32) in("a" %zero, "c" %zero) clobber("rax", "rcx", "rdx")
     \\  ret %r
     \\}
+    \\func @enabled_states() -> i32 {
+    \\entry:
+    \\  %zero = const.i32 0
+    \\  %r = asm "xgetbv" out("=a" i32, "=d" i32) in("c" %zero)
+    \\  %low = extract.0 %r
+    \\  ret %low
+    \\}
     \\func @kept(%a: i64, %b: i64, %c: i64, %d: i64, %e: i64, %f: i64) -> i64 {
     \\entry:
     \\  %p = add.i64 %a, %b
@@ -117,6 +124,10 @@ test "inline assembly gets its registers and leaves live values alone" {
         try std.testing.expect(vendor() != 0);
         const saved: *const fn () callconv(.c) i32 = @ptrCast(@alignCast(jit.lookup("saved_vendor").?));
         try std.testing.expect(saved() != 0);
+
+        // NOTE: the x87 state is always enabled, which the lowest bit reports.
+        const states: *const fn () callconv(.c) i32 = @ptrCast(@alignCast(jit.lookup("enabled_states").?));
+        try std.testing.expectEqual(@as(i32, 1), states() & 1);
 
         const Kept = *const fn (i64, i64, i64, i64, i64, i64) callconv(.c) i64;
         const kept: Kept = @ptrCast(@alignCast(jit.lookup("kept").?));

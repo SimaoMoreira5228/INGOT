@@ -260,6 +260,7 @@ fn bareInstruction(mnemonic: []const u8) ?[]const u8 {
         // NOTE: written apart from the `nop` it turns into `pause`.
         .{ "rep", &.{0xf3} },
         .{ "cpuid", &.{ 0x0f, 0xa2 } },
+        .{ "xgetbv", &.{ 0x0f, 0x01, 0xd0 } },
         .{ "rdtsc", &.{ 0x0f, 0x31 } },
         .{ "ud2", &.{ 0x0f, 0x0b } },
         .{ "int3", &.{0xcc} },
