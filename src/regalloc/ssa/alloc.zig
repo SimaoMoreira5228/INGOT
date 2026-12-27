@@ -53,11 +53,9 @@ fn appendPref(
     from: usize,
     to: usize,
     active: []const bool,
-    vregs: []const mir.VRegInfo,
 ) !void {
     if (from >= prefs.len or to >= prefs.len) return;
     if (from == to or !active[from] or !active[to]) return;
-    if (!ssa_flow.sameType(vregs[from].ty, vregs[to].ty)) return;
     for (prefs[from].items) |existing| {
         if (existing == @as(mir.VReg, @intCast(to))) return;
     }
@@ -80,10 +78,10 @@ fn buildPreferences(
             if (dst >= vcount or !active[dst]) continue;
             for (inst.operands) |operand| {
                 if (operand >= vcount) continue;
-                if (!ssa_flow.sameType(func.vregs[dst].ty, func.vregs[operand].ty)) continue;
+                if (!ssa_flow.shareable(&inst, func.vregs[dst].ty, func.vregs[operand].ty)) continue;
                 if (analysis.interference.has(dst, operand)) continue;
                 if (!ssa_flow.aliasSafe(&inst, operand)) continue;
-                try appendPref(arena, prefs, dst, operand, active, func.vregs);
+                try appendPref(arena, prefs, dst, operand, active);
             }
             if (inst.addr_index) |index| {
                 if (index < vcount and
@@ -91,7 +89,7 @@ fn buildPreferences(
                     !analysis.interference.has(dst, index) and
                     ssa_flow.aliasSafe(&inst, index))
                 {
-                    try appendPref(arena, prefs, dst, index, active, func.vregs);
+                    try appendPref(arena, prefs, dst, index, active);
                 }
             }
             switch (inst.extra) {
@@ -102,7 +100,7 @@ fn buildPreferences(
                             !analysis.interference.has(dst, callee) and
                             ssa_flow.aliasSafe(&inst, callee))
                         {
-                            try appendPref(arena, prefs, dst, callee, active, func.vregs);
+                            try appendPref(arena, prefs, dst, callee, active);
                         }
                     },
                     .symbol => {},
@@ -156,8 +154,8 @@ fn addEdgePrefs(
         if (arg >= analysis.vcount or param >= analysis.vcount) continue;
         if (!ssa_flow.sameType(func.vregs[arg].ty, func.vregs[param].ty)) continue;
         if (analysis.interference.has(arg, param)) continue;
-        try appendPref(arena, prefs, param, arg, active, func.vregs);
-        try appendPref(arena, prefs, arg, param, active, func.vregs);
+        try appendPref(arena, prefs, param, arg, active);
+        try appendPref(arena, prefs, arg, param, active);
     }
 }
 

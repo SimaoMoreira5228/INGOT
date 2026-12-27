@@ -84,6 +84,19 @@ pub fn sameType(a: mir.MirType, b: mir.MirType) bool {
     return a.kind == b.kind and a.bits == b.bits and a.lanes == b.lanes and a.elem_kind == b.elem_kind;
 }
 
+// NOTE: whether a result may take the register of an operand that dies where it is made. A narrow
+// integer is held zero-extended, so a cast in place costs nothing or one instruction.
+pub fn shareable(inst: *const mir.Inst, dst: mir.MirType, operand: mir.MirType) bool {
+    return switch (inst.op) {
+        .sext, .zext, .trunc, .bitcast => !isFpr(dst) and !isFpr(operand),
+        else => sameType(dst, operand),
+    };
+}
+
+fn isFpr(ty: mir.MirType) bool {
+    return ty.isFloat() or ty.isVector();
+}
+
 pub fn isCopyOp(op: mir.Op) bool {
     return op == .mov or op == .freeze;
 }
@@ -249,7 +262,7 @@ fn addDstSafetyInterference(
         if (copied_src) |src| {
             if (operand == src) continue;
         }
-        if (!sameType(vregs[dst].ty, vregs[operand].ty) or !aliasSafe(&inst, operand)) {
+        if (!shareable(&inst, vregs[dst].ty, vregs[operand].ty) or !aliasSafe(&inst, operand)) {
             try addBitInterference(arena, interference, dst, operand, ignored);
         }
     }

@@ -844,3 +844,36 @@ test "ssa liveness keeps dense storage when live sets are wide" {
     try std.testing.expect(middle.has(0));
     try std.testing.expect(middle.has(param_count - 1));
 }
+
+test "ssa allocator casts in place when the operand dies at the cast" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    const i32_type: mir.MirType = .{ .kind = .int, .bits = 32 };
+    const vregs = try arena.alloc(mir.VRegInfo, 3);
+    vregs[0] = .{ .ty = i32_type, .param = .function };
+    vregs[1] = .{ .ty = i64Type() };
+    vregs[2] = .{ .ty = i32_type };
+    const insts = try arena.alloc(mir.Inst, 3);
+    insts[0] = .{ .op = .sext, .dst = 1, .ty = i64Type(), .operands = try ops(arena, &.{0}) };
+    insts[1] = .{ .op = .trunc, .dst = 2, .ty = i32_type, .operands = try ops(arena, &.{1}) };
+    insts[2] = .{ .op = .ret, .ty = .{}, .operands = try ops(arena, &.{2}) };
+    const blocks = try arena.alloc(mir.Block, 1);
+    blocks[0] = .{ .params = &.{}, .insts = insts };
+    const params = try arena.alloc(mir.VReg, 1);
+    params[0] = 0;
+    var func = mir.Function{
+        .name = "casts",
+        .ret_ty = i32_type,
+        .params = params,
+        .entry = 0,
+        .blocks = blocks,
+        .vregs = vregs,
+    };
+
+    const alloc = try regalloc.allocateWithOptions(arena, &func, &test_config, .{ .opt_level = 1 });
+    try std.testing.expect(sameRegister(alloc.locations[0], alloc.locations[1]));
+    try std.testing.expect(sameRegister(alloc.locations[1], alloc.locations[2]));
+    try validateSsaAlloc(arena, &func, &alloc, &test_config);
+}
