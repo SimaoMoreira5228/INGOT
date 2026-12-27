@@ -23,7 +23,7 @@ pub const marker_prefix = plan.marker_prefix;
 const max_unroll_attempts: usize = 64;
 const small_loop_instructions: usize = 48;
 const merge_instruction_limit: usize = 12;
-const small_factor: usize = 8;
+const small_factor: usize = 4;
 const large_factor: usize = 2;
 const short_distance: u64 = 32;
 
@@ -175,7 +175,8 @@ fn tryRuntimeUnroll(
     const canon = plan.analyzeCanonical(func, loop, loops, dom, blocks_by_id) orelse return false;
     const header = canon.header;
     if (isShort(canon)) return false;
-    const factor = if (canon.instruction_count <= small_loop_instructions) small_factor else large_factor;
+    const small = canon.instruction_count <= small_loop_instructions and loop.blocks.len <= 2;
+    const factor = if (small) small_factor else large_factor;
     const old_value_count: usize = @intCast(func.next_value_id);
     const block_count = blocks_by_id.len;
     const ctx_alloc = func.module.ctx.alloc;
