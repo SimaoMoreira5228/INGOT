@@ -30,6 +30,12 @@ const register_names = [16][]const []const u8{
 
 const Error = error{Unsupported};
 
+// NOTE: the part of a statement that stopped it, kept up to date as each part is taken.
+pub const Rejection = struct {
+    what: []const u8 = "",
+    text: []const u8 = "",
+};
+
 const Assignment = struct {
     // NOTE: the outputs and then the inputs, numbered as `%N` counts them.
     registers: [max_operands]encode.Reg = undefined,
@@ -71,12 +77,14 @@ fn constrainedRegister(constraint: []const u8) Error!?encode.Reg {
     return null;
 }
 
-fn assign(info: *const ir.AsmInfo) Error!Assignment {
+fn assign(info: *const ir.AsmInfo, rejection: *Rejection) Error!Assignment {
+    rejection.* = .{ .what = "operand list" };
     var result = Assignment{ .outputs = info.outputs.len, .count = info.outputs.len + info.inputs.len };
     if (result.count > max_operands) return error.Unsupported;
 
     var taken: u16 = bit(.rsp) | bit(.rbp);
     for (info.clobbers) |clobber| {
+        rejection.* = .{ .what = "clobber", .text = clobber };
         if (std.mem.eql(u8, clobber, "cc") or std.mem.eql(u8, clobber, "memory")) continue;
         const register = namedRegister(std.mem.trimStart(u8, clobber, "%")) orelse return error.Unsupported;
         if (register == .rsp or register == .rbp) return error.Unsupported;
@@ -86,16 +94,19 @@ fn assign(info: *const ir.AsmInfo) Error!Assignment {
 
     var fixed: [max_operands]?encode.Reg = @splat(null);
     for (info.outputs, 0..) |constraint, index| {
+        rejection.* = .{ .what = "constraint", .text = constraint };
         fixed[index] = try constrainedRegister(constraint);
     }
     for (info.inputs, 0..) |constraint, index| {
         if (info.tiedOutput(index) != null) continue;
+        rejection.* = .{ .what = "constraint", .text = constraint };
         fixed[info.outputs.len + index] = try constrainedRegister(constraint);
     }
     for (fixed[0..result.count]) |register| {
         if (register) |named| taken |= bit(named);
     }
 
+    rejection.* = .{ .what = "operand list" };
     for (0..result.count) |index| {
         if (index >= info.outputs.len and info.tiedOutput(index - info.outputs.len) != null) continue;
         result.registers[index] = fixed[index] orelse blk: {
@@ -117,6 +128,22 @@ fn assign(info: *const ir.AsmInfo) Error!Assignment {
     return result;
 }
 
+// NOTE: tries a statement without emitting it, to name what would stop its function from compiling. `wide`
+// says which operands, outputs first, are 64 bits.
+pub fn rejected(gpa: std.mem.Allocator, info: *const ir.AsmInfo, wide: []const bool) !?Rejection {
+    var rejection = Rejection{};
+    var assignment = assign(info, &rejection) catch return rejection;
+    @memcpy(assignment.wide[0..wide.len], wide);
+
+    var enc = encode.Encoder.init(gpa);
+    defer enc.deinit();
+    assemble(&enc, info, &assignment, &rejection) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => return rejection,
+    };
+    return null;
+}
+
 // NOTE: marks the callee saved registers that some statement writes, so that the prologue saves them. Returns
 // null when there are none.
 pub fn savedRegisters(arena: std.mem.Allocator, func: *const mir.Function, used: []const bool) !?[]bool {
@@ -124,7 +151,8 @@ pub fn savedRegisters(arena: std.mem.Allocator, func: *const mir.Function, used:
     for (func.blocks) |block| {
         for (block.insts) |inst| {
             if (inst.op != .asm_) continue;
-            written |= (try assign(inst.extra.asm_)).written;
+            var rejection = Rejection{};
+            written |= (try assign(inst.extra.asm_, &rejection)).written;
         }
     }
 
@@ -143,7 +171,8 @@ pub fn savedRegisters(arena: std.mem.Allocator, func: *const mir.Function, used:
 
 pub fn emit(ctx: anytype, inst: mir.Inst) !void {
     const info = inst.extra.asm_;
-    var assignment = try assign(info);
+    var rejection = Rejection{};
+    var assignment = try assign(info, &rejection);
     for (inst.operands, assignment.outputs..) |input, index| {
         assignment.wide[index] = isWide(ctx.func.vregs[input].ty);
     }
@@ -158,7 +187,7 @@ pub fn emit(ctx: anytype, inst: mir.Inst) !void {
         try ctx.loadRaw(operand, assignment.registers[assignment.outputs + index]);
     }
 
-    try assemble(ctx.enc, info, &assignment);
+    try assemble(ctx.enc, info, &assignment, &rejection);
 
     if (inst.dst) |dst| {
         try storeOutput(ctx, dst, inst.ty, assignment.registers[0]);
@@ -168,7 +197,8 @@ pub fn emit(ctx: anytype, inst: mir.Inst) !void {
 // NOTE: the outputs after the first, stored while their registers still hold them.
 pub fn emitResult(ctx: anytype, inst: mir.Inst) !void {
     const dst = inst.dst orelse return error.MissingSlot;
-    const assignment = try assign(inst.extra.asm_);
+    var rejection = Rejection{};
+    const assignment = try assign(inst.extra.asm_, &rejection);
     try storeOutput(ctx, dst, inst.ty, assignment.registers[inst.imm]);
 }
 
@@ -181,11 +211,17 @@ fn storeOutput(ctx: anytype, dst: mir.VReg, ty: mir.MirType, register: encode.Re
     try ctx.storeRaw(dst, register);
 }
 
-fn assemble(enc: *encode.Encoder, info: *const ir.AsmInfo, assignment: *const Assignment) !void {
+fn assemble(
+    enc: *encode.Encoder,
+    info: *const ir.AsmInfo,
+    assignment: *const Assignment,
+    rejection: *Rejection,
+) !void {
     var lines = std.mem.tokenizeAny(u8, info.template, "\n;");
     while (lines.next()) |line| {
         var words = std.mem.tokenizeAny(u8, line, " \t\r,");
         const mnemonic = words.next() orelse continue;
+        rejection.* = .{ .what = "instruction", .text = std.mem.trim(u8, line, " \t\r") };
 
         if (std.mem.eql(u8, mnemonic, ".p2align")) {
             const power = std.fmt.parseInt(u4, words.next() orelse return error.Unsupported, 10) catch

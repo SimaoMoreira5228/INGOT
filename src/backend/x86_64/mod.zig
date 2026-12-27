@@ -1,4 +1,5 @@
 const std = @import("std");
+pub const inline_asm = @import("mir/inline_asm.zig");
 const constant_time = @import("../../analysis/constant_time.zig");
 const abi_args = @import("../../opt/legalize/abi_args.zig");
 const windows_convention = @import("../../opt/legalize/windows_convention.zig");

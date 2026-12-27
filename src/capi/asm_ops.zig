@@ -2,8 +2,41 @@ const std = @import("std");
 const ir = @import("../ir/mod.zig");
 const types = @import("../ir/types.zig");
 const capi = @import("mod.zig");
+const compile = @import("compile.zig");
+const object = @import("../emit/mod.zig");
 
 const max_entries = 64;
+
+pub const Problem = extern struct {
+    file: ?[*]const u8 = null,
+    file_len: usize = 0,
+    function: ?[*]const u8 = null,
+    function_len: usize = 0,
+    line: u32 = 0,
+    column: u32 = 0,
+    message: [161]u8 = @splat(0),
+};
+
+pub export fn ig_module_check_asm(module: ?*ir.Module, target: ?*compile.Target, out: ?*Problem) capi.Status {
+    const m = module orelse return .invalid_argument;
+    const t = target orelse return .invalid_argument;
+    const result = out orelse return .invalid_argument;
+    result.* = .{};
+
+    const found = object.inline_asm_check.check(m.ctx.gpa, m, t.arch) catch |err| return capi.statusFromError(err);
+    const problem = found orelse return .ok;
+    if (problem.loc.file < m.source_files.items.len) {
+        const file = m.source_files.items[problem.loc.file];
+        result.file = file.ptr;
+        result.file_len = file.len;
+    }
+    result.function = problem.function.ptr;
+    result.function_len = problem.function.len;
+    result.line = problem.loc.line;
+    result.column = problem.loc.column;
+    @memcpy(result.message[0..problem.length], problem.message());
+    return .unsupported;
+}
 
 fn strings(out: [][]const u8, given: ?[*]const ?[*:0]const u8, count: usize) ?[]const []const u8 {
     if (count == 0) return out[0..0];

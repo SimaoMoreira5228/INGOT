@@ -8,6 +8,7 @@ const gnu_property = @import("elf/gnu_property.zig");
 pub const coff = @import("coff/mod.zig");
 pub const rdi = @import("rdi/mod.zig");
 pub const types = @import("types.zig");
+pub const inline_asm_check = @import("inline_asm_check.zig");
 const object_types = types;
 const dwarf = @import("dwarf/mod.zig");
 const debug_info = dwarf.debug_info;

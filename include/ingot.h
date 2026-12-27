@@ -175,6 +175,18 @@ typedef struct ig_ct_violation {
 /* NOTE: Conservative constant-time check on the module as written. Returns IG_OK when clean, or
    IG_ERROR_UNDEFINED_BEHAVIOR with the first violation in out. Strings are owned by the module. */
 IG_API ig_status ig_module_check_constant_time(ig_module *module, ig_ct_violation *out);
+typedef struct ig_asm_problem {
+    const char *file;
+    size_t file_len;
+    const char *function;
+    size_t function_len;
+    uint32_t line;
+    uint32_t column;
+    char message[161];
+} ig_asm_problem;
+/* NOTE: Returns IG_OK when the backend for `target` can assemble every `asm` of the module, or
+   IG_ERROR_UNSUPPORTED with the first one it cannot in out. Strings are owned by the module. */
+IG_API ig_status ig_module_check_asm(ig_module *module, ig_target *target, ig_asm_problem *out);
 /* The number ig_builder_set_loc knows a source file by, adding the file if the module has not seen it. */
 IG_API ig_status ig_module_add_file(ig_module *module, const char *name, uint32_t *out_file);
 

@@ -5,6 +5,7 @@ const text = @import("../../../src/ir/text/mod.zig");
 const binary = @import("../../../src/ir/binary/mod.zig");
 const verifier = @import("../../../src/ir/verifier.zig");
 const Jit = @import("../../../src/jit/mod.zig").Jit;
+const check = @import("../../../src/emit/mod.zig").inline_asm_check.check;
 
 const alloc = std.testing.allocator;
 
@@ -135,4 +136,16 @@ test "a blank template keeps the optimizer from seeing through it" {
     const hidden = module.findFunction("hidden").?;
     try std.testing.expectEqual(@as(usize, 1), countOp(hidden, .asm_));
     try std.testing.expectEqual(@as(usize, 1), countOp(hidden, .add));
+}
+
+test "a statement the backend cannot assemble is named before compiling" {
+    var ctx = try ir.Context.init(alloc);
+    defer ctx.deinit();
+    const module = try text.parseModule(alloc, &ctx, source);
+    try std.testing.expectEqual(null, try check(alloc, module, .x86_64));
+
+    // NOTE: the blank template of the last function is fine anywhere, and the first real one is not.
+    const problem = (try check(alloc, module, .aarch64)).?;
+    try std.testing.expectEqualStrings("add", problem.function);
+    try std.testing.expect(std.mem.indexOf(u8, problem.message(), "only supported on x86-64") != null);
 }
