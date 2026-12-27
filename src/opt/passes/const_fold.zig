@@ -52,6 +52,7 @@ fn foldValue(
     }
 
     const group = classify(v.op) orelse return false;
+    if (group == .bitcast and v.operands[0].ty.isVector()) return false;
     if (group == .safe_div and v.ty.isInt() and v.ty.bits > 128) return false;
     if (!loadConstantOperands(v.operands, results)) return false;
 

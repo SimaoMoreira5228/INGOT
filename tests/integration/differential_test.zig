@@ -235,3 +235,76 @@ test "differential atomics across widths and pointer cmpxchg" {
     try std.testing.expectEqual(@as(i64, 2), result);
     try std.testing.expectEqual(@intFromPtr(&b), slot);
 }
+
+test "differential vector comparisons, mask arithmetic and gathered masks" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    const shapes = [_]struct { u32, u16 }{ .{ 16, 8 }, .{ 8, 16 }, .{ 4, 32 }, .{ 2, 64 } };
+    const preds = [_][]const u8{ "eq", "ne", "slt", "sle", "sgt", "sge", "ult", "ule", "ugt", "uge" };
+
+    var source: std.ArrayList(u8) = .empty;
+    var names: std.ArrayList([]const u8) = .empty;
+    for (shapes) |shape| {
+        const lanes, const bits = shape;
+        for (preds) |pred| {
+            const name = try std.fmt.allocPrint(arena, "{s}{d}", .{ pred, bits });
+            try names.append(arena, name);
+            const v = try std.fmt.allocPrint(arena, "v{d}xi{d}", .{ lanes, bits });
+            const narrow = if (bits == 64) "freeze" else try std.fmt.allocPrint(arena, "trunc.i{d}", .{bits});
+            try source.print(arena, "func @{s}(%a: i64, %b: i64) -> i64 {{\nentry:\n", .{name});
+            try source.print(arena, "  %x = {s} %a\n  %y = {s} %b\n", .{ narrow, narrow });
+            try source.print(arena, "  %sx = splat.{s} %x\n  %va = insert.1.{s} %sx, %y\n", .{ v, v });
+            try source.print(arena, "  %sy = splat.{s} %y\n  %vb = insert.{d}.{s} %sy, %x\n", .{ v, lanes - 1, v });
+            try source.print(arena, "  %m = icmp.{s}.{s} %va, %vb\n  %w = sext.{s} %m\n", .{ pred, v, v });
+            try source.print(arena, "  %n = icmp.{s}.{s} %vb, %va\n  %both = or.{s} %w, %w\n", .{ pred, v, v });
+            try source.print(arena, "  %s = select %n, %va, %both\n  %z = zext.{s} %m\n  %t = add.{s} %s, %z\n", .{ v, v });
+            try source.print(arena, "  %g = bitcast.i{d} %m\n  %h = bitcast.i{d} %n\n", .{ lanes, lanes });
+            try source.appendSlice(arena, "  %g64 = zext.i64 %g\n  %h64 = zext.i64 %h\n");
+            try source.print(arena, "  %l0 = extract.0 %t\n  %l1 = extract.1 %t\n", .{});
+            const widen = if (bits == 64) "freeze" else "sext.i64";
+            try source.print(arena, "  %e0 = {s} %l0\n  %e1 = {s} %l1\n", .{ widen, widen });
+            try source.appendSlice(arena,
+                \\  %k = const.i64 1099511628211
+                \\  %r0 = mul.i64 %g64, %k
+                \\  %r1 = xor.i64 %r0, %h64
+                \\  %r2 = mul.i64 %r1, %k
+                \\  %r3 = xor.i64 %r2, %e0
+                \\  %r4 = mul.i64 %r3, %k
+                \\  %r5 = xor.i64 %r4, %e1
+                \\  ret %r5
+                \\}
+                \\
+            );
+        }
+    }
+
+    var ctx = try ir.Context.init(std.testing.allocator);
+    defer ctx.deinit();
+    var jit_ctx = try ir.Context.init(std.testing.allocator);
+    defer jit_ctx.deinit();
+    const module = try text.parseModule(std.testing.allocator, &ctx, source.items);
+    var jit = jit_mod.Jit.init(std.testing.allocator);
+    defer jit.deinit();
+    try jit.addModule(try text.parseModule(std.testing.allocator, &jit_ctx, source.items), .{});
+    const i64_ty = try ctx.typeInt(64);
+
+    const inputs = [_]i64{ 0, 1, -1, 127, -128, 128, 255, 32767, -32768, 65535, 2147483647, -2147483648, 4294967295, std.math.maxInt(i64), std.math.minInt(i64) };
+    for (names.items) |name| {
+        const func = module.findFunction(name) orelse return error.MissingFunction;
+        const compiled: *const fn (i64, i64) callconv(.c) i64 = @ptrCast(@alignCast(jit.lookup(name) orelse return error.MissingFunction));
+        for (inputs) |a| {
+            for (inputs) |b| {
+                const interpreted = try interp.evalFunction(std.testing.allocator, func, &.{
+                    .{ .ty = i64_ty, .bits = @as(u64, @bitCast(a)) },
+                    .{ .ty = i64_ty, .bits = @as(u64, @bitCast(b)) },
+                });
+                std.testing.expectEqual(@as(i64, @bitCast(@as(u64, @truncate(interpreted.bits)))), compiled(a, b)) catch |err| {
+                    std.debug.print("{s} of {d} and {d}\n", .{ name, a, b });
+                    return err;
+                };
+            }
+        }
+    }
+}

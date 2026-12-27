@@ -1,4 +1,5 @@
 const std = @import("std");
+const mir_analysis = @import("../analysis.zig");
 const ir = @import("../../ir/mod.zig");
 const mir = @import("../mod.zig");
 
@@ -134,6 +135,7 @@ pub fn lower(arena: std.mem.Allocator, func: *const Function, config: *const Low
         while (current) |v| : (current = v.next) {
             if (v.op == .param) continue;
             if (v.ty.isVoid()) continue;
+            if (validate.foldedCompare(v, config)) continue;
             if (v.op == .extract and v.operands.len == 1 and v.operands[0].ty.isTuple()) continue;
             if (v.ty.isTuple()) {
                 if (v.op != .call or v.ty.elems.len == 0) return error.Unsupported;
@@ -190,6 +192,7 @@ pub fn lower(arena: std.mem.Allocator, func: *const Function, config: *const Low
         var current = block.first;
         while (current) |v| : (current = v.next) {
             if (v.op == .param) continue;
+            if (validate.foldedCompare(v, config)) continue;
             if (v.op == .extract and v.operands.len == 1 and v.operands[0].ty.isTuple()) continue;
             const inst = try lowerInst(arena, v, map, block_map, config, strategy);
             try insts.append(arena, inst);
@@ -201,6 +204,8 @@ pub fn lower(arena: std.mem.Allocator, func: *const Function, config: *const Low
             .insts = try arena.dupe(mir.Inst, insts.items),
         };
     }
+
+    if (config.vector_compare) try dropDeadConstants(arena, mir_blocks, vreg_infos.items.len);
 
     const out = try arena.create(mir.Function);
     var ret_ty: mir.MirType = undefined;
@@ -231,6 +236,44 @@ pub fn lower(arena: std.mem.Allocator, func: *const Function, config: *const Low
         .value_vregs = map,
     };
     return out;
+}
+
+// NOTE: folding a comparison can leave the vector it was compared with unused, which emission would still build.
+fn dropDeadConstants(arena: std.mem.Allocator, blocks: []mir.Block, vregs: usize) !void {
+    const uses = try arena.alloc(u32, vregs);
+    @memset(uses, 0);
+    // NOTE: the constants that only a dropped splat read. Others may still be what a variable is, to a debugger.
+    const freed = try arena.alloc(bool, vregs);
+    @memset(freed, false);
+    for (blocks) |block| {
+        for (block.insts) |inst| mir_analysis.addInstUses(uses, inst);
+    }
+    // NOTE: backwards, so that dropping a splat frees the constant it splats.
+    var index = blocks.len;
+    while (index > 0) {
+        index -= 1;
+        const block = &blocks[index];
+        const kept = try arena.alloc(mir.Inst, block.insts.len);
+        var from = kept.len;
+        var at = block.insts.len;
+        while (at > 0) {
+            at -= 1;
+            const inst = block.insts[at];
+            if (inst.op == .splat or inst.op == .const_int) {
+                const dst = inst.dst.?;
+                if (uses[dst] == 0 and (inst.op == .splat or freed[dst])) {
+                    for (inst.operands) |operand| {
+                        uses[operand] -= 1;
+                        freed[operand] = true;
+                    }
+                    continue;
+                }
+            }
+            from -= 1;
+            kept[from] = inst;
+        }
+        block.insts = kept[from..];
+    }
 }
 
 fn addVReg(
@@ -346,6 +389,21 @@ fn lowerInst(
     var dst: ?mir.VReg = null;
     if (!v.ty.isVoid()) {
         dst = try vregOf(map, v);
+    }
+
+    // NOTE: the comparison a `sext` names is that instruction's vector `icmp`, and a `bitcast` gathers the
+    // sign bits of the side that is compared with zero.
+    if ((v.op == .sext or v.op == .bitcast) and validate.foldedCompare(v.operands[0], config)) {
+        const compare = v.operands[0];
+        const operands = if (v.op == .sext) compare.operands else compare.operands[1..];
+        return .{
+            .op = if (v.op == .sext) .icmp else .bitcast,
+            .dst = dst,
+            .ty = ty,
+            .operands = try mapOperands(arena, operands, map),
+            .extra = if (v.op == .sext) .{ .cmp = compare.extra.cmp } else .none,
+            .source_loc = v.source_loc,
+        };
     }
 
     if (mirOpFor(v.op)) |mir_op| {

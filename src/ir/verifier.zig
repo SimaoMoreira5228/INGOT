@@ -448,6 +448,13 @@ fn verifyValue(func: *Function, v: *Value) Error!void {
         .sext, .zext, .trunc => {
             try expectOperands(v, 1);
             const from = v.operands[0].ty;
+            // NOTE: a vector of `i1` widens lane by lane into a vector of as many integers.
+            if (v.op != .trunc and from.isVector() and v.ty.isVector()) {
+                if (from.scalable or v.ty.scalable or from.lanes != v.ty.lanes) return error.InvalidVector;
+                const bit = from.elem.?;
+                if (!bit.isInt() or bit.bits != 1 or !v.ty.elem.?.isInt() or v.ty.elem.?.bits <= 1) return error.TypeMismatch;
+                return;
+            }
             if (!from.isInt() or !v.ty.isInt()) return error.TypeMismatch;
             switch (v.op) {
                 .sext, .zext => if (v.ty.bits <= from.bits) return error.TypeMismatch,
@@ -458,11 +465,14 @@ fn verifyValue(func: *Function, v: *Value) Error!void {
         .bitcast => {
             try expectOperands(v, 1);
             if (v.ty.isTuple() or v.operands[0].ty.isTuple()) return error.TypeMismatch;
-            // NOTE: a vector casts only to a vector of its size, which keeps the bytes.
+            // NOTE: a vector casts only to a vector of its size, which keeps the bytes. A vector of `i1` also
+            // casts to an integer with one bit for each lane, or to a byte when it has fewer than eight.
             const from = v.operands[0].ty;
-            if (v.ty.isVector() != from.isVector()) return error.InvalidVector;
+            const gathers = from.isVector() and from.elem.?.isInt() and from.elem.?.bits == 1 and v.ty.isInt();
+            if (v.ty.isVector() != from.isVector() and !gathers) return error.InvalidVector;
             if (v.ty.isVector() and (v.ty.scalable or from.scalable)) return error.InvalidVector;
-            if (from.totalBits() != v.ty.totalBits()) return error.TypeMismatch;
+            const padded = gathers and from.lanes < 8 and v.ty.bits == 8;
+            if (from.totalBits() != v.ty.totalBits() and !padded) return error.TypeMismatch;
         },
         .sitofp, .uitofp => {
             try expectOperands(v, 1);

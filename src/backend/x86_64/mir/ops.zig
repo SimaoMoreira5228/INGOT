@@ -197,10 +197,22 @@ pub fn emitInst(ctx: anytype, inst: mir.Inst) !void {
             }
         },
         .splat, .extract, .insert, .shuffle => try mir_vector.emitInst(ctx, inst),
-        .icmp => try emitIcmp(ctx, inst),
+        .icmp => {
+            if (inst.ty.isVector()) {
+                try mir_vector.emitCompare(ctx, inst);
+            } else {
+                try emitIcmp(ctx, inst);
+            }
+        },
         .fcmp => try mir_float.emitFcmp(ctx, inst),
         .sext, .zext, .trunc => try emitIntCast(ctx, inst),
-        .bitcast => try emitBitcast(ctx, inst),
+        .bitcast => {
+            if (!inst.ty.isVector() and ctx.func.vregs[inst.operands[0]].ty.isVector()) {
+                try mir_vector.emitGather(ctx, inst);
+            } else {
+                try emitBitcast(ctx, inst);
+            }
+        },
         .sitofp, .uitofp => try mir_float.emitIntToFloat(ctx, inst),
         .fptosi, .fptoui => try mir_float.emitFloatToInt(ctx, inst),
         .fpext, .fptrunc => try mir_float.emitFloatCast(ctx, inst),

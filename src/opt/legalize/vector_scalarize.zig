@@ -9,7 +9,9 @@ const Value = ir.Value;
 
 pub const Error = error{Unsupported} || std.mem.Allocator.Error;
 
-// NOTE: rewrites the vector operations x86-64 has no instruction for into one operation per lane.
+// NOTE: rewrites the vector operations x86-64 has no instruction for into one operation per lane. An integer
+// comparison has one: it stays a vector, as an `eq` or `sgt` whose only users are the `sext` that names its
+// all-ones lanes, or a `bitcast` that gathers their sign bits.
 pub fn run(gpa: std.mem.Allocator, module: *ir.Module) Error!bool {
     var changed = false;
     for (module.functions.items) |func| {
@@ -26,8 +28,10 @@ const Pass = struct {
     func: *ir.Function,
     // NOTE: a vector of i1 has no register form, so it only exists as the list of its lanes.
     masks: std.AutoHashMapUnmanaged(*Value, []*Value) = .empty,
+    // NOTE: a mask as a vector of integers as wide as the lanes compared, or null where it has to be lanes.
+    wides: std.AutoHashMapUnmanaged(*Value, ?*Value) = .empty,
     forwards: std.AutoHashMapUnmanaged(*Value, *Value) = .empty,
-    dead: std.ArrayList(*Value) = .empty,
+    dead: std.AutoArrayHashMapUnmanaged(*Value, void) = .empty,
 
     fn rewrite(self: *Pass) Error!bool {
         var work: std.ArrayList(*Value) = .empty;
@@ -41,20 +45,21 @@ const Pass = struct {
 
         for (work.items) |value| {
             if (isMask(value.ty)) {
-                _ = try self.maskLanes(value);
+                if (try self.wideMask(value) == null) _ = try self.maskLanes(value);
                 continue;
             }
-            const replacement = switch (value.op) {
+            const replacement = try self.wideUse(value) orelse switch (value.op) {
                 .extract => (try self.maskLanes(value.operands[0]))[value.extra.extract_index],
+                .bitcast => try self.gather(value),
                 else => try self.vector(value),
             };
             try self.forwards.put(self.arena, value, replacement);
-            try self.dead.append(self.arena, value);
+            try self.dead.put(self.arena, value, {});
         }
 
         self.func.replaceAllUsesMapped(&self.forwards);
         try self.rejectStrayMasks();
-        for (self.dead.items) |value| edit.removeInstruction(value.block.?, value);
+        for (self.dead.keys()) |value| edit.removeInstruction(value.block.?, value);
         edit.compactValues(self.func);
         return true;
     }
@@ -66,6 +71,163 @@ const Pass = struct {
     fn lane(self: *Pass, cursor: *Cursor, vector_value: *Value, index: u32) Error!*Value {
         const source = ir.resolve(&self.forwards, vector_value);
         return cursor.emit(.extract, source.ty.elem.?, &.{source}, .{ .extract_index = index });
+    }
+
+    fn splatOf(cursor: *Cursor, ty: *const Type, number: u64) Error!*Value {
+        const scalar = try cursor.constant(ty.elem.?, number);
+        return cursor.emit(.splat, ty, &.{scalar}, .none);
+    }
+
+    // NOTE: an operand that may itself have been replaced.
+    fn current(self: *Pass, value: *Value) *Value {
+        return ir.resolve(&self.forwards, value);
+    }
+
+    fn wideMask(self: *Pass, value: *Value) Error!?*Value {
+        if (self.wides.get(value)) |made| return made;
+        const made: ?*Value = switch (value.op) {
+            .icmp => try self.wideCompare(value),
+            .and_, .or_, .xor => blk: {
+                const left = try self.wideMask(value.operands[0]) orelse break :blk null;
+                const right = try self.wideMask(value.operands[1]) orelse break :blk null;
+                if (left.ty != right.ty) break :blk null;
+                var cursor = self.cursorBefore(value);
+                break :blk try cursor.emit(value.op, left.ty, &.{ left, right }, .none);
+            },
+            .freeze => blk: {
+                const source = try self.wideMask(value.operands[0]) orelse break :blk null;
+                var cursor = self.cursorBefore(value);
+                break :blk try cursor.emit(.freeze, source.ty, &.{source}, .none);
+            },
+            else => null,
+        };
+        try self.wides.put(self.arena, value, made);
+        if (made != null) try self.dead.put(self.arena, value, {});
+        return made;
+    }
+
+    // NOTE: the instructions compare for equality and signed order only. Other predicates swap the operands
+    // or invert the result, and an unsigned order is the signed one of both sides with their top bits flipped.
+    fn wideCompare(self: *Pass, value: *Value) Error!?*Value {
+        const operand_ty = value.operands[0].ty;
+        const elem = operand_ty.elem.?;
+        if (!elem.isInt() or (elem.bits != 8 and elem.bits != 16 and elem.bits != 32)) return null;
+        if (operand_ty.totalBits() != 128) return null;
+        const pred = switch (value.extra) {
+            .cmp => |p| p,
+            else => return null,
+        };
+
+        var cursor = self.cursorBefore(value);
+        var a = self.current(value.operands[0]);
+        var b = self.current(value.operands[1]);
+        switch (pred) {
+            .ult, .ule, .ugt, .uge => {
+                const bias = try splatOf(&cursor, operand_ty, @as(u64, 1) << @intCast(elem.bits - 1));
+                a = try cursor.emit(.xor, operand_ty, &.{ a, bias }, .none);
+                b = try cursor.emit(.xor, operand_ty, &.{ b, bias }, .none);
+            },
+            .eq, .ne, .slt, .sle, .sgt, .sge => {},
+            else => return null,
+        }
+        const equality = pred == .eq or pred == .ne;
+        switch (pred) {
+            .slt, .ult, .sge, .uge => std.mem.swap(*Value, &a, &b),
+            else => {},
+        }
+        const compare = try cursor.emit(.icmp, value.ty, &.{ a, b }, .{ .cmp = if (equality) .eq else .sgt });
+        var wide = try cursor.emit(.sext, operand_ty, &.{compare}, .none);
+        switch (pred) {
+            .ne, .sle, .ule, .sge, .uge => {
+                const ones = try splatOf(&cursor, operand_ty, std.math.maxInt(u64));
+                wide = try cursor.emit(.xor, operand_ty, &.{ wide, ones }, .none);
+            },
+            else => {},
+        }
+        return wide;
+    }
+
+    // NOTE: what a user of a mask becomes when the mask is wide, or null when it has to go lane by lane.
+    fn wideUse(self: *Pass, value: *Value) Error!?*Value {
+        const source = switch (value.op) {
+            .extract, .sext, .zext, .bitcast, .select => value.operands[0],
+            else => return null,
+        };
+        if (!isMask(source.ty)) return null;
+        // NOTE: the lanes below zero are the sign bits, which gathering reads without a comparison.
+        if (value.op == .bitcast) {
+            if (signSource(source)) |lanes| {
+                var cursor = self.cursorBefore(value);
+                return try gatherSigns(&cursor, source.ty, self.current(lanes), value.ty);
+            }
+        }
+        const wide = try self.wideMask(source) orelse return null;
+        var cursor = self.cursorBefore(value);
+        switch (value.op) {
+            .extract => {
+                const lane_value = try cursor.emit(.extract, wide.ty.elem.?, &.{wide}, value.extra);
+                return try cursor.emit(.trunc, value.ty, &.{lane_value}, .none);
+            },
+            .bitcast => return try gatherSigns(&cursor, source.ty, wide, value.ty),
+            .sext => return if (value.ty == wide.ty) wide else null,
+            .zext => {
+                if (value.ty != wide.ty) return null;
+                const one = try splatOf(&cursor, wide.ty, 1);
+                return try cursor.emit(.and_, wide.ty, &.{ wide, one }, .none);
+            },
+            .select => {
+                if (value.ty != wide.ty) return null;
+                const yes = self.current(value.operands[1]);
+                const no = self.current(value.operands[2]);
+                const differ = try cursor.emit(.xor, wide.ty, &.{ yes, no }, .none);
+                const chosen = try cursor.emit(.and_, wide.ty, &.{ differ, wide }, .none);
+                return try cursor.emit(.xor, wide.ty, &.{ no, chosen }, .none);
+            },
+            else => unreachable,
+        }
+    }
+
+    fn gatherSigns(cursor: *Cursor, mask_ty: *const Type, lanes: *Value, ty: *const Type) Error!*Value {
+        const zero = try splatOf(cursor, lanes.ty, 0);
+        const signs = try cursor.emit(.icmp, mask_ty, &.{ zero, lanes }, .{ .cmp = .sgt });
+        if (ty.bits >= 8) return cursor.emit(.bitcast, ty, &.{signs}, .none);
+        // NOTE: there is no narrower register than a byte to gather into.
+        const whole = try cursor.emit(.bitcast, try cursor.intType(1), &.{signs}, .none);
+        return cursor.emit(.trunc, ty, &.{whole}, .none);
+    }
+
+    // NOTE: `x` for a mask that is `x < 0` in lanes that can be gathered.
+    fn signSource(mask: *const Value) ?*Value {
+        if (mask.op != .icmp or mask.extra != .cmp) return null;
+        const x = switch (mask.extra.cmp) {
+            .slt => if (isZero(mask.operands[1])) mask.operands[0] else return null,
+            .sgt => if (isZero(mask.operands[0])) mask.operands[1] else return null,
+            else => return null,
+        };
+        const elem = x.ty.elem.?;
+        if (!elem.isInt() or (elem.bits != 8 and elem.bits != 16 and elem.bits != 32)) return null;
+        return if (x.ty.totalBits() == 128) x else null;
+    }
+
+    fn isZero(value: *const Value) bool {
+        if (value.op != .splat or value.operands[0].op != .const_int) return false;
+        return switch (value.operands[0].extra) {
+            .int_const => |bytes| std.mem.allEqual(u8, bytes, 0),
+            else => false,
+        };
+    }
+
+    // NOTE: the lanes of a mask that has no wide form, put together one bit each.
+    fn gather(self: *Pass, value: *Value) Error!*Value {
+        const lanes = try self.maskLanes(value.operands[0]);
+        var cursor = self.cursorBefore(value);
+        var result = try cursor.constant(value.ty, 0);
+        for (lanes, 0..) |bit, index| {
+            var placed = try cursor.emit(.zext, value.ty, &.{bit}, .none);
+            if (index != 0) placed = try cursor.emit(.shl, value.ty, &.{ placed, try cursor.constant(value.ty, index) }, .none);
+            result = try cursor.emit(.or_, value.ty, &.{ result, placed }, .none);
+        }
+        return result;
     }
 
     fn vector(self: *Pass, value: *Value) Error!*Value {
@@ -135,20 +297,18 @@ const Pass = struct {
             }
         }
         try self.masks.put(self.arena, value, lanes);
-        try self.dead.append(self.arena, value);
+        try self.dead.put(self.arena, value, {});
         return lanes;
     }
 
     // NOTE: a mask that is stored, passed on or returned has nowhere to live.
     fn rejectStrayMasks(self: *Pass) Error!void {
-        var doomed: std.AutoHashMapUnmanaged(*Value, void) = .empty;
-        for (self.dead.items) |value| try doomed.put(self.arena, value, {});
         for (self.func.blocks.items) |block| {
             var next = block.first;
             while (next) |value| : (next = value.next) {
-                if (doomed.contains(value)) continue;
+                if (self.dead.contains(value)) continue;
                 for (value.operands) |operand| {
-                    if (self.masks.contains(operand)) return error.Unsupported;
+                    if (self.dead.contains(operand) and isMask(operand.ty)) return error.Unsupported;
                 }
             }
         }
@@ -161,6 +321,7 @@ fn isMask(ty: *const Type) bool {
 
 fn needsLanes(value: *const Value) bool {
     if (value.op == .extract) return value.operands.len == 1 and isMask(value.operands[0].ty);
+    if (value.op == .bitcast) return isMask(value.operands[0].ty) and !value.ty.isVector();
     if (!value.ty.isVector()) return false;
     if (isMask(value.ty)) return value.op == .icmp or value.op == .fcmp;
     const bits = value.ty.elem.?.bits;

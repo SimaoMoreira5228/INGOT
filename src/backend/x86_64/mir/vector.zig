@@ -340,6 +340,54 @@ fn emitIntBinaryDirect(ctx: anytype, inst: mir.Inst, expected: []const encode.In
     }
 }
 
+pub fn emitCompare(ctx: anytype, inst: mir.Inst) !void {
+    const dst = inst.dst orelse return error.MissingSlot;
+    const pred = switch (inst.extra) {
+        .cmp => |p| p,
+        else => return error.Unsupported,
+    };
+    const out_xmm = try ctx.xmmLocation(dst) orelse 0;
+    const other = try prepareOperands(ctx, inst.operands[0], inst.operands[1], out_xmm, pred == .eq);
+    switch (pred) {
+        .eq => switch (inst.ty.bits) {
+            8 => try encode.encode_PCMPEQB(ctx.enc, out_xmm, other),
+            16 => try encode.encode_PCMPEQW(ctx.enc, out_xmm, other),
+            32 => try encode.encode_PCMPEQD(ctx.enc, out_xmm, other),
+            else => return error.Unsupported,
+        },
+        .sgt => switch (inst.ty.bits) {
+            8 => try encode.encode_PCMPGTB(ctx.enc, out_xmm, other),
+            16 => try encode.encode_PCMPGTW(ctx.enc, out_xmm, other),
+            32 => try encode.encode_PCMPGTD(ctx.enc, out_xmm, other),
+            else => return error.Unsupported,
+        },
+        else => return error.Unsupported,
+    }
+    if (try ctx.xmmLocation(dst) == null) {
+        try ctx.storeVector(dst, out_xmm);
+    }
+}
+
+// NOTE: the top bit of each lane, the first lane lowest.
+pub fn emitGather(ctx: anytype, inst: mir.Inst) !void {
+    const dst = inst.dst orelse return error.MissingSlot;
+    const src = inst.operands[0];
+    const out = (try ctx.gprLocation(dst)) orelse .rax;
+    try ctx.loadVector(src, 0);
+    switch (ctx.func.vregs[src].ty.bits) {
+        8 => try encode.encode_PMOVMSKB(ctx.enc, out, 0),
+        16 => {
+            // NOTE: packing with signed saturation keeps each sign, in the low eight bytes.
+            try encode.encode_PACKSSWB(ctx.enc, 0, 0);
+            try encode.encode_PMOVMSKB(ctx.enc, out, 0);
+            try encode.encode_AND32ri32(ctx.enc, out, 0xff);
+        },
+        32 => try encode.encode_MOVMSKPS(ctx.enc, out, 0),
+        else => return error.Unsupported,
+    }
+    if (try ctx.gprLocation(dst) == null) try ctx.storeRaw(dst, out);
+}
+
 pub fn emitIntBinary(ctx: anytype, inst: mir.Inst) !void {
     switch (inst.op) {
         .add => {

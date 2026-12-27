@@ -52,6 +52,19 @@ pub fn bitcast(alloc: std.mem.Allocator, results: []?Result, v: *ir.Value) Error
     return Result.fromVector(v.ty, out);
 }
 
+// NOTE: one bit for each lane of a vector of `i1`, the first lane lowest.
+pub fn gather(results: []?Result, v: *ir.Value) Error!Result {
+    const source = try value.getResult(results, v.operands[0]);
+    if (!source.ty.isVector() or source.ty.scalable or source.ty.lanes > 128) return error.UnsupportedType;
+    if (source.poison) return value.poisonResult(v.ty);
+    var whole: u128 = 0;
+    for (source.elements, 0..) |lane, i| {
+        if (lane.poison) return value.poisonResult(v.ty);
+        whole |= (lane.bits & 1) << @intCast(i);
+    }
+    return value.makeResult(v.ty, whole, false);
+}
+
 pub fn extract(results: []?Result, v: *ir.Value) Error!Result {
     const source = try value.getResult(results, v.operands[0]);
     if (!source.ty.isVector()) return error.TypeMismatch;

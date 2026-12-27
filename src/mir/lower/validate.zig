@@ -23,6 +23,8 @@ pub const LowerConfig = struct {
     win64_convention: bool = false,
     // NOTE: whether the C convention passes and returns vectors in vector registers.
     c_vectors: bool = false,
+    // NOTE: whether the backend compares integer vectors, giving lanes of all ones or zeros.
+    vector_compare: bool = false,
     tail_calls: bool = false,
 };
 
@@ -124,13 +126,23 @@ fn cVector(ty: *const Type, cc: ir.CallingConvention, config: *const LowerConfig
     return bits == 64 or bits == 128;
 }
 
+// NOTE: an integer vector comparison, which has no register of its own and is emitted by what uses it.
+pub fn foldedCompare(v: *const ir.Value, config: *const LowerConfig) bool {
+    if (!config.vector_compare or v.op != .icmp or !v.ty.isVector() or v.extra != .cmp) return false;
+    const operand = v.operands[0].ty;
+    const elem = operand.elem orelse return false;
+    if (!elem.isInt() or (elem.bits != 8 and elem.bits != 16 and elem.bits != 32)) return false;
+    if (operand.totalBits() != 128 or !vectorElemSupported(operand, config, false)) return false;
+    return v.extra.cmp == .eq or v.extra.cmp == .sgt;
+}
+
 fn vectorOpSupported(op: ir.Op, ty: *const Type, config: *const LowerConfig) bool {
     const gate = config.vector_gate orelse return false;
     return gate.op_supported(op, ty);
 }
 
 pub fn valueSupported(v: *const Value, config: *const LowerConfig) bool {
-    if (mirTypeOf(v.ty, config) == null) {
+    if (mirTypeOf(v.ty, config) == null and !foldedCompare(v, config)) {
         if (!(v.ty.isTuple() and v.op == .call)) return false;
     }
 
@@ -209,6 +221,7 @@ pub fn valueSupported(v: *const Value, config: *const LowerConfig) bool {
             return v.ty.bits == 8 or v.ty.bits == 16 or v.ty.bits == 32 or v.ty.bits == 64;
         },
         .icmp => {
+            if (foldedCompare(v, config)) return v.operands.len == 2 and v.operands[0].ty.eql(v.operands[1].ty);
             if (v.operands.len != 2 or !v.ty.isInt() or v.ty.bits != 1) return false;
             if (v.extra != .cmp) return false;
             if (!v.operands[0].ty.eql(v.operands[1].ty)) return false;
@@ -221,10 +234,12 @@ pub fn valueSupported(v: *const Value, config: *const LowerConfig) bool {
         },
         .sext, .zext, .trunc => {
             if (v.operands.len != 1) return false;
+            if (v.op == .sext and foldedCompare(v.operands[0], config)) return v.ty.eql(v.operands[0].operands[0].ty);
             return v.ty.isInt() and v.operands[0].ty.isInt();
         },
         .bitcast => {
             if (v.operands.len != 1) return false;
+            if (foldedCompare(v.operands[0], config)) return !v.ty.isVector() and v.ty.isInt();
             if (v.ty.isVector()) {
                 const from = v.operands[0].ty;
                 if (!from.isVector() or from.totalBits() != v.ty.totalBits()) return false;

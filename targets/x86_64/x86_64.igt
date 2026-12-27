@@ -1112,6 +1112,51 @@ target x86_64 {
     pattern: (mul.vec.i32 src1 src2) unverified
     asm: "pmulld {src2}, {dst}"
   }
+  inst PCMPEQB(dst: xmm = src1, src2: xmm) {
+    encode: prefix 66 REX 0F 74 /r(dst, src2)
+    sched: alu, lat 1
+    asm: "pcmpeqb {src2}, {dst}"
+  }
+  inst PCMPEQW(dst: xmm = src1, src2: xmm) {
+    encode: prefix 66 REX 0F 75 /r(dst, src2)
+    sched: alu, lat 1
+    asm: "pcmpeqw {src2}, {dst}"
+  }
+  inst PCMPEQD(dst: xmm = src1, src2: xmm) {
+    encode: prefix 66 REX 0F 76 /r(dst, src2)
+    sched: alu, lat 1
+    asm: "pcmpeqd {src2}, {dst}"
+  }
+  inst PCMPGTB(dst: xmm = src1, src2: xmm) {
+    encode: prefix 66 REX 0F 64 /r(dst, src2)
+    sched: alu, lat 1
+    asm: "pcmpgtb {src2}, {dst}"
+  }
+  inst PCMPGTW(dst: xmm = src1, src2: xmm) {
+    encode: prefix 66 REX 0F 65 /r(dst, src2)
+    sched: alu, lat 1
+    asm: "pcmpgtw {src2}, {dst}"
+  }
+  inst PCMPGTD(dst: xmm = src1, src2: xmm) {
+    encode: prefix 66 REX 0F 66 /r(dst, src2)
+    sched: alu, lat 1
+    asm: "pcmpgtd {src2}, {dst}"
+  }
+  inst PACKSSWB(dst: xmm = src1, src2: xmm) {
+    encode: prefix 66 REX 0F 63 /r(dst, src2)
+    sched: alu, lat 1
+    asm: "packsswb {src2}, {dst}"
+  }
+  inst PMOVMSKB(dst: gpr32, src: xmm) {
+    encode: prefix 66 REX 0F D7 /r(dst, src)
+    sched: alu, lat 3
+    asm: "pmovmskb {src}, {dst}"
+  }
+  inst MOVMSKPS(dst: gpr32, src: xmm) {
+    encode: REX 0F 50 /r(dst, src)
+    sched: alu, lat 3
+    asm: "movmskps {src}, {dst}"
+  }
   inst PSHUFD(dst: xmm, src: xmm, imm: u8) {
     encode: prefix 66 REX 0F 70 /r(dst, src) imm8(imm)
     sched: alu, lat 1

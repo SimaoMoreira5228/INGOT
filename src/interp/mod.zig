@@ -316,6 +316,7 @@ fn evalScalarOp(alloc: std.mem.Allocator, results: []?Result, v: *ir.Value) Erro
         },
         .fcmp => val.evalFcmp(results, v),
         .sext, .zext, .trunc => blk: {
+            if (v.ty.isVector()) break :blk try vector_mod.elementwise(alloc, evalScalarOp, results, v);
             if (wide_mod.isWideInt(v.operands[0].ty) or wide_mod.isWideInt(v.ty)) {
                 break :blk try wide_mod.evalIntConv(alloc, results, v);
             }
@@ -323,6 +324,7 @@ fn evalScalarOp(alloc: std.mem.Allocator, results: []?Result, v: *ir.Value) Erro
         },
         .bitcast => blk: {
             if (v.ty.isVector()) break :blk try vector_mod.bitcast(alloc, results, v);
+            if (v.operands[0].ty.isVector()) break :blk try vector_mod.gather(results, v);
             if (v.ty.totalBits() > 128 or v.operands[0].ty.totalBits() > 128) {
                 break :blk try wide_mod.evalBitcast(alloc, results, v);
             }
