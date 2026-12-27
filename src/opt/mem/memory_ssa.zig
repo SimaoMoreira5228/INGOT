@@ -244,7 +244,7 @@ pub fn instructionClobbers(func: *const ir.Function, instruction: *const Value, 
             break :blk accessMayAlias(func.module, access, other);
         },
         .call, .gc_load_ref, .gc_store_ref, .safepoint_poll => true,
-        .alloca, .param, .global_addr, .ptradd, .br, .brif, .ret, .unreachable_, .trap, .check_bounds, .check_null => false,
+        .alloca, .param, .global_addr, .ptradd, .br, .brif, .ret, .unreachable_, .trap, .check_bounds, .check_null, .prefetch => false,
         else => !instruction.op.isPure(),
     };
 }

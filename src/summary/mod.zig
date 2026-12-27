@@ -310,7 +310,7 @@ fn scanEntry(
         while (current) |value| : (current = value.next) {
             entry.instructions +|= 1;
             switch (value.op) {
-                .load, .atomic_load => effects.reads_memory = true,
+                .load, .atomic_load, .prefetch => effects.reads_memory = true,
                 .store, .atomic_store => effects.writes_memory = true,
                 .gc_load_ref => {
                     effects.reads_memory = true;

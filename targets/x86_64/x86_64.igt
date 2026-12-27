@@ -1248,6 +1248,26 @@ target x86_64 {
     asm: "divpd {src2}, {dst}"
   }
 
+  inst PREFETCHNTA(m: base_index_scale_disp) {
+    encode: REX 0F 18 /0(m)
+    sched: mem, lat 1
+    asm: "prefetchnta {m}"
+  }
+  inst PREFETCHT0(m: base_index_scale_disp) {
+    encode: REX 0F 18 /1(m)
+    sched: mem, lat 1
+    asm: "prefetcht0 {m}"
+  }
+  inst PREFETCHT1(m: base_index_scale_disp) {
+    encode: REX 0F 18 /2(m)
+    sched: mem, lat 1
+    asm: "prefetcht1 {m}"
+  }
+  inst PREFETCHT2(m: base_index_scale_disp) {
+    encode: REX 0F 18 /3(m)
+    sched: mem, lat 1
+    asm: "prefetcht2 {m}"
+  }
   inst MFENCE() {
     encode: 0F AE F0
     sched: mem, lat 1

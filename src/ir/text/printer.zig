@@ -551,6 +551,13 @@ pub const Printer = struct {
             },
             .call => try call_printer_mod.writeCall(self, value),
             .stack_save => try self.write("stack_save.ptr"),
+            .prefetch => {
+                const info = value.extra.prefetch;
+                try self.write(if (info.write) "prefetch.write." else "prefetch.read.");
+                try self.write(([_][]const u8{ "0", "1", "2", "3" })[info.locality]);
+                try self.write(" ");
+                try self.writeOperand(value.operands[0]);
+            },
             .stack_restore => {
                 try self.write("stack_restore ");
                 try self.writeOperand(value.operands[0]);

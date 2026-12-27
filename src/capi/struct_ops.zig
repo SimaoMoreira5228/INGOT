@@ -125,6 +125,14 @@ pub export fn ig_stack_save(builder: ?*capi.Builder) ?*ir.Value {
     return b.fb.stackSave() catch null;
 }
 
+pub export fn ig_prefetch(builder: ?*capi.Builder, ptr: ?*ir.Value, write: c_int, locality: c_uint) Status {
+    const b = builder orelse return .invalid_argument;
+    const p = ptr orelse return .invalid_argument;
+    if (locality > 3) return .invalid_argument;
+    _ = b.fb.prefetch(p, .{ .write = write != 0, .locality = @intCast(locality) }) catch return .invalid_argument;
+    return .ok;
+}
+
 pub export fn ig_stack_restore(builder: ?*capi.Builder, saved: ?*ir.Value) Status {
     const b = builder orelse return .invalid_argument;
     const value = saved orelse return .invalid_argument;

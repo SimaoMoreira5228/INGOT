@@ -110,7 +110,7 @@ const Taint = struct {
     fn breaks(self: *const Taint, v: *const Value) ?Rule {
         switch (v.op) {
             .brif, .switch_ => if (self.is(v.operands[0])) return .branch,
-            .load, .store, .atomic_load, .atomic_store, .atomic_rmw, .atomic_cmpxchg => {
+            .load, .store, .atomic_load, .atomic_store, .atomic_rmw, .atomic_cmpxchg, .prefetch => {
                 if (self.is(v.operands[0])) return .address;
             },
             .alloca => if (self.anyOperand(v)) return .address,

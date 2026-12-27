@@ -222,6 +222,7 @@ pub fn emitInst(ctx: anytype, inst: mir.Inst) !void {
         .alloca_dynamic => try mir_memory.emitDynamicAlloca(ctx, inst),
         .stack_save => try ctx.storeRaw(inst.dst orelse return error.MissingSlot, .rsp),
         .stack_restore => try ctx.loadRaw(inst.operands[0], .rsp),
+        .prefetch => try emitPrefetch(ctx, inst),
         .va_area => try mir_memory.emitVaArea(ctx, inst),
         .load => try mir_memory.emitLoad(ctx, inst),
         .store => try mir_memory.emitStore(ctx, inst),
@@ -719,4 +720,21 @@ fn emitCheckBounds(ctx: anytype, inst: mir.Inst) !void {
     try ctx.emitJcc(.b, ok);
     try ctx.emitTrap(inst.trap_code);
     try ctx.bindLabel(ok);
+}
+
+// NOTE: a write is prefetched as a read, since `prefetchw` is not part of x86-64.
+fn emitPrefetch(ctx: anytype, inst: mir.Inst) !void {
+    const info = switch (inst.extra) {
+        .prefetch => |p| p,
+        else => return error.Unsupported,
+    };
+    var base: encode.Reg = .rax;
+    if (try ctx.gprLocation(inst.operands[0])) |reg| base = reg else try ctx.loadRaw(inst.operands[0], .rax);
+    const addr = encode.AddrMode{ .base = base, .disp = 0 };
+    switch (info.locality) {
+        0 => try encode.encode_PREFETCHNTA(ctx.enc, addr),
+        1 => try encode.encode_PREFETCHT2(ctx.enc, addr),
+        2 => try encode.encode_PREFETCHT1(ctx.enc, addr),
+        3 => try encode.encode_PREFETCHT0(ctx.enc, addr),
+    }
 }

@@ -802,6 +802,46 @@ target aarch64 {
     sched: mem, lat 1
     asm: "clrex"
   }
+  inst PRFM_PLDL1KEEP(rn: gpr) {
+    encode: 0xF9800000 | rn@5:5
+    sched: mem, lat 1
+    asm: "prfm pldl1keep, [{rn}]"
+  }
+  inst PRFM_PLDL2KEEP(rn: gpr) {
+    encode: 0xF9800002 | rn@5:5
+    sched: mem, lat 1
+    asm: "prfm pldl2keep, [{rn}]"
+  }
+  inst PRFM_PLDL3KEEP(rn: gpr) {
+    encode: 0xF9800004 | rn@5:5
+    sched: mem, lat 1
+    asm: "prfm pldl3keep, [{rn}]"
+  }
+  inst PRFM_PLDL1STRM(rn: gpr) {
+    encode: 0xF9800001 | rn@5:5
+    sched: mem, lat 1
+    asm: "prfm pldl1strm, [{rn}]"
+  }
+  inst PRFM_PSTL1KEEP(rn: gpr) {
+    encode: 0xF9800010 | rn@5:5
+    sched: mem, lat 1
+    asm: "prfm pstl1keep, [{rn}]"
+  }
+  inst PRFM_PSTL2KEEP(rn: gpr) {
+    encode: 0xF9800012 | rn@5:5
+    sched: mem, lat 1
+    asm: "prfm pstl2keep, [{rn}]"
+  }
+  inst PRFM_PSTL3KEEP(rn: gpr) {
+    encode: 0xF9800014 | rn@5:5
+    sched: mem, lat 1
+    asm: "prfm pstl3keep, [{rn}]"
+  }
+  inst PRFM_PSTL1STRM(rn: gpr) {
+    encode: 0xF9800011 | rn@5:5
+    sched: mem, lat 1
+    asm: "prfm pstl1strm, [{rn}]"
+  }
   inst DMB_ISH() {
     encode: 0xD5033BBF
     sched: mem, lat 1

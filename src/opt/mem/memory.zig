@@ -151,7 +151,7 @@ const Optimizer = struct {
             .store => try self.processStore(value),
             .call => self.table.clearRetainingCapacity(),
             .param, .alloca, .global_addr, .ptradd => {},
-            .check_bounds, .check_null, .trap => {},
+            .check_bounds, .check_null, .trap, .prefetch => {},
             .br, .brif, .ret, .unreachable_ => {},
             else => {
                 if (!value.op.isPure()) self.table.clearRetainingCapacity();
@@ -236,6 +236,7 @@ const Optimizer = struct {
             switch (value.op) {
                 .store => {},
                 .load => if (memory_ssa.isVolatile(value)) return false else continue,
+                .prefetch => continue,
                 else => if (value.op.isPure() or value.op == .alloca) continue else return false,
             }
             if (memory_ssa.isVolatile(value) or value.operands.len != 2) return false;

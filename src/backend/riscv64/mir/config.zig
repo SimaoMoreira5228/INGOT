@@ -194,6 +194,7 @@ fn schedLookup(inst: *const mir.Inst) sched_mod.InstSchedule {
         .alloca_dynamic => .SUB,
         .stack_save => .ADDI,
         .stack_restore => .ADDI,
+        .prefetch => .ADDI,
         .global_addr => .AUIPC,
         .call => .JALR,
         .call_result => .JALR,

@@ -20,6 +20,11 @@ pub fn encodeExtra(
             try struct_codec.writeArgAbi(writer, abi, &tables.layouts);
         },
         .none => try writer.writeU8(0),
+        .prefetch => |info| {
+            try writer.writeU8(17);
+            try writer.writeU8(@intFromBool(info.write));
+            try writer.writeU8(info.locality);
+        },
         .int_const => |bytes| {
             try writer.writeU8(1);
             try writer.writeCount(bytes.len);
@@ -308,6 +313,12 @@ pub fn readExtra(
             const ordering_tag = try reader.readU8();
             const ordering = decodeOrdering(ordering_tag) orelse return error.InvalidOrdering;
             return .{ .resolved = .{ .fence = ordering } };
+        },
+        17 => {
+            const write = try reader.readU8();
+            const locality = try reader.readU8();
+            if (write > 1 or locality > 3) return error.InvalidExtraTag;
+            return .{ .resolved = .{ .prefetch = .{ .write = write == 1, .locality = @intCast(locality) } } };
         },
         16 => {
             const default_edge = try readEdge(reader, tmp, block_map);

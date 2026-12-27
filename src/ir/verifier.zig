@@ -645,6 +645,11 @@ fn verifyValue(func: *Function, v: *Value) Error!void {
             try expectOperands(v, 0);
             if (!v.ty.isPtr()) return error.InvalidOperand;
         },
+        .prefetch => {
+            try expectOperands(v, 1);
+            if (!v.operands[0].ty.isPtr() or !v.ty.isVoid()) return error.TypeMismatch;
+            if (v.extra != .prefetch) return error.InvalidExtra;
+        },
         .stack_restore => {
             try expectOperands(v, 1);
             if (!v.operands[0].ty.isPtr() or !v.ty.isVoid()) return error.InvalidOperand;

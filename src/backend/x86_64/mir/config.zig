@@ -283,6 +283,7 @@ fn schedLookup(inst: *const mir.Inst) sched_mod.InstSchedule {
             else => .CMPXCHG64mr,
         },
         .fence => .MFENCE,
+        .prefetch => .PREFETCHT0,
         .alloca => .LEA64rm,
         .global_addr => .LEA64rip,
         .call => .CALLrel32,

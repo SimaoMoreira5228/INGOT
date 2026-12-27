@@ -9,6 +9,7 @@ const memory_parser_mod = @import("memory_parser.zig");
 const parseAlloca = memory_parser_mod.parseAlloca;
 const parseAtomic = memory_parser_mod.parseAtomic;
 const parseFence = memory_parser_mod.parseFence;
+const parsePrefetch = memory_parser_mod.parsePrefetch;
 const parseLoad = memory_parser_mod.parseLoad;
 const parseStore = memory_parser_mod.parseStore;
 
@@ -215,6 +216,7 @@ fn parseInstructionBody(
     if (eq(root, "atomic")) return parseAtomic(p, func, block, lhs, rest);
     if (eq(root, "fence")) return parseFence(p, func, block, lhs, rest);
     if (eq(root, "call")) return parseCall(p, func, block, lhs, rest);
+    if (eq(root, "prefetch")) return parsePrefetch(p, func, block, lhs, rest);
     if (eq(root, "stack_save")) {
         const saved_ty = try p.ctx.typePtr(0);
         return p.finishValue(func, block, lhs, .stack_save, saved_ty, &.{}, .{}, .none);

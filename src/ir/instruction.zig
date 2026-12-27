@@ -120,6 +120,8 @@ pub const Op = enum {
 
     // NOTE: appended, since the binary format stores operations by number.
     umulh,
+    // NOTE: a hint that the memory at the operand is about to be read or written. It never faults.
+    prefetch,
 
     pub fn isTerminator(self: Op) bool {
         return switch (self) {
@@ -160,6 +162,7 @@ pub const Op = enum {
             .va_arg,
             .stack_save,
             .stack_restore,
+            .prefetch,
             => false,
             else => true,
         };

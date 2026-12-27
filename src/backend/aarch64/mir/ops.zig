@@ -528,6 +528,20 @@ pub fn emitInst(ctx: anytype, inst: mir.Inst) !void {
             try encode.encode_ADD64ri(ctx.enc, R.sp, R.x16, 0);
         },
         .va_area => try mir_memory.emitVaArea(ctx, inst),
+        .prefetch => {
+            const info = switch (inst.extra) {
+                .prefetch => |p| p,
+                else => return error.Unsupported,
+            };
+            try ctx.loadRaw(inst.operands[0], R.x16);
+            // NOTE: a level of the cache, or a streaming access for data not worth keeping.
+            switch (info.locality) {
+                0 => try if (info.write) encode.encode_PRFM_PSTL1STRM(ctx.enc, R.x16) else encode.encode_PRFM_PLDL1STRM(ctx.enc, R.x16),
+                1 => try if (info.write) encode.encode_PRFM_PSTL3KEEP(ctx.enc, R.x16) else encode.encode_PRFM_PLDL3KEEP(ctx.enc, R.x16),
+                2 => try if (info.write) encode.encode_PRFM_PSTL2KEEP(ctx.enc, R.x16) else encode.encode_PRFM_PLDL2KEEP(ctx.enc, R.x16),
+                3 => try if (info.write) encode.encode_PRFM_PSTL1KEEP(ctx.enc, R.x16) else encode.encode_PRFM_PLDL1KEEP(ctx.enc, R.x16),
+            }
+        },
         .load => try mir_memory.emitLoad(ctx, inst),
         .store => try mir_memory.emitStore(ctx, inst),
         .global_addr => try mir_memory.emitGlobalAddr(ctx, inst),

@@ -103,6 +103,13 @@ pub const Extra = union(enum) {
     atomic: AtomicInfo,
     fence: MemoryOrdering,
     param_abi: ArgAbi,
+    prefetch: PrefetchInfo,
+};
+
+// NOTE: `locality` is how long the data is worth keeping, from 0 (not at all) to 3 (in every cache level).
+pub const PrefetchInfo = struct {
+    write: bool = false,
+    locality: u2 = 3,
 };
 
 pub const Value = struct {

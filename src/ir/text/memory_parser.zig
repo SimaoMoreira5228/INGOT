@@ -182,6 +182,20 @@ pub fn parseFence(
     return p.finishValue(func, block, lhs, .fence, void_ty, &.{}, .{}, .{ .fence = ordering });
 }
 
+// NOTE: `prefetch.read.3 %p`, with `write` for a store to come and a locality from 0 to 3.
+pub fn parsePrefetch(p: *Parser, func: *ir.Function, block: *ir.Block, lhs: ?[]const u8, rest: []const u8) Error!*ir.Value {
+    var parts = std.mem.splitScalar(u8, rest, '.');
+    const kind = parts.first();
+    const level = parts.next() orelse return error.InvalidNumber;
+    const write = std.mem.eql(u8, kind, "write");
+    if (!write and !std.mem.eql(u8, kind, "read")) return error.UnknownOp;
+    if (parts.next() != null or level.len != 1 or level[0] < '0' or level[0] > '3') return error.InvalidNumber;
+    const ptr = try p.parseOperand();
+    const void_ty = try p.ctx.typeVoid();
+    const info = ir.PrefetchInfo{ .write = write, .locality = @intCast(level[0] - '0') };
+    return p.finishValue(func, block, lhs, .prefetch, void_ty, &.{ptr}, .{}, .{ .prefetch = info });
+}
+
 pub fn parseLoad(p: *Parser, func: *ir.Function, block: *ir.Block, lhs: ?[]const u8, rest: []const u8) Error!*ir.Value {
     if (rest.len == 0) return error.InvalidType;
     const ty = try p.resolveType(rest);

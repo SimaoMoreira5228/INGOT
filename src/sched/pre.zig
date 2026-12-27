@@ -133,6 +133,7 @@ fn isEffectful(op: mir.Op) bool {
         .alloca_dynamic,
         .stack_save,
         .stack_restore,
+        .prefetch,
         .udiv,
         .sdiv,
         .urem,

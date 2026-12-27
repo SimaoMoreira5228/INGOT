@@ -457,6 +457,11 @@ pub const FunctionBuilder = struct {
         return self.emit(.stack_restore, void_ty, &.{saved}, .{}, .none);
     }
 
+    pub fn prefetch(self: *FunctionBuilder, ptr: *Value, info: ir.PrefetchInfo) !*Value {
+        const void_ty = try self.func.module.ctx.typeVoid();
+        return self.emit(.prefetch, void_ty, &.{ptr}, .{}, .{ .prefetch = info });
+    }
+
     pub fn vaStart(self: *FunctionBuilder, list: *Value) !*Value {
         const void_ty = try self.func.module.ctx.typeVoid();
         return self.emit(.va_start, void_ty, &.{list}, .{}, .none);

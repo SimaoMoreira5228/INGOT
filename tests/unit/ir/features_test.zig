@@ -744,3 +744,35 @@ test "atomic validation rejects invalid orderings alignments and widths" {
         try std.testing.expectError(case.expected, text.parseModule(alloc, &ctx, case.source));
     }
 }
+
+test "prefetch round-trips and takes a pointer" {
+    var ctx = try ir.Context.init(alloc);
+    defer ctx.deinit();
+    const module = try text.parseModule(alloc, &ctx,
+        \\func @f(%p: ptr) -> void {
+        \\  entry:
+        \\    prefetch.read.0 %p
+        \\    prefetch.read.3 %p
+        \\    prefetch.write.1 %p
+        \\    ret
+        \\}
+    );
+    try verifier.verifyModule(alloc, module);
+    const printed = try text.printModule(alloc, module);
+    defer alloc.free(printed);
+    try std.testing.expect(std.mem.indexOf(u8, printed, "prefetch.write.1 %p") != null);
+    const decoded = try binaryRoundTrip(&ctx, module);
+    const decoded_text = try text.printModule(alloc, decoded);
+    defer alloc.free(decoded_text);
+    try std.testing.expectEqualStrings(printed, decoded_text);
+
+    var bad_ctx = try ir.Context.init(alloc);
+    defer bad_ctx.deinit();
+    try std.testing.expectError(error.TypeMismatch, text.parseModule(alloc, &bad_ctx,
+        \\func @f(%x: i64) -> void {
+        \\  entry:
+        \\    prefetch.read.3 %x
+        \\    ret
+        \\}
+    ));
+}

@@ -491,6 +491,9 @@ IG_API ig_status ig_func_set_variadic(ig_func *func);
    was taken since the ig_stack_save that gave `saved`. */
 IG_API ig_value *ig_stack_save(ig_builder *b);
 IG_API ig_status ig_stack_restore(ig_builder *b, ig_value *saved);
+/* A hint that `ptr` is about to be read, or written when `write` is set. It never faults. `locality` runs from 0, not
+   worth keeping in any cache, to 3, worth keeping in all of them. */
+IG_API ig_status ig_prefetch(ig_builder *b, ig_value *ptr, int write, unsigned locality);
 IG_API ig_status ig_va_start(ig_builder *b, ig_value *list);
 IG_API ig_value *ig_va_arg(ig_builder *b, const ig_type *type, ig_value *list);
 /* NOTE: The result points at a copy that lasts until this instruction runs again. */

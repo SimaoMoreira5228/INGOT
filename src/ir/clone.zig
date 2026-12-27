@@ -108,6 +108,7 @@ pub fn remapExtra(
         .shuffle => |mask| .{ .shuffle = try alloc.dupe(u32, mask) },
         .atomic => |info| .{ .atomic = info },
         .fence => |ordering| .{ .fence = ordering },
+        .prefetch => |info| .{ .prefetch = info },
         .param_abi => |abi| .{ .param_abi = abi },
         .br => |edge| .{ .br = try remapEdge(alloc, edge, value_map, block_map) },
         .switch_ => |info| blk: {

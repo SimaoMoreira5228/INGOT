@@ -132,6 +132,7 @@ pub const Op = enum {
     alloca_dynamic,
     stack_save,
     stack_restore,
+    prefetch,
 
     br,
     brif,
@@ -212,6 +213,7 @@ pub const Extra = union(enum) {
     brif: BrIfInfo,
     shuffle: []const u32,
     result_register: u8,
+    prefetch: ir.PrefetchInfo,
 };
 
 pub const ImmOperand = enum {

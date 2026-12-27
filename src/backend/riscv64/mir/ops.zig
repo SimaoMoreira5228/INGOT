@@ -570,6 +570,8 @@ pub fn emitInst(ctx: anytype, inst: mir.Inst) !void {
         .stack_save => try ctx.storeRaw(inst.dst orelse return error.MissingSlot, R.sp),
         .stack_restore => try ctx.loadRaw(inst.operands[0], R.sp),
         .va_area => try mir_memory.emitVaArea(ctx, inst),
+        // NOTE: the baseline has no prefetch, and a hint may be left out.
+        .prefetch => {},
         .load => try mir_memory.emitLoad(ctx, inst),
         .store => try mir_memory.emitStore(ctx, inst),
         .global_addr => try mir_memory.emitGlobalAddr(ctx, inst),
