@@ -558,6 +558,15 @@ fn emitIntBinary(ctx: anytype, inst: mir.Inst) !void {
     try ctx.storeRaw(dst, .rax);
 }
 
+// NOTE: the register an operand is already in, or `scratch` with it loaded when it is in none or in `taken`.
+fn operandReg(ctx: anytype, vreg: mir.VReg, scratch: encode.Reg, taken: encode.Reg) !encode.Reg {
+    if (try ctx.gprLocation(vreg)) |reg| {
+        if (reg != taken) return reg;
+    }
+    try ctx.loadRaw(vreg, scratch);
+    return scratch;
+}
+
 fn emitSelect(ctx: anytype, inst: mir.Inst) !void {
     const dst = inst.dst orelse return error.MissingSlot;
     const cond = inst.operands[0];
@@ -567,29 +576,18 @@ fn emitSelect(ctx: anytype, inst: mir.Inst) !void {
     const id = try mir_isel.requireSelect(inst.ty.bits, expected);
     _ = try mir_isel.requireInst(.TEST64rr);
 
-    if (try ctx.gprLocation(dst)) |dreg| {
-        try ctx.loadRaw(if_false, dreg);
-        try ctx.loadRaw(if_true, .rcx);
-        try ctx.loadRaw(cond, .rdx);
-        try encode.encode_TEST64rr(ctx.enc, .rdx, .rdx);
-        switch (id) {
-            .CMOV32rr => try encode.encode_CMOV32rr(ctx.enc, .ne, dreg, .rcx),
-            .CMOV64rr => try encode.encode_CMOV64rr(ctx.enc, .ne, dreg, .rcx),
-            else => return error.Unsupported,
-        }
-        return;
-    }
-
-    try ctx.loadRaw(if_false, .rax);
-    try ctx.loadRaw(if_true, .rcx);
-    try ctx.loadRaw(cond, .rdx);
-    try encode.encode_TEST64rr(ctx.enc, .rdx, .rdx);
+    const dreg = try ctx.gprLocation(dst);
+    const out = dreg orelse .rax;
+    try ctx.loadRaw(if_false, out);
+    const value = try operandReg(ctx, if_true, .rcx, out);
+    const test_reg = try operandReg(ctx, cond, .rdx, out);
+    try encode.encode_TEST64rr(ctx.enc, test_reg, test_reg);
     switch (id) {
-        .CMOV32rr => try encode.encode_CMOV32rr(ctx.enc, .ne, .rax, .rcx),
-        .CMOV64rr => try encode.encode_CMOV64rr(ctx.enc, .ne, .rax, .rcx),
+        .CMOV32rr => try encode.encode_CMOV32rr(ctx.enc, .ne, out, value),
+        .CMOV64rr => try encode.encode_CMOV64rr(ctx.enc, .ne, out, value),
         else => return error.Unsupported,
     }
-    try ctx.storeRaw(dst, .rax);
+    if (dreg == null) try ctx.storeRaw(dst, out);
 }
 
 fn emitPtrAdd(ctx: anytype, inst: mir.Inst) !void {
@@ -632,20 +630,33 @@ fn emitPtrAdd(ctx: anytype, inst: mir.Inst) !void {
     const offset = inst.operands[1];
     const offset_ty = ctx.func.vregs[offset].ty;
     _ = try mir_isel.requirePattern(.add, 64, null, &.{.ADD64rr});
+    const dreg = try ctx.gprLocation(dst);
+    const out = dreg orelse .rax;
+    const breg = try ctx.gprLocation(base);
+    const oreg = try ctx.gprLocation(offset);
 
-    if (try ctx.gprLocation(dst)) |dreg| {
-        try ctx.loadRaw(base, dreg);
+    // NOTE: the offset stays where it is when it is already a whole register that the sum does not overwrite.
+    if (oreg) |index| {
+        if (offset_ty.bits == 64 and breg != null and index != .rsp) {
+            try emitLea(ctx, 64, out, .{ .base = breg.?, .index = index, .scale = 1, .disp = 0 });
+            if (dreg == null) try ctx.storeRaw(dst, out);
+            return;
+        }
+    }
+    const direct = offset_ty.bits == 64 and oreg != null and oreg.? != out;
+    try ctx.loadRaw(base, out);
+    var addend: encode.Reg = .rcx;
+    if (direct) {
+        addend = oreg.?;
+    } else if (offset_ty.bits == 32 and oreg != null and oreg.? != out) {
+        _ = try mir_isel.requireCast(.sext, 32, 64, &.{.MOVSXD64});
+        try encode.encode_MOVSXD64(ctx.enc, .rcx, oreg.?);
+    } else {
         try ctx.loadRaw(offset, .rcx);
         try ctx.signExtend64(.rcx, offset_ty.bits);
-        try encode.encode_ADD64rr(ctx.enc, dreg, .rcx);
-        return;
     }
-
-    try ctx.loadRaw(base, .rax);
-    try ctx.loadRaw(offset, .rcx);
-    try ctx.signExtend64(.rcx, offset_ty.bits);
-    try encode.encode_ADD64rr(ctx.enc, .rax, .rcx);
-    try ctx.storeRaw(dst, .rax);
+    try encode.encode_ADD64rr(ctx.enc, out, addend);
+    if (dreg == null) try ctx.storeRaw(dst, out);
 }
 
 fn emitCheckBounds(ctx: anytype, inst: mir.Inst) !void {
