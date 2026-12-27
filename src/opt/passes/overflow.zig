@@ -180,6 +180,8 @@ fn definitelyNonPoison(value: *const Value, depth: u32) bool {
         .fptrunc,
         .ptradd,
         .popcount,
+        .ctz,
+        .clz,
         .byteswap,
         .ref_derive,
         .extract,

@@ -9,12 +9,51 @@ pub fn emitInst(ctx: anytype, inst: mir.Inst) !void {
     switch (inst.op) {
         .popcount => try emitPopcount(ctx, inst),
         .byteswap => try emitByteswap(ctx, inst),
+        .ctz, .clz => try emitCountZeros(ctx, inst),
         else => return error.Unsupported,
     }
 }
 
 fn loadConstant(ctx: anytype, reg: encode.Reg, value: u64) !void {
     move_imm.emit(ctx.enc, reg, value) catch return error.InvalidImmediate;
+}
+
+fn emitCountZeros(ctx: anytype, inst: mir.Inst) !void {
+    const dst = inst.dst orelse return error.MissingSlot;
+    const bits = inst.ty.bits;
+    if (inst.operands.len != 1) return error.Unsupported;
+    if (bits != 8 and bits != 16 and bits != 32 and bits != 64) return error.Unsupported;
+
+    const acc = R.x16;
+    try ctx.loadRaw(inst.operands[0], acc);
+    try ctx.canonicalizeReg(acc, bits);
+    if (inst.op == .ctz) {
+        // NOTE: a set bit just above a narrow value stops the count at its width.
+        if (bits < 32) {
+            try loadConstant(ctx, R.x17, @as(u64, 1) << @intCast(bits));
+            try encode.encode_ORR32rr(ctx.enc, acc, acc, R.x17);
+        }
+        if (bits == 64) {
+            try encode.encode_RBITX(ctx.enc, acc, acc);
+            try encode.encode_CLZX(ctx.enc, acc, acc);
+        } else {
+            try encode.encode_RBITW(ctx.enc, acc, acc);
+            try encode.encode_CLZW(ctx.enc, acc, acc);
+        }
+    } else if (bits == 64) {
+        try encode.encode_CLZX(ctx.enc, acc, acc);
+    } else {
+        try encode.encode_CLZW(ctx.enc, acc, acc);
+        if (bits < 32) {
+            try loadConstant(ctx, R.x17, 32 - bits);
+            try encode.encode_SUB32rr(ctx.enc, acc, acc, R.x17);
+        }
+    }
+    if (try ctx.gprLocation(dst)) |reg| {
+        try encode.encode_ORR64rr(ctx.enc, reg, R.xzr, acc);
+    } else {
+        try ctx.storeRaw(dst, acc);
+    }
 }
 
 fn emitPopcount(ctx: anytype, inst: mir.Inst) !void {

@@ -122,6 +122,9 @@ pub const Op = enum {
     umulh,
     // NOTE: a hint that the memory at the operand is about to be read or written. It never faults.
     prefetch,
+    // NOTE: the zeros below the lowest set bit, or above the highest. Both give the width for zero.
+    ctz,
+    clz,
 
     pub fn isTerminator(self: Op) bool {
         return switch (self) {

@@ -188,6 +188,9 @@ pub fn evalIntUnary(results: []?Result, v: *ir.Value) Error!Result {
     var result: u64 = 0;
     switch (v.op) {
         .popcount => result = @popCount(raw),
+        // NOTE: `raw` is zero above the width.
+        .ctz => result = @min(@ctz(raw), width),
+        .clz => result = @as(u64, @clz(raw)) - (64 - width),
         .byteswap => {
             const bytes: u16 = width / 8;
             var index: u16 = 0;

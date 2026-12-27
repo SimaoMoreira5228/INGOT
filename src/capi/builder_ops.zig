@@ -162,6 +162,14 @@ pub export fn ig_popcount(b: ?*Builder, a: ?*Value) ?*Value {
     return unaryExport(b, .popcount, a);
 }
 
+pub export fn ig_ctz(b: ?*Builder, a: ?*Value) ?*Value {
+    return unaryExport(b, .ctz, a);
+}
+
+pub export fn ig_clz(b: ?*Builder, a: ?*Value) ?*Value {
+    return unaryExport(b, .clz, a);
+}
+
 pub export fn ig_byteswap(b: ?*Builder, a: ?*Value) ?*Value {
     return unaryExport(b, .byteswap, a);
 }

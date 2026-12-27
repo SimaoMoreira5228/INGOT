@@ -122,6 +122,8 @@ pub fn allowedPureOp(value: *const Value) bool {
         .lshr,
         .ashr,
         .popcount,
+        .ctz,
+        .clz,
         .byteswap,
         .zext,
         .trunc,

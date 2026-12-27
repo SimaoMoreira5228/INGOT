@@ -6,6 +6,7 @@ pub fn emitInst(ctx: anytype, inst: mir.Inst) !void {
     switch (inst.op) {
         .popcount => try emitPopcount(ctx, inst),
         .byteswap => try emitByteswap(ctx, inst),
+        .ctz, .clz => try emitCountZeros(ctx, inst),
         else => return error.Unsupported,
     }
 }
@@ -37,6 +38,45 @@ fn emitPopcountReg(ctx: anytype, reg: encode.Reg, bits: u16) !void {
     }
     _ = try mir_isel.requireInst(.POPCNT32rr);
     try encode.encode_POPCNT32rr(ctx.enc, reg, reg);
+}
+
+// NOTE: `bsf` and `bsr` leave nothing defined for zero, so narrow values are given a bit that answers for it
+// and the full widths take the answer from `rcx` with `cmov`.
+fn emitCountZeros(ctx: anytype, inst: mir.Inst) !void {
+    const dst = inst.dst orelse return error.MissingSlot;
+    const bits = inst.ty.bits;
+    if (inst.operands.len != 1) return error.Unsupported;
+    if (bits != 8 and bits != 16 and bits != 32 and bits != 64) return error.Unsupported;
+    try ctx.loadRaw(inst.operands[0], .rax);
+    try ctx.canonicalizeReg(.rax, bits);
+
+    if (inst.op == .ctz) {
+        if (bits < 32) {
+            try encode.encode_OR32ri32(ctx.enc, .rax, @as(i32, 1) << @intCast(bits));
+            try encode.encode_BSF32rr(ctx.enc, .rax, .rax);
+        } else {
+            if (bits == 64) {
+                try encode.encode_BSF64rr(ctx.enc, .rax, .rax);
+            } else {
+                try encode.encode_BSF32rr(ctx.enc, .rax, .rax);
+            }
+            try encode.encode_MOV32ri(ctx.enc, .rcx, bits);
+            try encode.encode_CMOV32rr(ctx.enc, .e, .rax, .rcx);
+        }
+    } else if (bits < 64) {
+        // NOTE: the highest set bit of `2x + 1` is one more than that of `x`, and 0 for zero.
+        try encode.encode_LEA64rm(ctx.enc, .rax, .{ .base = .rax, .index = .rax, .scale = 1, .disp = 1 });
+        try encode.encode_BSR64rr(ctx.enc, .rax, .rax);
+        try encode.encode_NEG64rr(ctx.enc, .rax);
+        try encode.encode_LEA64rm(ctx.enc, .rax, .{ .base = .rax, .disp = bits });
+    } else {
+        // NOTE: `127 ^ 63` is 64.
+        try encode.encode_BSR64rr(ctx.enc, .rax, .rax);
+        try encode.encode_MOV32ri(ctx.enc, .rcx, 127);
+        try encode.encode_CMOV64rr(ctx.enc, .e, .rax, .rcx);
+        try encode.encode_XOR32ri8(ctx.enc, .rax, 63);
+    }
+    try ctx.storeRaw(dst, .rax);
 }
 
 fn emitByteswap(ctx: anytype, inst: mir.Inst) !void {

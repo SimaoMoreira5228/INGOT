@@ -308,3 +308,60 @@ test "differential vector comparisons, mask arithmetic and gathered masks" {
         }
     }
 }
+
+test "differential ctz and clz at every width, also into spilled values" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    const widths = [_]u16{ 8, 16, 32, 64 };
+    const live = 24;
+    var source: std.ArrayList(u8) = .empty;
+    var names: std.ArrayList([]const u8) = .empty;
+    for (widths) |bits| {
+        for ([_][]const u8{ "ctz", "clz" }) |op| {
+            const name = try std.fmt.allocPrint(arena, "{s}{d}", .{ op, bits });
+            try names.append(arena, name);
+            try source.print(arena, "func @{s}(%a: i64) -> i64 {{\nentry:\n", .{name});
+            // NOTE: more results alive at once than there are registers.
+            for (0..live) |i| {
+                try source.print(arena, "  %s{d} = lshr.i64 %a, {d}\n", .{ i, i * 2 });
+                if (bits == 64) {
+                    try source.print(arena, "  %r{d} = {s}.i64 %s{d}\n", .{ i, op, i });
+                } else {
+                    try source.print(arena, "  %n{d} = trunc.i{d} %s{d}\n", .{ i, bits, i });
+                    try source.print(arena, "  %c{d} = {s}.i{d} %n{d}\n", .{ i, op, bits, i });
+                    try source.print(arena, "  %r{d} = zext.i64 %c{d}\n", .{ i, i });
+                }
+            }
+            try source.appendSlice(arena, "  %t0 = add.i64 %r0, 0\n");
+            for (1..live) |i| {
+                try source.print(arena, "  %m{d} = mul.i64 %t{d}, 131\n  %t{d} = add.i64 %m{d}, %r{d}\n", .{ i, i - 1, i, i, i });
+            }
+            try source.print(arena, "  ret %t{d}\n}}\n", .{live - 1});
+        }
+    }
+
+    var ctx = try ir.Context.init(std.testing.allocator);
+    defer ctx.deinit();
+    var jit_ctx = try ir.Context.init(std.testing.allocator);
+    defer jit_ctx.deinit();
+    const module = try text.parseModule(std.testing.allocator, &ctx, source.items);
+    var jit = jit_mod.Jit.init(std.testing.allocator);
+    defer jit.deinit();
+    try jit.addModule(try text.parseModule(std.testing.allocator, &jit_ctx, source.items), .{});
+    const i64_ty = try ctx.typeInt(64);
+
+    const inputs = [_]u64{ 0, 1, 2, 3, 0x80, 0xff, 0x100, 0x8000, 0x10000, 0x80000000, 0x100000000, 0x0123456789abcdef, 1 << 62, 1 << 63, std.math.maxInt(u64) };
+    for (names.items) |name| {
+        const func = module.findFunction(name) orelse return error.MissingFunction;
+        const compiled: *const fn (u64) callconv(.c) u64 = @ptrCast(@alignCast(jit.lookup(name) orelse return error.MissingFunction));
+        for (inputs) |a| {
+            const interpreted = try interp.evalFunction(std.testing.allocator, func, &.{.{ .ty = i64_ty, .bits = a }});
+            std.testing.expectEqual(@as(u64, @truncate(interpreted.bits)), compiled(a)) catch |err| {
+                std.debug.print("{s} of {x}\n", .{ name, a });
+                return err;
+            };
+        }
+    }
+}

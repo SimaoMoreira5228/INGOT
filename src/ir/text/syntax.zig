@@ -128,6 +128,8 @@ pub fn binaryIntOp(text: []const u8) ?ir.Op {
 
 pub fn unaryIntOp(text: []const u8) ?ir.Op {
     if (eq(text, "popcount")) return .popcount;
+    if (eq(text, "ctz")) return .ctz;
+    if (eq(text, "clz")) return .clz;
     if (eq(text, "byteswap")) return .byteswap;
     return null;
 }

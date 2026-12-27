@@ -248,6 +248,8 @@ fn instSafeAlias(inst: *const mir.Inst, vreg: mir.VReg) bool {
         .lshr,
         .ashr,
         .popcount,
+        .ctz,
+        .clz,
         .byteswap,
         .rotl,
         => {

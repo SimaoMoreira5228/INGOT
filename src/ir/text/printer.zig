@@ -417,7 +417,7 @@ pub const Printer = struct {
                 try self.write("]");
                 try self.writeFlags(value.flags);
             },
-            .fneg, .fabs, .popcount, .byteswap => {
+            .fneg, .fabs, .popcount, .byteswap, .ctz, .clz => {
                 try self.write(opName(value.op));
                 try self.write(".");
                 try self.writeType(value.ty);

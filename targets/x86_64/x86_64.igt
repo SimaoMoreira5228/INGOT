@@ -444,6 +444,30 @@ target x86_64 {
     pattern: (icmp.ne.i8 dst cc) unverified
     asm: "set{cc} {dst}"
   }
+  inst BSF32rr(dst: gpr32, src: gpr32) {
+    encode: REX 0F BC /r(dst, src)
+    flags: writes [ZF]
+    sched: alu, lat 3
+    asm: "bsfl {src}, {dst}"
+  }
+  inst BSF64rr(dst: gpr64, src: gpr64) {
+    encode: REX.W 0F BC /r(dst, src)
+    flags: writes [ZF]
+    sched: alu, lat 3
+    asm: "bsfq {src}, {dst}"
+  }
+  inst BSR32rr(dst: gpr32, src: gpr32) {
+    encode: REX 0F BD /r(dst, src)
+    flags: writes [ZF]
+    sched: alu, lat 3
+    asm: "bsrl {src}, {dst}"
+  }
+  inst BSR64rr(dst: gpr64, src: gpr64) {
+    encode: REX.W 0F BD /r(dst, src)
+    flags: writes [ZF]
+    sched: alu, lat 3
+    asm: "bsrq {src}, {dst}"
+  }
   inst POPCNT32rr(dst: gpr32, src: gpr32) {
     encode: prefix F3 REX 0F B8 /r(dst, src)
     sched: alu, lat 3

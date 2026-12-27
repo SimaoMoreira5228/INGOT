@@ -551,7 +551,7 @@ pub fn emitInst(ctx: anytype, inst: mir.Inst) !void {
         .const_float => try emitConstFloat(ctx, inst),
         .rotl => try emitRotate(ctx, inst),
         .umulh => try emitHighProduct(ctx, inst),
-        .popcount, .byteswap => try mir_bit.emitInst(ctx, inst),
+        .popcount, .byteswap, .ctz, .clz => try mir_bit.emitInst(ctx, inst),
         .add, .sub, .mul, .and_, .or_, .xor, .shl, .lshr, .ashr => try emitIntBinary(ctx, inst),
         .udiv, .sdiv, .urem, .srem, .udiv_safe, .sdiv_safe, .urem_safe, .srem_safe => try emitIntBinary(ctx, inst),
         .fadd, .fsub, .fmul, .fdiv => try mir_float.emitFloatBinary(ctx, inst),

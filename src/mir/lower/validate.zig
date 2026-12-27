@@ -216,7 +216,7 @@ pub fn valueSupported(v: *const Value, config: *const LowerConfig) bool {
             if (v.ty.isVector()) return vectorElemSupported(v.ty, config, true) and vectorOpSupported(v.op, v.ty, config);
             return v.ty.kind == .float;
         },
-        .popcount, .byteswap => {
+        .popcount, .byteswap, .ctz, .clz => {
             if (v.operands.len != 1) return false;
             if (!v.ty.isInt() or !v.ty.eql(v.operands[0].ty)) return false;
             return v.ty.bits == 8 or v.ty.bits == 16 or v.ty.bits == 32 or v.ty.bits == 64;

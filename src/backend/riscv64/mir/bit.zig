@@ -6,7 +6,7 @@ const R = encode.Regs;
 
 pub fn emitInst(ctx: anytype, inst: mir.Inst) !void {
     switch (inst.op) {
-        .popcount => try emitPopcount(ctx, inst),
+        .popcount, .ctz, .clz => try emitPopcount(ctx, inst),
         .byteswap => try emitByteswap(ctx, inst),
         else => return error.Unsupported,
     }
@@ -32,6 +32,23 @@ fn emitPopcount(ctx: anytype, inst: mir.Inst) !void {
     const scratch = R.t2;
     try ctx.loadGprWithScratch(inst.operands[0], acc, scratch);
     try ctx.canonicalizeReg(acc, bits);
+    // NOTE: the zeros counted are the ones of a mask: below the lowest set bit, or above where the highest
+    // has been smeared down to.
+    if (inst.op == .ctz) {
+        try encode.encode_ADDI(ctx.enc, tmp, acc, -1);
+        try encode.encode_XORI(ctx.enc, acc, acc, -1);
+        try encode.encode_AND(ctx.enc, acc, acc, tmp);
+        try ctx.canonicalizeReg(acc, bits);
+    } else if (inst.op == .clz) {
+        var shift: u6 = 1;
+        while (true) : (shift *= 2) {
+            try encode.encode_SRLI(ctx.enc, tmp, acc, shift);
+            try encode.encode_OR(ctx.enc, acc, acc, tmp);
+            if (shift == bits / 2) break;
+        }
+        try encode.encode_XORI(ctx.enc, acc, acc, -1);
+        try ctx.canonicalizeReg(acc, bits);
+    }
 
     const mask1: u64 = switch (bits) {
         8 => 0x55,

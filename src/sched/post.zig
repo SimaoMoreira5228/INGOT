@@ -82,6 +82,8 @@ fn isMovableOp(op: mir.Op) bool {
         .lshr,
         .ashr,
         .popcount,
+        .ctz,
+        .clz,
         .byteswap,
         .rotl,
         .fadd,

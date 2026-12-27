@@ -90,6 +90,7 @@ pub fn clobbers(func: *const mir.Function, inst: mir.Inst) u32 {
         .unreachable_,
         => 0,
         .shl, .lshr, .ashr => if (inst.imm_operand == .rhs) 0 else scratch_rcx,
+        .ctz, .clz => scratch_rcx,
         // NOTE: a signed compare narrower than 32 bits extends both sides.
         .icmp => blk: {
             const ty = func.vregs[inst.operands[0]].ty;
@@ -219,6 +220,8 @@ fn schedLookup(inst: *const mir.Inst) sched_mod.InstSchedule {
         .umulh => .MUL64r,
         .rotl => if (is32) .ROL32ri8 else .ROL64ri8,
         .popcount => if (bits == 64) .POPCNT64rr else .POPCNT32rr,
+        .ctz => if (bits == 64) .BSF64rr else .BSF32rr,
+        .clz => .BSR64rr,
         .byteswap => if (bits == 16) .BSWAP32r else if (is32) .BSWAP32r else .BSWAP64r,
         .udiv, .urem, .udiv_safe, .urem_safe => if (is32) .DIV32r else .DIV64r,
         .sdiv, .srem, .sdiv_safe, .srem_safe => if (is32) .IDIV32r else .IDIV64r,

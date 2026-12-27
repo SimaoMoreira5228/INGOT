@@ -69,7 +69,7 @@ fn classify(op: ir.Op) ?ScalarOp {
         .add, .sub, .mul, .and_, .or_, .xor => .int_binary,
         .udiv, .sdiv, .urem, .srem => .int_div,
         .shl, .lshr, .ashr => .int_shift,
-        .popcount, .byteswap => .int_unary,
+        .popcount, .byteswap, .ctz, .clz => .int_unary,
         .udiv_safe, .sdiv_safe, .urem_safe, .srem_safe => .safe_div,
         .fadd, .fsub, .fmul, .fdiv => .float_binary,
         .fneg, .fabs => .float_unary,

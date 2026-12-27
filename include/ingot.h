@@ -557,6 +557,9 @@ IG_API ig_value *ig_shuffle(
     size_t mask_count
 );
 IG_API ig_value *ig_popcount(ig_builder *b, ig_value *a);
+/* Zeros below the lowest set bit, or above the highest. Both give the width for zero. */
+IG_API ig_value *ig_ctz(ig_builder *b, ig_value *a);
+IG_API ig_value *ig_clz(ig_builder *b, ig_value *a);
 IG_API ig_value *ig_byteswap(ig_builder *b, ig_value *a);
 IG_API ig_value *ig_add_ovf_s(ig_builder *b, ig_value *a, ig_value *c);
 IG_API ig_value *ig_add_ovf_u(ig_builder *b, ig_value *a, ig_value *c);

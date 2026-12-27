@@ -293,6 +293,26 @@ target aarch64 {
     sched: alu, lat 1
     asm: "extr {rd:zreg}, {rn:zreg}, {rm:zreg}, {lsb}"
   }
+  inst CLZW(rd: gpr32, rn: gpr32) {
+    encode: 0x5AC01000 | rd@0:5 | rn@5:5
+    sched: alu, lat 1
+    asm: "clz {rd:zreg}, {rn:zreg}"
+  }
+  inst CLZX(rd: gpr, rn: gpr) {
+    encode: 0xDAC01000 | rd@0:5 | rn@5:5
+    sched: alu, lat 1
+    asm: "clz {rd:zreg}, {rn:zreg}"
+  }
+  inst RBITW(rd: gpr32, rn: gpr32) {
+    encode: 0x5AC00000 | rd@0:5 | rn@5:5
+    sched: alu, lat 1
+    asm: "rbit {rd:zreg}, {rn:zreg}"
+  }
+  inst RBITX(rd: gpr, rn: gpr) {
+    encode: 0xDAC00000 | rd@0:5 | rn@5:5
+    sched: alu, lat 1
+    asm: "rbit {rd:zreg}, {rn:zreg}"
+  }
   inst REV16W(rd: gpr32, rn: gpr32) {
     encode: 0x5AC00400 | rd@0:5 | rn@5:5
     sched: alu, lat 1

@@ -56,6 +56,8 @@ fn mirOpFor(op: ir.Op) ?mir.Op {
         .lshr => .lshr,
         .ashr => .ashr,
         .popcount => .popcount,
+        .ctz => .ctz,
+        .clz => .clz,
         .byteswap => .byteswap,
         .udiv_safe => .udiv_safe,
         .sdiv_safe => .sdiv_safe,
