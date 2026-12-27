@@ -16,16 +16,11 @@ const Successors = struct {
 const Interference = struct {
     arena: std.mem.Allocator,
     candidate: []const bool,
-    pairs: std.AutoHashMapUnmanaged(u64, void) = .empty,
-    // NOTE: keyed per root, so an entry may name a register that has since been merged.
+    // NOTE: keyed per root, so an entry may repeat, or name a register that has since been merged.
     neighbors: []std.ArrayList(mir.VReg),
 
     fn add(self: *Interference, a: mir.VReg, b: mir.VReg) !void {
         if (a == b or !self.candidate[a] or !self.candidate[b]) return;
-
-        const key = @as(u64, @min(a, b)) << 32 | @max(a, b);
-        const found = try self.pairs.getOrPut(self.arena, key);
-        if (found.found_existing) return;
 
         try self.neighbors[a].append(self.arena, b);
         try self.neighbors[b].append(self.arena, a);
