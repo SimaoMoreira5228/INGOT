@@ -258,6 +258,7 @@ pub fn environmentDigest(
     hashBool(&hasher, options.hardening.stack_clash);
     hashBool(&hasher, options.hardening.init_locals_zero);
     hashBool(&hasher, options.hardening.clear_call_clobbered);
+    hashBool(&hasher, options.hardening.keep_frame_pointer);
     hashString(&hasher, @tagName(options.hardening.runtime));
     var digest: Digest = undefined;
     hasher.final(&digest);

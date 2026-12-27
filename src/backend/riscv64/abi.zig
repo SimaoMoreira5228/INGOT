@@ -90,6 +90,18 @@ pub fn preservedHasGpr(preserved: []const Preserved, reg: Reg) bool {
     return false;
 }
 
+pub fn withoutGpr(arena: std.mem.Allocator, preserved: []const Preserved, reg: Reg) ![]const Preserved {
+    if (!preservedHasGpr(preserved, reg)) return preserved;
+    const result = try arena.alloc(Preserved, preserved.len - 1);
+    var count: usize = 0;
+    for (preserved) |item| {
+        if (item == .gpr and item.gpr == reg) continue;
+        result[count] = item;
+        count += 1;
+    }
+    return result;
+}
+
 pub fn preservedHasFpr(preserved: []const Preserved, fpr: FReg) bool {
     for (preserved) |item| {
         switch (item) {

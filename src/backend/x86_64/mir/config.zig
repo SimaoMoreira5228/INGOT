@@ -33,6 +33,20 @@ pub const leaf_gpr_pool = [_]u8{
     @backingInt(encode.Reg.r15),
 };
 
+pub const gpr_pool_without_rbp = withoutRbp(&gpr_pool);
+pub const leaf_gpr_pool_without_rbp = withoutRbp(&leaf_gpr_pool);
+
+fn withoutRbp(comptime pool: []const u8) [pool.len - 1]u8 {
+    var result: [pool.len - 1]u8 = undefined;
+    var count: usize = 0;
+    for (pool) |id| {
+        if (id == @backingInt(encode.Reg.rbp)) continue;
+        result[count] = id;
+        count += 1;
+    }
+    return result;
+}
+
 pub const fpr_pool = [_]u8{ 8, 9, 10, 11, 12, 13, 14, 15 };
 
 pub const callee_gprs = [_]u8{

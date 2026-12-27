@@ -34,6 +34,7 @@ pub const HardeningOptions = struct {
     stack_clash: bool = true,
     init_locals_zero: bool = false,
     clear_call_clobbered: bool = false,
+    keep_frame_pointer: bool = false,
     runtime: RuntimeAbi = RuntimeAbi.native,
 
     pub fn signedPrologueBytes(self: HardeningOptions) u32 {
@@ -55,6 +56,10 @@ pub const HardeningOptions = struct {
         }
         if (std.mem.eql(u8, arg, "--init-locals=zero")) {
             self.init_locals_zero = true;
+            return true;
+        }
+        if (std.mem.eql(u8, arg, "--keep-frame-pointer")) {
+            self.keep_frame_pointer = true;
             return true;
         }
         if (std.mem.eql(u8, arg, "--clear-call-clobbered")) {

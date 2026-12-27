@@ -1,6 +1,7 @@
 test {
     _ = @import("tests/integration/aarch64_e2e_test.zig");
     _ = @import("tests/integration/differential_test.zig");
+    _ = @import("tests/integration/frame_pointer_test.zig");
     _ = @import("tests/integration/integration_test.zig");
     _ = @import("tests/integration/qbe_test.zig");
     _ = @import("tests/integration/qbe_data_test.zig");

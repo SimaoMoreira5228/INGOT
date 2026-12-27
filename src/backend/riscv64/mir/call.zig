@@ -7,6 +7,7 @@ const encode = @import("riscv64_gen");
 const mir_config = @import("config.zig");
 const mir_isel = @import("isel.zig");
 const codegen = @import("codegen.zig");
+const frame_link = @import("frame_link.zig");
 const abi = @import("../abi.zig");
 
 const R = encode.Regs;
@@ -19,6 +20,7 @@ fn resolveCallConvention(ctx: anytype, cc: ir.CallingConvention) !?abi.Conventio
                 error.OutOfMemory => return error.OutOfMemory,
                 else => return error.Unsupported,
             };
+            try frame_link.checkConvention(&conv, ctx.hardening.keep_frame_pointer, ctx.dynamic);
             return conv;
         },
         else => return error.Unsupported,
@@ -119,6 +121,7 @@ fn emitCustomCall(ctx: anytype, inst: mir.Inst, target_conv: *const abi.Conventi
     try validateCallArgsMir(ctx, inst.operands, target_conv.args, target_conv.fp_args);
     var excluded = @as([32]bool, @splat(false));
     for (target_conv.args) |reg| excluded[reg] = true;
+    if (ctx.hardening.keep_frame_pointer and ctx.dynamic) excluded[frame_link.dynamic_base] = true;
     const scratch = abi.pickScratch(&excluded, &.{}, null) orelse return error.Unsupported;
 
     var int_index: usize = 0;
@@ -151,6 +154,7 @@ fn emitCustomCall(ctx: anytype, inst: mir.Inst, target_conv: *const abi.Conventi
     }
 
     try ctx.stackmap.record(ctx.enc.len());
+    try frame_link.restoreDynamicBase(ctx, target_conv);
     if (inst.ty.kind == .void) return;
     const dst = inst.dst orelse return error.MissingSlot;
     const loc = try abi.returnLocationForMir(target_conv, inst.ty);
@@ -250,11 +254,16 @@ fn emitTailCall(ctx: anytype, inst: mir.Inst) !void {
     if (indirect_reg) |reg| frame_excluded[reg] = true;
     const frame_scratch = abi.pickScratch(&frame_excluded, &.{}, null) orelse return error.Unsupported;
     if (ctx.realignment() != null or ctx.dynamic) {
-        try ctx.emitMoveGpr(R.sp, R.s0);
+        try frame_link.returnToSaveArea(ctx, frame_scratch);
         try ctx.loadSavedRegsWithScratch(frame_scratch);
     }
     try ctx.loadSlotGprUsing(R.ra, ctx.ra_disp, frame_scratch);
     try ctx.loadSlotGprUsing(R.s0, ctx.s0_disp, frame_scratch);
+    // NOTE: restored last, since the loads above are relative to it.
+    if (ctx.hardening.keep_frame_pointer and ctx.dynamic) {
+        const disp = ctx.callee_gpr_disp[ctx.callee_gpr_disp.len - 1];
+        try ctx.loadSlotGprUsing(frame_link.dynamic_base, disp, frame_scratch);
+    }
     try ctx.adjustSpWithScratch(@intCast(ctx.total_frame), frame_scratch);
 
     switch (target) {

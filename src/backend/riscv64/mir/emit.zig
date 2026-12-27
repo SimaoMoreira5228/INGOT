@@ -97,8 +97,8 @@ pub const Emitter = struct {
     jump_targets: []const u32 = &.{},
     func_cc: ir.CallingConvention = .c,
     custom: ?abi.Convention = null,
-    // NOTE: what the frame is addressed from: `sp`, or `s0` once the prologue of a function that moves `sp` has
-    // copied it there, as it does in every function.
+    // NOTE: what the frame is addressed from: `sp`, or a copy of it once the prologue of a function that moves
+    // `sp` has made one.
     base: encode.Reg = R.sp,
     dynamic: bool = false,
     module: *ir.Module = undefined,

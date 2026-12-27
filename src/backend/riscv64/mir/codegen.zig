@@ -26,6 +26,7 @@ const runtime_stackmap = @import("../../../runtime/stackmap.zig");
 const arg_places = @import("../../../mir/arg_places.zig");
 const mir_call = @import("call.zig");
 const mir_varargs = @import("varargs.zig");
+const frame_link = @import("frame_link.zig");
 const ir_escape = @import("../../../ir/escape.zig");
 const mir_stackmap = @import("../../../mir/stackmap.zig");
 const hardening_emit = @import("../hardening.zig");
@@ -208,8 +209,8 @@ fn emitFramePrologue(self: *Emitter) Error!void {
     }
     try self.storeSlotGprUsing(R.ra, self.ra_disp, self.prologue_scratch);
     try self.storeSlotGprUsing(R.s0, self.s0_disp, self.prologue_scratch);
-    try self.emitMoveGpr(R.s0, R.sp);
-    if (self.dynamic) self.base = R.s0;
+    try frame_link.setFramePointer(self);
+    if (self.dynamic and !self.hardening.keep_frame_pointer) self.base = R.s0;
 
     for (mir_config.callee_gprs, 0..) |id, i| {
         if (!self.alloc.callee_used[i]) continue;
@@ -222,10 +223,14 @@ fn emitFramePrologue(self: *Emitter) Error!void {
         try self.storeSlotFprUsing(fpr, self.callee_fpr_disp[i], 64, self.prologue_scratch);
     }
     try self.storeSavedRegsWithScratch(self.prologue_scratch);
+    if (self.dynamic and self.hardening.keep_frame_pointer) {
+        try self.emitMoveGpr(frame_link.dynamic_base, R.sp);
+        self.base = frame_link.dynamic_base;
+    }
 }
 
-// NOTE: the registers are saved at fixed distances from `s0`, the entry `sp` after the first allocation.
-// The aligned frame the body uses goes below it, with one more slot that the unwind entry reads `s0` from.
+// NOTE: the registers are saved at fixed distances from where the first allocation leaves `sp`. The aligned
+// frame the body uses goes below it, with one more slot that the unwind entry reads `s0` from.
 fn realignFrame(self: *Emitter) Error!void {
     const alignment = self.realignment() orelse return;
     const bytes = self.total_frame + anchor_size;
@@ -247,7 +252,7 @@ fn emitPrologue(self: *Emitter) Error!void {
 }
 
 fn emitFrameEpilogue(self: *Emitter) Error!void {
-    if (self.realignment() != null or self.dynamic) try self.emitMoveGpr(R.sp, R.s0);
+    if (self.realignment() != null or self.dynamic) try frame_link.returnToSaveArea(self, self.epilogue_scratch);
     // NOTE: `s0` is among the registers restored here, so they are read relative to `sp`.
     const base = self.base;
     defer self.base = base;
@@ -495,17 +500,19 @@ pub fn compileFunction(
     }
     const custom_ptr: ?*const abi.Convention = if (custom_conv) |*conv| conv else null;
     try abi.validateFunctionSignature(func, custom_ptr);
+    if (custom_ptr) |conv| try frame_link.checkConvention(conv, hardening.keep_frame_pointer, false);
     const slot_mode = abi.needsSlotMode(func);
     const obligations: []const abi.Preserved = if (custom_ptr) |conv|
         conv.preserved
     else
         try abi.cPreserved(arena);
-    const saved_regs: []const abi.Preserved = if (custom_ptr != null)
+    var saved_regs: []const abi.Preserved = if (custom_ptr != null)
         obligations
     else if (abi.functionHasCustomNonTailCall(func))
         obligations
     else
         &.{};
+    if (hardening.keep_frame_pointer) saved_regs = try abi.withoutGpr(arena, saved_regs, R.s0);
 
     var prologue_scratch: encode.Reg = R.t0;
     var spill_scratch: encode.Reg = R.t0;
@@ -546,12 +553,22 @@ pub fn compileFunction(
         @memset(forced, true);
         break :blk forced;
     } else stackmap_pre.forced;
-    const alloc = try regalloc.allocateWithOptions(
+    const dynamic = mir_func.hasDynamicFrame();
+    const reserves_base = dynamic and hardening.keep_frame_pointer;
+    var registers = target_config.*;
+    if (reserves_base) registers = registers.withoutLastCalleeGpr();
+    var alloc = try regalloc.allocateWithOptions(
         arena,
         mir_func,
-        target_config,
+        &registers,
         .{ .opt_level = opt_level, .force_slots = forced_slots },
     );
+    if (reserves_base) {
+        const used = try arena.alloc(bool, target_config.callee_gprs.len);
+        @memcpy(used[0..alloc.callee_used.len], alloc.callee_used);
+        used[used.len - 1] = true;
+        alloc.callee_used = used;
+    }
 
     var max_params: usize = 0;
     for (mir_func.blocks) |block| {
@@ -591,10 +608,9 @@ pub fn compileFunction(
     @memset(callee_fpr_disp, no_disp);
     var cursor: u64 = frame.frame_size;
     cursor = alignUp(cursor, 8);
-    const ra_disp: i32 = @intCast(cursor);
-    cursor += 8;
-    const s0_disp: i32 = @intCast(cursor);
-    cursor += 8;
+    var ra_disp: i32 = @intCast(cursor);
+    var s0_disp: i32 = @intCast(cursor + 8);
+    if (!hardening.keep_frame_pointer) cursor += frame_link.link_bytes;
     for (alloc.callee_used, 0..) |used, i| {
         if (!used) continue;
         cursor = alignUp(cursor, 8);
@@ -617,14 +633,19 @@ pub fn compileFunction(
         @max(@as(u64, 16), @as(u64, conv.stack_align))
     else
         16;
+    if (hardening.keep_frame_pointer) cursor = alignUp(cursor, 8) + frame_link.link_bytes;
     const total_frame = alignUp(cursor, frame_align);
     if (total_frame > ct.max_frame_size) return error.OutputTooLarge;
+    if (hardening.keep_frame_pointer) {
+        ra_disp = @intCast(total_frame - 8);
+        s0_disp = @intCast(total_frame - 16);
+    }
 
     const realigned = custom_conv != null and custom_conv.?.stack_align > 16;
-    const dynamic = mir_func.hasDynamicFrame();
     if (dynamic and (custom_conv != null or mir_func.gc_strategy != null)) return error.Unsupported;
     if (realigned and custom_conv.?.stack_align > max_realignment) return error.Unsupported;
-    const plan: shrink.Plan = if (arg_places.hasStackParams(mir_func, target_config) or mir_func.variadic or realigned or dynamic)
+    const full_frame = arg_places.hasStackParams(mir_func, target_config) or mir_func.variadic or realigned or dynamic;
+    const plan: shrink.Plan = if (full_frame or hardening.keep_frame_pointer)
         .{}
     else
         try shrink.analyze(arena, mir_func, &alloc, &frame, target_config);
@@ -729,9 +750,10 @@ pub fn compileFunction(
     );
     if (realigned) {
         unwind.anchor_slot = @intCast(total_frame);
-        unwind.anchor_bias = @intCast(total_frame + self.va_save_bytes);
+        const below_entry: u64 = if (hardening.keep_frame_pointer) 0 else total_frame;
+        unwind.anchor_bias = @intCast(below_entry + self.va_save_bytes);
     }
-    if (dynamic) unwind.cfa_register = R.s0;
+    if (dynamic) unwind.cfa_register = if (hardening.keep_frame_pointer) frame_link.dynamic_base else R.s0;
     // NOTE: locations are relative to the entry `sp`, which a realigned frame has no fixed distance to.
     if (recorder.locations) |locations| if (!realigned) {
         locations.* = .{

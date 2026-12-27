@@ -5,6 +5,7 @@ const encode = @import("x86_64_gen");
 const mir_x87 = @import("x87.zig");
 const mir_config = @import("config.zig");
 const mir_isel = @import("isel.zig");
+const frame_emit = @import("frame_emit.zig");
 const hardening = @import("../hardening.zig");
 
 const AddrOperand = encode.AddrMode;
@@ -213,11 +214,7 @@ fn validateStore(ty: mir.MirType, bits: u16) !void {
 // NOTE: the first argument passed on the stack sits above the frame, the saved registers and the return address.
 pub fn emitVaArea(ctx: anytype, inst: mir.Inst) !void {
     const dst = inst.dst orelse return error.MissingSlot;
-    var pushed: usize = 0;
-    for (ctx.alloc.callee_used) |used| {
-        if (used) pushed += 1;
-    }
-    const disp: i32 = @intCast(ctx.frame.frame_size + (pushed + 1) * 8);
+    const disp: i32 = @intCast(ctx.frame.frame_size + try frame_emit.savedBytes(ctx) + 8);
     try encode.encode_LEA64rm(ctx.enc, .rax, .{ .base = ctx.base, .disp = disp });
     try ctx.storeRaw(dst, .rax);
 }

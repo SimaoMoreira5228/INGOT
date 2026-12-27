@@ -13,27 +13,29 @@ pub fn buildMirUnwind(
     alloc: *const regalloc.Alloc,
     frame_size: u32,
     prologue_end: usize,
+    linked: bool,
     realigned: bool,
 ) ct.Error!ct.UnwindInfo {
     var unwind: ct.UnwindInfo = .{};
-    var callee_count: u32 = @intFromBool(realigned);
+    var callee_count: u32 = @intFromBool(linked);
     for (alloc.callee_used, mir_config.callee_gprs) |used, id| {
-        if (used and !(realigned and try mir_config.regFromId(id) == .rbp)) callee_count += 1;
+        if (used and !(linked and try mir_config.regFromId(id) == .rbp)) callee_count += 1;
     }
     unwind.cfa_offset = 8 + 8 * callee_count + frame_size;
     if (prologue_end > std.math.maxInt(u32)) return error.OutputTooLarge;
     unwind.prologue_end = @intCast(prologue_end);
 
     var push_index: u32 = 0;
-    if (realigned) {
+    if (linked) {
         push_index = 1;
         try unwind.addSavedReg(dwarfReg(.rbp), 16);
-        unwind.anchor_slot = frame_size;
+        unwind.saved_regs[unwind.saved_count - 1].pushed = true;
     }
+    if (realigned) unwind.anchor_slot = frame_size;
     for (mir_config.callee_gprs, 0..) |id, i| {
         if (!alloc.callee_used[i]) continue;
         const reg = try mir_config.regFromId(id);
-        if (realigned and reg == .rbp) continue;
+        if (linked and reg == .rbp) continue;
         push_index += 1;
         try unwind.addSavedReg(dwarfReg(reg), @intCast(8 * (push_index + 1)));
         unwind.saved_regs[unwind.saved_count - 1].pushed = true;

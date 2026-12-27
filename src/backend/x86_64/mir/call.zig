@@ -274,11 +274,7 @@ fn storeStackArgument(ctx: anytype, vreg: mir.VReg, index: usize) !void {
 }
 
 fn loadStackParam(ctx: anytype, vreg: mir.VReg, index: usize) !void {
-    var pushed: usize = 0;
-    for (ctx.alloc.callee_used) |used| {
-        if (used) pushed += 1;
-    }
-    const above_frame = (pushed + 1 + index) * arg_places.stack_slot_size;
+    const above_frame = try frame_emit.savedBytes(ctx) + (1 + index) * arg_places.stack_slot_size;
     const address = encode.AddrMode{ .base = ctx.base, .disp = @intCast(ctx.frame.frame_size + above_frame) };
     const ty = ctx.func.vregs[vreg].ty;
     if (ty.isWide()) {

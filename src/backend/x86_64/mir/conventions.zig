@@ -262,13 +262,10 @@ pub fn restoreSaved(ctx: anytype) !void {
 
 // NOTE: register parameters are stored first, since copying a stack one goes through `rax`.
 fn storeStackParams(ctx: anytype, first: usize) !void {
-    var pushed: usize = 0;
-    for (ctx.alloc.callee_used) |used| {
-        if (used) pushed += 1;
-    }
     if (ctx.func.params.len <= first) return;
+    const saved_bytes = try frame_emit.savedBytes(ctx);
     for (ctx.func.params[first..], first..) |vreg, index| {
-        const above_frame = (pushed + 1 + index) * arg_places.stack_slot_size;
+        const above_frame = saved_bytes + (1 + index) * arg_places.stack_slot_size;
         const incoming = encode.AddrMode{ .base = ctx.base, .disp = @intCast(ctx.frame.frame_size + above_frame) };
         try encode.encode_MOV64rm(ctx.enc, .rax, incoming);
         try encode.encode_MOV64mr(ctx.enc, .rax, .{ .base = ctx.base, .disp = try ctx.valueDisp(vreg) });

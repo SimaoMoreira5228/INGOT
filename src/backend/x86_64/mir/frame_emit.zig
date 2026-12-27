@@ -29,11 +29,15 @@ pub fn prepareTailCall(ctx: anytype) !void {
     }
 }
 
-// NOTE: a realigned frame holds the entry `sp` in `rbp`, so `rbp` is pushed first and apart from the rest.
+pub fn linksFrame(ctx: anytype) bool {
+    return ctx.hardening.keep_frame_pointer or ctx.conventions.realignment() != null;
+}
+
+// NOTE: a linked frame pushes `rbp` first and apart from the rest, so that it holds the entry `sp`.
 fn pushedRegister(ctx: anytype, index: usize) !?encode.Reg {
     if (!ctx.alloc.callee_used[index]) return null;
     const reg = try mir_config.regFromId(mir_config.callee_gprs[index]);
-    if (reg == .rbp and ctx.conventions.realignment() != null) return null;
+    if (reg == .rbp and linksFrame(ctx)) return null;
     return reg;
 }
 
@@ -45,9 +49,15 @@ pub fn pushedBytes(ctx: anytype) !u32 {
     return bytes;
 }
 
+pub fn savedBytes(ctx: anytype) !u32 {
+    const link_bytes: u32 = if (linksFrame(ctx)) 8 else 0;
+    return link_bytes + try pushedBytes(ctx);
+}
+
 pub fn emitFramePrologue(ctx: anytype) !void {
-    if (ctx.conventions.realignment() != null) {
+    if (linksFrame(ctx)) {
         try encode.encode_PUSH64r(ctx.enc, .rbp);
+        ctx.marks.save(ctx.enc.len());
         try encode.encode_MOV64rr(ctx.enc, .rbp, .rsp);
     }
     for (0..mir_config.callee_gprs.len) |index| {
@@ -68,8 +78,12 @@ pub fn realignFrame(ctx: anytype) !void {
 }
 
 fn returnToSaveArea(ctx: anytype) !void {
-    try encode.encode_MOV64rm(ctx.enc, .rbp, .{ .base = .rsp, .disp = @intCast(ctx.frame.frame_size) });
     const below = try pushedBytes(ctx) + ctx.frame.frame_size;
+    if (ctx.hardening.keep_frame_pointer) {
+        try encode.encode_LEA64rm(ctx.enc, .rsp, .{ .base = .rbp, .disp = -@as(i32, @intCast(below)) });
+        return;
+    }
+    try encode.encode_MOV64rm(ctx.enc, .rbp, .{ .base = .rsp, .disp = @intCast(ctx.frame.frame_size) });
     try encode.encode_SUB64ri32(ctx.enc, .rbp, @bitCast(below));
     try encode.encode_MOV64rr(ctx.enc, .rsp, .rbp);
 }
@@ -156,7 +170,7 @@ pub fn emitEpilogue(ctx: anytype) !void {
         const reg = (try pushedRegister(ctx, i)) orelse continue;
         try encode.encode_POP64r(ctx.enc, reg);
     }
-    if (ctx.conventions.realignment() != null) try encode.encode_POP64r(ctx.enc, .rbp);
+    if (linksFrame(ctx)) try encode.encode_POP64r(ctx.enc, .rbp);
 }
 
 pub fn emitRet(ctx: anytype, inst: mir.Inst) !void {

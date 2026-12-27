@@ -699,6 +699,10 @@ pub fn compileFunction(
     // NOTE: the frame register is the last callee saved one, which such a function keeps for itself.
     const dynamic = mir_func.hasDynamicFrame();
     var registers = target_config.*;
+    if (hardening.keep_frame_pointer) {
+        registers.gpr_pool = &mir_config.gpr_pool_without_rbp;
+        registers.leaf_gpr_pool = &mir_config.leaf_gpr_pool_without_rbp;
+    }
     if (dynamic) {
         if (mir_func.gc_strategy != null or conventions.realignment() != null) return error.Unsupported;
         if (conventions.own != null and !conventions.own.?.positional) return error.Unsupported;
@@ -737,6 +741,13 @@ pub fn compileFunction(
         alloc.callee_used,
         &mir_config.callee_gprs,
     );
+    if (hardening.keep_frame_pointer) {
+        // NOTE: the frame layout counts pushes from `callee_used` to keep calls aligned.
+        for (mir_config.callee_gprs, alloc.callee_used) |id, *used| {
+            if (id == @backingInt(encode.Reg.rbp)) used.* = true;
+        }
+        try conventions_emit.dropFrameRegister(arena, &conventions, .rbp);
+    }
 
     var max_params: usize = 0;
     for (mir_func.blocks) |block| {
@@ -769,7 +780,8 @@ pub fn compileFunction(
     );
     const use_counts = try mir_analysis.computeUseCounts(arena, mir_func);
     const stack_params = arg_places.hasStackParams(mir_func, target_config);
-    const plan: shrink.Plan = if (conventions.needsFullFrame() or stack_params or mir_func.variadic or dynamic)
+    const full_frame = conventions.needsFullFrame() or stack_params or mir_func.variadic or dynamic;
+    const plan: shrink.Plan = if (full_frame or hardening.keep_frame_pointer)
         .{}
     else
         try shrink.analyze(arena, mir_func, &alloc, &frame, target_config);
@@ -820,13 +832,14 @@ pub fn compileFunction(
     const size = end - start;
     if (size > std.math.maxInt(u32)) return error.OutputTooLarge;
     const realigned = conventions.realignment() != null;
-    var unwind = try unwind_mod.buildMirUnwind(&alloc, frame.frame_size, self.prologue_end, realigned);
+    const linked = frame_emit.linksFrame(&self);
+    var unwind = try unwind_mod.buildMirUnwind(&alloc, frame.frame_size, self.prologue_end, linked, realigned);
     if (dynamic) {
         unwind.cfa_register = unwind_mod.dwarfReg(frame_register);
         unwind.cfa_register_end = @intCast(self.marks.cfa_register_end - start);
     }
     for (conventions.saved, 0..) |item, index| {
-        if (realigned and item == .gpr and item.gpr == .rbp) continue;
+        if (linked and item == .gpr and item.gpr == .rbp) continue;
         const slot: u32 = @intCast(frame.save_disp + @as(i32, @intCast(index * conventions_emit.save_slot_size)));
         try unwind_mod.addPreserved(&unwind, item, @intCast(unwind.cfa_offset - slot));
     }
