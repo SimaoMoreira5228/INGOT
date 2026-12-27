@@ -22,8 +22,10 @@ pub const marker_prefix = plan.marker_prefix;
 const max_unroll_attempts: usize = 64;
 const small_loop_instructions: usize = 48;
 const merge_instruction_limit: usize = 12;
-const small_factor: usize = 32;
+const small_factor: usize = 8;
 const large_factor: usize = 2;
+// NOTE: a loop known to run this few times is left to full unrolling and idiom recognition.
+const short_distance: u64 = 32;
 
 pub fn runtimeUnrollLoops(temp: std.mem.Allocator, func: *Function) !bool {
     if (func.entry == null) return false;
@@ -68,6 +70,22 @@ fn runtimeUnrollOnce(temp: std.mem.Allocator, func: *Function) !bool {
     return false;
 }
 
+fn lowBits(bytes: []const u8) u64 {
+    var bits: u64 = 0;
+    for (bytes[0..@min(bytes.len, 8)], 0..) |byte, i| bits |= @as(u64, byte) << @intCast(i * 8);
+    return bits;
+}
+
+// NOTE: whether the counter starts and stops at constants that are close together, whichever way it runs.
+fn isShort(canon: plan.Canonical) bool {
+    if (canon.iv_index >= canon.outside_edge.args.len) return false;
+    const start_value = canon.outside_edge.args[canon.iv_index] orelse return false;
+    const start = unroll.constBytes(start_value) orelse return false;
+    const bound = unroll.constBytes(canon.bound) orelse return false;
+    const distance = lowBits(bound) -% lowBits(start);
+    return @min(distance, 0 -% distance) <= short_distance;
+}
+
 fn tryRuntimeUnroll(
     temp: std.mem.Allocator,
     func: *Function,
@@ -78,6 +96,7 @@ fn tryRuntimeUnroll(
 ) !bool {
     const canon = plan.analyzeCanonical(func, loop, loops, dom, blocks_by_id) orelse return false;
     const header = canon.header;
+    if (isShort(canon)) return false;
     const factor = if (canon.instruction_count <= small_loop_instructions) small_factor else large_factor;
     const old_value_count: usize = @intCast(func.next_value_id);
     const block_count = blocks_by_id.len;
