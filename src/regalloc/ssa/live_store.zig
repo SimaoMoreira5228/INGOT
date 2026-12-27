@@ -45,7 +45,6 @@ pub const Bits = struct {
         index: usize = 0,
         current: u64 = 0,
 
-        // NOTE: the set bits in ascending order.
         pub fn next(self: *Iterator) ?usize {
             while (self.current == 0) {
                 if (self.index == self.words.len) return null;

@@ -49,7 +49,6 @@ pub fn wordPart(layout: *const Layout, word: u32) Part {
     return .{ .offset = offset, .bytes = @min(8, layout.size - offset), .is_float = false };
 }
 
-// NOTE: the psABI classes of one eightbyte. `x87up` is the upper half of an `x87` value.
 const Class = enum {
     none,
     integer,
@@ -68,7 +67,6 @@ fn merge(a: Class, b: Class) Class {
     return .sse;
 }
 
-// NOTE: null means the whole struct goes to memory.
 fn systemVClasses(layout: *const Layout) ?[2]Class {
     if (layout.size > 16) return null;
 
@@ -92,14 +90,13 @@ fn systemVClasses(layout: *const Layout) ?[2]Class {
     return classes;
 }
 
-// NOTE: a struct that is one `x87` value is passed in memory but returned in `st0`.
+// NOTE: a struct of one `x87` value is passed in memory but returned in `st0`.
 pub fn returnsInX87(arch: ir.TargetArch, layout: *const Layout) bool {
     if (arch != .x86_64) return false;
     const classes = systemVClasses(layout) orelse return false;
     return classes[0] == .x87;
 }
 
-// NOTE: null also for an `x87` struct, which takes no argument registers.
 pub fn systemVParts(layout: *const Layout) ?Parts {
     const classes = systemVClasses(layout) orelse return null;
     if (classes[0] == .x87) return null;
@@ -137,7 +134,7 @@ pub fn homogeneousFloats(layout: *const Layout) ?Parts {
     return parts;
 }
 
-// NOTE: LP64D gives floating registers to one float, two floats, or one float beside one integer.
+// NOTE: LP64D uses float registers for one float, two floats, or one float beside one integer.
 fn riscvFloatParts(layout: *const Layout) ?Parts {
     if (layout.fields.len > 2) return null;
 
@@ -167,7 +164,6 @@ pub const Registers = struct {
     }
 
     pub fn scalar(self: *Registers, ty: *const Type) ir.ArgPlace {
-        // NOTE: always on the stack, in two slots aligned to 16 bytes.
         if (ty.isX87()) {
             self.stack = std.mem.alignForward(usize, self.stack, 2) + 2;
             return .stack;
@@ -220,7 +216,7 @@ pub const Registers = struct {
         return .{ .parts = parts };
     }
 
-    // NOTE: a struct goes entirely in registers or entirely in memory, and in memory it uses none.
+    // NOTE: a struct goes entirely in registers or entirely in memory, using no registers.
     fn takeSystemV(self: *Registers, layout: *const Layout) Passing {
         const parts = systemVParts(layout) orelse return .memory;
         return if (self.fits(parts)) self.claim(parts) else .memory;
@@ -272,7 +268,6 @@ pub const Registers = struct {
     }
 };
 
-// NOTE: null means the result is written through a pointer the caller provides.
 pub fn resultParts(arch: ir.TargetArch, layout: *const Layout) ?Parts {
     var registers = Registers{ .arch = arch };
     return switch (registers.take(layout, true)) {

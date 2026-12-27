@@ -47,7 +47,6 @@ const Resolver = struct {
         }
     }
 
-    // NOTE: marks what the roots reach, from every function `droppable` does not allow to go.
     fn run(self: *Resolver, comptime droppable: fn (*const Function) bool) !void {
         const module = self.module;
         for (module.functions.items) |func| {
@@ -92,7 +91,7 @@ fn isUnneededLocal(func: *const Function) bool {
     return func.linkage == .local and !func.used;
 }
 
-// NOTE: a module with bodies still to come is left alone, since they may refer to anything.
+// NOTE: bodies still to come may refer to anything.
 pub fn removeUnreferenced(gpa: std.mem.Allocator, module: *Module) std.mem.Allocator.Error!void {
     for (module.functions.items) |func| {
         if (func.lazy) return;

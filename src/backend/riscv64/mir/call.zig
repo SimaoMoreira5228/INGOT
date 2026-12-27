@@ -214,7 +214,7 @@ fn emitTailCall(ctx: anytype, inst: mir.Inst) !void {
     collectPreservedGprs(ctx.obligations, &obligation_gprs);
 
     const restore_scratch = abi.pickScratch(&obligation_gprs, &.{}, null) orelse return error.Unsupported;
-    // NOTE: a realigned frame reads its arguments first, since restoring needs `sp` moved off the working frame.
+    // NOTE: a realigned frame reads arguments first, since restoring moves `sp` off the working frame.
     if (ctx.realignment() == null) try ctx.loadSavedRegsWithScratch(restore_scratch);
 
     var arg_excluded = obligation_gprs;
@@ -314,7 +314,7 @@ pub fn emitCall(ctx: anytype, inst: mir.Inst) !void {
         const place = stack_pass.next(ctx.func.vregs[arg].ty.kind == .float, arg_places.markOf(inst.arg_places, i));
         if (place != .stack) continue;
         try ctx.loadRaw(arg, R.t0);
-        // NOTE: the argument is read from the frame, then written relative to `sp` itself.
+        // NOTE: read from the frame before writing relative to `sp`.
         const base = ctx.base;
         ctx.base = R.sp;
         defer ctx.base = base;

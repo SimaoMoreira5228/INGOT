@@ -132,7 +132,7 @@ const Parser = struct {
     }
 };
 
-// NOTE: `thread $name` marks a use of a per-thread symbol, which may be defined in another file.
+// NOTE: `thread $name` may name a per-thread symbol defined in another file.
 fn parseThreadData(p: *Parser, alloc: std.mem.Allocator, exported: bool, data: *std.ArrayList(Data)) Error!void {
     try p.expectKeyword("data");
     try parseData(p, alloc, exported, data);

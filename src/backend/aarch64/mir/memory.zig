@@ -79,7 +79,7 @@ fn storeName(buf: []u8, ty: mir.MirType, bits: u16) ![]const u8 {
     return mir_isel.patternName(buf, "store", kind, name_bits);
 }
 
-// NOTE: in a register add, number 31 names the zero register, so the stack pointer is copied out first.
+// NOTE: in a register add, number 31 is the zero register, so `sp` is copied out first.
 fn emitStackAddress(ctx: anytype, dst: encode.Reg, offset: u64) !void {
     if (offset <= 4095) {
         try encode.encode_ADD64ri(ctx.enc, dst, ctx.base, @intCast(offset));
@@ -247,8 +247,7 @@ pub fn emitGotLoad(ctx: anytype, reg: encode.Reg, symbol: []const u8) !void {
     try encode.encode_LDR64rt(ctx.enc, reg, reg, 0);
 }
 
-// NOTE: the descriptor sequence must use `x0` and `x1` and calls a resolver, so `x0`, `x1` and `x30` are
-// saved around it instead of being modelled as clobbered.
+// NOTE: the TLS descriptor call uses `x0`, `x1` and `x30`, saved here instead of modelled as clobbers.
 fn emitDescribedThreadLocalAddr(ctx: anytype, dst: mir.VReg, symbol: []const u8) !void {
     try encode.encode_SUB64ri(ctx.enc, R.sp, R.sp, 32);
     try encode.encode_STR64rt(ctx.enc, R.x0, R.sp, 0);
@@ -316,7 +315,6 @@ pub fn emitGlobalAddr(ctx: anytype, inst: mir.Inst) !void {
     }
 }
 
-// NOTE: the size in bytes, rounded up to a multiple of 16, which keeps `sp` aligned.
 fn emitDynamicSize(ctx: anytype, inst: mir.Inst, element: u64) !void {
     try ctx.loadRaw(inst.operands[0], R.x16);
     if (element != 1) {
@@ -328,8 +326,7 @@ fn emitDynamicSize(ctx: anytype, inst: mir.Inst, element: u64) !void {
     try encode.encode_AND64rr(ctx.enc, R.x16, R.x16, R.x17);
 }
 
-// NOTE: the new block starts above the room for outgoing arguments, which moves down with `sp`. Each page is
-// touched on the way, so that the guard page cannot be jumped over.
+// SECURITY: each page is touched on the way, so that the guard page cannot be jumped over.
 pub fn emitDynamicAlloca(ctx: anytype, inst: mir.Inst) !void {
     const dst = inst.dst orelse return error.MissingSlot;
     const info = switch (inst.extra) {

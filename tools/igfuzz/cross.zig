@@ -75,13 +75,11 @@ pub const Cross = struct {
         };
     }
 
-    // NOTE: the interpreter is the reference, and the mismatch line matches the one `ingot diff` prints.
     pub fn diff(self: Cross, text: []const u8, level: u8) !Outcome {
         var arena_state = std.heap.ArenaAllocator.init(self.gpa);
         defer arena_state.deinit();
         const arena = arena_state.allocator();
 
-        // NOTE: C already owns the name `main`.
         const renamed = try std.mem.replaceOwned(u8, arena, text, "@main(", "@" ++ entry_symbol ++ "(");
         try self.dir.writeFile(self.io, .{ .sub_path = "cross.ig", .data = renamed });
 

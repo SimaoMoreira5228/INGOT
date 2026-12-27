@@ -4,7 +4,6 @@ const edit = @import("../../ir/edit.zig");
 const Cursor = @import("cursor.zig").Cursor;
 
 const frame_alignment = 16;
-// NOTE: rounding an address up costs up to one alignment of extra stack, so larger requests are left alone.
 const max_alignment = 4096;
 
 fn constantCount(alloca: *const ir.Value) ?u64 {
@@ -14,7 +13,7 @@ fn constantCount(alloca: *const ir.Value) ?u64 {
     return ir.intConstToU64(count.extra.int_const);
 }
 
-// NOTE: no backend aligns its frame past 16 bytes, so a stronger request rounds the address up instead.
+// NOTE: no backend aligns its frame past 16 bytes, so stronger requests round the address up.
 pub fn lowerOveraligned(func: *ir.Function) !bool {
     var changed = false;
     for (func.blocks.items) |block| {

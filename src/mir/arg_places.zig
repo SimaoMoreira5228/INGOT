@@ -49,7 +49,6 @@ pub const Assigner = struct {
         return .{ .stack = self.stack_used - 1 };
     }
 
-    // NOTE: a vector takes one vector register, or two slots of the stack aligned to 16 bytes.
     pub fn nextVector(self: *Assigner) Place {
         if (self.float_used < self.float_registers) {
             self.float_used += 1;
@@ -88,7 +87,6 @@ pub fn hasStackParams(func: *const mir.Function, config: *const target.Config) b
     return stackCount(func, func.params, func.param_places, config) > 0;
 }
 
-// NOTE: calls find their stack arguments at the stack pointer, so this area sits at the bottom of the frame.
 pub fn outgoingBytes(func: *const mir.Function, config: *const target.Config) u64 {
     var slots: usize = 0;
     for (func.blocks) |block| {

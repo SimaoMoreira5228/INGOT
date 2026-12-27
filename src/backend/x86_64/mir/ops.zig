@@ -94,7 +94,6 @@ pub fn slotAddr(ctx: anytype, vreg: mir.VReg) !encode.AddrMode {
     return .{ .base = ctx.base, .disp = try ctx.valueDisp(vreg) };
 }
 
-// NOTE: `op` on `dst` with a value in whichever register or stack slot it lives in.
 fn emitBinOpWith(ctx: anytype, op: mir.Op, dst: encode.Reg, src: mir.VReg, bits: u16) !void {
     if (try ctx.gprLocation(src)) |reg| return emitRegBinOp(ctx, op, dst, reg, bits);
     const slot = try slotAddr(ctx, src);
@@ -146,7 +145,6 @@ pub fn imm32Of(value: u64) i32 {
     return @bitCast(@as(u32, @truncate(value)));
 }
 
-// NOTE: whether a copy's value and its source share a stack slot, where it already is.
 fn alreadyThere(ctx: anytype, inst: mir.Inst) !bool {
     const dst = inst.dst orelse return false;
     const src = inst.operands[0];
@@ -379,7 +377,7 @@ fn emitRotate(ctx: anytype, inst: mir.Inst) !void {
     try ctx.storeRaw(dst, .rax);
 }
 
-// NOTE: nothing lives in `rdx` here, so the high half can be taken from it directly.
+// NOTE: nothing lives in `rdx` here, so it may be overwritten.
 fn emitHighProduct(ctx: anytype, inst: mir.Inst) !void {
     const dst = inst.dst orelse return error.MissingSlot;
     try ctx.loadRaw(inst.operands[0], .rax);
@@ -624,7 +622,7 @@ fn emitSelect(ctx: anytype, inst: mir.Inst) !void {
 
     const dreg = try ctx.gprLocation(dst);
     const out = dreg orelse .rax;
-    // NOTE: the condition is tested first, since the moves that follow leave the flags alone.
+    // NOTE: test the condition first; the following moves leave the flags alone.
     const test_reg = (try ctx.gprLocation(cond)) orelse blk: {
         try ctx.loadRaw(cond, .rax);
         break :blk .rax;
@@ -719,7 +717,6 @@ fn emitPtrAdd(ctx: anytype, inst: mir.Inst) !void {
     const breg = try ctx.gprLocation(base);
     const oreg = try ctx.gprLocation(offset);
 
-    // NOTE: the offset stays where it is when it is already a whole register that the sum does not overwrite.
     if (oreg) |index| {
         if (offset_ty.bits == 64 and breg != null and index != .rsp) {
             try emitLea(ctx, 64, out, .{ .base = breg.?, .index = index, .scale = 1, .disp = 0 });
@@ -757,7 +754,7 @@ fn emitCheckBounds(ctx: anytype, inst: mir.Inst) !void {
     try ctx.bindLabel(ok);
 }
 
-// NOTE: a write is prefetched as a read, since `prefetchw` is not part of x86-64.
+// NOTE: `prefetchw` is not part of baseline x86-64.
 fn emitPrefetch(ctx: anytype, inst: mir.Inst) !void {
     const info = switch (inst.extra) {
         .prefetch => |p| p,

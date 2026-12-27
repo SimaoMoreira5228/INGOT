@@ -29,7 +29,6 @@ pub fn foldConstants(temp: std.mem.Allocator, func: *ir.Function) !bool {
     const results = try temp.alloc(?val.Result, func.next_value_id);
     for (results) |*slot| slot.* = null;
 
-    // NOTE: replacements wait in a map, so that the function is walked once however many fold.
     var forwards: Forwards = .empty;
     var changed = false;
     for (func.blocks.items) |block| {

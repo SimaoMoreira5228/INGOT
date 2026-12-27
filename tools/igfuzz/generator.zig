@@ -58,7 +58,6 @@ pub const Val = struct {
     kind: Kind,
 };
 
-// NOTE: kept apart, since a signed subtraction can leave a value that overflows as unsigned.
 const signed_trapping_ops = [_][]const u8{ "add.trap.s", "sub.trap.s", "mul.trap.s" };
 const unsigned_trapping_ops = [_][]const u8{ "add.trap.u", "mul.trap.u" };
 
@@ -191,7 +190,6 @@ pub const Fn = struct {
         return try self.emitConst(kind, randomScalarValue(self.rng, kind), values);
     }
 
-    // NOTE: the optimizer cannot see through a volatile access, so it cannot fold what follows.
     fn emitOpaque(self: *Fn, kind: Kind, values: *std.ArrayList(Val)) !void {
         const constant = try self.emitConst(kind, randomScalarValue(self.rng, kind), null);
         const slot = try self.newName();
@@ -242,7 +240,7 @@ pub const Fn = struct {
         try values.append(self.alloc, .{ .name = name, .kind = kind });
     }
 
-    // NOTE: the operands are masked so that no check can fail, which makes any trap a miscompile.
+    // NOTE: operands are masked so that no check can fail, which makes any trap a miscompile.
     fn emitMasked(self: *Fn, values: *std.ArrayList(Val), mask: u64) !Val {
         const value = try self.pickVal(values, .i64);
         const limit = try self.emitConst(.i64, @intCast(mask), values);
@@ -259,7 +257,6 @@ pub const Fn = struct {
         try values.append(self.alloc, index);
     }
 
-    // NOTE: a run of operations sharing a trap code is what check merging looks for.
     fn emitTrappingArithmetic(self: *Fn, values: *std.ArrayList(Val)) !void {
         var total = try self.emitMasked(values, 0xffff);
         const ops: []const []const u8 = if (self.rng.chance(1, 2)) &signed_trapping_ops else &unsigned_trapping_ops;
@@ -433,8 +430,6 @@ pub const Fn = struct {
     }
 };
 
-// NOTE: a value that never reaches the result hides whatever was wrong with it. Observing every value also
-// demands every bit, which hides bugs that need unread bits, so only half of the functions do it.
 fn mixAll(f: *Fn, values: []const Val, start: []const u8) ![]const u8 {
     if (f.rng.chance(1, 2)) return start;
 
@@ -460,7 +455,6 @@ fn mixAll(f: *Fn, values: []const Val, start: []const u8) ![]const u8 {
     return total;
 }
 
-// NOTE: a call repeats the clause of the definition it names.
 fn chooseClause(rng: *Rng, features: Features) []const u8 {
     return switch (rng.below(if (features.win64) 3 else 2)) {
         0 => "",
@@ -682,9 +676,7 @@ fn generateMain(
 }
 
 pub const Features = struct {
-    // NOTE: the RISC-V backend compiles no vector operations.
     vectors: bool = true,
-    // NOTE: likewise `win64`.
     win64: bool = false,
 };
 
@@ -694,7 +686,6 @@ fn generateText(alloc: Allocator, seed: u64, features: Features) ![]u8 {
     var helpers: std.ArrayList(Helper) = .empty;
     try conventions.write(alloc, &out, &rng);
     var float_helper = Fn{ .alloc = alloc, .out = &out, .rng = &rng };
-    // NOTE: its mixed and numerous parameters reach the positional and stack paths of `win64`.
     const float_clause = if (features.win64 and rng.chance(1, 2)) "win64 " else "";
     try floats.writeHelper(&float_helper, float_clause);
     const helper_count = 1 + rng.below(3);

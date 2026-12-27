@@ -22,7 +22,6 @@ const Type = types.Type;
 pub const Config = struct {
     legal_widths: []const u16 = &.{ 1, 8, 16, 32, 64 },
     homogeneous_float_results: u8 = 2,
-    // NOTE: needed only to lower the preserving conventions.
     arch: ?ir.TargetArch = null,
 };
 
@@ -150,7 +149,7 @@ pub fn legalizeModule(
         if (try switch_lowering.lowerSwitches(func)) changed = true;
         if (try checked.lowerNullChecks(func)) changed = true;
         if (try aligned_alloca.lowerOveraligned(func)) changed = true;
-        // NOTE: register allocation assumes every block can be reached, also at -O0.
+        // NOTE: register allocation assumes every block is reachable, also at -O0.
         if (try dropUnreachableBlocks(gpa, func)) changed = true;
         if (try legalizeFunction(gpa, func, config)) changed = true;
         if (try dropRedundantMasks(gpa, func)) changed = true;
@@ -654,7 +653,7 @@ fn legalizeFunction(
 ) Error!bool {
     if (!functionNeedsLegalization(func, config)) return false;
 
-    // NOTE: a wide value is split before anything reads it.
+    // NOTE: wide values must be split before anything reads them.
     const order = try block_order.definitionsFirst(gpa, func);
     defer gpa.free(order);
     @memcpy(func.blocks.items, order);

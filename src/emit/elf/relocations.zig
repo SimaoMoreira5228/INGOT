@@ -17,7 +17,6 @@ fn writeEntry(table: []u8, index: usize, offset: u64, symbol: u32, kind: u32, ad
     std.mem.writeInt(i64, entry[16..24], addend, .little);
 }
 
-// NOTE: `symbols` holds the symbol of each relocation, in the order of `code.relocs`.
 pub fn writeText(
     table: []u8,
     arch: Arch,
@@ -33,8 +32,7 @@ pub fn writeText(
     }
 }
 
-// NOTE: the address is relative to the field that holds it, so that the table needs no relocating once
-// it is loaded and can stay read-only in a shared object.
+// NOTE: field-relative, so that the table stays read-only in a shared object.
 pub fn writeTraps(table: []u8, arch: Arch, code: *const code_sections.Layout, record_size: usize) void {
     const kind = target.ehFrameRelocType(arch);
     for (code.traps, 0..) |trap, index| {

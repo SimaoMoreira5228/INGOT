@@ -285,8 +285,6 @@ fn matchesIncrement(next: *Value, iv: *Value) bool {
     return false;
 }
 
-// NOTE: two copies of the loop can only both feed later code through the exit block's parameters. That
-// takes an exit reached from the header alone, using nothing but what the header defines.
 fn closable(func: *Function, loop: *const Loop, header: *Block, exit: *Block) bool {
     if (!unroll.hasOutsideUses(func, loop)) return true;
     if (exit.preds.items.len != 1 or exit.preds.items[0].block != header) return false;

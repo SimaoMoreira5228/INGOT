@@ -63,8 +63,7 @@ const scratch_rdx: u32 = 1 << @backingInt(encode.Reg.rdx);
 
 pub const scratch_pool = [_]u8{ @backingInt(encode.Reg.rdx), @backingInt(encode.Reg.rcx) };
 
-// NOTE: which of `scratch_pool` emitting an instruction may destroy. An emitter has to be checked before its
-// operation is listed here; everything else destroys both.
+// NOTE: check an emitter before listing its operation here; unlisted ones destroy both scratch registers.
 pub fn clobbers(func: *const mir.Function, inst: mir.Inst) u32 {
     const both = scratch_rcx | scratch_rdx;
     if (inst.ty.isWide()) return both;
@@ -105,13 +104,11 @@ pub fn clobbers(func: *const mir.Function, inst: mir.Inst) u32 {
         => 0,
         .shl, .lshr, .ashr => if (inst.imm_operand == .rhs) 0 else scratch_rcx,
         .ctz, .clz => scratch_rcx,
-        // NOTE: a signed compare narrower than 32 bits extends both sides.
         .icmp => blk: {
             const ty = func.vregs[inst.operands[0]].ty;
             if (ty.isVector()) break :blk both;
             break :blk if (inst.imm_operand != .rhs and ty.kind == .int and ty.bits < 32) both else 0;
         },
-        // NOTE: a float cannot be moved conditionally from its vector register.
         .select => if (inst.ty.isFloat()) both else 0,
         .global_addr => if (inst.extra == .tls_descriptor) both else 0,
         else => both,

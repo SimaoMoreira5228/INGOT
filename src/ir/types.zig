@@ -20,7 +20,7 @@ pub const Type = struct {
         ref,
         bf16,
         tuple,
-        // NOTE: appended, since the binary format stores kinds by number.
+        // NOTE: append only, since the binary format stores kinds by number.
         x87,
     };
 
@@ -40,7 +40,7 @@ pub const Type = struct {
         return self.kind == .bf16;
     }
 
-    // NOTE: not a float to `isFloat`, so that a float path refuses it unless it asks for it.
+    // NOTE: deliberately not a float to `isFloat`, so that float paths refuse it unless they ask.
     pub fn isX87(self: *const Type) bool {
         return self.kind == .x87;
     }
@@ -104,7 +104,6 @@ pub const Type = struct {
             const elem_size = @as(u64, self.elem.?.sizeBytes());
             return @intCast(@min(lanes * elem_size, std.math.maxInt(u32)));
         }
-        // NOTE: 80 bits of value in 16 bytes, as the x86-64 ABI lays it out.
         if (self.kind == .x87) return 16;
         const total = @as(u64, self.totalBits()) + 7;
         return @intCast(@min(total / 8, std.math.maxInt(u32)));

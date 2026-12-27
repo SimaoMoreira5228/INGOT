@@ -79,7 +79,6 @@ pub fn emitSplat(ctx: anytype, inst: mir.Inst) !void {
 
     try ctx.loadRaw(src, .rax);
     if (inst.ty.bits < 32) {
-        // NOTE: multiplying repeats the lane across 32 bits, which then splat like any other.
         const narrow = inst.ty.bits == 8;
         try encode.encode_AND32ri32(ctx.enc, .rax, if (narrow) 0xff else 0xffff);
         try encode.encode_IMUL32rri(ctx.enc, .rax, .rax, if (narrow) 0x01010101 else 0x00010001);
@@ -206,7 +205,7 @@ fn emitIntMul64(ctx: anytype, inst: mir.Inst) !void {
     try loadVectorFromScratch(ctx, dst, 32);
 }
 
-// NOTE: lowered code may write a register more than once, as a select does, so only a lone write counts.
+// NOTE: lowered code may write a register more than once, so only a lone write counts.
 fn soleDefinition(ctx: anytype, vreg: mir.VReg) ?mir.Inst {
     var found: ?mir.Inst = null;
     for (ctx.func.blocks) |block| {
@@ -292,7 +291,7 @@ fn emitShiftLanes(ctx: anytype, inst: mir.Inst) !void {
     try loadVectorFromScratch(ctx, dst, 32);
 }
 
-// NOTE: loads one operand into `out` and returns the register holding the other, which must not be `out`.
+// NOTE: the returned register must not be `out`.
 fn prepareOperands(ctx: anytype, lhs: mir.VReg, rhs: mir.VReg, out: u8, commutative: bool) !u8 {
     if (try ctx.xmmLocation(rhs)) |right| {
         if (right != out) {
@@ -368,7 +367,6 @@ pub fn emitCompare(ctx: anytype, inst: mir.Inst) !void {
     }
 }
 
-// NOTE: the top bit of each lane, the first lane lowest.
 pub fn emitGather(ctx: anytype, inst: mir.Inst) !void {
     const dst = inst.dst orelse return error.MissingSlot;
     const src = inst.operands[0];
@@ -377,7 +375,6 @@ pub fn emitGather(ctx: anytype, inst: mir.Inst) !void {
     switch (ctx.func.vregs[src].ty.bits) {
         8 => try encode.encode_PMOVMSKB(ctx.enc, out, 0),
         16 => {
-            // NOTE: packing with signed saturation keeps each sign, in the low eight bytes.
             try encode.encode_PACKSSWB(ctx.enc, 0, 0);
             try encode.encode_PMOVMSKB(ctx.enc, out, 0);
             try encode.encode_AND32ri32(ctx.enc, out, 0xff);
@@ -448,7 +445,7 @@ pub fn emitFloatBinary(ctx: anytype, inst: mir.Inst) !void {
     };
     const id = try mir_isel.requireVectorBinary(inst.op, inst.ty, expected);
 
-    // NOTE: float operands are never swapped, since that would change which NaN payload survives.
+    // NOTE: never swap float operands, since that changes which NaN payload survives.
     const other = try prepareOperands(ctx, lhs, rhs, out_xmm, false);
     switch (id) {
         .ADDPSrr => try encode.encode_ADDPSrr(ctx.enc, out_xmm, other),

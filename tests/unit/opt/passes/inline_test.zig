@@ -110,7 +110,6 @@ fn buildGrowthSource(gpa: std.mem.Allocator, calls: usize) ![]u8 {
     errdefer buf.deinit(gpa);
 
     try buf.appendSlice(gpa, "func @small(%x: i64) -> i64 {\nentry:\n");
-    // NOTE: bigger than a call to it, so the caller growth limit applies.
     try buf.appendSlice(gpa, "  %v0 = add.i64 %x, 1\n");
     for (1..5) |i| {
         try appendFormat(&buf, gpa, "  %v{d} = add.i64 %v{d}, 2\n", .{ i, i - 1 });
@@ -748,7 +747,6 @@ test "inline(always) lifts the limits and inline(never) keeps the call, through 
 
     _ = try inliner.inlineModule(alloc, module, 2);
     try verifier.verifyModule(alloc, module);
-    // NOTE: the two calls of `plain` are over the cost limit, and `kept` is small but may not be inlined.
     try std.testing.expectEqual(@as(usize, 3), countCalls(module.findFunction("main").?));
 }
 

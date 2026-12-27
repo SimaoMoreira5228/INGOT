@@ -11,9 +11,7 @@ const max_chunks: usize = max_bytes / 8 + 3;
 
 const Kind = enum { copy, set };
 
-// NOTE: turns `memcpy`, `memmove` and `memset` of a small constant length into unaligned loads and
-// stores, so the target has to allow those. Every load comes before the first store, which makes one
-// expansion serve overlapping and disjoint operands alike.
+// NOTE: needs unaligned access; all loads precede the first store, so overlapping operands work.
 pub fn expandMemoryCalls(func: *Function) error{OutOfMemory}!bool {
     var changed = false;
     for (func.blocks.items) |block| {
@@ -22,7 +20,6 @@ pub fn expandMemoryCalls(func: *Function) error{OutOfMemory}!bool {
             cur = v.next;
             const expanded = expandCall(func, block, v) catch |err| switch (err) {
                 error.OutOfMemory => return error.OutOfMemory,
-                // NOTE: only integer types of 8 to 64 bits are asked for.
                 else => unreachable,
             };
             if (expanded) changed = true;
@@ -113,7 +110,6 @@ const Emitter = struct {
         return self.emit(.ptradd, base.ty, &.{ base, step }, .none);
     }
 
-    // NOTE: the low byte of `fill` repeated through an integer of type `ty`.
     fn pattern(self: *Emitter, fill: *Value, ty: *const ir.Type) !*Value {
         if (constant(fill)) |known| {
             return self.number(ty, (known & 0xff) *% 0x0101010101010101);

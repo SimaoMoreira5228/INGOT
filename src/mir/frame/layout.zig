@@ -15,7 +15,6 @@ pub const FrameInfo = struct {
     canary_disp: i32 = no_disp,
     save_disp: i32 = no_disp,
     frame_size: u32,
-    // NOTE: the bytes above `sp` that calls write their arguments to.
     outgoing: u32 = 0,
 };
 

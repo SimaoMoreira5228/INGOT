@@ -89,7 +89,6 @@ fn reduceUdiv(func: *ir.Function, block: *Block, value: *Value) !bool {
     return true;
 }
 
-// NOTE: the divisor, when it is a positive number of at most 64 bits.
 fn positiveDivisor(value: *const Value) ?u64 {
     const bits = value.ty.bits;
     if (bits < 2 or bits > 64 or !isConst(value.operands[1])) return null;
@@ -125,7 +124,6 @@ fn replace(func: *ir.Function, block: *Block, value: *Value, with: *Value) void 
     edit.removeInstruction(block, value);
 }
 
-// NOTE: what to add to a negative dividend so that shifting it rounds toward zero.
 fn emitBias(func: *ir.Function, block: *Block, value: *Value, x: *Value, shift: u32) !*Value {
     const ty = value.ty;
     const top = try emitNumber(func, block, value, ty, ty.bits - 1);
@@ -147,12 +145,11 @@ fn reduceSdiv(func: *ir.Function, block: *Block, value: *Value) !bool {
     const odd = divisor >> @intCast(shift);
 
     if (value.flags.exact) {
-        // NOTE: with no remainder, the odd part of the divisor is undone by its inverse.
         var quotient = x;
         if (shift != 0) {
             const amount = try emitNumber(func, block, value, ty, shift);
             quotient = try emit(func, block, value, .ashr, ty, &.{ x, amount });
-            // NOTE: a bit shifted out is a remainder, so the shift stays poison where the division was.
+            // NOTE: a bit shifted out is a remainder, so the shift must stay poison where the division was.
             quotient.flags.exact = true;
         }
         if (odd != 1) {
@@ -174,7 +171,6 @@ fn reduceSdiv(func: *ir.Function, block: *Block, value: *Value) !bool {
     }
 
     if (ty.bits != 32) return false;
-    // NOTE: Granlund and Montgomery: a rounded up reciprocal in 64 bits, plus one for a negative dividend.
     const wide = try wideType(func);
     const log: u32 = 64 - @clz(divisor - 1);
     const magic = (@as(u64, 1) << @intCast(31 + log)) / divisor + 1;
@@ -221,7 +217,6 @@ fn wideType(func: *ir.Function) !*const Type {
     };
 }
 
-// NOTE: Lemire: for a 32-bit dividend, the high half of its product with a 64-bit reciprocal is exact.
 fn emitUnsignedQuotient(func: *ir.Function, block: *Block, value: *Value) !?*Value {
     const ty = value.ty;
     if (ty.bits != 32) return null;

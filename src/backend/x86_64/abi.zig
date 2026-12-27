@@ -28,7 +28,7 @@ pub const Convention = struct {
     preserved: []Preserved,
     stack_align: u32,
     red_zone: bool,
-    // NOTE: an argument's position picks its register, and later ones follow the shadow space on the stack.
+    // NOTE: an argument's position picks its register; stack ones follow the shadow space.
     positional: bool = false,
 
     pub fn firstReturnGpr(self: *const Convention) ?Reg {

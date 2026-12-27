@@ -29,11 +29,9 @@ pub const Target = enum {
 pub const Tables = struct {
     xdata: std.ArrayList(u8) = .empty,
     pdata: std.ArrayList(u8) = .empty,
-    // NOTE: one per `pdata` word, naming the section its stored addend is relative to.
     targets: std.ArrayList(Target) = .empty,
 };
 
-// NOTE: a function without a prologue records no offsets, so it gets no entry.
 fn describesFrame(unwind: *const ct.UnwindInfo) bool {
     if (unwind.alloc_end != 0 or unwind.cfa_register != null) return true;
     for (unwind.saved()) |saved| {
@@ -94,7 +92,7 @@ const Codes = struct {
     }
 };
 
-// NOTE: codes are listed from the last prologue instruction back to the first.
+// NOTE: Windows lists codes from the last prologue instruction back to the first.
 fn appendInfo(arena: Allocator, xdata: *std.ArrayList(u8), unwind: *const ct.UnwindInfo) !void {
     var codes = Codes{ .arena = arena };
     const saved = unwind.saved();
@@ -136,7 +134,7 @@ fn appendWord(arena: Allocator, tables: *Tables, target: Target, addend: u32) !v
     try tables.targets.append(arena, target);
 }
 
-// NOTE: functions arrive in address order, which is the order Windows requires of `.pdata`.
+// NOTE: functions arrive in address order, as Windows requires of `.pdata`.
 pub fn build(arena: Allocator, functions: []const ct.FunctionInfo) !Tables {
     var tables = Tables{};
     for (functions) |func| {

@@ -1,10 +1,10 @@
 const encode = @import("x86_64_gen");
 const jump_table = @import("../../../mir/jump_table.zig");
 
-// NOTE: `rcx` may hold a value, so it is kept in a vector register nothing is allocated to meanwhile.
+// NOTE: `rcx` may hold a value, so it is parked in a vector register nothing is allocated to.
 const rcx_save: u8 = 7;
 
-// NOTE: leaves the selector, zero extended and rebased, in rax.
+// NOTE: leaves the selector, zero extended and rebased, in `rax`.
 fn loadIndex(ctx: anytype, table: jump_table.Table) !void {
     try ctx.loadRaw(table.selector, .rax);
     if (table.bits < 32) {

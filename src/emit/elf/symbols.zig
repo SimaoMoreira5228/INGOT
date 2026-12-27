@@ -103,7 +103,6 @@ fn globalSymbol(global: GlobalInfo, split: *const data_sections.Split, tdata_sec
     };
 }
 
-// NOTE: the symbol each alias repeats, found by following the chain to a definition.
 pub fn aliasTargets(
     arena: std.mem.Allocator,
     code: *const code_sections.Layout,

@@ -43,7 +43,6 @@ pub const Memory = struct {
         try self.applyRelocs(module);
     }
 
-    // NOTE: function addresses have no interpreter representation, so only references to defined globals resolve.
     fn applyRelocs(self: *Memory, module: *ir.Module) Error!void {
         for (module.globals.items) |global| {
             for (global.relocs) |reloc| {

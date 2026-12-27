@@ -5,7 +5,7 @@ fn followsPlatform(cc: ir.CallingConvention) bool {
     return cc == .c or cc == .fast or cc == .cold;
 }
 
-// NOTE: every function changes before any call is checked, since a tail call compares both ends.
+// NOTE: change every function before checking any call, since a tail call compares both ends.
 pub fn useWindowsConvention(module: *ir.Module) error{Unsupported}!void {
     for (module.functions.items) |func| {
         if (!followsPlatform(func.cc)) continue;

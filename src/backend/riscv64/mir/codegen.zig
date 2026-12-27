@@ -197,7 +197,7 @@ pub fn emitCanaryCheck(self: *Emitter) Error!void {
 }
 
 const anchor_size = 16;
-// NOTE: aligning by more than a page could step over the guard page.
+// SECURITY: aligning by more than a page could step over the guard page.
 const max_realignment = 4096;
 
 fn emitFramePrologue(self: *Emitter) Error!void {
@@ -229,8 +229,7 @@ fn emitFramePrologue(self: *Emitter) Error!void {
     }
 }
 
-// NOTE: the registers are saved at fixed distances from where the first allocation leaves `sp`. The aligned
-// frame the body uses goes below it, with one more slot that the unwind entry reads `s0` from.
+// NOTE: saved registers sit at fixed distances from `s0`; the unwind entry reads `s0` below the aligned frame.
 fn realignFrame(self: *Emitter) Error!void {
     const alignment = self.realignment() orelse return;
     const bytes = self.total_frame + anchor_size;
@@ -253,7 +252,7 @@ fn emitPrologue(self: *Emitter) Error!void {
 
 fn emitFrameEpilogue(self: *Emitter) Error!void {
     if (self.realignment() != null or self.dynamic) try frame_link.returnToSaveArea(self, self.epilogue_scratch);
-    // NOTE: `s0` is among the registers restored here, so they are read relative to `sp`.
+    // NOTE: `s0` is restored here, so read relative to `sp`.
     const base = self.base;
     defer self.base = base;
     self.base = R.sp;
@@ -754,7 +753,7 @@ pub fn compileFunction(
         unwind.anchor_bias = @intCast(below_entry + self.va_save_bytes);
     }
     if (dynamic) unwind.cfa_register = if (hardening.keep_frame_pointer) frame_link.dynamic_base else R.s0;
-    // NOTE: locations are relative to the entry `sp`, which a realigned frame has no fixed distance to.
+    // NOTE: locations are relative to the entry `sp`, at no fixed distance in a realigned frame.
     if (recorder.locations) |locations| if (!realigned) {
         locations.* = .{
             .values = try mir_debug.collectMirLocations(

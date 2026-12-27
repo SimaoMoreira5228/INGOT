@@ -29,7 +29,6 @@ pub fn splat(alloc: std.mem.Allocator, results: []?Result, v: *ir.Value) Error!R
     return Result.fromVector(v.ty, out);
 }
 
-// NOTE: the lanes lie in memory order, least significant first, and are cut again at the new width.
 pub fn bitcast(alloc: std.mem.Allocator, results: []?Result, v: *ir.Value) Error!Result {
     const elem_ty = try fixedVectorType(v.ty);
     const source = try value.getResult(results, v.operands[0]);
@@ -52,7 +51,6 @@ pub fn bitcast(alloc: std.mem.Allocator, results: []?Result, v: *ir.Value) Error
     return Result.fromVector(v.ty, out);
 }
 
-// NOTE: one bit for each lane of a vector of `i1`, the first lane lowest.
 pub fn gather(results: []?Result, v: *ir.Value) Error!Result {
     const source = try value.getResult(results, v.operands[0]);
     if (!source.ty.isVector() or source.ty.scalable or source.ty.lanes > 128) return error.UnsupportedType;

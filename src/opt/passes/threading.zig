@@ -46,7 +46,6 @@ fn mapValue(value: *Value, old_values: []const *Value, new_values: []const *Valu
 
 const BlockSet = std.AutoHashMapUnmanaged(*Block, void);
 
-// NOTE: splitting a join changes the edges around it, so its neighbours wait for the next round.
 fn splitPhiBranches(temp: std.mem.Allocator, func: *ir.Function) !bool {
     try edit.rebuildPreds(func);
     const entry = func.entry orelse return false;
@@ -89,7 +88,6 @@ const PhiBranch = struct {
     else_block: *Block,
 };
 
-// NOTE: a small block that only computes a branch on values that its predecessors hand to it.
 fn phiBranch(func: *ir.Function, join: *Block) ?PhiBranch {
     if (join.params.items.len != 1) return null;
     if (join.preds.items.len < 2 or join.preds.items.len > max_phi_preds) return null;
@@ -176,7 +174,7 @@ fn splitJoin(func: *ir.Function, join: *Block) !void {
     }
 }
 
-// NOTE: a clone per predecessor cannot stand in for definitions that other blocks still name.
+// NOTE: a clone per predecessor cannot replace definitions that other blocks still name.
 fn collectEscaping(temp: std.mem.Allocator, func: *ir.Function, escaping: *BlockSet) !void {
     for (func.values.items) |user| {
         const home = user.block orelse continue;
@@ -200,8 +198,6 @@ fn noteUse(temp: std.mem.Allocator, escaping: *BlockSet, home: *Block, used: *Va
     if (defined_in != home) try escaping.put(temp, defined_in, {});
 }
 
-// NOTE: parameters that are replaced wait in a map, so that a round walks the function once however
-// many edges it redirects.
 const Forwards = std.AutoHashMapUnmanaged(*Value, *Value);
 
 fn flush(func: *ir.Function, forwards: *Forwards) void {

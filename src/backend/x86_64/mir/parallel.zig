@@ -5,8 +5,7 @@ pub const Move = struct {
     src: encode.Reg,
 };
 
-// NOTE: moves every source to its destination as if all at once. `rax` carries a value around a cycle,
-// so it may not appear in a move.
+// NOTE: moves happen as if at once; `rax` breaks cycles, so it may not appear in a move.
 pub fn emit(enc: *encode.Encoder, moves: []Move) !void {
     var pending = moves.len;
     while (pending > 0) {

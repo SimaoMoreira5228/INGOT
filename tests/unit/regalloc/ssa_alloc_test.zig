@@ -142,7 +142,6 @@ pub fn validateSsaAlloc(
     const analysis = (try ssa_flow.analyze(arena, func)) orelse return error.InvalidSsa;
     try std.testing.expectEqual(func.vregs.len, alloc.locations.len);
     try std.testing.expectEqual(func.vregs.len, alloc.representative.len);
-    // NOTE: only spilled values share, and only ones that are never live together.
     for (alloc.representative, 0..) |rep, index| {
         if (rep == index) continue;
         try std.testing.expect(alloc.locations[index] == .slot);
@@ -891,7 +890,6 @@ test "ssa allocator gives a spilled copy the slot of its source" {
     defer arena_state.deinit();
     const arena = arena_state.allocator();
 
-    // NOTE: six values, a copy of each, and then both of every pair, so they are all live at once.
     const count = 6;
     const vregs = try arena.alloc(mir.VRegInfo, count * 4 - 1);
     for (vregs, 0..) |*info, index| {

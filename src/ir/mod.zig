@@ -78,9 +78,8 @@ pub const CallInfo = struct {
     callee: Callee,
     tail: bool = false,
     nogc: bool = false,
-    // NOTE: either empty or one entry per argument, not counting an indirect callee.
+    // NOTE: empty, or one entry per argument, not counting an indirect callee.
     args_abi: []const ArgAbi = &.{},
-    // NOTE: set on a variadic call, to the number of arguments the callee names.
     named_args: ?u32 = null,
     result_layout: ?*const StructLayout = null,
 };
@@ -104,21 +103,17 @@ pub const Extra = union(enum) {
     fence: MemoryOrdering,
     param_abi: ArgAbi,
     prefetch: PrefetchInfo,
-    // NOTE: on a `ptradd`, the result and what is derived from it stay within this many bytes from the base, as a
-    // subscript of an array inside a larger object does. `inrange_end` bounds it only from below.
+    // NOTE: the result and its derivations stay this many bytes from the base; `inrange_end` sets no upper bound.
     inrange: u32,
     asm_: *const AsmInfo,
 };
 
-// NOTE: constraints and clobbers are spelled as in C. The template uses `%` as extended `asm` does, the inputs
-// are the operands and the outputs are the result, a tuple when there is more than one.
 pub const AsmInfo = struct {
     template: []const u8,
     outputs: []const []const u8 = &.{},
     inputs: []const []const u8 = &.{},
     clobbers: []const []const u8 = &.{},
 
-    // NOTE: whether the statement names registers, which it may then change.
     pub fn usesRegisters(self: *const AsmInfo) bool {
         if (self.outputs.len != 0 or self.inputs.len != 0) return true;
         for (self.clobbers) |clobber| {
@@ -127,12 +122,10 @@ pub const AsmInfo = struct {
         return false;
     }
 
-    // NOTE: a template that assembles to nothing only hides values from the optimizer.
     pub fn isBlank(self: *const AsmInfo) bool {
         return std.mem.trim(u8, self.template, " \t\r\n;").len == 0;
     }
 
-    // NOTE: the output an input shares its register with, as `"0"` says.
     pub fn tiedOutput(self: *const AsmInfo, input: usize) ?usize {
         const index = std.fmt.parseInt(usize, self.inputs[input], 10) catch return null;
         return if (index < self.outputs.len) index else null;
@@ -167,7 +160,6 @@ pub const AsmInfo = struct {
 
 pub const inrange_end = std.math.maxInt(u32);
 
-// NOTE: `locality` is how long the data is worth keeping, from 0 (not at all) to 3 (in every cache level).
 pub const PrefetchInfo = struct {
     write: bool = false,
     locality: u2 = 3,
@@ -296,9 +288,7 @@ pub const Function = struct {
     lazy: bool = false,
     gc_strategy: ?[]const u8 = null,
     inlining: Inlining = .automatic,
-    // NOTE: keeps a local function that nothing refers to.
     used: bool = false,
-    // NOTE: the object section its code goes to, in place of `.text`. ELF only.
     section: ?[]const u8 = null,
     ret_type: *const Type,
     ret_layout: ?*const StructLayout = null,
@@ -401,7 +391,6 @@ pub const Function = struct {
         }
     }
 
-    // NOTE: one pass for any number of replacements. A replacement may itself have been replaced.
     pub fn replaceAllUsesMapped(self: *Function, forwards: *const std.AutoHashMapUnmanaged(*Value, *Value)) void {
         for (self.values.items) |v| {
             for (v.operands) |*op| {
@@ -420,7 +409,6 @@ pub const Function = struct {
         }
     }
 
-    // NOTE: drops the parameters in `dead` from a block, along with what each edge passes for them.
     pub fn removeParams(self: *Function, block: *Block, dead: *const std.AutoHashMapUnmanaged(*Value, void)) void {
         const params = block.params.items;
         var kept: usize = 0;
@@ -487,11 +475,9 @@ pub const Linkage = enum(u8) {
     exported,
     local,
     weak,
-    // NOTE: the body may be inlined here, but the symbol is defined elsewhere, as for C99 `inline`.
     available,
 };
 
-// NOTE: `always` lifts the cost and growth limits of the inliner; what cannot be inlined stays a call.
 pub const Inlining = enum(u8) {
     automatic,
     always,
@@ -510,7 +496,6 @@ pub const TargetContract = struct {
     object_format: []const u8,
 };
 
-// NOTE: each relocation fills one pointer sized field of the initializer with a symbol's address.
 pub const GlobalReloc = struct {
     offset: u32,
     symbol: []const u8,
@@ -532,8 +517,6 @@ pub const Global = struct {
     init: ?[]const u8 = null,
     relocs: []const GlobalReloc = &.{},
 
-    // NOTE: names the object writer lays out itself cannot hold data.
-    // NOTE: code may also go to `.text` and to sections named after it, and not to those of data.
     pub fn acceptsCodeSection(name: []const u8) bool {
         if (std.mem.eql(u8, name, ".text") or std.mem.startsWith(u8, name, ".text.")) return true;
         const data = [_][]const u8{ ".data", ".bss", ".rodata" };
@@ -565,7 +548,7 @@ pub const Global = struct {
         return false;
     }
 
-    // NOTE: storage that has another name in this module cannot be told apart from it by name.
+    // NOTE: aliased storage cannot be told apart by name.
     pub fn isSymbolAlias(self: *const Global) bool {
         return self.module.symbol_aliases.contains(self.name);
     }

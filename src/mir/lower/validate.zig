@@ -20,14 +20,10 @@ pub const LowerConfig = struct {
     max_alloca_alignment: u32 = 16,
     vector_gate: ?VectorGate = null,
     custom_conventions: bool = false,
-    // NOTE: whether the target assembles templates that are not blank.
     inline_asm: bool = false,
     win64_convention: bool = false,
-    // NOTE: whether the C convention passes and returns vectors in vector registers.
     c_vectors: bool = false,
-    // NOTE: whether the target has the x87 unit that `x87` values compute on.
     x87: bool = false,
-    // NOTE: whether the backend compares integer vectors, giving lanes of all ones or zeros.
     vector_compare: bool = false,
     tail_calls: bool = false,
 };
@@ -127,7 +123,6 @@ pub fn callArgsSupported(args: []const *Value, config: *const LowerConfig) bool 
     return true;
 }
 
-// NOTE: a vector in a signature has to fit one vector register.
 fn cVector(ty: *const Type, cc: ir.CallingConvention, config: *const LowerConfig) bool {
     if (cc != .c or !config.c_vectors) return false;
     const mt = mirTypeOf(ty, config) orelse return false;
@@ -136,7 +131,6 @@ fn cVector(ty: *const Type, cc: ir.CallingConvention, config: *const LowerConfig
     return bits == 64 or bits == 128;
 }
 
-// NOTE: an integer vector comparison, which has no register of its own and is emitted by what uses it.
 pub fn foldedCompare(v: *const ir.Value, config: *const LowerConfig) bool {
     if (!config.vector_compare or v.op != .icmp or !v.ty.isVector() or v.extra != .cmp) return false;
     const operand = v.operands[0].ty;
@@ -163,7 +157,6 @@ pub fn valueSupported(v: *const Value, config: *const LowerConfig) bool {
         .prefetch => return v.operands.len == 1 and v.operands[0].ty.isPtr() and v.extra == .prefetch,
         .param => {
             if (scalarTypeSupported(v.ty, config) or x87Supported(v.ty, config)) return true;
-            // NOTE: `supports` decides which function parameters may be vectors.
             if (v.block == null) return cVector(v.ty, .c, config);
             if (!vectorElemSupported(v.ty, config, false) and !vectorElemSupported(v.ty, config, true)) return false;
             return true;
@@ -256,7 +249,6 @@ pub fn valueSupported(v: *const Value, config: *const LowerConfig) bool {
             if (v.ty.isVector()) {
                 const from = v.operands[0].ty;
                 if (!from.isVector() or from.totalBits() != v.ty.totalBits()) return false;
-                // NOTE: the element type of either side may be one the unit has no arithmetic for.
                 return vectorOpSupported(.bitcast, v.ty, config) and vectorOpSupported(.bitcast, from, config);
             }
             if (!scalarTypeSupported(v.ty, config) or !scalarTypeSupported(v.operands[0].ty, config)) return false;
@@ -296,7 +288,6 @@ pub fn valueSupported(v: *const Value, config: *const LowerConfig) bool {
                 else => return false,
             };
             if (source_ty.isTuple()) {
-                // NOTE: an `asm` names a register for each result, so they need not fit the return registers.
                 if (v.operands[0].op != .asm_ and !resultsFit(source_ty.elems, config)) return false;
                 if (extract_index >= source_ty.elems.len) return false;
                 if (!v.ty.eql(source_ty.elems[extract_index])) return false;
@@ -469,7 +460,6 @@ pub fn valueSupported(v: *const Value, config: *const LowerConfig) bool {
             if (!v.ty.isVoid()) return false;
             if (v.operands.len > config.max_int_results + config.max_float_results) return false;
             for (v.operands) |operand| {
-                // NOTE: `supports` decides which functions may return a vector at all.
                 if (operand.ty.isVector() or x87Supported(operand.ty, config)) continue;
                 if (!scalarTypeSupported(operand.ty, config)) return false;
             }
@@ -545,7 +535,6 @@ pub fn valueSupported(v: *const Value, config: *const LowerConfig) bool {
     }
 }
 
-// NOTE: what fits a general register.
 fn asmTypeSupported(ty: *const Type) bool {
     return ty.isPointer() or (ty.isInt() and ty.bits <= 64);
 }

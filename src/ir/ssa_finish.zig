@@ -5,8 +5,7 @@ const FunctionBuilder = @import("builder.zig").FunctionBuilder;
 
 const Value = ir.Value;
 
-// NOTE: call once nothing more will be built. It deletes the block parameters found to be trivial, which
-// values handed out earlier may still name until then. Removing one can make another trivial.
+// NOTE: call once nothing more will be built; values handed out earlier may name deleted parameters until then.
 pub fn finish(self: *FunctionBuilder) !void {
     var dead: std.AutoHashMapUnmanaged(*Value, void) = .empty;
     defer dead.deinit(self.alloc);
@@ -26,7 +25,7 @@ pub fn finish(self: *FunctionBuilder) !void {
     for (self.func.blocks.items) |block| {
         self.func.removeParams(block, &dead);
     }
-    // NOTE: a deleted parameter still listed among the values would be legalized, and rejected, as if used.
+    // NOTE: a deleted parameter left among the values would be legalized, and rejected, as if used.
     edit.compactValues(self.func);
 }
 

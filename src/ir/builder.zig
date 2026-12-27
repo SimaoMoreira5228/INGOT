@@ -56,9 +56,7 @@ pub const FunctionBuilder = struct {
     current: *Block,
     defs: std.AutoHashMap(DefKey, *Value),
     incomplete: std.AutoHashMap(u32, std.ArrayList(IncompletePhi)),
-    // NOTE: trivial block parameters found while some block is unsealed, rewritten together afterwards.
     forwards: std.AutoHashMapUnmanaged(*Value, *Value) = .empty,
-    // NOTE: the block parameters made for variables.
     phis: std.ArrayList(*Value) = .empty,
     next_var_id: u32 = 0,
     source_loc: ?SourceLoc = null,
@@ -201,7 +199,6 @@ pub const FunctionBuilder = struct {
         return value;
     }
 
-    // NOTE: there is no `x87` constant, so zero is the cast of its bits.
     fn x87ZeroAtStart(self: *FunctionBuilder, ty: *const Type, block: *Block) BuildError!*Value {
         const bits = try self.zeroAtStart(try self.func.module.ctx.typeInt(80), block);
         const value = try self.func.newValue(.bitcast, ty, &.{bits}, .{}, .none);
@@ -390,7 +387,6 @@ pub const FunctionBuilder = struct {
         return self.emit(.atomic_rmw, val.ty, &.{ ptr, val }, .{}, .{ .atomic = info });
     }
 
-    // NOTE: the result is the value found, which equals `expected` when the exchange happened.
     pub fn atomicCmpxchg(
         self: *FunctionBuilder,
         ptr: *Value,
@@ -460,7 +456,6 @@ pub const FunctionBuilder = struct {
         }
     }
 
-    // NOTE: the stack as it is now, for `stackRestore` to free what is allocated afterwards.
     pub fn stackSave(self: *FunctionBuilder) !*Value {
         const ptr_ty = try self.func.module.ctx.typePtr(0);
         return self.emit(.stack_save, ptr_ty, &.{}, .{}, .none);

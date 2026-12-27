@@ -97,8 +97,6 @@ pub const Emitter = struct {
     jump_targets: []const u32 = &.{},
     func_cc: ir.CallingConvention = .c,
     custom: ?abi.Convention = null,
-    // NOTE: what the frame is addressed from: `sp`, or a copy of it once the prologue of a function that moves
-    // `sp` has made one.
     base: encode.Reg = R.sp,
     dynamic: bool = false,
     module: *ir.Module = undefined,
@@ -268,7 +266,7 @@ pub const Emitter = struct {
         try encode.encode_LD(self.enc, dst, scratch, 0);
     }
 
-    // NOTE: a load forms a far address in its own destination, so it never disturbs another register.
+    // NOTE: a load forms a far address in its own destination, disturbing no other register.
     pub fn loadSlotGpr(self: *Emitter, dst: encode.Reg, disp: i32) Error!void {
         try self.loadSlotGprUsing(dst, disp, dst);
     }
@@ -554,7 +552,7 @@ pub const Emitter = struct {
         rs2: encode.Reg,
         label: u32,
     ) Error!void {
-        // NOTE: a conditional branch reaches 4 KiB, so a long one skips over a jump.
+        // NOTE: a conditional branch reaches only 4 KiB, so a long one skips over a jump.
         if (self.long_branches) {
             try self.encodeBranch(invertBranch(cond), rs1, rs2, 8);
             return self.emitJmp(label);

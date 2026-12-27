@@ -173,8 +173,7 @@ typedef struct ig_ct_violation {
     uint32_t line;
     uint32_t column;
 } ig_ct_violation;
-/* NOTE: Conservative constant-time check on the module as written. Returns IG_OK when clean, or
-   IG_ERROR_UNDEFINED_BEHAVIOR with the first violation in out. Strings are owned by the module. */
+/* NOTE: Strings in out are owned by the module. */
 IG_API ig_status ig_module_check_constant_time(ig_module *module, ig_ct_violation *out);
 typedef struct ig_asm_problem {
     const char *file;
@@ -185,17 +184,14 @@ typedef struct ig_asm_problem {
     uint32_t column;
     char message[161];
 } ig_asm_problem;
-/* NOTE: Returns IG_OK when the backend for `target` can assemble every `asm` of the module, or
-   IG_ERROR_UNSUPPORTED with the first one it cannot in out. Strings are owned by the module. */
+/* NOTE: Strings in out are owned by the module. */
 IG_API ig_status ig_module_check_asm(ig_module *module, ig_target *target, ig_asm_problem *out);
-/* The number ig_builder_set_loc knows a source file by, adding the file if the module has not seen it. */
 IG_API ig_status ig_module_add_file(ig_module *module, const char *name, uint32_t *out_file);
 
 typedef enum ig_linkage {
     IG_LINKAGE_EXPORTED = 0,
     IG_LINKAGE_LOCAL = 1,
     IG_LINKAGE_WEAK = 2,
-    /* NOTE: The body may be inlined here; the symbol is defined elsewhere. */
     IG_LINKAGE_AVAILABLE = 3
 } ig_linkage;
 
@@ -209,7 +205,6 @@ IG_API ig_status ig_func_set_visibility(ig_func *func, ig_visibility visibility)
 IG_API ig_status ig_global_set_visibility(ig_global *global, ig_visibility visibility);
 IG_API ig_status ig_func_set_linkage(ig_func *func, ig_linkage linkage);
 
-/* NOTE: ALWAYS lifts the inliner's cost and growth limits; what cannot be inlined stays a call. */
 typedef enum ig_inlining {
     IG_INLINING_AUTOMATIC = 0,
     IG_INLINING_ALWAYS = 1,
@@ -217,14 +212,12 @@ typedef enum ig_inlining {
 } ig_inlining;
 
 IG_API ig_status ig_func_set_inlining(ig_func *func, ig_inlining inlining);
-/* Keeps a local function that nothing in the module refers to. */
 IG_API ig_status ig_func_set_used(ig_func *func, int used);
-/* Puts the function's code in this object section and not in `.text`. ELF only. */
+/* NOTE: ELF only. */
 IG_API ig_status ig_func_set_section(ig_func *func, const char *name);
 IG_API ig_status ig_global_set_linkage(ig_global *global, ig_linkage linkage);
 IG_API ig_status ig_global_set_section(ig_global *global, const char *section);
-/* NOTE: A second symbol for a function or global this module defines. The target is named, so it may be
-   added after the alias; ig_module_verify rejects an alias left without a definition. ELF only. */
+/* NOTE: The target may be added after the alias, but must be defined by ig_module_verify. ELF only. */
 IG_API ig_status ig_module_add_symbol_alias(
     ig_module *module,
     const char *name,
@@ -241,7 +234,7 @@ IG_API ig_type *ig_type_void(ig_context *ctx);
 IG_API ig_type *ig_type_int(ig_context *ctx, uint32_t bits);
 IG_API ig_type *ig_type_float(ig_context *ctx, uint32_t bits);
 IG_API ig_type *ig_type_bf16(ig_context *ctx);
-/* x87 extended precision, 80 bits in 16 bytes. Compiles for x86-64 only. */
+/* NOTE: x87 values compile for x86-64 only. */
 IG_API ig_type *ig_type_x87(ig_context *ctx);
 IG_API ig_type *ig_type_ptr(ig_context *ctx);
 IG_API ig_type *ig_type_ref(ig_context *ctx);
@@ -253,7 +246,7 @@ IG_API ig_status ig_builder_set_uninitialized_policy(ig_builder *builder, uint32
 IG_API ig_status ig_builder_set_loc(ig_builder *builder, uint32_t file, uint32_t line, uint32_t column);
 IG_API void ig_builder_at(ig_builder *builder, ig_block *block);
 IG_API ig_block *ig_builder_current(ig_builder *b);
-/* NOTE: Call once a function is built and sealed, to drop the block parameters that turned out to be unnecessary. */
+/* NOTE: Call only after the function is built and sealed. */
 IG_API ig_status ig_builder_finish(ig_builder *b);
 IG_API ig_block *ig_block_new(ig_builder *builder);
 IG_API ig_block *ig_block_new_named(ig_builder *builder, const char *name);
@@ -276,8 +269,7 @@ IG_API ig_status ig_builder_brif(
     ig_block *then_block,
     ig_block *else_block
 );
-/* NOTE: values are the selector's bits, zero extended, and must be distinct. Blocks with parameters get their
-   arguments from the variables live at this point, as with every other branch. */
+/* NOTE: values must be distinct, zero extended selector bits. */
 IG_API ig_status ig_builder_switch(
     ig_builder *builder,
     ig_value *selector,
@@ -438,8 +430,7 @@ IG_API ig_value *ig_call_indirect_custom(
 );
 
 IG_API ig_status ig_call_set_nogc(ig_builder *b, ig_value *call);
-/* NOTE: Type-based alias analysis. A class may alias its ancestors and descendants, and nothing else with a class.
-   0 means no class, and is returned when the class cannot be added. */
+/* NOTE: Class 0 means no class, and is returned on failure. */
 typedef enum ig_scope_kind {
     IG_SCOPE_ALIAS = 1,
     IG_SCOPE_NO_ALIAS = 2
@@ -463,8 +454,7 @@ typedef enum ig_rmw_op {
     IG_RMW_XOR = 5
 } ig_rmw_op;
 
-/* NOTE: Atomic accesses are 8 to 64 bits wide and naturally aligned; an alignment of 0 means natural. There is no
-   volatile form. ig_module_verify rejects an ordering the operation does not allow. */
+/* NOTE: Atomics are 8 to 64 bits, naturally aligned; alignment 0 means natural. */
 IG_API ig_value *ig_atomic_load(
     ig_builder *b,
     ig_type *ty,
@@ -487,7 +477,7 @@ IG_API ig_value *ig_atomic_rmw(
     ig_ordering ordering,
     uint32_t alignment
 );
-/* NOTE: Returns the value found, which equals `expected` when `desired` was stored. */
+/* NOTE: Returns the value found, equal to `expected` if `desired` was stored. */
 IG_API ig_value *ig_atomic_cmpxchg(
     ig_builder *b,
     ig_value *ptr,
@@ -499,32 +489,25 @@ IG_API ig_value *ig_atomic_cmpxchg(
 );
 IG_API ig_value *ig_fence(ig_builder *b, ig_ordering ordering);
 
-/* A promise about what `ig_ptradd` gave: it, and what is computed from it, stays within `bytes` of the base, as a
-   subscript of an array inside a larger object does. IG_INRANGE_END bounds it only from below. */
+/* NOTE: A promise that the result stays within `bytes` of the base; IG_INRANGE_END bounds only from below. */
 #define IG_INRANGE_END 0xffffffffu
 IG_API ig_status ig_value_set_inrange(ig_value *address, uint32_t bytes);
 IG_API ig_status ig_value_set_alias_class(ig_value *access, uint32_t alias_class);
 IG_API ig_status ig_value_set_alias_scope(ig_value *access, uint32_t scope, ig_scope_kind kind);
 
-/* NOTE: Variadic definitions. The list is the target's va_list, so it can be handed to C. */
 IG_API ig_status ig_func_set_variadic(ig_func *func);
-/* A count that is not a constant makes ig_alloca take from the stack when it runs. ig_stack_restore frees what
-   was taken since the ig_stack_save that gave `saved`. */
+/* NOTE: ig_stack_restore frees all stack taken since the ig_stack_save that gave `saved`. */
 IG_API ig_value *ig_stack_save(ig_builder *b);
 IG_API ig_status ig_stack_restore(ig_builder *b, ig_value *saved);
-/* A hint that `ptr` is about to be read, or written when `write` is set. It never faults. `locality` runs from 0, not
-   worth keeping in any cache, to 3, worth keeping in all of them. */
+/* NOTE: locality runs from 0 (not worth caching) to 3 (keep in every cache level). */
 IG_API ig_status ig_prefetch(ig_builder *b, ig_value *ptr, int write, unsigned locality);
 IG_API ig_status ig_va_start(ig_builder *b, ig_value *list);
 IG_API ig_value *ig_va_arg(ig_builder *b, const ig_type *type, ig_value *list);
 /* NOTE: The result points at a copy that lasts until this instruction runs again. */
 IG_API ig_value *ig_va_arg_struct(ig_builder *b, const ig_struct *layout, ig_value *list);
-/* NOTE: Marks a call to a variadic function. named_count is how many parameters the callee names. */
 IG_API ig_status ig_call_set_variadic(ig_builder *b, ig_value *call, uint32_t named_count);
 
-/* NOTE: C record layout for a target. bit_width is -1 for an ordinary member. A bitfield's size and alignment are those
-   of its declared type. explicit_alignment is from _Alignas or an aligned attribute, or 0.
-   max_alignment is the #pragma pack value, or 0. offsets receives one bit offset per member. */
+/* NOTE: bit_width -1 is a non-bitfield; alignments of 0 mean none; offsets receives one bit offset per member. */
 typedef struct ig_member {
     uint64_t size;
     uint32_t alignment;
@@ -547,7 +530,7 @@ IG_API ig_status ig_layout_compute(
     uint64_t *size,
     uint32_t *alignment);
 
-/* NOTE: A struct passed by value is declared once per module. The values that carry it stay pointers. */
+/* NOTE: Declare a by-value struct once per module; values carrying it stay pointers. */
 typedef struct ig_field {
     const ig_type *type;
     uint32_t offset;
@@ -577,9 +560,6 @@ IG_API ig_value *ig_shuffle(
     const uint32_t *mask,
     size_t mask_count
 );
-/* GNU inline assembly. Constraints and clobbers are spelled as in C, and `%` in the template is read as
- * extended `asm` reads it. The result holds the outputs, a tuple read with ig_extract when there are several.
- * The x86-64 backend assembles a small set of instructions, and others only take blank templates. */
 IG_API ig_value *ig_asm(
     ig_builder *b,
     const char *text,
@@ -592,7 +572,7 @@ IG_API ig_value *ig_asm(
     const char *const *clobbers,
     size_t clobber_count);
 IG_API ig_value *ig_popcount(ig_builder *b, ig_value *a);
-/* Zeros below the lowest set bit, or above the highest. Both give the width for zero. */
+/* NOTE: Both give the width for zero. */
 IG_API ig_value *ig_ctz(ig_builder *b, ig_value *a);
 IG_API ig_value *ig_clz(ig_builder *b, ig_value *a);
 IG_API ig_value *ig_byteswap(ig_builder *b, ig_value *a);
@@ -626,7 +606,7 @@ typedef enum ig_object_format {
     IG_FORMAT_RDI = 2
 } ig_object_format;
 
-/* NOTE: Compiling rewrites the module for its target, so a module is compiled once. The JIT takes only the host. */
+/* NOTE: Compiling rewrites the module, so compile it only once. The JIT takes only the host target. */
 IG_API ig_target *ig_target_new(ig_context *ctx, ig_target_arch arch, ig_object_format format);
 IG_API void ig_target_free(ig_target *target);
 IG_API ig_status ig_compile_object(
@@ -635,7 +615,7 @@ IG_API ig_status ig_compile_object(
     const ig_options *options,
     const char *path
 );
-/* NOTE: The textual form of a module, released with ig_free. */
+/* NOTE: Release the text with ig_free. */
 IG_API ig_status ig_module_print(ig_module *module, char **out_data, size_t *out_size);
 IG_API ig_status ig_compile_object_mem(
     ig_module *module,

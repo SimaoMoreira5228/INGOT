@@ -37,14 +37,12 @@ pub fn verifyCallStructs(module: *const ir.Module, call: *const Value) !void {
         .indirect => return,
     };
     if (target.variadic and info.named_args == null) return error.InvalidCall;
-    // NOTE: a caller and callee that disagree would pass the struct in different places.
     if (target.ret_layout != info.result_layout) return error.InvalidCall;
     for (target.params.items, 0..) |param, i| {
         if (i >= args.len or (target.variadic and i >= info.named_args.?)) break;
         const expected: ir.ArgAbi = if (param.extra == .param_abi) param.extra.param_abi else .{};
         const actual: ir.ArgAbi = if (info.args_abi.len != 0) info.args_abi[i] else .{};
-        // NOTE: lowering a variadic callee marks the scalars that overflow to the stack. A call of scalars alone
-        // is not lowered and says nothing, which puts them in the same place.
+        // NOTE: a variadic call of only scalars is never lowered and carries no mark, which is compatible.
         const implied = info.args_abi.len == 0 and expected.layout == null and expected.place == .stack;
         if (expected.layout != actual.layout or (expected.place != actual.place and !implied)) return error.InvalidCall;
     }
@@ -59,7 +57,6 @@ fn isWin64Scalar(ty: *const ir.Type) bool {
     };
 }
 
-// NOTE: a vector of two `i64` lanes is how an `i128` result leaves, in `xmm0`.
 fn isWin64Result(ty: *const ir.Type) bool {
     if (ty.isVoid() or isWin64Scalar(ty)) return true;
     if (ty.isTuple()) {
@@ -83,7 +80,6 @@ pub fn verifyWin64Function(func: *const Function) !void {
 
 pub fn verifyWin64Call(func: *const Function, call: *const Value) !void {
     const info = call.extra.call;
-    // NOTE: a tail call reuses the caller's own shadow space, and only a `win64` caller has one.
     if (info.tail and (func.cc == .win64) != (info.cc == .win64)) return error.InvalidCall;
     if (info.cc != .win64) return;
 

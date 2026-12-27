@@ -29,7 +29,6 @@ fn functionUses(func: *const ir.Function) bool {
     return false;
 }
 
-// NOTE: for the targets whose `long double` is another format, or that have no x87 unit.
 pub fn isUsed(module: *const ir.Module) bool {
     for (module.functions.items) |func| {
         if (functionUses(func)) return true;
@@ -51,7 +50,6 @@ fn isCast(value: *const Value) bool {
     return value.ty.isX87() != from.isX87();
 }
 
-// NOTE: between `x87` and `i80` the bytes go through memory, which also lets an `i80` be split into words.
 pub fn lowerCasts(gpa: std.mem.Allocator, module: *ir.Module) Error!void {
     var forwards: std.AutoHashMapUnmanaged(*Value, *Value) = .empty;
     defer forwards.deinit(gpa);

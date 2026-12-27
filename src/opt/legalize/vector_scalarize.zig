@@ -9,9 +9,7 @@ const Value = ir.Value;
 
 pub const Error = error{Unsupported} || std.mem.Allocator.Error;
 
-// NOTE: rewrites the vector operations x86-64 has no instruction for into one operation per lane. An integer
-// comparison has one: it stays a vector, as an `eq` or `sgt` whose only users are the `sext` that names its
-// all-ones lanes, or a `bitcast` that gathers their sign bits.
+// NOTE: a vector integer compare may stay a vector only if used by mask `sext`s or sign-gathering `bitcast`s.
 pub fn run(gpa: std.mem.Allocator, module: *ir.Module) Error!bool {
     var changed = false;
     for (module.functions.items) |func| {
@@ -26,9 +24,7 @@ pub fn run(gpa: std.mem.Allocator, module: *ir.Module) Error!bool {
 const Pass = struct {
     arena: std.mem.Allocator,
     func: *ir.Function,
-    // NOTE: a vector of i1 has no register form, so it only exists as the list of its lanes.
     masks: std.AutoHashMapUnmanaged(*Value, []*Value) = .empty,
-    // NOTE: a mask as a vector of integers as wide as the lanes compared, or null where it has to be lanes.
     wides: std.AutoHashMapUnmanaged(*Value, ?*Value) = .empty,
     forwards: std.AutoHashMapUnmanaged(*Value, *Value) = .empty,
     dead: std.AutoArrayHashMapUnmanaged(*Value, void) = .empty,
@@ -78,7 +74,6 @@ const Pass = struct {
         return cursor.emit(.splat, ty, &.{scalar}, .none);
     }
 
-    // NOTE: an operand that may itself have been replaced.
     fn current(self: *Pass, value: *Value) *Value {
         return ir.resolve(&self.forwards, value);
     }
@@ -106,8 +101,6 @@ const Pass = struct {
         return made;
     }
 
-    // NOTE: the instructions compare for equality and signed order only. Other predicates swap the operands
-    // or invert the result, and an unsigned order is the signed one of both sides with their top bits flipped.
     fn wideCompare(self: *Pass, value: *Value) Error!?*Value {
         const operand_ty = value.operands[0].ty;
         const elem = operand_ty.elem.?;
@@ -147,14 +140,12 @@ const Pass = struct {
         return wide;
     }
 
-    // NOTE: what a user of a mask becomes when the mask is wide, or null when it has to go lane by lane.
     fn wideUse(self: *Pass, value: *Value) Error!?*Value {
         const source = switch (value.op) {
             .extract, .sext, .zext, .bitcast, .select => value.operands[0],
             else => return null,
         };
         if (!isMask(source.ty)) return null;
-        // NOTE: the lanes below zero are the sign bits, which gathering reads without a comparison.
         if (value.op == .bitcast) {
             if (signSource(source)) |lanes| {
                 var cursor = self.cursorBefore(value);
@@ -191,12 +182,10 @@ const Pass = struct {
         const zero = try splatOf(cursor, lanes.ty, 0);
         const signs = try cursor.emit(.icmp, mask_ty, &.{ zero, lanes }, .{ .cmp = .sgt });
         if (ty.bits >= 8) return cursor.emit(.bitcast, ty, &.{signs}, .none);
-        // NOTE: there is no narrower register than a byte to gather into.
         const whole = try cursor.emit(.bitcast, try cursor.intType(1), &.{signs}, .none);
         return cursor.emit(.trunc, ty, &.{whole}, .none);
     }
 
-    // NOTE: `x` for a mask that is `x < 0` in lanes that can be gathered.
     fn signSource(mask: *const Value) ?*Value {
         if (mask.op != .icmp or mask.extra != .cmp) return null;
         const x = switch (mask.extra.cmp) {
@@ -217,7 +206,6 @@ const Pass = struct {
         };
     }
 
-    // NOTE: the lanes of a mask that has no wide form, put together one bit each.
     fn gather(self: *Pass, value: *Value) Error!*Value {
         const lanes = try self.maskLanes(value.operands[0]);
         var cursor = self.cursorBefore(value);
@@ -301,7 +289,6 @@ const Pass = struct {
         return lanes;
     }
 
-    // NOTE: a mask that is stored, passed on or returned has nowhere to live.
     fn rejectStrayMasks(self: *Pass) Error!void {
         for (self.func.blocks.items) |block| {
             var next = block.first;
@@ -328,7 +315,6 @@ fn needsLanes(value: *const Value) bool {
     return switch (value.op) {
         .udiv, .sdiv, .urem, .srem, .udiv_safe, .sdiv_safe, .select => true,
         .mul => bits == 8,
-        // NOTE: SSE2 shifts lanes of 32 and 64 bits only as the backend emits them.
         .shl, .lshr, .ashr => bits < 32,
         .sext, .zext => isMask(value.operands[0].ty),
         else => false,

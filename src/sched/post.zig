@@ -38,7 +38,6 @@ const LocSet = struct {
 const LocInfo = struct {
     reads: LocSet = .{},
     writes: LocSet = .{},
-    // NOTE: registers destroyed on the way, as a mask of register numbers.
     clobbers: u32 = 0,
 
     fn touched(self: *const LocInfo) u32 {
@@ -297,8 +296,7 @@ fn scheduleRegion(
     if (count < 2) {
         return false;
     }
-    // shortcut: skip regions over 64 instructions to cap pairwise hazards,
-    // replace with indexed dependencies when profiling warrants it.
+    // TODO: regions over 64 instructions are skipped to cap pairwise hazards; index dependencies if profiled.
     if (count > max_schedule_region) return false;
     const infos = try arena.alloc(LocInfo, count);
     for (0..count) |offset| {

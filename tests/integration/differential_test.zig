@@ -323,7 +323,6 @@ test "differential popcount, ctz and clz at every width, also into spilled value
             const name = try std.fmt.allocPrint(arena, "{s}{d}", .{ op, bits });
             try names.append(arena, name);
             try source.print(arena, "func @{s}(%a: i64) -> i64 {{\nentry:\n", .{name});
-            // NOTE: more results alive at once than there are registers.
             for (0..live) |i| {
                 try source.print(arena, "  %s{d} = lshr.i64 %a, {d}\n", .{ i, i * 2 });
                 if (bits == 64) {

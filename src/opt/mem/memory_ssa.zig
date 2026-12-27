@@ -263,8 +263,6 @@ fn scanBlock(block: *Block, stop: ?*Value, func: *const ir.Function, access: Acc
     return scanRange(block.first, stop, func, access);
 }
 
-// NOTE: the working storage of the path queries, kept between them. A pass asks one for each pair of accesses,
-// and an arena cannot take back what each would allocate.
 pub const Paths = struct {
     gpa: std.mem.Allocator,
     visited: std.ArrayList(bool) = .empty,

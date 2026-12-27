@@ -29,7 +29,7 @@ pub fn saveBytes(func: *const mir.Function) u32 {
     return std.mem.alignForward(u32, unnamedBytes(func), 16);
 }
 
-// NOTE: the unnamed registers end exactly where the caller's stack arguments begin, so va_arg walks both.
+// NOTE: unnamed registers must end where the caller's stack arguments begin, so va_arg walks both.
 pub fn emitSaveArea(self: anytype) !void {
     if (self.va_save_bytes == 0) return;
     try self.adjustSpWithScratch(-@as(i64, self.va_save_bytes), self.prologue_scratch);

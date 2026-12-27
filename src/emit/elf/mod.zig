@@ -150,7 +150,6 @@ pub fn emitElf64ForArchDebugStackmaps(
     compiled_debug: object_types.DebugInfo,
     stackmaps: []const u8,
     property_note: ?gnu_property.Note,
-    // NOTE: the section of each function, or nothing when all of them are in `.text`.
     function_sections: []const ?[]const u8,
 ) Error![]u8 {
     for (compiled_relocs) |reloc| {
@@ -197,7 +196,6 @@ pub fn emitElf64ForArchDebugStackmaps(
         arena,
         &code.debug,
         source_files,
-        // NOTE: code in several sections has no one range, and the functions give theirs.
         if (code.split()) null else @intCast(text.len),
         has_debug_line,
         &debug_info_data,

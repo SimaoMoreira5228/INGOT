@@ -13,13 +13,11 @@ const Successors = struct {
     len: usize = 0,
 };
 
-// NOTE: which of the registers that a copy could join must stay apart: those live at once, and those
-// where the instruction that defines one cannot write over the other. Others are never asked about.
 const Interference = struct {
     arena: std.mem.Allocator,
     candidate: []const bool,
     pairs: std.AutoHashMapUnmanaged(u64, void) = .empty,
-    // NOTE: per root once registers merge, so an entry may name a register that has since been merged.
+    // NOTE: keyed per root, so an entry may name a register that has since been merged.
     neighbors: []std.ArrayList(mir.VReg),
 
     fn add(self: *Interference, a: mir.VReg, b: mir.VReg) !void {
@@ -66,7 +64,6 @@ const Coalescer = struct {
         return &self.func.blocks[ref.block].insts[ref.index];
     }
 
-    // NOTE: walking the shorter list keeps a long chain of copies from costing its square.
     fn canMerge(self: *Coalescer, root_a: mir.VReg, root_b: mir.VReg) bool {
         const neighbors = self.interference.neighbors;
         const a_is_shorter = neighbors[root_a].items.len <= neighbors[root_b].items.len;
@@ -79,7 +76,6 @@ const Coalescer = struct {
         return true;
     }
 
-    // NOTE: separates each definition from the registers it uses and may not share a location with.
     fn separateUnsafeAliases(self: *Coalescer) !void {
         for (0..self.vcount) |index| {
             const vreg: mir.VReg = @intCast(index);
@@ -487,7 +483,6 @@ fn tryCoalesceTerminator(coalescer: *Coalescer, block: *const mir.Block) !void {
     }
 }
 
-// NOTE: the registers some instruction or edge pairs with another of the same type, which `tryMerge` needs.
 fn collectCandidates(
     arena: std.mem.Allocator,
     func: *const mir.Function,

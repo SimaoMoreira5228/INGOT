@@ -9,7 +9,6 @@ const check = @import("../../../src/emit/mod.zig").inline_asm_check.check;
 
 const alloc = std.testing.allocator;
 
-// NOTE: six values stay live across statements that name every register a plain constraint takes first.
 const source =
     \\module @m {
     \\func @add(%x: i32, %y: i32) -> i32 {
@@ -125,7 +124,6 @@ test "inline assembly gets its registers and leaves live values alone" {
         const saved: *const fn () callconv(.c) i32 = @ptrCast(@alignCast(jit.lookup("saved_vendor").?));
         try std.testing.expect(saved() != 0);
 
-        // NOTE: the x87 state is always enabled, which the lowest bit reports.
         const states: *const fn () callconv(.c) i32 = @ptrCast(@alignCast(jit.lookup("enabled_states").?));
         try std.testing.expectEqual(@as(i32, 1), states() & 1);
 
@@ -155,7 +153,6 @@ test "a statement the backend cannot assemble is named before compiling" {
     const module = try text.parseModule(alloc, &ctx, source);
     try std.testing.expectEqual(null, try check(alloc, module, .x86_64));
 
-    // NOTE: the blank template of the last function is fine anywhere, and the first real one is not.
     const problem = (try check(alloc, module, .aarch64)).?;
     try std.testing.expectEqualStrings("add", problem.function);
     try std.testing.expect(std.mem.indexOf(u8, problem.message(), "only supported on x86-64") != null);

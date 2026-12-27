@@ -51,7 +51,6 @@ fn hasAssignedCall(func: *const mir.Function) bool {
 const Fixup = struct {
     patch: usize,
     label: u32,
-    // NOTE: what the displacement counts from, when not the end of its own field.
     base: ?usize = null,
 };
 
@@ -78,7 +77,6 @@ pub const Emitter = struct {
     stackmap: runtime_stackmap.Builder,
     root_sites: []const mir_stackmap.RootSite,
     hardening: ct.HardeningOptions,
-    // NOTE: what the frame is addressed from: `sp`, or `frame_register` where `sp` moves.
     base: encode.Reg = .rsp,
     guard: ?hardening_mod.Guard = null,
     conventions: conventions_emit.Conventions,
@@ -522,7 +520,7 @@ pub const Emitter = struct {
         const int_index = callArgIntIndex(self.func, next, dst) orelse return false;
         if (int_index >= 2) return false;
         const arg_reg = int_arg_regs[int_index];
-        // NOTE: writing the register early must not destroy a value the instruction or the call reads.
+        // NOTE: writing the register early must not destroy a value the instruction or call reads.
         for (inst.operands) |operand| {
             if (try self.lives(operand, arg_reg)) return false;
         }
@@ -696,7 +694,6 @@ pub fn compileFunction(
         };
         try mir_convention.forceSlots(arena, mir_func, shape, stackmap_pre.forced);
     }
-    // NOTE: the frame register is the last callee saved one, which such a function keeps for itself.
     const dynamic = mir_func.hasDynamicFrame();
     var registers = target_config.*;
     if (hardening.keep_frame_pointer) {
@@ -709,8 +706,7 @@ pub fn compileFunction(
         if (!try conventions_emit.frameRegisterSafe(arena, conventions, mir_func, frame_register)) return error.Unsupported;
         registers = registers.withoutLastCalleeGpr();
     }
-    // NOTE: the argument registers are only free to hold values where calls and parameters use the
-    // moves of `call.zig`.
+    // NOTE: argument registers may hold values only where calls and parameters use the moves of `call.zig`.
     if (conventions.own == null and mir_func.gc_strategy == null and !hasAssignedCall(mir_func)) {
         registers.gpr_pool = registers.leaf_gpr_pool;
         registers.gpr_caller_count = registers.leaf_gpr_caller_count;
@@ -844,7 +840,7 @@ pub fn compileFunction(
         try unwind_mod.addPreserved(&unwind, item, @intCast(unwind.cfa_offset - slot));
     }
     self.marks.apply(&unwind, start);
-    // NOTE: locations are relative to the entry `sp`, which a realigned frame has no fixed distance to.
+    // NOTE: locations are relative to the entry `sp`, at no fixed distance in a realigned frame.
     if (recorder.locations) |locations| if (!realigned) {
         locations.* = .{
             .values = try mir_debug.collectMirLocations(

@@ -36,7 +36,7 @@ const Query = struct {
     func: *Function,
     visits: u32 = 0,
 
-    // NOTE: a set bit is zero in every execution. Predecessor lists must be current.
+    // NOTE: predecessor lists must be current.
     fn zeros(self: *Query, value: *const Value, depth: u32) u64 {
         if (!value.ty.isInt() or value.ty.bits > 64) return 0;
         const bits = value.ty.bits;

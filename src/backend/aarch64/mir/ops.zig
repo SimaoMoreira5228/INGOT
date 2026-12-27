@@ -495,7 +495,6 @@ fn emitPtrAdd(ctx: anytype, inst: mir.Inst) !void {
     }
 }
 
-// NOTE: whether a copy's value and its source share a stack slot, where it already is.
 fn alreadyThere(ctx: anytype, inst: mir.Inst) !bool {
     const dst = inst.dst orelse return false;
     const src = inst.operands[0];
@@ -542,7 +541,6 @@ pub fn emitInst(ctx: anytype, inst: mir.Inst) !void {
                 else => return error.Unsupported,
             };
             try ctx.loadRaw(inst.operands[0], R.x16);
-            // NOTE: a level of the cache, or a streaming access for data not worth keeping.
             switch (info.locality) {
                 0 => try if (info.write) encode.encode_PRFM_PSTL1STRM(ctx.enc, R.x16) else encode.encode_PRFM_PLDL1STRM(ctx.enc, R.x16),
                 1 => try if (info.write) encode.encode_PRFM_PSTL3KEEP(ctx.enc, R.x16) else encode.encode_PRFM_PLDL3KEEP(ctx.enc, R.x16),

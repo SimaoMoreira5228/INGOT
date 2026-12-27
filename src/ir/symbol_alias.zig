@@ -3,7 +3,6 @@ const ir = @import("mod.zig");
 
 const Module = ir.Module;
 
-// NOTE: a second symbol for a function or global the module defines, sharing its storage.
 pub const SymbolAlias = struct {
     name: []const u8,
     target: []const u8,
@@ -31,7 +30,6 @@ pub fn add(module: *Module, alias: SymbolAlias) Error!void {
     try module.symbol_aliases.put(allocator, name, copy);
 }
 
-// NOTE: the definition a name stands for, following chains of aliases.
 pub fn resolve(module: *const Module, name: []const u8) ?Definition {
     var current = name;
     var steps: usize = 0;

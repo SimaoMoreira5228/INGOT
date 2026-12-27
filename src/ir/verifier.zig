@@ -150,7 +150,6 @@ fn verifyCallingConvention(module: *Module, cc: ir.CallingConvention) Error!void
     }
 }
 
-// NOTE: a static initializer cannot name a per-thread address, and `.tdata` takes no relocations here.
 fn verifyThreadLocals(module: *const ir.Module) Error!void {
     for (module.globals.items) |global| {
         if (global.thread_local and global.relocs.len != 0) return error.InvalidGlobalType;
@@ -468,7 +467,6 @@ fn verifyValue(func: *Function, v: *Value) Error!void {
         .sext, .zext, .trunc => {
             try expectOperands(v, 1);
             const from = v.operands[0].ty;
-            // NOTE: a vector of `i1` widens lane by lane into a vector of as many integers.
             if (v.op != .trunc and from.isVector() and v.ty.isVector()) {
                 if (from.scalable or v.ty.scalable or from.lanes != v.ty.lanes) return error.InvalidVector;
                 const bit = from.elem.?;
@@ -485,15 +483,12 @@ fn verifyValue(func: *Function, v: *Value) Error!void {
         .bitcast => {
             try expectOperands(v, 1);
             if (v.ty.isTuple() or v.operands[0].ty.isTuple()) return error.TypeMismatch;
-            // NOTE: a vector casts only to a vector of its size, which keeps the bytes. A vector of `i1` also
-            // casts to an integer with one bit for each lane, or to a byte when it has fewer than eight.
             const from = v.operands[0].ty;
             const gathers = from.isVector() and from.elem.?.isInt() and from.elem.?.bits == 1 and v.ty.isInt();
             if (v.ty.isVector() != from.isVector() and !gathers) return error.InvalidVector;
             if (v.ty.isVector() and (v.ty.scalable or from.scalable)) return error.InvalidVector;
             const padded = gathers and from.lanes < 8 and v.ty.bits == 8;
             if (from.totalBits() != v.ty.totalBits() and !padded) return error.TypeMismatch;
-            // NOTE: the 80 bits of an `x87` value are only an integer's to any other type.
             if (from.isX87() and !v.ty.isInt() and !v.ty.isX87()) return error.TypeMismatch;
             if (v.ty.isX87() and !from.isInt() and !from.isX87()) return error.TypeMismatch;
         },
@@ -511,7 +506,6 @@ fn verifyValue(func: *Function, v: *Value) Error!void {
         .fpext, .fptrunc => {
             try expectOperands(v, 1);
             const from = v.operands[0].ty;
-            // NOTE: only `f32` and `f64` convert to and from `x87`, which is wider than both.
             if (from.isX87() or v.ty.isX87()) {
                 const other = if (from.isX87()) v.ty else from;
                 if (other.kind != .float or (other.bits != 32 and other.bits != 64)) return error.TypeMismatch;

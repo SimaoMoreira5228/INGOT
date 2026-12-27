@@ -13,7 +13,7 @@ const no_disp = @import("../../../mir/frame/layout.zig").no_disp;
 
 pub const save_slot_size = 16;
 
-// NOTE: aligning by more than a page could step over the guard page.
+// SECURITY: aligning by more than a page could step over the guard page.
 const max_realignment = 4096;
 
 pub const Conventions = struct {
@@ -40,7 +40,6 @@ const c_saved = [_]abi.Preserved{
     .{ .gpr = .r15 },
 };
 
-// NOTE: only `rsi`, `rdi` and vector registers need a save slot, the others are pushed when allocated.
 fn writesOnlyWhatItAllocates(func: *const mir.Function) bool {
     if (func.gc_strategy != null) return false;
     for (func.blocks) |block| {
@@ -114,7 +113,7 @@ fn usesRegister(own: abi.Convention, wanted: encode.Reg) bool {
     return mentionsRegister(own.args, wanted) or mentionsRegister(own.returns_gpr, wanted);
 }
 
-// NOTE: a frame register must survive every call and return, since the frame is addressed through it.
+// NOTE: a frame register must survive every call and return.
 pub fn frameRegisterSafe(
     arena: std.mem.Allocator,
     conventions: Conventions,
@@ -188,7 +187,7 @@ pub fn analyze(arena: std.mem.Allocator, func: *const ir.Function) !Conventions 
     return result;
 }
 
-// NOTE: a register that carries a result or a tail argument must not be popped over by the epilogue.
+// NOTE: the epilogue must not pop over a register carrying a result or tail argument.
 pub fn releaseOutgoingRegisters(
     arena: std.mem.Allocator,
     conventions: Conventions,
@@ -244,7 +243,6 @@ pub fn saveRegisters(ctx: anytype) !void {
 }
 
 pub fn restoreRegisters(ctx: anytype) !void {
-    // NOTE: a realigned frame restores these in its epilogue, once nothing reads the working frame.
     if (ctx.conventions.realignment() != null) return;
     try restoreSaved(ctx);
 }
@@ -349,7 +347,6 @@ fn loadArguments(ctx: anytype, inst: mir.Inst, target: abi.Convention) !void {
             int_index = position;
             float_index = position;
         }
-        // NOTE: custom conventions describe scalar registers only.
         if (ctx.func.vregs[arg].ty.isWide()) return error.Unsupported;
         if (ctx.func.vregs[arg].ty.kind == .float) {
             if (float_index >= target.fp_args.len) return error.Unsupported;

@@ -1,12 +1,10 @@
 const mir = @import("../../../mir/mod.zig");
 const encode = @import("x86_64_gen");
 
-// NOTE: an `x87` value lives in a stack slot. Each instruction here loads its operands onto the x87 stack and
-// leaves it empty again, as calls require.
+// NOTE: each instruction must leave the x87 stack empty, as calls require.
 
 const two_63_bits = 0x5f000000;
 const two_64_bits = 0x5f800000;
-// NOTE: the rounding control bits of the x87 control word that truncate toward zero.
 const round_toward_zero = 0x0c00;
 
 fn slot(ctx: anytype, vreg: mir.VReg) !encode.AddrMode {
@@ -22,7 +20,6 @@ fn push(ctx: anytype, vreg: mir.VReg) !void {
     try encode.encode_FLD80m(ctx.enc, try slot(ctx, vreg));
 }
 
-// NOTE: writes the ten bytes of the value and leaves the six after them alone, as gcc does.
 pub fn emitStore(ctx: anytype, value: mir.VReg, address: encode.AddrMode) !void {
     try push(ctx, value);
     try encode.encode_FSTP80m(ctx.enc, address);
@@ -51,7 +48,6 @@ pub fn emitUnary(ctx: anytype, inst: mir.Inst) !void {
     try encode.encode_FSTP80m(ctx.enc, try destination(ctx, inst));
 }
 
-// NOTE: leaves the flags as `ucomisd lhs, rhs` would.
 pub fn emitCompare(ctx: anytype, lhs: mir.VReg, rhs: mir.VReg) !void {
     try push(ctx, rhs);
     try push(ctx, lhs);
@@ -96,7 +92,6 @@ pub fn emitFromInt(ctx: anytype, inst: mir.Inst) !void {
     try encode.encode_MOV64mr(ctx.enc, .rax, out);
     try encode.encode_FILD64m(ctx.enc, out);
 
-    // NOTE: `fild` reads a signed integer, so one with the top bit set comes out 2^64 too low.
     if (inst.op == .uitofp and bits == 64) {
         const done = try ctx.newLabel();
         try encode.encode_TEST64rr(ctx.enc, .rax, .rax);
@@ -173,7 +168,7 @@ pub fn pushReturn(ctx: anytype, value: mir.VReg) !void {
     try push(ctx, value);
 }
 
-// NOTE: the callee leaves its result in `st0`, which has to be popped even when nothing reads it.
+// NOTE: the result in `st0` must be popped even when unused.
 pub fn popCallResult(ctx: anytype, dst: mir.VReg) !void {
     if (ctx.alloc.locations[dst] == .unused) {
         try encode.encode_FDROP(ctx.enc);

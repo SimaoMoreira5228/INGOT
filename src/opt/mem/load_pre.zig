@@ -16,7 +16,6 @@ const Site = struct {
     active: bool = true,
 };
 
-// NOTE: loads with equal keys read the same bytes as the same type.
 const Key = struct {
     alias_class: u32,
     scope: u32,
@@ -41,8 +40,6 @@ const Key = struct {
     }
 };
 
-// NOTE: a farther dominating load has nothing to offer over the nearest, since every path from it to the
-// target goes through the nearest one. So each load is queried against one other.
 fn nearestSource(sites: []const Site, group: []const usize, dom: *const Dominators, target: usize) ?usize {
     var best: ?usize = null;
     for (group) |index| {

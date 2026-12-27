@@ -130,7 +130,6 @@ fn emitAdvanceLoc(out: *std.ArrayList(u8), alloc: std.mem.Allocator, delta: u32)
     try appendU32(out, alloc, delta);
 }
 
-// NOTE: a DWARF expression for `*(sp + slot) + bias`.
 fn appendAnchoredCfa(out: *std.ArrayList(u8), alloc: std.mem.Allocator, arch: Arch, slot: u32, bias: u32) !void {
     var expression: std.ArrayList(u8) = .empty;
     defer expression.deinit(alloc);

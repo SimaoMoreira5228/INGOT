@@ -32,7 +32,6 @@ pub fn emit(ctx: anytype, table: jump_table.Table) !void {
     try encode.encode_ADD64rr(ctx.enc, R.x16, R.x17, R.x16);
     try encode.encode_BR(ctx.enc, R.x16);
 
-    // NOTE: each entry counts from its own address.
     for (table.entries) |leaf| {
         try ctx.emitTableEntry(labels[leaf]);
     }

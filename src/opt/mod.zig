@@ -55,7 +55,7 @@ pub const Options = struct {
     remarks: ?*remarks.Recorder = null,
     budget: ?*budget_mod.Budget = null,
     ledger: ?*budget_mod.Ledger = null,
-    // NOTE: the target reads and writes integers at any address.
+    // NOTE: set only if the target reads and writes integers at any address.
     unaligned_memory: bool = false,
 };
 
@@ -107,7 +107,6 @@ pub fn optimizeModuleWithOptions(
     var specialize_arena = std.heap.ArenaAllocator.init(gpa);
     defer specialize_arena.deinit();
     _ = try specialize.specializeModule(specialize_arena.allocator(), module, opt_level);
-    // NOTE: what inlining left without a reference is neither optimized nor emitted.
     try lazy.removeUnreferenced(gpa, module);
     for (module.functions.items) |func| {
         try optimizeFunctionWithOptions(gpa, func, opt_level, options);
@@ -121,7 +120,6 @@ pub fn optimizeModuleWithOptions(
     }
 }
 
-// NOTE: module-level inlining needs the call graph and runs only through optimizeModule.
 pub fn optimizeFunction(gpa: std.mem.Allocator, func: *ir.Function, opt_level: u8) !void {
     return optimizeFunctionWithOptions(gpa, func, opt_level, .{});
 }
@@ -135,8 +133,7 @@ pub fn optimizeFunctionWithVecUnit(
     return optimizeFunctionWithOptions(gpa, func, opt_level, .{ .unit = unit });
 }
 
-// NOTE: no pass keeps anything for a later one, so each starts with an empty arena. Sharing one let a function
-// with thousands of blocks run out of memory.
+// NOTE: each pass starts with an empty arena; sharing one ran out of memory on huge functions.
 fn scratch(arena: *std.heap.ArenaAllocator) std.mem.Allocator {
     _ = arena.reset(.retain_capacity);
     return arena.allocator();

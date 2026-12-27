@@ -27,7 +27,6 @@ pub fn accesses(gpa: std.mem.Allocator, func: *const ir.Function) Error![]*Value
     return found.items;
 }
 
-// NOTE: where va_start points its fields. It is built once, on entry to a variadic function.
 const SaveAreas = struct {
     stack: *Value,
     ints: ?*Value = null,
@@ -52,7 +51,6 @@ fn loadAt(cursor: *Cursor, ty: *const types.Type, base: *Value, offset: u32) Err
     return cursor.emit(.load, ty, &.{try cursor.address(base, offset)}, .{ .memory = .{} });
 }
 
-// NOTE: the argument registers no parameter claimed become extra parameters, saved where va_arg can find them.
 fn saveRegisters(cursor: *Cursor, save: *Value, first: usize, end: usize, start: u32, step: u32, is_float: bool) Error!void {
     const func = cursor.func;
     const ty = if (is_float)
@@ -90,7 +88,6 @@ fn prepare(func: *ir.Function, arch: ir.TargetArch, named: Registers) Error!Save
             areas.ints = ints;
             areas.floats = floats;
         },
-        // NOTE: the LP64D prologue saves the registers itself, next to the stack arguments.
         .riscv64 => {},
     }
     return areas;
@@ -119,7 +116,6 @@ fn lowerStart(cursor: *Cursor, arch: ir.TargetArch, areas: SaveAreas, list: *Val
     }
 }
 
-// NOTE: both possible addresses are computed and one selected, so no new blocks are needed.
 const Choice = struct {
     cursor: *Cursor,
     fits: *Value,
@@ -168,7 +164,6 @@ fn nextAddress(cursor: *Cursor, arch: ir.TargetArch, list: *Value, is_float: boo
     return address;
 }
 
-// NOTE: `x87` arguments are on the stack, each in 16 bytes aligned to 16.
 fn nextX87Address(cursor: *Cursor, list: *Value) Error!*Value {
     const ptr_ty = cursor.ctx().typePtr(0) catch return error.OutOfMemory;
     const word = try cursor.intType(8);

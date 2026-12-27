@@ -105,7 +105,7 @@ fn emitMemory(f: *Fn, values: *std.ArrayList(Val)) !void {
     try append(f, values, name, kind);
 }
 
-// NOTE: NaN payloads may differ between the interpreter and hardware, so they are replaced before the bits are read.
+// NOTE: NaN payloads may differ between interpreter and hardware, so replace them before reading bits.
 pub fn emitObserve(f: *Fn, values: *std.ArrayList(Val)) !void {
     const source = try pickFloat(f, values, randomKind(f));
     try observe(f, values, source);
@@ -173,7 +173,6 @@ fn emitSplat(f: *Fn, values: *std.ArrayList(Val), kind: Kind, vector: []const u8
     return name;
 }
 
-// NOTE: every lane is observed, with NaNs replaced since their payloads are unspecified.
 pub fn emitVector(f: *Fn, values: *std.ArrayList(Val)) !void {
     const kind = randomKind(f);
     const lanes: usize = if (kind == .f32) 4 else 2;

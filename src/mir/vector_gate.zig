@@ -2,7 +2,6 @@ const std = @import("std");
 const ir = @import("../ir/mod.zig");
 const lower_validate = @import("lower/validate.zig");
 
-// NOTE: `Encode` is a generated target module, whose spec declares which vector operations exist.
 pub fn Gate(comptime Encode: type, comptime unit_name: []const u8) type {
     return struct {
         pub const Lane = struct {
@@ -75,7 +74,6 @@ pub fn Gate(comptime Encode: type, comptime unit_name: []const u8) type {
         pub fn opSupported(op: ir.Op, ty: *const ir.Type) bool {
             const unit = findUnit() orelse return false;
             if (!typeSupported(ty)) return false;
-            // NOTE: a bitcast moves the register and needs no instruction of the unit's.
             if (op == .bitcast) return true;
             const lane = laneOf(ty) orelse return false;
             const name = opName(op) orelse return false;

@@ -191,7 +191,7 @@ fn emitPrologue(self: *Emitter) Error!void {
 }
 
 fn emitFrameEpilogue(self: *Emitter) Error!void {
-    // NOTE: the frame register is among those restored here, so they are read relative to `sp`.
+    // NOTE: the frame register is restored here, so read relative to `sp`.
     const base = self.base;
     defer self.base = base;
     if (self.dynamic) {
@@ -501,7 +501,6 @@ pub fn compileFunction(
     if (mir_vector.usesVectors(mir_func)) {
         allocation_config.fpr_pool = allocation_config.fpr_pool[0..allocation_config.fpr_caller_count];
     }
-    // NOTE: the frame register is the last callee saved one, which such a function keeps for itself.
     const dynamic = mir_func.hasDynamicFrame();
     if (dynamic) {
         if (conventions.needsFullFrame() or mir_func.gc_strategy != null) return error.Unsupported;
@@ -672,7 +671,7 @@ pub fn compileFunction(
     if (hardening.pac) {
         unwind.ra_signed_from = hardening.signedPrologueBytes();
     }
-    // NOTE: locations are relative to the entry `sp`, which a realigned frame has no fixed distance to.
+    // NOTE: locations are relative to the entry `sp`, at no fixed distance in a realigned frame.
     if (recorder.locations) |locations| if (!realigned) {
         locations.* = .{
             .values = try mir_debug.collectMirLocations(

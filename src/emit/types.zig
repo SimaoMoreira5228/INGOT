@@ -93,7 +93,6 @@ pub const HardeningOptions = struct {
 pub const CompileOptions = struct {
     opt_level: u8 = 0,
     debug_info: bool = false,
-    // NOTE: ELF only. Code for a shared library, reaching preemptible symbols through the GOT.
     pic: bool = false,
     hardening: HardeningOptions = .{},
 };
@@ -101,7 +100,6 @@ pub const CompileOptions = struct {
 pub const SavedReg = struct {
     reg: u16 = 0,
     cfa_offset: i32 = 0,
-    // NOTE: where the saving instruction ends within its function, and whether it is a `push`.
     code_offset: u32 = 0,
     pushed: bool = false,
 };
@@ -114,11 +112,9 @@ pub const UnwindInfo = struct {
     cfa_offset: u32 = 8,
     frame_size: u32 = 0,
     alloc_end: u32 = 0,
-    // NOTE: set on a realigned frame, where the entry `sp` is only known through the pointer stored at `sp`
-    // plus this offset. The canonical frame address is that pointer plus `anchor_bias`.
+    // NOTE: realigned frames only: the CFA is the pointer stored at `sp` plus this offset, plus `anchor_bias`.
     anchor_slot: ?u32 = null,
     anchor_bias: u32 = 16,
-    // NOTE: set where `sp` moves in the body. The canonical frame address is this register plus `cfa_offset`.
     cfa_register: ?u16 = null,
     cfa_register_end: u32 = 0,
     saved_regs: [max_saved_regs]SavedReg = std.mem.zeroes([max_saved_regs]SavedReg),

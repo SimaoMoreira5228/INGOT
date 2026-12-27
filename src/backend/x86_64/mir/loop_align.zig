@@ -18,7 +18,6 @@ const nops = [_][]const u8{
     &.{ 0x66, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00 },
 };
 
-// NOTE: a short loop that straddles a 64 byte line can run a third slower, so each one starts a line.
 pub fn smallLoopHeaders(
     arena: std.mem.Allocator,
     func: *const mir.Function,

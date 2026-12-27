@@ -214,7 +214,6 @@ fn decodeRaw(arch: object_types.Arch, bytes: []const u8) !RawInsn {
     };
 }
 
-// NOTE: the generated decoder does not know the multi byte forms of `nop` used to align loops.
 fn paddingLength(bytes: []const u8) usize {
     var prefix: usize = 0;
     while (prefix < bytes.len and bytes[prefix] == 0x66) : (prefix += 1) {}

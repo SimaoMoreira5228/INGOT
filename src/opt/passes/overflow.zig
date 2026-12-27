@@ -322,7 +322,6 @@ fn newCheck(func: *Function, flag: *Value, trap_code: u16, loc: ?ir.SourceLoc) !
     return .{ .one = one, .check = check };
 }
 
-// NOTE: only reached when some flag is set, so re-testing them in order reports the operation that overflowed.
 fn splitOffReports(func: *Function, overflows: []const Overflow, trap_code: u16) !*Block {
     const void_ty = func.module.ctx.typeVoid() catch return error.OutOfMemory;
     const cold = try func.createBlock(null);

@@ -68,8 +68,6 @@ pub fn emitFramePrologue(ctx: anytype) !void {
     try allocateFrame(ctx, ctx.frame.frame_size);
 }
 
-// NOTE: the first allocation keeps the saved registers at fixed distances from the entry `sp`. The aligned
-// frame the body uses goes below it, with one more slot to remember where the entry `sp` was.
 pub fn realignFrame(ctx: anytype) !void {
     const alignment = ctx.conventions.realignment() orelse return;
     try allocateFrame(ctx, ctx.frame.frame_size + anchor_size);
@@ -90,8 +88,7 @@ fn returnToSaveArea(ctx: anytype) !void {
 
 fn allocateFrame(ctx: anytype, bytes: u32) !void {
     if (bytes > 0) {
-        // NOTE: Windows grows the stack one guard page at a time, so its functions always probe. Its prologues
-        // are limited to 255 bytes, which only the looping probe stays within.
+        // NOTE: Windows must probe every page, and only the looping probe fits its 255-byte prologue limit.
         const windows = if (ctx.conventions.own) |own| own.positional else false;
         const probes = ctx.hardening.stack_clash or windows;
         if (probes and bytes > 4096 and ctx.conventions.own != null and !windows) {
@@ -107,7 +104,7 @@ fn allocateFrame(ctx: anytype, bytes: u32) !void {
     }
 }
 
-// NOTE: a convention may pass arguments in any register, so this probe only reads registers.
+// NOTE: any register may hold an argument, so this probe only reads registers.
 fn emitUnrolledStackProbe(ctx: anytype, bytes: u32) !void {
     var probed: u32 = 4096;
     while (probed < bytes) : (probed += 4096) {
@@ -126,7 +123,7 @@ fn storeParams(ctx: anytype) !void {
 }
 
 pub fn emitClearCallClobbered(ctx: anytype, preserve_gpr: ?encode.Reg, preserve_xmm: ?u8) !void {
-    // NOTE: a register left unsaved because it is untouched still belongs to the caller.
+    // NOTE: an untouched, unsaved register still belongs to the caller.
     const preserved = if (ctx.conventions.own) |own| own.preserved else ctx.conventions.saved;
     try hardening.emitClearCallClobbered(ctx, hardening.registerBit(preserve_gpr), hardening.registerBit(preserve_xmm), preserved);
 }

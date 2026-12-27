@@ -164,8 +164,6 @@ fn canRewrite(v: *const Value) bool {
 
 const TruthTest = struct { truth: *Value, negated: bool };
 
-// NOTE: `v` asks whether a truth value, perhaps widened, is or is not zero. The rule language has no
-// casts, so these are written out.
 fn truthTest(v: *const Value) ?TruthTest {
     if (v.op != .icmp or v.extra != .cmp or v.operands.len != 2) return null;
     if (v.extra.cmp != .eq and v.extra.cmp != .ne) return null;
@@ -175,14 +173,11 @@ fn truthTest(v: *const Value) ?TruthTest {
     for (zero.extra.int_const) |byte| {
         if (byte != 0) return null;
     }
-    // NOTE: neither extension changes whether a value is zero.
     while (truth.op == .zext or truth.op == .sext) truth = truth.operands[0];
     if (!truth.ty.isInt() or truth.ty.bits != 1) return null;
     return .{ .truth = truth, .negated = v.extra.cmp == .eq };
 }
 
-// NOTE: compares an extended value with a constant at the width it came from. `sext` keeps both the signed
-// and the unsigned order; `zext` keeps the unsigned one, which is then the order of the wider signed one too.
 fn narrowCompare(func: *ir.Function, block: *ir.Block, v: *Value) !bool {
     if (v.op != .icmp or v.extra != .cmp or v.operands.len != 2 or v.ty.isVector()) return false;
     const extended = v.operands[0];
@@ -227,12 +222,10 @@ fn inverse(predicate: ir.CmpPred) ir.CmpPred {
         .ule => .ugt,
         .ugt => .ule,
         .uge => .ult,
-        // NOTE: `icmp` carries none of the float predicates.
         else => unreachable,
     };
 }
 
-// NOTE: replacements wait in a map, so that the function is walked once however many rules apply.
 pub fn rewriteFunction(temp: std.mem.Allocator, func: *ir.Function) !bool {
     var forwards: std.AutoHashMapUnmanaged(*Value, *Value) = .empty;
     defer forwards.deinit(temp);
@@ -251,7 +244,6 @@ pub fn rewriteFunction(temp: std.mem.Allocator, func: *ir.Function) !bool {
                 var replacement: ?*Value = null;
                 if (try narrowCompare(func, block, v)) changed = true;
                 if (truthTest(v)) |found| {
-                    // NOTE: a negated comparison is rewritten in place, over the opposite predicate.
                     if (!found.negated) {
                         replacement = found.truth;
                     } else if (found.truth.op == .icmp) {

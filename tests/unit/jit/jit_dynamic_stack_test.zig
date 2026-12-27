@@ -53,7 +53,6 @@ test "arrays sized at run time are filled, passed on and freed in a loop" {
         try jit.addModule(module, .{ .opt_level = optimization });
         const F = *const fn (i64) callconv(.c) i64;
         const f: F = @ptrCast(@alignCast(jit.lookup("f") orelse return error.TestUnexpectedResult));
-        // NOTE: without the restores this would take more than any stack holds.
         try std.testing.expectEqual(@as(i64, 4000 * 4001 / 2 + 4000), f(4000));
     }
 }

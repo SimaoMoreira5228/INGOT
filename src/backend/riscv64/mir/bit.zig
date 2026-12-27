@@ -32,8 +32,6 @@ fn emitPopcount(ctx: anytype, inst: mir.Inst) !void {
     const scratch = R.t2;
     try ctx.loadGprWithScratch(inst.operands[0], acc, scratch);
     try ctx.canonicalizeReg(acc, bits);
-    // NOTE: the zeros counted are the ones of a mask: below the lowest set bit, or above where the highest
-    // has been smeared down to.
     if (inst.op == .ctz) {
         try encode.encode_ADDI(ctx.enc, tmp, acc, -1);
         try encode.encode_XORI(ctx.enc, acc, acc, -1);

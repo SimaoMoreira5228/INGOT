@@ -92,7 +92,6 @@ fn checkIntegers(comptime T: type, level: u8) !void {
         for (&first, &other, &divisors, &amounts) |*x, *y, *divisor, *amount| {
             x.* = random.int(info.child);
             y.* = if (random.boolean()) x.* else random.int(info.child);
-            // NOTE: positive and below the signed minimum's magnitude, so no quotient overflows.
             divisor.* = 1 + random.uintLessThan(info.child, std.math.maxInt(info.child) / 2);
             amount.* = random.uintLessThan(info.child, @bitSizeOf(info.child));
         }

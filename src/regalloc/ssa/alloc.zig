@@ -207,7 +207,6 @@ fn buildOrder(
     return order[0..len];
 }
 
-// NOTE: the argument register a parameter arrives in, or a call argument leaves in.
 fn argumentHints(
     arena: std.mem.Allocator,
     func: *const mir.Function,
@@ -222,7 +221,6 @@ fn argumentHints(
             hintInOrder(func, config, hints, inst.operands);
         }
     }
-    // NOTE: a parameter is hinted by where it arrives, whatever later calls it is passed to.
     hintInOrder(func, config, hints, func.params);
     return hints;
 }
@@ -371,17 +369,12 @@ const SlotGroups = struct {
         }
     }
 
-    // NOTE: the members form a ring, so joining two rings is one swap.
     fn join(self: *SlotGroups, a: u32, b: u32) void {
         self.parent[b] = a;
         std.mem.swap(u32, &self.next[a], &self.next[b]);
     }
 };
 
-// NOTE: spilled values that are never live together share a slot, named by their representative. A copy and
-// its source hold one value, so they share whether or not both are live, which removes the copy. This is what
-// becomes of a copy made to split a range that found no register either. A block argument and its parameter
-// come next, since sharing also removes the copy between them.
 fn shareSlots(
     arena: std.mem.Allocator,
     func: *const mir.Function,
@@ -428,7 +421,6 @@ fn shareSlots(
 
     const slot_of = try arena.alloc(?u32, vcount);
     @memset(slot_of, null);
-    // NOTE: the root each slot was first given to, and the last group that found each slot taken.
     var owners: std.ArrayList(u32) = .empty;
     var taken: std.ArrayList(u32) = .empty;
     var vectors: std.ArrayList(bool) = .empty;
@@ -478,8 +470,7 @@ fn coalesceEdge(groups: *SlotGroups, func: *const mir.Function, locations: []con
     }
 }
 
-// NOTE: a value may not be in a register that an instruction destroys while it is live, or that holds one of
-// the instruction's operands or its result, since the emitter is free to write it at any point.
+// NOTE: avoid registers destroyed while live or holding the instruction's operands or result.
 fn forbiddenRegs(
     arena: std.mem.Allocator,
     func: *const mir.Function,

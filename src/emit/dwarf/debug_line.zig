@@ -69,13 +69,11 @@ fn lineLessThan(_: void, a: DebugLine, b: DebugLine) bool {
 const set_address_opcode: u8 = 2;
 const end_sequence_opcode: u8 = 1;
 
-// NOTE: a stretch of code that is loaded as one piece, and so needs a sequence of its own.
 pub const Span = struct {
     start: u32,
     end: u32,
 };
 
-// NOTE: where a sequence's start address is to be relocated to.
 pub const Address = struct {
     offset: u32,
     addend: u32,

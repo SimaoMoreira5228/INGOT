@@ -96,8 +96,7 @@ pub const Result = struct {
     }
 };
 
-// NOTE: a session is single-threaded except for `cancel`, which may be called from another thread.
-// Output allocation uses `gpa`, so parallel execution requires an allocator safe for concurrent use.
+// NOTE: only `cancel` is thread-safe; parallel execution also needs a thread-safe `gpa`.
 pub const Session = struct {
     gpa: std.mem.Allocator,
     arena: std.heap.ArenaAllocator,

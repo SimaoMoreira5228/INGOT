@@ -203,7 +203,7 @@ pub fn emitObjectBytesForArchFormatCachedWithFunctionOptions(
         policy_identity = active_budget.policyIdentity();
     }
 
-    // NOTE: the key is computed before codegen mutates the module; hits leave it untouched.
+    // NOTE: compute the key before codegen mutates the module.
     const key = try cache_mod.computeObjectKeyWithPolicy(
         gpa,
         module,
@@ -294,7 +294,6 @@ pub fn emitObjectBytesForArchFormatWithFunctionOptions(
     return emitCompiledObject(gpa, module, arch, format, effective, compiled);
 }
 
-// NOTE: empty when every function goes to `.text`.
 fn functionSections(arena: std.mem.Allocator, module: *const ir.Module) ![]const ?[]const u8 {
     for (module.functions.items) |func| {
         if (func.section != null) break;
@@ -315,7 +314,7 @@ fn emitCompiledObject(
     options: CompileOptions,
     compiled: CompiledModule,
 ) ![]u8 {
-    // NOTE: the RDI writer has no data relocations, so dropping them silently would produce a wrong image.
+    // NOTE: the RDI writer has no data relocations, so dropping them would silently produce a wrong image.
     if (format == .rdi) {
         for (compiled.globals) |global| {
             if (global.relocs.len > 0 or global.thread_local or global.section != null) return error.Unsupported;
@@ -332,7 +331,7 @@ fn emitCompiledObject(
     const sections = try functionSections(sections_arena.allocator(), module);
     if (format != .elf and sections.len != 0) return error.Unsupported;
 
-    // NOTE: COFF and RDI outputs do not carry stack maps yet.
+    // TODO: COFF and RDI outputs do not carry stack maps yet.
     return switch (format) {
         .elf => elf.emitElf64ForArchDebugStackmaps(
             gpa,

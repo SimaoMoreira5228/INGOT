@@ -154,7 +154,6 @@ test "x86 vector signatures and unsupported ops fail compilation cleanly" {
         \\    ret %x
         \\}
     );
-    // NOTE: a comparison result has no register form, so it cannot leave the function.
     try expectCompileUnsupported(
         \\func @f(%a: v4xi32, %p: ptr) -> void {
         \\  entry:

@@ -17,13 +17,11 @@ pub const Problem = struct {
 
     fn describe(self: *Problem, comptime format: []const u8, args: anytype) void {
         var writer = std.Io.Writer.fixed(&self.buffer);
-        // NOTE: a long template line is cut off.
         writer.print(format, args) catch {};
         self.length = writer.buffered().len;
     }
 };
 
-// NOTE: the first `asm` statement that the backend for `arch` would refuse, so that a front end can name it.
 pub fn check(gpa: std.mem.Allocator, module: *const ir.Module, arch: emit.Arch) !?Problem {
     for (module.functions.items) |func| {
         for (func.blocks.items) |block| {

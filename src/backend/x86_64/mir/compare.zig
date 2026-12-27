@@ -40,7 +40,6 @@ pub fn emitIcmpFlags(ctx: anytype, inst: mir.Inst) !encode.Condition {
                 try ctx.loadRaw(lhs, .rax);
                 break :blk .rax;
             };
-            // NOTE: a signed 32-bit compare reads only the low halves, which need no extension.
             if (try ctx.gprLocation(rhs)) |rreg| {
                 if (narrow_signed) {
                     try encode.encode_CMP32rr(ctx.enc, lreg, rreg);

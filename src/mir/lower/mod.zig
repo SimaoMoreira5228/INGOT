@@ -89,7 +89,7 @@ fn mirOpFor(op: ir.Op) ?mir.Op {
     };
 }
 
-// NOTE: a default visibility symbol can be replaced by another object, so shared code asks the GOT.
+// NOTE: a default visibility symbol can be preempted, so shared code asks the GOT.
 fn symbolAddress(global: *const ir.Global, pic: bool) mir.Extra {
     if (!pic) {
         return if (global.thread_local) .{ .tls_symbol = global.name } else .{ .symbol = global.name };
@@ -245,11 +245,9 @@ pub fn lower(arena: std.mem.Allocator, func: *const Function, config: *const Low
     return out;
 }
 
-// NOTE: folding a comparison can leave the vector it was compared with unused, which emission would still build.
 fn dropDeadConstants(arena: std.mem.Allocator, blocks: []mir.Block, vregs: usize) !void {
     const uses = try arena.alloc(u32, vregs);
     @memset(uses, 0);
-    // NOTE: the constants that only a dropped splat read. Others may still be what a variable is, to a debugger.
     const freed = try arena.alloc(bool, vregs);
     @memset(freed, false);
     for (blocks) |block| {
@@ -305,7 +303,7 @@ fn addVReg(
     return vreg;
 }
 
-// NOTE: each result reads the next return register of its class, and lists the earlier ones to keep them apart.
+// NOTE: each result lists the earlier ones to keep their registers apart.
 fn appendCallResults(
     arena: std.mem.Allocator,
     insts: *std.ArrayList(mir.Inst),
@@ -337,7 +335,6 @@ fn appendCallResults(
     }
 }
 
-// NOTE: a blank template leaves only the copies that hide the inputs from the optimizer.
 fn appendAsm(
     arena: std.mem.Allocator,
     insts: *std.ArrayList(mir.Inst),
@@ -447,8 +444,6 @@ fn lowerInst(
         dst = try vregOf(map, v);
     }
 
-    // NOTE: the comparison a `sext` names is that instruction's vector `icmp`, and a `bitcast` gathers the
-    // sign bits of the side that is compared with zero.
     if ((v.op == .sext or v.op == .bitcast) and validate.foldedCompare(v.operands[0], config)) {
         const compare = v.operands[0];
         const operands = if (v.op == .sext) compare.operands else compare.operands[1..];

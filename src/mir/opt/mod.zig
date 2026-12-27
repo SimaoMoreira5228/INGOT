@@ -470,7 +470,6 @@ fn simplifyBoolCompare(
     var out = original;
     out.operands = try singleOperand(arena, source);
     out.extra = .none;
-    // NOTE: `!= 0` is the bool itself, `== 0` its negation.
     if (pred == .ne) {
         out.op = .mov;
         out.imm = 0;

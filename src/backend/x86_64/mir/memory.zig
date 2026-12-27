@@ -10,7 +10,7 @@ const hardening = @import("../hardening.zig");
 
 const AddrOperand = encode.AddrMode;
 
-// NOTE: the address an instruction names, using no scratch register but `rax`.
+// NOTE: must use no scratch register but `rax`.
 fn resolveAddress(ctx: anytype, inst: mir.Inst, base_vreg: ?mir.VReg) !AddrOperand {
     var base: ?encode.Reg = null;
     var base_slot: ?mir.VReg = null;
@@ -41,7 +41,6 @@ fn resolveAddress(ctx: anytype, inst: mir.Inst, base_vreg: ?mir.VReg) !AddrOpera
                 try ctx.loadRaw(index_vreg, .rax);
                 index_reg = .rax;
                 if (base_slot) |vreg| {
-                    // NOTE: both are in memory, so the whole address but the displacement goes in `rax`.
                     if (inst.addr_scale != 1) try encode.encode_SHL64ri8(ctx.enc, .rax, std.math.log2_int(u8, inst.addr_scale));
                     try encode.encode_ADD64rm(ctx.enc, .rax, .{ .base = ctx.base, .disp = try ctx.valueDisp(vreg) });
                     return .{ .base = .rax, .index = null, .scale = 1, .disp = disp };
@@ -67,8 +66,6 @@ fn usesRax(addr: AddrOperand) bool {
     return addr.base == .rax or (addr.index != null and addr.index.? == .rax);
 }
 
-// NOTE: a value and an address that both come from memory need two registers. The second is taken from
-// whichever the address does not use, and put back afterwards.
 fn emitStoreBorrowing(ctx: anytype, addr: AddrOperand, value: mir.VReg, ty: mir.MirType) !void {
     const save: u8 = 7;
     const borrowed: encode.Reg = for ([_]encode.Reg{ .rdx, .rcx, .r8 }) |reg| {
@@ -211,7 +208,6 @@ fn validateStore(ty: mir.MirType, bits: u16) !void {
     _ = try mir_isel.requireOpName(name, 2, expected);
 }
 
-// NOTE: the first argument passed on the stack sits above the frame, the saved registers and the return address.
 pub fn emitVaArea(ctx: anytype, inst: mir.Inst) !void {
     const dst = inst.dst orelse return error.MissingSlot;
     const disp: i32 = @intCast(ctx.frame.frame_size + try frame_emit.savedBytes(ctx) + 8);
@@ -361,7 +357,7 @@ pub fn emitStore(ctx: anytype, inst: mir.Inst) !void {
     try emitStoreBits(ctx, addr, .rax, ty);
 }
 
-// NOTE: initial-exec. The thread pointer sits at %fs:0, and the linker may relax the offset to a constant.
+// NOTE: initial-exec TLS; the linker may relax this exact sequence.
 fn emitThreadLocalAddr(ctx: anytype, dst: mir.VReg, symbol: []const u8) !void {
     const location = try ctx.gprLocation(dst);
     const target: encode.Reg = location orelse .rax;
@@ -391,7 +387,7 @@ pub fn emitGotLoad(ctx: anytype, reg: encode.Reg, symbol: []const u8) !void {
     try relocateLast(ctx, symbol, .x86_gotpcrel);
 }
 
-// NOTE: the resolver behind a TLS descriptor preserves every register but `rax` and the flags.
+// NOTE: a TLS descriptor resolver preserves every register but `rax` and the flags.
 fn emitDescribedThreadLocalAddr(ctx: anytype, dst: mir.VReg, symbol: []const u8) !void {
     try encode.encode_LEA64rip(ctx.enc, .rax, 0);
     try relocateLast(ctx, symbol, .x86_tlsdesc);
@@ -439,7 +435,6 @@ pub fn emitGlobalAddr(ctx: anytype, inst: mir.Inst) !void {
     }
 }
 
-// NOTE: the size rounded up to a multiple of 16, which keeps `sp` aligned.
 fn emitDynamicSize(ctx: anytype, inst: mir.Inst, element: u64, dst: encode.Reg) !void {
     try ctx.loadRaw(inst.operands[0], dst);
     if (element != 1) {
@@ -450,8 +445,7 @@ fn emitDynamicSize(ctx: anytype, inst: mir.Inst, element: u64, dst: encode.Reg) 
     try encode.encode_AND64ri32(ctx.enc, dst, -16);
 }
 
-// NOTE: the new block starts above the room for outgoing arguments, which moves down with `sp`. Each page is
-// touched on the way, so that the guard page cannot be jumped over.
+// SECURITY: each page is touched on the way, so that the guard page cannot be jumped over.
 pub fn emitDynamicAlloca(ctx: anytype, inst: mir.Inst) !void {
     const dst = inst.dst orelse return error.MissingSlot;
     const info = switch (inst.extra) {

@@ -9,13 +9,12 @@ const DebugLine = object_types.DebugLine;
 const DebugInfo = object_types.DebugInfo;
 const section_index = elf_sections.section_index;
 
-// NOTE: functions keep their offset modulo this, which the padding in front of loops relies on.
+// NOTE: functions keep their offset modulo this, which loop padding relies on.
 pub const alignment = 64;
 const text_name = ".text";
 
 pub const Section = struct {
     name: []const u8,
-    // NOTE: where its code lies in `Layout.text`, which holds the sections one after another.
     start: u32 = 0,
     size: u32 = 0,
     first_reloc: usize = 0,
@@ -54,19 +53,17 @@ pub const Layout = struct {
     sections: []Section,
     text: []const u8,
     functions: []const FunctionInfo,
-    // NOTE: grouped by section, with offsets into `text`.
     relocs: []const Reloc,
     traps: []const TrapInfo,
     debug_lines: []const DebugLine,
     debug: DebugInfo,
-    // NOTE: empty when no code moved, and otherwise ordered by `from`.
+    // NOTE: empty when no code moved, otherwise ordered by `from`.
     moves: []const Move = &.{},
 
     pub fn split(self: *const Layout) bool {
         return self.sections.len > 1;
     }
 
-    // NOTE: where an offset into the code as compiled lies in `text` now.
     pub fn moved(self: *const Layout, offset: u32) error{InvalidCodeSection}!u32 {
         if (!self.split()) return offset;
         return movedBy(self.moves, offset) orelse error.InvalidCodeSection;
@@ -104,7 +101,6 @@ fn sectionName(names: []const ?[]const u8, function: usize) []const u8 {
     return names[function] orelse text_name;
 }
 
-// NOTE: `names` holds the section of each function, in the order of `input.functions`.
 pub fn arrange(
     arena: std.mem.Allocator,
     input: Input,
@@ -193,7 +189,6 @@ fn moveReferences(arena: std.mem.Allocator, layout: *Layout, input: Input) !void
         reloc.offset = try layout.moved(reloc.offset);
         if (reloc.anchor) |anchor| reloc.anchor = try layout.moved(anchor);
     }
-    // NOTE: the sections follow one another in `text`, so this also groups them.
     std.mem.sort(Reloc, relocs, {}, relocLess);
     for (relocs) |reloc| {
         const section = &layout.sections[layout.locate(reloc.offset).section - layout.sections.ptr];
@@ -219,7 +214,6 @@ fn moveReferences(arena: std.mem.Allocator, layout: *Layout, input: Input) !void
 
     const functions = try arena.dupe(object_types.DebugFunction, input.debug.functions);
     for (functions) |*function| {
-        // NOTE: a function with no code has no place to move to.
         function.offset = movedBy(layout.moves, function.offset) orelse function.offset;
     }
 

@@ -110,7 +110,6 @@ pub fn selectedEdge(
 const no_block: u32 = std.math.maxInt(u32);
 const many_blocks: u32 = std.math.maxInt(u32) - 1;
 
-// NOTE: for each register, the one block that reads it, if there is only one.
 const Readers = struct {
     blocks: []u32,
 
@@ -152,7 +151,7 @@ const Readers = struct {
     }
 };
 
-// NOTE: the blocks that jump to each block. An entry may be out of date or repeated.
+// NOTE: an entry may be out of date or repeated.
 fn predecessorLists(arena: std.mem.Allocator, func: *const mir.Function) ![]std.ArrayList(u32) {
     const lists = try arena.alloc(std.ArrayList(u32), func.blocks.len);
     @memset(lists, .empty);
@@ -182,7 +181,6 @@ pub fn threadBoolJoins(arena: std.mem.Allocator, func: *mir.Function) !bool {
     const predecessors = try predecessorLists(arena, func);
     const removed = try arena.alloc(bool, func.blocks.len);
     @memset(removed, false);
-    // NOTE: the join that last looked at each block, so that a repeated predecessor counts once.
     const seen = try arena.alloc(usize, func.blocks.len);
     @memset(seen, std.math.maxInt(usize));
     var preds: std.ArrayList(PredEdge) = .empty;
@@ -239,7 +237,6 @@ pub fn threadBoolJoins(arena: std.mem.Allocator, func: *mir.Function) !bool {
         if (info.then_edge.target == join_index or info.else_edge.target == join_index) continue;
 
         const home: u32 = @intCast(join_index);
-        // NOTE: the block goes away, so neither its parameter nor its comparison may be read elsewhere.
         if (readers.outside(home, param) or readers.outside(home, cond_vreg)) continue;
         if (cond_vreg != param) {
             if (std.mem.findScalar(mir.VReg, info.then_edge.args, cond_vreg) != null) continue;

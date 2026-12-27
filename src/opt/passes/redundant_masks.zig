@@ -19,7 +19,6 @@ fn maskedOperand(func: *Function, value: *Value) ?*Value {
     return null;
 }
 
-// NOTE: front ends write `zext(trunc(x))` to reduce a value to a narrow type.
 fn reextendedOperand(func: *Function, value: *Value) ?*Value {
     if (value.op != .zext or value.operands[0].op != .trunc) return null;
     const narrow = value.operands[0];
@@ -42,7 +41,6 @@ fn resolveArgs(replacements: *const Replacements, args: []?*Value) void {
     }
 }
 
-// NOTE: the users see different bits, but only ones none of them observes.
 fn undemandedMask(demanded: demanded_bits.DemandedBits, value: *Value) ?*Value {
     if (value.op != .and_ or !value.ty.isInt() or value.ty.bits > 64) return null;
     for (0..2) |side| {
@@ -108,7 +106,7 @@ fn removeUndemandedMasks(temp: std.mem.Allocator, func: *Function) !bool {
     return apply(func, &replacements);
 }
 
-// NOTE: in two rounds, because one must not remove a mask the other counted on.
+// NOTE: two rounds, because one must not remove a mask the other counted on.
 pub fn removeRedundantMasks(temp: std.mem.Allocator, func: *Function) !bool {
     if (func.entry == null) return false;
     try edit.rebuildPreds(func);

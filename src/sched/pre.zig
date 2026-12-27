@@ -64,7 +64,6 @@ const PressureState = struct {
     ignored: []const bool,
 
     fn classIndex(ty: mir.MirType) ?usize {
-        // NOTE: an `x87` value takes no register.
         if (ty.isVoid() or ty.isX87()) {
             return null;
         }
@@ -241,8 +240,7 @@ fn buildUnits(
             effectful = true;
             dst = block.insts[index + 1].dst;
         }
-        // NOTE: a `call_result` reads the registers its call returned in, so nothing may come between them.
-        // NOTE: the same holds for an `asm_result` and its `asm_`.
+        // NOTE: nothing may come between `call_result`/`asm_result` and its `call`/`asm_`.
         const results: ?mir.Op = switch (block.insts[index + count - 1].op) {
             .call => .call_result,
             .asm_ => .asm_result,
@@ -351,7 +349,7 @@ fn buildGraph(
     return graph;
 }
 
-// NOTE: one entry per register, shared by the blocks, each of which clears what it touched.
+// NOTE: shared by the blocks, each of which must clear what it touched.
 const Scratch = struct {
     live_flag: []bool,
     rem_uses: []u32,
@@ -555,7 +553,6 @@ fn scheduleBlock(
         effectiveCap(config.vector_cap, config.pressure_slack),
     };
     var state = try initPressure(func, block, block_index, flow, ignored, scratch);
-    // NOTE: the schedule keeps the block's instructions, so clearing through them finds what was touched.
     defer scratch.clear(block, flow.live_in);
     const scheduled = try arena.alloc(bool, units.len);
     @memset(scheduled, false);

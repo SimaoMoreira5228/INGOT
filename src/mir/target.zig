@@ -8,11 +8,8 @@ pub const max_frame_size: u64 = @intCast(std.math.maxInt(i32) - 16);
 pub const Config = struct {
     gpr_pool: []const u8,
     leaf_gpr_pool: []const u8,
-    // NOTE: the integer argument registers in order, for a value to prefer the one it arrives or leaves
-    // in. Empty where the allocator gets no such hint.
     int_arg_regs: []const u8 = &.{},
-    // NOTE: registers that only the SSA allocator hands out, to values that live across no instruction
-    // whose `clobbers` names them.
+    // NOTE: only the SSA allocator may use these, for values live across no instruction that clobbers them.
     scratch_pool: []const u8 = &.{},
     clobbers: ?*const fn (*const mir.Function, mir.Inst) u32 = null,
     fpr_pool: []const u8,
@@ -31,8 +28,7 @@ pub const Config = struct {
     float_arg_count: usize,
     float_overflow_uses_gpr: bool = false,
 
-    // NOTE: for a function that keeps the last callee saved register for itself. Every target lists it last in
-    // each of its pools.
+    // NOTE: the last callee saved register, kept as frame register; every target lists it last in each pool.
     pub fn withoutLastCalleeGpr(self: Config) Config {
         var result = self;
         const reserved = self.callee_gprs[self.callee_gprs.len - 1];

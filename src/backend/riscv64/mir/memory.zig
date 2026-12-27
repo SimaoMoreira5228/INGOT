@@ -252,7 +252,7 @@ pub fn emitGotLoad(ctx: anytype, reg: encode.Reg, symbol: []const u8) !void {
 pub fn emitGlobalAddr(ctx: anytype, inst: mir.Inst) !void {
     const dst = inst.dst orelse return error.MissingSlot;
     if (inst.extra == .tls_symbol) return emitThreadLocalAddr(ctx, dst, inst.extra.tls_symbol);
-    // NOTE: RISC-V descriptors are too new to rely on, so shared code keeps initial-exec here.
+    // NOTE: RISC-V TLS descriptors are too new to rely on, so shared code keeps initial-exec.
     if (inst.extra == .tls_descriptor) return emitThreadLocalAddr(ctx, dst, inst.extra.tls_descriptor);
     if (inst.extra == .got_symbol) {
         const reg: encode.Reg = (try ctx.gprLocation(dst)) orelse R.t0;
@@ -294,7 +294,6 @@ pub fn emitGlobalAddr(ctx: anytype, inst: mir.Inst) !void {
     }
 }
 
-// NOTE: the size in bytes, rounded up to a multiple of 16, which keeps `sp` aligned.
 fn emitDynamicSize(ctx: anytype, inst: mir.Inst, element: u64) !void {
     try ctx.loadRaw(inst.operands[0], R.t0);
     if (element != 1) {
@@ -305,8 +304,7 @@ fn emitDynamicSize(ctx: anytype, inst: mir.Inst, element: u64) !void {
     try encode.encode_ANDI(ctx.enc, R.t0, R.t0, -16);
 }
 
-// NOTE: the new block starts above the room for outgoing arguments, which moves down with `sp`. Each page is
-// touched on the way, so that the guard page cannot be jumped over.
+// SECURITY: each page is touched on the way, so that the guard page cannot be jumped over.
 pub fn emitDynamicAlloca(ctx: anytype, inst: mir.Inst) !void {
     const dst = inst.dst orelse return error.MissingSlot;
     const info = switch (inst.extra) {

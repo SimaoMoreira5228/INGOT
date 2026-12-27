@@ -11,8 +11,7 @@ pub fn emitInst(ctx: anytype, inst: mir.Inst) !void {
     }
 }
 
-// NOTE: `popcnt` is not part of x86-64, so bits are summed in pairs, nibbles and bytes, and a multiplication
-// adds the bytes into the top one. The value is zero-extended, so one 64-bit sequence serves every width.
+// NOTE: `popcnt` is not part of baseline x86-64.
 fn emitPopcount(ctx: anytype, inst: mir.Inst) !void {
     const dst = inst.dst orelse return error.MissingSlot;
     const bits = inst.ty.bits;
@@ -47,8 +46,7 @@ fn emitPopcount(ctx: anytype, inst: mir.Inst) !void {
     try ctx.storeRaw(dst, .rax);
 }
 
-// NOTE: `bsf` and `bsr` leave nothing defined for zero, so narrow values are given a bit that answers for it
-// and the full widths take the answer from `rcx` with `cmov`.
+// NOTE: `bsf` and `bsr` leave the result undefined for zero.
 fn emitCountZeros(ctx: anytype, inst: mir.Inst) !void {
     const dst = inst.dst orelse return error.MissingSlot;
     const bits = inst.ty.bits;
@@ -71,13 +69,11 @@ fn emitCountZeros(ctx: anytype, inst: mir.Inst) !void {
             try encode.encode_CMOV32rr(ctx.enc, .e, .rax, .rcx);
         }
     } else if (bits < 64) {
-        // NOTE: the highest set bit of `2x + 1` is one more than that of `x`, and 0 for zero.
         try encode.encode_LEA64rm(ctx.enc, .rax, .{ .base = .rax, .index = .rax, .scale = 1, .disp = 1 });
         try encode.encode_BSR64rr(ctx.enc, .rax, .rax);
         try encode.encode_NEG64rr(ctx.enc, .rax);
         try encode.encode_LEA64rm(ctx.enc, .rax, .{ .base = .rax, .disp = bits });
     } else {
-        // NOTE: `127 ^ 63` is 64.
         try encode.encode_BSR64rr(ctx.enc, .rax, .rax);
         try encode.encode_MOV32ri(ctx.enc, .rcx, 127);
         try encode.encode_CMOV64rr(ctx.enc, .e, .rax, .rcx);

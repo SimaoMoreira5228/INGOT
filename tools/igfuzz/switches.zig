@@ -10,8 +10,6 @@ const randomScalarValue = generator.randomScalarValue;
 
 const max_switch_cases = 12;
 
-// NOTE: dense cases that only pass constants are what becomes a table. The range may wrap through zero,
-// and a skipped value leaves a hole for the default to fill.
 fn emitConstantSwitch(f: *Fn, values: *std.ArrayList(Val)) !void {
     const kind = arithmetic_kinds[f.rng.below(arithmetic_kinds.len)];
     const selector = try f.pickVal(values, kind);
@@ -42,7 +40,6 @@ pub fn emitSwitch(f: *Fn, values: *std.ArrayList(Val)) !void {
     if (f.rng.chance(1, 2)) return emitConstantSwitch(f, values);
     const kind = arithmetic_kinds[f.rng.below(arithmetic_kinds.len)];
     const selector = try f.pickVal(values, kind);
-    // NOTE: enough close cases that run code are what becomes a jump table.
     const dense = f.rng.chance(1, 3);
     const arm_count = 1 + f.rng.below(if (dense) 8 else 4);
     const first = f.rng.signed(-20, 20);

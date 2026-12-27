@@ -227,7 +227,6 @@ test "object emitter selects COFF for x86_64 and aarch64 and keeps ELF default" 
 
     try std.testing.expectError(error.Unsupported, object.emitObjectBytes(std.testing.allocator, mod, .{}));
 
-    // NOTE: compiling consumes a module, so each ABI gets its own.
     var elf_ctx = try ir.Context.init(std.testing.allocator);
     defer elf_ctx.deinit();
     const elf_mod = try text_mod.parseModule(std.testing.allocator, &elf_ctx, source);

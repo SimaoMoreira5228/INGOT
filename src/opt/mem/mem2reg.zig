@@ -506,7 +506,6 @@ fn constantCount(v: *const Value) ?u64 {
     return ir.intConstToU64(bytes);
 }
 
-// NOTE: what a register holds: a scalar, or a vector of the one width every target moves whole.
 pub fn isRegisterType(ty: *const Type) bool {
     if (ty.isVector()) return !ty.scalable and ty.elem.?.sizeBytes() > 0 and ty.sizeBytes() == 16 and !(ty.elem.?.isInt() and ty.elem.?.bits == 1);
     return ty.isInt() or ty.isFloat() or ty.isPointer();

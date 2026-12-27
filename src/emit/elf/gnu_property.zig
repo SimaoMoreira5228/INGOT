@@ -16,7 +16,7 @@ pub const note_size = 32;
 
 pub const Note = [note_size]u8;
 
-// NOTE: the linker keeps enforcement only when every input object carries the feature bits.
+// SECURITY: the linker keeps enforcement only when every input object carries the feature bits.
 pub fn build(arch: object_types.Arch, hardening: object_types.HardeningOptions) ?Note {
     var features: u32 = 0;
     const property: u32 = switch (arch) {

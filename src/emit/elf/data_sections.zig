@@ -11,7 +11,6 @@ const sht_init_array: u32 = 14;
 const sht_fini_array: u32 = 15;
 const sht_preinit_array: u32 = 16;
 
-// NOTE: a data section other than `.data` and `.tdata`, named by the globals placed in it.
 pub const Named = struct {
     name: []const u8,
     section_type: u32,
@@ -50,7 +49,6 @@ fn sectionType(name: []const u8) u32 {
     return sht_progbits;
 }
 
-// NOTE: `.data` and `.bss` ask for what an unnamed global gets anyway.
 fn namedSection(global: GlobalInfo) ?[]const u8 {
     const name = global.section orelse return null;
     if (std.mem.eql(u8, name, ".data") or std.mem.eql(u8, name, ".bss")) return null;

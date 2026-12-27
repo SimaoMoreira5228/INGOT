@@ -1,25 +1,20 @@
 const std = @import("std");
 const mir = @import("mod.zig");
 
-// NOTE: a `switch` reaches the backends as a search tree of compares and branches. The tree stays in the
-// MIR, so liveness and register allocation see every path, and only emission replaces it with a table.
+// NOTE: the compare tree stays in MIR, so liveness sees every path; only emission uses the table.
 pub const Table = struct {
     selector: mir.VReg,
     bits: u16,
     low: u64,
-    // NOTE: one index into `leaves` for each selector value from `low` up.
     entries: []const u32,
-    // NOTE: the edges leaving the tree. The first is taken for values outside `entries`.
     leaves: []const mir.Edge,
 };
 
 pub const Plan = struct {
     tables: []const ?Table,
-    // NOTE: blocks only a table's root can reach, which need no code.
     skipped: []const bool,
 };
 
-// NOTE: below this many distinct cases a search tree is about as fast.
 const min_cases = 8;
 const max_entries = 1024;
 const max_entries_per_case = 4;
@@ -82,7 +77,6 @@ const Analysis = struct {
         };
     }
 
-    // NOTE: a node reached only from its parent, holding nothing that code elsewhere could need.
     fn interior(self: *const Analysis, block_index: u32, selector: mir.VReg) ?Node {
         if (self.preds[block_index] != 1 or block_index == self.func.entry) return null;
         const block = self.func.blocks[block_index];
@@ -191,7 +185,6 @@ fn mask(bits: u16) u64 {
     return if (bits >= 64) std.math.maxInt(u64) else (@as(u64, 1) << @intCast(bits)) - 1;
 }
 
-// NOTE: `kept` is a block that must be emitted whatever it compares, such as the one holding the prologue.
 pub fn plan(
     arena: std.mem.Allocator,
     func: *const mir.Function,
@@ -230,7 +223,7 @@ pub fn plan(
         .constants = constants,
         .preds = preds,
     };
-    // NOTE: legalization places a tree's root before its children, so roots are met first.
+    // NOTE: relies on legalization placing a tree's root before its children.
     for (0..func.blocks.len) |index| {
         const block_index: u32 = @intCast(index);
         if (skipped[block_index]) continue;

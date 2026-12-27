@@ -195,8 +195,6 @@ test "riscv64 custom conventions and tail calls run under qemu" {
     try runRiscv64Case(tail_ir, tail_harness, 2);
 }
 
-// NOTE: enough values live across a call that the later ones are spilled beyond a 12-bit offset, with the
-// bound of each check being one of them.
 fn farSpillSource(alloc: std.mem.Allocator, count: usize) ![]u8 {
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(alloc);

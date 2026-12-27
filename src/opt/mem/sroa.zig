@@ -27,7 +27,6 @@ const Address = struct {
     offset: u64,
 };
 
-// NOTE: bytes reached by an index that is not constant, which stay together in memory.
 const Region = struct {
     start: u64,
     end: u64,
@@ -39,9 +38,6 @@ const Indexed = struct {
     offset: u64,
 };
 
-// NOTE: scalar replacement of aggregates. An `alloca` that is only read and written at constant
-// offsets, in pieces that do not partly overlap, becomes one `alloca` for each piece, which mem2reg
-// can then promote. One that is only written goes away with its stores.
 pub fn splitAggregates(temp: Allocator, func: *Function) !bool {
     const entry = func.entry orelse return false;
     if (func.gc_strategy != null) return false;
@@ -53,7 +49,6 @@ pub fn splitAggregates(temp: Allocator, func: *Function) !bool {
     }
     if (candidates.items.len == 0) return false;
 
-    // NOTE: the instructions that read each value, so that following an address does not scan the function.
     var users = std.AutoHashMap(*Value, std.ArrayList(*Value)).init(temp);
     var escaped = std.AutoHashMap(*Value, void).init(temp);
     for (func.blocks.items) |block| {
@@ -164,7 +159,7 @@ fn splitOne(
         return true;
     }
     mergeRegions(&regions);
-    // NOTE: stores of constants come last, since one can be cut to fit whatever the other accesses read.
+    // NOTE: constant stores come last, since one can be cut to fit whatever the other accesses read.
     var fills: std.ArrayList(Access) = .empty;
     var placed: std.ArrayList(Access) = .empty;
     for (accesses.items) |access| {
@@ -183,7 +178,6 @@ fn splitOne(
         const slot = try place(temp, &slots, access.offset, ty, size) orelse return false;
         slot.alignment = @max(slot.alignment, access.inst.extra.memory.alignment);
     }
-    // NOTE: a fill that lines up with a field, or takes in only part of one, has to be a field itself.
     var cut: std.ArrayList(Access) = .empty;
     for (fills.items) |access| {
         const ty = access.inst.operands[1].ty;
@@ -204,8 +198,6 @@ fn splitOne(
         const slot = try place(temp, &slots, access.offset, ty, size) orelse return false;
         slot.alignment = @max(slot.alignment, access.inst.extra.memory.alignment);
     }
-    // NOTE: a single piece that is the whole object is already what mem2reg handles, and regions alone are
-    // already as small as they get.
     if (regions.items.len != 0 and slots.items.len == 0) return false;
     if (regions.items.len == 0 and addresses.items.len == 1 and slots.items.len < 2) return false;
 
@@ -252,7 +244,6 @@ fn slotAddress(func: *Function, entry: *ir.Block, alloca: *Value, slot: *Slot) !
     return piece;
 }
 
-// NOTE: a store of an integer constant of whole bytes.
 fn isFill(access: *const Value) bool {
     if (access.op != .store) return false;
     const stored = access.operands[1];
@@ -267,7 +258,6 @@ fn cuttable(ty: *const ir.Type) bool {
     };
 }
 
-// NOTE: stores into a slot the bytes of a constant fill that land in it.
 fn storePart(func: *Function, fill: Access, slot: *const Slot, address: *Value) !void {
     const whole = fill.inst.operands[1].extra.int_const;
     const start: usize = @intCast(slot.offset - fill.offset);
@@ -286,8 +276,6 @@ fn storePart(func: *Function, fill: Access, slot: *const Slot, address: *Value) 
     try retype(func, store, slot.ty);
 }
 
-// NOTE: whether an indexed address is only ever loaded from and stored to, so that nothing outside the promise
-// it was made with can hold it. What uses it is collected, each after what it was derived from.
 fn followIndexed(
     temp: Allocator,
     address: *Value,
@@ -332,15 +320,13 @@ fn mergeRegions(regions: *std.ArrayList(Region)) void {
                 a.start = @min(a.start, b.start);
                 a.end = @max(a.end, b.end);
                 _ = regions.swapRemove(j);
-                // NOTE: having grown, it may now reach ones already passed over.
+                // NOTE: having grown, it may now reach regions already passed over.
                 j = i + 1;
             } else j += 1;
         }
     }
 }
 
-// NOTE: the region that holds an access, null when no region touches it. One that only partly does so
-// cannot be rewritten.
 fn regionOf(regions: []const Region, start: u64, end: u64) error{Straddles}!?Region {
     for (regions) |region| {
         if (start >= region.end or region.start >= end) continue;
@@ -372,7 +358,6 @@ fn regionSlot(func: *Function, alloca: *Value, info: ir.AllocaInfo, region: Regi
     return piece;
 }
 
-// NOTE: the address in a region's slot of what was at `offset` in the whole object.
 fn within(func: *Function, region: Region, offset: u64, before: *Value) !*Value {
     const base = region.address.?;
     if (offset == region.start) return base;
@@ -413,8 +398,6 @@ fn place(temp: Allocator, slots: *std.ArrayList(Slot), offset: u64, ty: *const i
     return &slots.items[slots.items.len - 1];
 }
 
-// NOTE: whether a value of one type can stand for the same bytes read as the other, by a `bitcast`. A struct
-// cleared with `memset` is written in integers over its pointers.
 fn interchangeable(a: *const ir.Type, b: *const ir.Type) bool {
     const scalar = struct {
         fn of(ty: *const ir.Type) bool {
@@ -427,7 +410,6 @@ fn interchangeable(a: *const ir.Type, b: *const ir.Type) bool {
     return scalar.of(a) and scalar.of(b) and a.totalBits() == b.totalBits();
 }
 
-// NOTE: makes a load or store agree with the type of the slot it now goes to.
 fn retype(func: *Function, access: *Value, held: *const ir.Type) !void {
     const block = access.block.?;
     if (access.op == .load) {
@@ -435,7 +417,6 @@ fn retype(func: *Function, access: *Value, held: *const ir.Type) !void {
         const loaded = try func.newValue(.load, held, access.operands, access.flags, access.extra);
         loaded.source_loc = access.source_loc;
         edit.insertBefore(block, access, loaded);
-        // NOTE: the old load turns into the cast, so that its users need no change.
         access.op = .bitcast;
         access.operands = try func.module.ctx.alloc.dupe(*Value, &.{loaded});
         access.extra = .none;

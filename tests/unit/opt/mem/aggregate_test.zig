@@ -129,7 +129,6 @@ test "comparing a truth value with zero folds into the comparison" {
     try std.testing.expectEqual(@as(usize, 0), countOp(func, .zext));
 }
 
-// NOTE: { u64 sum; u32 tag; u64 history[2]; }, cleared in eight-byte stores as `memset` leaves it.
 const indexed_source =
     \\module @m {
     \\func @indexed(%a: i64, %b: i64) -> i64 {
@@ -172,7 +171,6 @@ test "a variable index inside a bounded array leaves the other fields to be spli
     try verifier.verifyModule(alloc, module);
     const printed = try text.printModule(alloc, module);
     defer alloc.free(printed);
-    // NOTE: only the two elements stay in memory: they are written once and one of them picked.
     const func = module.findFunction("indexed").?;
     errdefer std.debug.print("{s}\n", .{printed});
     try std.testing.expectEqual(@as(usize, 1), countOp(func, .alloca));

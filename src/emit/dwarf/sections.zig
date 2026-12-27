@@ -250,7 +250,6 @@ const Builder = struct {
     alloc: std.mem.Allocator,
     debug: *const object_types.DebugInfo,
     source_files: []const []const u8,
-    // NOTE: null when the code is not one range.
     text_len: ?u32,
     has_debug_line: bool,
     info: *std.ArrayList(u8),

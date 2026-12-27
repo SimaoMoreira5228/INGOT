@@ -215,8 +215,6 @@ const Optimizer = struct {
         });
     }
 
-    // NOTE: a vector filled lane by lane with one scalar is that scalar splat. The search goes back
-    // through the stores to the same object and gives up at anything else that may write.
     fn splatFromLanes(self: *Optimizer, load: *Value) !bool {
         if (!load.ty.isVector() or load.ty.scalable or load.secret or load.frame_state.len != 0) return false;
         const lane_ty = load.ty.elem.?;
@@ -569,8 +567,7 @@ fn canRemoveStore(store_inst: *const Value) bool {
     return isKnownNonPoisonPointer(store_inst.operands[0]);
 }
 
-// NOTE: DSE only removes stores whose address is built from an alloca or global
-// with constant non-inbounds offsets, keeping poison-address UB intact.
+// NOTE: only remove stores to constant non-inbounds offsets, keeping poison-address UB intact.
 fn isKnownNonPoisonPointer(pointer: *const Value) bool {
     var current = pointer;
     var steps: usize = 0;

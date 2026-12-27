@@ -51,7 +51,6 @@ fn sectionNamed(bytes: []const u8, name: []const u8) ?u16 {
     return null;
 }
 
-// NOTE: the section that the symbol of a relocation entry belongs to.
 fn targetSection(bytes: []const u8, relocations: u16, entry: u64) u16 {
     const table = headerAt(bytes, relocations);
     const info = read(u64, bytes, table.offset + entry * 24 + 8);
@@ -73,7 +72,6 @@ test "a function's section holds its code, relocations, traps and unwind entry" 
         try std.testing.expect(sectionNamed(bytes, ".relaapart") != null);
         try std.testing.expectEqual(apart, targetSection(bytes, sectionNamed(bytes, ".rela.ingot_traps").?, 0));
 
-        // NOTE: one unwind entry for each function, in the order they were given.
         const unwind = sectionNamed(bytes, ".rela.eh_frame").?;
         try std.testing.expectEqual(main, targetSection(bytes, unwind, 0));
         try std.testing.expectEqual(apart, targetSection(bytes, unwind, 1));

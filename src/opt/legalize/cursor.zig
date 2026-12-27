@@ -56,7 +56,7 @@ pub const Cursor = struct {
         return self.emit(.ptradd, base.ty, &.{ base, index }, .none);
     }
 
-    // NOTE: a part of 3, 5, 6 or 7 bytes is assembled from smaller accesses, so nothing past the struct is touched.
+    // SECURITY: 3, 5, 6 and 7 byte parts use smaller accesses, so nothing past the struct is touched.
     pub fn load(self: *Cursor, base: *Value, part: Part) Error!*Value {
         const ty = try self.partType(part);
         const memory: ir.Extra = .{ .memory = .{} };

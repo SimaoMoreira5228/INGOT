@@ -20,7 +20,6 @@ pub fn parseArgAbi(self: *Parser) Error!ir.ArgAbi {
     return abi;
 }
 
-// NOTE: `struct @name size N align N { type offset, ... }`
 pub fn parseLayout(self: *Parser) Error!void {
     try self.expectWord("struct");
     const name = try self.expect(.global);

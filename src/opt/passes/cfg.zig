@@ -21,7 +21,7 @@ pub fn simplifyCfg(temp: std.mem.Allocator, func: *ir.Function) !bool {
     return changed;
 }
 
-// NOTE: the part of the cleanup that `-O0` runs, which changes no value that is still reachable.
+// NOTE: runs at `-O0`, so it must change no reachable value.
 pub fn removeDeadArms(temp: std.mem.Allocator, func: *ir.Function) !bool {
     if (!foldBranches(func)) return false;
     _ = try removeUnreachable(temp, func);

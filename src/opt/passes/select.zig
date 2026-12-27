@@ -55,7 +55,6 @@ pub fn formSelects(temp: std.mem.Allocator, func: *ir.Function) !bool {
     return changed;
 }
 
-// NOTE: forming a select only rewrites its own header, so one walk can form any number of them.
 fn selectRound(func: *ir.Function) !bool {
     var changed = false;
     for (func.blocks.items) |block| {

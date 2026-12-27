@@ -36,8 +36,7 @@ pub fn emitCall(ctx: anytype, inst: mir.Inst) !void {
         try storeStackArgument(ctx, arg, place.stack);
     }
 
-    // NOTE: an argument may sit in the register another one goes to, so register to register moves
-    // happen together, and what comes from memory follows them.
+    // NOTE: register moves must happen in parallel, before the loads from memory.
     var moves: [int_arg_regs.len + 1]parallel.Move = undefined;
     var move_count: usize = 0;
     var loads: [int_arg_regs.len + 1]struct { vreg: mir.VReg, reg: encode.Reg } = undefined;
@@ -145,8 +144,7 @@ fn emitTailJump(ctx: anytype, target: mir.CallTarget, indirect: encode.Reg) !voi
 }
 
 pub fn storeParams(ctx: anytype) !void {
-    // NOTE: a parameter may be given the register another one arrives in, so the stores to memory go
-    // first and the register moves happen together.
+    // NOTE: stores to memory must precede the parallel register moves.
     var moves: [int_arg_regs.len]parallel.Move = undefined;
     var move_count: usize = 0;
     var assigner = arg_places.Assigner.init(&mir_config.target_config);

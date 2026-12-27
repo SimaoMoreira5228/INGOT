@@ -457,7 +457,7 @@ pub fn allocateWithOptions(
     return allocateLinear(arena, func, config, forced);
 }
 
-// NOTE: no register holds an `x87` value between instructions, so each has to have a stack slot.
+// NOTE: no register holds an `x87` value between instructions, so each needs a stack slot.
 fn forceX87Slots(arena: std.mem.Allocator, func: *const mir.Function, forced: ?[]const bool) !?[]const bool {
     for (func.vregs) |info| {
         if (info.ty.isX87()) break;

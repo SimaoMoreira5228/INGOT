@@ -158,7 +158,6 @@ fn wideMulOverflow(
     return .{ .result = result, .overflow = overflow };
 }
 
-// NOTE: reads the low `bits` of `value` as a signed or unsigned number filling all 64.
 fn extendFrom(l: anytype, value: *Value, bits: u16, signed: bool, loc: ?ir.SourceLoc) Error!*Value {
     const i64_ty = try l.intType(64);
     if (!signed) {
@@ -188,7 +187,6 @@ fn promotedMulOverflow(
     const mask_const = try l.limbConst(mask, loc);
     const zero = try l.limbConst(0, loc);
 
-    // NOTE: the product of two values this narrow is exact in 64 bits, so no high half is needed.
     if (bits <= 32) {
         const x = try extendFrom(l, a64, bits, signed, loc);
         const y = try extendFrom(l, b64, bits, signed, loc);
@@ -250,8 +248,6 @@ fn promotedMulOverflow(
     return .{ .result = result, .overflow = overflow };
 }
 
-// NOTE: an addition overflows when the result's sign differs from both operands' signs, a subtraction when the
-// operands' signs differ and the result's differs from the first.
 fn signedOverflow(
     l: anytype,
     op: ir.Op,
@@ -441,7 +437,6 @@ pub fn rewriteCheckBounds(l: anytype, v: *Value, loc: ?ir.SourceLoc) Error!void 
     try l.setSingle(v.id, v, void_ty);
 }
 
-// NOTE: index 0 is within a length of `p` exactly when `p` is not null, so no backend needs its own null check.
 pub fn lowerNullChecks(func: *ir.Function) !bool {
     var changed = false;
     for (func.blocks.items) |block| {

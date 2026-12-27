@@ -256,7 +256,6 @@ test "COFF object header, sections, symbols, relocations, and trap table" {
     }
 
     const traps_offset = traps_section.pointer_to_raw_data;
-    // NOTE: each address is stored four past the trap, which is what `REL32` needs.
     try std.testing.expectEqual(@as(u32, 5), readU32(bytes, traps_offset));
     try std.testing.expectEqual(@as(u16, 42), readU16(bytes, traps_offset + 4));
     try std.testing.expectEqual(@as(u16, 0), readU16(bytes, traps_offset + 6));

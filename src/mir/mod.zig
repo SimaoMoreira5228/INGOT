@@ -45,7 +45,6 @@ pub const MirType = struct {
         return self.kind == .x87;
     }
 
-    // NOTE: a value of 16 bytes, which moves whole. An `x87` one is only ever held in a stack slot.
     pub fn isWide(self: MirType) bool {
         return self.kind == .vector or self.kind == .x87;
     }
@@ -140,12 +139,12 @@ pub const Op = enum {
     atomic_cmpxchg,
     va_area,
     fence,
-    // NOTE: an `alloca` whose size is only known when it runs. `extra.alloca.bytes` is the element size.
+    // NOTE: a dynamically sized `alloca`; `extra.alloca.bytes` is the element size.
     alloca_dynamic,
     stack_save,
     stack_restore,
     prefetch,
-    // NOTE: inline assembly. The result is the first output, and an `asm_result` follows for each further one.
+    // NOTE: the result is the first output; an `asm_result` follows for each further one.
     asm_,
     asm_result,
 
@@ -279,7 +278,6 @@ pub const Function = struct {
     vregs: []VRegInfo,
     value_vregs: []const VReg = &.{},
 
-    // NOTE: whether the stack pointer moves in the body, so the frame has to be addressed some other way.
     pub fn hasInlineAsm(self: *const Function) bool {
         for (self.blocks) |block| {
             for (block.insts) |inst| {

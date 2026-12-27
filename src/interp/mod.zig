@@ -24,7 +24,6 @@ const State = struct {
 };
 
 pub fn evalFunction(gpa: std.mem.Allocator, func: *ir.Function, args: []const Result) Error!Result {
-    // NOTE: the interpreter has no 80-bit arithmetic.
     if (x87.isUsed(func.module)) return error.LongDoubleUnsupported;
 
     var arena = std.heap.ArenaAllocator.init(gpa);
@@ -197,7 +196,6 @@ fn evalValue(state: *State, results: []?Result, v: *ir.Value, depth: u32) Error!
         .atomic_rmw => evalAtomicRmw(state, results, v),
         .atomic_cmpxchg => evalAtomicCmpxchg(state, results, v),
         .fence => val.makeResult(v.ty, 0, false),
-        // NOTE: allocations here live as long as the call, so there is nothing to give back.
         .stack_save, .stack_restore, .prefetch => val.makeResult(v.ty, 0, false),
         .safepoint_poll => val.makeResult(v.ty, 0, false),
         .global_addr => evalGlobalAddr(state, v),
@@ -557,7 +555,6 @@ fn evalCall(state: *State, results: []?Result, v: *ir.Value, depth: u32) Error!R
         .call => |c| c,
         else => return error.InvalidOperand,
     };
-    // NOTE: the interpreter has no memory model for struct copies.
     if (info.args_abi.len != 0 or info.result_layout != null) return error.UnsupportedType;
 
     switch (info.callee) {

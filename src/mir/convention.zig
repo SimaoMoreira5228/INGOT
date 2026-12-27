@@ -25,7 +25,7 @@ fn forceOperands(forced: []bool, inst: *const mir.Inst) error{Unsupported}!void 
     }
 }
 
-// NOTE: convention registers overlap the allocatable ones, so anything crossing such a boundary stays in its slot.
+// NOTE: convention registers overlap allocatable ones, so values crossing the boundary stay in their slots.
 pub fn forceSlots(
     arena: std.mem.Allocator,
     func: *const mir.Function,

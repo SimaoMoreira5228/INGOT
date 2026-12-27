@@ -5,7 +5,6 @@ const encode = @import("x86_64_gen");
 const config = @import("config.zig");
 const loop_align = @import("loop_align.zig");
 
-// NOTE: the registers a plain `"r"` may take, those a function need not preserve first.
 const pool = [_]encode.Reg{ .rsi, .rdi, .r8, .r9, .r10, .r11, .rdx, .rcx, .rax, .r12, .r13, .r14, .r15, .rbx };
 const max_operands = 16;
 
@@ -30,16 +29,13 @@ const register_names = [16][]const []const u8{
 
 const Error = error{Unsupported};
 
-// NOTE: the part of a statement that stopped it, kept up to date as each part is taken.
 pub const Rejection = struct {
     what: []const u8 = "",
     text: []const u8 = "",
 };
 
 const Assignment = struct {
-    // NOTE: the outputs and then the inputs, numbered as `%N` counts them.
     registers: [max_operands]encode.Reg = undefined,
-    // NOTE: whether the operand is 64 bits wide.
     wide: [max_operands]bool = @splat(false),
     outputs: usize = 0,
     count: usize = 0,
@@ -59,7 +55,6 @@ fn namedRegister(name: []const u8) ?encode.Reg {
     return null;
 }
 
-// NOTE: the one register a constraint names, or null when any will do.
 fn constrainedRegister(constraint: []const u8) Error!?encode.Reg {
     const letters = std.mem.trimStart(u8, constraint, "=&%");
     for (letters) |letter| {
@@ -128,8 +123,6 @@ fn assign(info: *const ir.AsmInfo, rejection: *Rejection) Error!Assignment {
     return result;
 }
 
-// NOTE: tries a statement without emitting it, to name what would stop its function from compiling. `wide`
-// says which operands, outputs first, are 64 bits.
 pub fn rejected(gpa: std.mem.Allocator, info: *const ir.AsmInfo, wide: []const bool) !?Rejection {
     var rejection = Rejection{};
     var assignment = assign(info, &rejection) catch return rejection;
@@ -144,8 +137,6 @@ pub fn rejected(gpa: std.mem.Allocator, info: *const ir.AsmInfo, wide: []const b
     return null;
 }
 
-// NOTE: marks the callee saved registers that some statement writes, so that the prologue saves them. Returns
-// null when there are none.
 pub fn savedRegisters(arena: std.mem.Allocator, func: *const mir.Function, used: []const bool) !?[]bool {
     var written: u16 = 0;
     for (func.blocks) |block| {
@@ -176,7 +167,6 @@ pub fn emit(ctx: anytype, inst: mir.Inst) !void {
     for (inst.operands, assignment.outputs..) |input, index| {
         assignment.wide[index] = isWide(ctx.func.vregs[input].ty);
     }
-    // NOTE: the `asm_result` of each further output follows, and holds its type.
     if (inst.dst) |dst| {
         assignment.wide[0] = isWide(ctx.func.vregs[dst].ty);
     }
@@ -194,7 +184,6 @@ pub fn emit(ctx: anytype, inst: mir.Inst) !void {
     }
 }
 
-// NOTE: the outputs after the first, stored while their registers still hold them.
 pub fn emitResult(ctx: anytype, inst: mir.Inst) !void {
     const dst = inst.dst orelse return error.MissingSlot;
     var rejection = Rejection{};
@@ -257,7 +246,6 @@ fn bareInstruction(mnemonic: []const u8) ?[]const u8 {
     const table = [_]struct { []const u8, []const u8 }{
         .{ "nop", &.{0x90} },
         .{ "pause", &.{ 0xf3, 0x90 } },
-        // NOTE: written apart from the `nop` it turns into `pause`.
         .{ "rep", &.{0xf3} },
         .{ "cpuid", &.{ 0x0f, 0xa2 } },
         .{ "xgetbv", &.{ 0x0f, 0x01, 0xd0 } },
@@ -279,7 +267,6 @@ const Operand = struct {
     wide: bool,
 };
 
-// NOTE: `%%rax` names a register, and `%0`, or `%k0` with a size modifier, the one an operand was given.
 fn templateOperand(text: []const u8, assignment: *const Assignment) Error!Operand {
     if (std.mem.startsWith(u8, text, "%%")) {
         const register = namedRegister(text[2..]) orelse return error.Unsupported;
@@ -301,7 +288,6 @@ fn templateOperand(text: []const u8, assignment: *const Assignment) Error!Operan
     return .{ .register = assignment.registers[index], .wide = modifier orelse assignment.wide[index] };
 }
 
-// NOTE: the register forms, written source first. `l` and `q` give the width, and the operands do without one.
 fn emitTwoOperand(
     enc: *encode.Encoder,
     mnemonic: []const u8,
@@ -322,7 +308,7 @@ fn emitTwoOperand(
     };
     for (moves) |entry| {
         if (!std.mem.eql(u8, mnemonic, entry[0])) continue;
-        // NOTE: a conditional move puts its destination in the register field, the other way round.
+        // NOTE: a conditional move puts its destination in the ModR/M `reg` field, unlike the others.
         if (source.wide != destination.wide) return error.Unsupported;
         try registerPair(enc, &.{ 0x0f, entry[1] }, destination.register, source.register, destination.wide);
         return;
@@ -345,7 +331,6 @@ fn emitTwoOperand(
     return error.Unsupported;
 }
 
-// NOTE: an instruction on two registers, the first in the `reg` field of its ModR/M byte.
 fn registerPair(enc: *encode.Encoder, opcode: []const u8, reg: encode.Reg, rm: encode.Reg, wide: bool) !void {
     const high: u8 = @backingInt(reg);
     const low: u8 = @backingInt(rm);

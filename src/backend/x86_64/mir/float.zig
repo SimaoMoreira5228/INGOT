@@ -93,7 +93,6 @@ pub fn emitFloatUnary(ctx: anytype, inst: mir.Inst) !void {
     try ctx.storeRaw(dst, .rax);
 }
 
-// NOTE: sets the flags as `ucomiss` and `ucomisd` do.
 fn emitFlags(ctx: anytype, lhs: mir.VReg, rhs: mir.VReg, pred: mir.CmpPred) !void {
     const ty = ctx.func.vregs[lhs].ty;
     if (ty.isX87()) return mir_x87.emitCompare(ctx, lhs, rhs);

@@ -28,7 +28,7 @@ pub fn isInt128(ty: *const ir.Type) bool {
     return ty.kind == .int and ty.bits == 128;
 }
 
-// NOTE: an `i128` is passed by address like a 16 byte struct, and returned in `xmm0` as two lanes.
+// NOTE: Windows x64 passes `i128` by address and returns it in `xmm0` as two lanes.
 const int128_layout = Layout{ .name = "", .size = 16, .alignment = 16, .fields = &.{} };
 
 fn lanesType(cursor: *Cursor) Error!*const ir.Type {
@@ -79,7 +79,6 @@ fn newCopy(func: *ir.Function, layout: *const Layout) Error!*Value {
     return abi_args.newTemporary(func, &aligned);
 }
 
-// NOTE: the results are read right after the call, where the slot still holds them.
 fn readElements(func: *ir.Function, call: *Value, slot: *Value) Error!void {
     const block = call.block orelse return error.Unsupported;
     var cursor = Cursor{ .func = func, .block = block, .before = call, .loc = call.source_loc };
@@ -199,7 +198,6 @@ fn gatherResults(func: *ir.Function) Error!void {
     func.ret_layout = layout;
 }
 
-// NOTE: returns how many parameters come before the ones homed for `va_start`.
 pub fn lowerSignature(func: *ir.Function) Error!usize {
     const gpa = func.module.ctx.alloc;
     const entry = func.entry orelse return error.Unsupported;
@@ -285,7 +283,7 @@ fn nextSlot(cursor: *Cursor, list: *Value) Error!*Value {
     return current;
 }
 
-// NOTE: `named` counts the parameters before the homed registers, including any hidden result pointer.
+// NOTE: `named` includes any hidden result pointer.
 pub fn lowerAccesses(func: *ir.Function, named: usize, found: []const *Value) Error!void {
     for (found) |value| {
         const block = value.block orelse return error.Unsupported;

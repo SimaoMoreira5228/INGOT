@@ -15,7 +15,6 @@ const Module = ir.Module;
 const InlineLimits = struct {
     callee_cost_limit: u64,
     caller_growth_limit: u64,
-    // NOTE: how many times over a caller already past that may grow.
     caller_growth_factor: u64,
 };
 
@@ -113,8 +112,6 @@ pub fn inlineModuleWithRemarks(
     return changed;
 }
 
-// NOTE: a front end that emits a body after its callers can only name it, so bind those calls here.
-// Without this the callee is invisible to the call graph.
 fn bindSymbolCalls(module: *Module) void {
     for (module.functions.items) |func| {
         for (func.values.items) |v| {
@@ -281,11 +278,11 @@ pub fn calleeAllowed(func: *const Function) bool {
         if (param.secret) return false;
         if (param.frame_state.len != 0) return false;
     }
-    // NOTE: skip secret/frame_state/tail callees to preserve security, GC, and tail guarantees.
+    // SECURITY: skip secret, frame_state and tail callees to preserve security, GC and tail guarantees.
     for (func.values.items) |v| {
         if (v.secret) return false;
         if (v.frame_state.len != 0) return false;
-        // NOTE: a callee's stack allocations are freed when it returns, which inlining would put off.
+        // NOTE: a callee's stack allocations are freed on return, which inlining would put off.
         if (v.op == .stack_restore) return false;
         if (v.op == .alloca and v.operands.len == 1 and v.operands[0].op != .const_int) return false;
         if (v.op == .call and v.extra == .call) {
@@ -321,8 +318,6 @@ fn inlineFunctionCalls(
 
     const reporter = inline_remarks.Reporter.init(temp, caller, recorder);
     var caller_cost = analyzeFunction(caller).cost;
-    // NOTE: a large function may grow to a multiple of itself, so that its size alone, much of it often
-    // forced on it, does not keep small helpers as calls.
     var caller_limits = limits;
     caller_limits.caller_growth_limit = @max(limits.caller_growth_limit, caller_cost *| limits.caller_growth_factor);
     var changed = false;
@@ -498,7 +493,6 @@ fn withinLimits(
         try reporter.missedZeroCost(label, loc);
         return false;
     }
-    // NOTE: a body no bigger than the call, its arguments and the return does not grow the caller.
     if (stats.cost <= instructionWeight(call) + call.operands.len + 1) return true;
 
     var callee_limit = limits.callee_cost_limit;
@@ -524,8 +518,7 @@ fn calleeLabel(temp: Allocator, callee: ir.Callee) ![]const u8 {
     };
 }
 
-// NOTE: the uses of `call` are left for the caller to redirect through `forwards`, so that the function
-// is walked once however many calls are inlined into it.
+// NOTE: the caller must redirect the uses of `call` through `forwards`.
 pub fn performInline(
     temp: Allocator,
     caller: *Function,
@@ -657,8 +650,6 @@ pub fn performInline(
     try caller.appendInst(call_block, branch);
 }
 
-// NOTE: only an `alloca` in the entry block is promoted, and a callee's locals end with the call, so
-// one slot in the caller's frame serves every execution of the inlined body.
 fn hoistAllocas(caller: *Function, cloned_entry: *Block) !void {
     const entry = caller.entry.?;
     if (cloned_entry == entry) return;

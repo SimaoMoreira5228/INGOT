@@ -248,7 +248,6 @@ fn simplifyDiamonds(arena: std.mem.Allocator, func: *mir.Function) !bool {
     try vregs.appendSlice(arena, func.vregs);
     var changed = false;
 
-    // NOTE: from the last block, so that an inner diamond tends to fold before the one around it.
     var header_index = func.blocks.len;
     while (header_index > 0) {
         header_index -= 1;
@@ -392,7 +391,7 @@ fn resolve(alias: []mir.VReg, vreg: mir.VReg) mir.VReg {
     return current;
 }
 
-// NOTE: the parameters of `target` can become the arguments only if no argument is itself one of them.
+// NOTE: no argument may itself be a parameter of `target`.
 fn mergeable(func: *const mir.Function, alias: []mir.VReg, target: mir.Block, args: []const mir.VReg) bool {
     if (target.insts.len == 0 or args.len != target.params.len) return false;
     for (target.params, args) |param, arg| {
@@ -403,7 +402,6 @@ fn mergeable(func: *const mir.Function, alias: []mir.VReg, target: mir.Block, ar
     return true;
 }
 
-// NOTE: a block takes in each successor that nothing else jumps to, a whole chain at a time.
 fn mergeBlockPairs(arena: std.mem.Allocator, func: *mir.Function) !bool {
     if (func.blocks.len < 2) return false;
     const preds = try collectPredecessors(arena, func);

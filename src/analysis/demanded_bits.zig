@@ -7,7 +7,6 @@ const Function = ir.Function;
 
 const all = std.math.maxInt(u64);
 
-// NOTE: a clear bit is one that no execution can observe. Only integers of up to 64 bits are tracked.
 pub const DemandedBits = struct {
     bits: []u64,
 
@@ -29,7 +28,6 @@ fn isTracked(value: *const Value) bool {
     return value.ty.isInt() and value.ty.bits <= 64;
 }
 
-// NOTE: carries only move upwards, so a result needs nothing above its highest demanded bit.
 fn upToHighest(wanted: u64) u64 {
     if (wanted == 0) return 0;
     return @as(u64, all) >> @intCast(@clz(wanted));

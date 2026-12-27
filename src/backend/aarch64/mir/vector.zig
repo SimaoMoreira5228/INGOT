@@ -125,7 +125,6 @@ fn emitBinary(ctx: anytype, inst: mir.Inst) !void {
     const out = try destination(ctx, dst, 2);
     const enc = ctx.enc;
 
-    // NOTE: NEON shifts left by a signed count, so a right shift negates it first.
     if (inst.op == .lshr or inst.op == .ashr) {
         try emitSized(enc, .neg, bits, 1, rhs, rhs);
         rhs = 1;
@@ -144,7 +143,6 @@ fn emitBinary(ctx: anytype, inst: mir.Inst) !void {
         } else if (bits == 16) {
             try encode.encode_VMUL8H(enc, out, lhs, rhs);
         } else if (wide) {
-            // NOTE: NEON has no 64 bit lane multiply.
             for (0..2) |index| {
                 try encode.encode_UMOVXD(enc, R.x16, lhs, @intCast(index));
                 try encode.encode_UMOVXD(enc, R.x17, rhs, @intCast(index));
@@ -203,7 +201,6 @@ fn emitExtract(ctx: anytype, inst: mir.Inst) !void {
     const wide = inst.ty.bits == 64;
     const src = try read(ctx, inst.operands[0], 0);
     if (inst.ty.isFloat()) {
-        // NOTE: a scalar float is the lowest lane of its register.
         if (wide) try encode.encode_VDUPD(ctx.enc, 1, src, index) else try encode.encode_VDUPS(ctx.enc, 1, src, index);
         try ctx.storeXmm(dst, 1);
         return;
@@ -250,7 +247,7 @@ fn emitShuffle(ctx: anytype, inst: mir.Inst) !void {
     const lanes = ctx.func.vregs[inst.operands[0]].ty.lanes;
     const lhs = try read(ctx, inst.operands[0], 1);
     const rhs = try read(ctx, inst.operands[1], 2);
-    // NOTE: the result is assembled apart from both sources, so it may share a register with either.
+    // NOTE: assembled apart from both sources, since the result may share a register with either.
     const out: encode.FReg = 3;
     for (mask, 0..) |selected, position| {
         const source = if (selected < lanes) lhs else rhs;

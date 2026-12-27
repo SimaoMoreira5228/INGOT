@@ -484,7 +484,7 @@ fn emitBitcast(ctx: anytype, inst: mir.Inst) !void {
     try ctx.storeRaw(dst, R.t0);
 }
 
-// NOTE: never branches, since the condition may be secret. The result is `false ^ ((true ^ false) & mask)`.
+// SECURITY: never branch here, since the condition may be secret.
 fn emitSelect(ctx: anytype, inst: mir.Inst) !void {
     const dst = inst.dst orelse return error.MissingSlot;
     try ctx.loadRawWithScratch(inst.operands[1], R.t1, R.t0);
@@ -544,7 +544,6 @@ fn emitPtrAdd(ctx: anytype, inst: mir.Inst) !void {
     }
 }
 
-// NOTE: whether a copy's value and its source share a stack slot, where it already is.
 fn alreadyThere(ctx: anytype, inst: mir.Inst) !bool {
     const dst = inst.dst orelse return false;
     const src = inst.operands[0];
@@ -578,7 +577,6 @@ pub fn emitInst(ctx: anytype, inst: mir.Inst) !void {
         .stack_save => try ctx.storeRaw(inst.dst orelse return error.MissingSlot, R.sp),
         .stack_restore => try ctx.loadRaw(inst.operands[0], R.sp),
         .va_area => try mir_memory.emitVaArea(ctx, inst),
-        // NOTE: the baseline has no prefetch, and a hint may be left out.
         .prefetch => {},
         .load => try mir_memory.emitLoad(ctx, inst),
         .store => try mir_memory.emitStore(ctx, inst),

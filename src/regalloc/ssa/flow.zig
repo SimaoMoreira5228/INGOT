@@ -84,8 +84,6 @@ pub fn sameType(a: mir.MirType, b: mir.MirType) bool {
     return a.kind == b.kind and a.bits == b.bits and a.lanes == b.lanes and a.elem_kind == b.elem_kind;
 }
 
-// NOTE: whether a result may take the register of an operand that dies where it is made. A narrow
-// integer is held zero-extended, so a cast in place costs nothing or one instruction.
 pub fn shareable(inst: *const mir.Inst, dst: mir.MirType, operand: mir.MirType) bool {
     return switch (inst.op) {
         .sext, .zext, .trunc, .bitcast => !isFpr(dst) and !isFpr(operand),

@@ -213,7 +213,7 @@ pub fn x86ModrmCompatible(a: X86Form, b: X86Form) bool {
     return true;
 }
 
-// NOTE: a memory operand's ModR/M byte has a `mod` below 11, so a fixed byte from C0 up cannot be one.
+// NOTE: a memory ModR/M byte has `mod` below 11, so a fixed byte from C0 up cannot be one.
 fn x86FixedByteIsNotMemory(fixed: X86Form, memory: X86Form) bool {
     if (fixed.modrm != .none or memory.modrm != .mem) return false;
     if (fixed.opcode_len <= memory.opcode_len) return false;

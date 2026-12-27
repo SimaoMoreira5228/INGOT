@@ -3,8 +3,6 @@ const mir = @import("mod.zig");
 
 const none: u32 = std.math.maxInt(u32);
 
-// NOTE: the registers live at the ends of a block, in ascending order. Lists rather than bit sets, because most
-// registers never leave their block.
 pub const BlockFlow = struct {
     live_in: []const mir.VReg,
     live_out: []const mir.VReg,
@@ -18,7 +16,6 @@ pub const BlockFlow = struct {
     }
 };
 
-// NOTE: the live registers while walking one block, which costs what is live rather than every register.
 pub const LiveSet = struct {
     arena: std.mem.Allocator,
     items: std.ArrayList(mir.VReg) = .empty,
@@ -64,7 +61,6 @@ pub const LiveSet = struct {
 };
 
 pub const Options = struct {
-    // NOTE: whether an access through `addr_alloca` keeps that register live.
     alloca_uses: bool = false,
 };
 
@@ -94,7 +90,6 @@ pub fn visitUses(inst: mir.Inst, options: Options, sink: anytype) !void {
 
 const Lists = []std.ArrayList(u32);
 
-// NOTE: for each register, the blocks that read it before writing it, and the blocks that write it.
 const Occurrences = struct {
     arena: std.mem.Allocator,
     exposed: Lists,
@@ -132,7 +127,6 @@ fn predecessorLists(arena: std.mem.Allocator, func: *const mir.Function) !Lists 
     return lists;
 }
 
-// NOTE: walks back from each read of a register to its writes, so the cost is the total size of the live sets.
 pub fn computeFlows(arena: std.mem.Allocator, func: *const mir.Function, options: Options) ![]BlockFlow {
     const vcount = func.vregs.len;
     var found = Occurrences{
@@ -163,7 +157,6 @@ pub fn computeFlows(arena: std.mem.Allocator, func: *const mir.Function, options
     const live_out = try arena.alloc(std.ArrayList(mir.VReg), func.blocks.len);
     @memset(live_in, .empty);
     @memset(live_out, .empty);
-    // NOTE: each holds the last register that marked the block, which spares clearing them between registers.
     const writes = try arena.alloc(usize, func.blocks.len);
     const entered = try arena.alloc(usize, func.blocks.len);
     const left = try arena.alloc(usize, func.blocks.len);

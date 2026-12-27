@@ -16,7 +16,7 @@ const no_disp = @import("../../../mir/frame/layout.zig").no_disp;
 
 pub const save_slot_size = 16;
 
-// NOTE: aligning by more than a page could step over the guard page.
+// SECURITY: aligning by more than a page could step over the guard page.
 const max_realignment = 4096;
 
 pub const Conventions = struct {
@@ -76,7 +76,7 @@ pub fn analyze(arena: std.mem.Allocator, func: *const ir.Function) !Conventions 
     return result;
 }
 
-// NOTE: a register that carries a result or a tail argument must not be restored over by the epilogue.
+// NOTE: the epilogue must not restore over a register carrying a result or tail argument.
 pub fn releaseOutgoingRegisters(
     arena: std.mem.Allocator,
     conventions: Conventions,
@@ -113,7 +113,7 @@ fn release(reg: u8, used_flags: []bool, ids: []const u8) void {
     }
 }
 
-// NOTE: the prologue and large slot offsets use x16 and x17, which would destroy arguments passed there.
+// NOTE: the prologue and large slot offsets use x16 and x17, destroying arguments passed there.
 pub fn validateFrame(conventions: Conventions, total_frame: u64) Error!void {
     const own = conventions.own orelse return;
     if (total_frame <= 4095) return;
@@ -144,7 +144,6 @@ pub fn saveRegisters(self: *Emitter) Error!void {
 }
 
 pub fn restoreRegisters(self: *Emitter) Error!void {
-    // NOTE: a realigned frame restores these in its epilogue, once nothing reads the working frame.
     if (self.conventions.realignment() != null) return;
     try restoreSaved(self);
 }
@@ -162,8 +161,7 @@ pub fn restoreSaved(self: *Emitter) Error!void {
     }
 }
 
-// NOTE: the first allocation keeps the saved registers at fixed distances from the entry `sp`. The aligned
-// frame the body uses goes below it, with one more slot to remember where the entry `sp` was.
+// NOTE: the first allocation keeps saved registers at fixed distances from the entry `sp`.
 pub fn realignFrame(self: *Emitter) Error!void {
     const alignment = self.conventions.realignment() orelse return;
     try lowerSp(self, self.total_frame + anchor_size);
@@ -175,7 +173,7 @@ pub fn realignFrame(self: *Emitter) Error!void {
     try self.storeSlotGpr(R.x29, @intCast(self.total_frame));
 }
 
-// NOTE: `sp` only ever moves to the save area or below it, so a signal cannot overwrite the saved registers.
+// SECURITY: `sp` stays at or below the save area, so a signal cannot overwrite saved registers.
 pub fn returnToSaveArea(self: *Emitter) Error!void {
     try self.loadSlotGpr(R.x29, @intCast(self.total_frame));
     var remaining = self.total_frame;
@@ -238,7 +236,7 @@ pub const TailTarget = struct {
     branch: encode.Reg,
 };
 
-// NOTE: the target waits in a caller saved register and branches through x16 or x17 to satisfy `bti c`.
+// NOTE: `bti c` requires the indirect branch to go through x16 or x17.
 pub fn tailTarget(args: []const encode.Reg, preserved: []const abi.Preserved) Error!TailTarget {
     const holders = [_]encode.Reg{ R.x15, R.x14, R.x13, R.x12, R.x11, R.x10, R.x9 };
     const branches = [_]encode.Reg{ R.x16, R.x17 };

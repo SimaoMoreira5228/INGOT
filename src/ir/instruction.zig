@@ -118,14 +118,11 @@ pub const Op = enum {
     stack_restore,
     fence,
 
-    // NOTE: appended, since the binary format stores operations by number.
+    // NOTE: append only, since the binary format stores operations by number.
     umulh,
-    // NOTE: a hint that the memory at the operand is about to be read or written. It never faults.
     prefetch,
-    // NOTE: the zeros below the lowest set bit, or above the highest. Both give the width for zero.
     ctz,
     clz,
-    // NOTE: GNU inline assembly. Nothing is known about it beyond its constraints and clobbers.
     asm_,
 
     pub fn isTerminator(self: Op) bool {

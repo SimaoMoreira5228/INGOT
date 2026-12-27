@@ -70,7 +70,7 @@ pub fn compileModuleWithFunctionOptions(
     try verifier.verifyModule(gpa, module);
     try constant_time.enforce(gpa, module);
     const windows = options.hardening.runtime == .windows;
-    // NOTE: Windows passes `long double` by reference, which is not lowered.
+    // TODO: Windows passes `long double` by reference, which is not lowered.
     if (windows and x87.isUsed(module)) return error.LongDoubleUnsupported;
     if (module.lowered_for_windows) |previous| {
         if (previous != windows) return error.Unsupported;

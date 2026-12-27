@@ -10,7 +10,6 @@ pub const Member = struct {
     alignment: u32,
     // NOTE: from `_Alignas` or `aligned`, which packing does not remove. Zero means none.
     explicit_alignment: u32 = 0,
-    // NOTE: null for an ordinary member. A bitfield's `size` and `alignment` are those of its declared type.
     bit_width: ?u32 = null,
     named: bool = true,
 };
@@ -19,7 +18,6 @@ pub const Options = struct {
     is_union: bool = false,
     packed_members: bool = false,
     min_alignment: u32 = 1,
-    // NOTE: `#pragma pack(n)`, which caps what members ask for. Zero means none.
     max_alignment: u32 = 0,
 };
 
@@ -33,7 +31,7 @@ fn alignForward(value: u64, alignment: u64) Error!u64 {
     return bumped - bumped % alignment;
 }
 
-// NOTE: `pack` beats `packed` for a bitfield's share of the record alignment, as GCC and Clang have it.
+// NOTE: `pack` beats `packed` for a bitfield's share of record alignment, as in GCC and Clang.
 fn naturalShare(member: Member, options: Options) u32 {
     const width = member.bit_width orelse return if (options.packed_members) 1 else capped(member.alignment, options);
     if (width == 0) return member.alignment;
@@ -46,7 +44,7 @@ fn memberBits(member: Member) Error!u64 {
     return std.math.mul(u64, member.size, 8) catch return error.InvalidLayout;
 }
 
-// NOTE: the GCC rules shared by the three LP64 targets. Only AAPCS64 lets unnamed bitfields raise the alignment.
+// NOTE: GCC rules for the LP64 targets; only AAPCS64 lets unnamed bitfields raise the alignment.
 fn raisesAlignment(arch: TargetArch, member: Member) bool {
     return member.bit_width == null or member.named or arch == .aarch64;
 }
@@ -73,7 +71,7 @@ fn place(position: u64, member: Member, options: Options) Error!u64 {
     return start;
 }
 
-// NOTE: offsets are in bits, one per member.
+// NOTE: offsets are in bits.
 pub fn compute(arch: TargetArch, members: []const Member, options: Options, offsets: []u64) Error!Result {
     if (offsets.len != members.len or !std.math.isPowerOfTwo(options.min_alignment)) return error.InvalidLayout;
     if (options.max_alignment != 0 and !std.math.isPowerOfTwo(options.max_alignment)) return error.InvalidLayout;

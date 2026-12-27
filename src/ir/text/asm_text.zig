@@ -7,7 +7,6 @@ const Parser = parser.Parser;
 const Printer = printer.Printer;
 const Error = parser.Error;
 
-// NOTE: `asm "cpuid" out("=a" i32, "=c" i32) in("0" %leaf) clobber("rbx")`, leaving out the lists that are empty.
 pub fn write(p: *Printer, value: *const ir.Value) !void {
     const info = value.extra.asm_;
     try p.write("asm ");
@@ -121,7 +120,6 @@ fn openList(p: *Parser, keyword: []const u8) Error!bool {
     return true;
 }
 
-// NOTE: takes the comma before another item, or else the closing parenthesis.
 fn nextInList(p: *Parser) Error!bool {
     if (p.pos < p.tokens.len and p.tokens[p.pos].kind == .comma) {
         p.pos += 1;

@@ -383,7 +383,6 @@ test "riscv64 codegen reaches far conditional branch targets" {
     const compiled = try codegen.compileModule(alloc, mod, .{});
     defer freeCompiled(compiled);
 
-    // NOTE: the long form is a conditional branch over the next instruction, a jump.
     var skipped_jumps: usize = 0;
     var offset: usize = 0;
     while (offset + 8 <= compiled.text.len) : (offset += 4) {

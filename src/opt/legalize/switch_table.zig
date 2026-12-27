@@ -44,7 +44,7 @@ const Table = struct {
     entries: []u64,
 };
 
-// NOTE: case values are compared modulo the selector width, so a range may wrap through zero.
+// NOTE: case values compare modulo the selector width, so a range may wrap through zero.
 fn plan(temp: std.mem.Allocator, selector_bits: u16, info: ir.SwitchInfo) Error!?Table {
     if (info.cases.len < min_cases) return null;
     const mask: u64 = if (selector_bits >= 64) std.math.maxInt(u64) else (@as(u64, 1) << @intCast(selector_bits)) - 1;
@@ -79,7 +79,6 @@ fn plan(temp: std.mem.Allocator, selector_bits: u16, info: ir.SwitchInfo) Error!
         filled[index] = true;
     }
 
-    // NOTE: a hole takes the default, which then has to be a constant for the same place.
     for (filled, entries) |present, *entry| {
         if (present) continue;
         const fallback = choiceOf(info.default_edge) orelse return null;

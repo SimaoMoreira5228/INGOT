@@ -177,7 +177,6 @@ pub export fn ig_global_new(
     const m = module orelse return null;
     const n = cString(name) orelse return null;
     const t = ty orelse return null;
-    // NOTE: a name is one symbol, and a later definition completes an earlier declaration.
     if (m.global_map.get(n)) |known| {
         if (is_extern == 0) {
             known.is_extern = false;

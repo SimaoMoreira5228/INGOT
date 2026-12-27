@@ -182,7 +182,6 @@ pub fn parseFence(
     return p.finishValue(func, block, lhs, .fence, void_ty, &.{}, .{}, .{ .fence = ordering });
 }
 
-// NOTE: `prefetch.read.3 %p`, with `write` for a store to come and a locality from 0 to 3.
 pub fn parsePrefetch(p: *Parser, func: *ir.Function, block: *ir.Block, lhs: ?[]const u8, rest: []const u8) Error!*ir.Value {
     var parts = std.mem.splitScalar(u8, rest, '.');
     const kind = parts.first();

@@ -13,8 +13,6 @@ pub const StructLayout = struct {
     fields: []const StructField,
 };
 
-// NOTE: `result_register` is the dedicated result pointer register, which only AAPCS64 has.
-// `integer` passes a floating value as its bits, which LP64D does for unnamed arguments.
 pub const ArgPlace = enum {
     assigned,
     stack,
@@ -22,7 +20,6 @@ pub const ArgPlace = enum {
     integer,
 };
 
-// NOTE: `layout` marks a pointer as a struct passed by value. `place` is what ABI lowering leaves behind.
 pub const ArgAbi = struct {
     layout: ?*const StructLayout = null,
     place: ArgPlace = .assigned,

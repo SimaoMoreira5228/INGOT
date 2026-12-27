@@ -65,7 +65,6 @@ int main(void) {
     CHECK(to_unsigned(9223372036854775808.0L) == 0x8000000000000000UL);
     CHECK(to_unsigned(18446744073709551615.0L) == 0xffffffffffffffffUL);
     CHECK(to_unsigned32(4294967295.5L) == 4294967295U);
-    /* The rounding mode that the conversions change has to be restored. */
     CHECK(narrow(0x1.000000000000081p0L) == 0x1.0000000000001p0);
     CHECK(narrow(big) == __builtin_inf());
     CHECK(widen(0.5f, 0.1) == (ld)0.5f + (ld)0.1);

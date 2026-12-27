@@ -37,7 +37,7 @@ fn escapes(derived: []const bool, user: *Value) bool {
     return false;
 }
 
-// NOTE: a tail call releases the frame first, so no address of it may be reachable by the callee.
+// NOTE: a tail call releases the frame first, so the callee may reach no address of it.
 pub fn tailCallsKeepFrameUnreachable(func: *const Function) bool {
     const gpa = func.module.ctx.alloc;
     var has_tail = false;

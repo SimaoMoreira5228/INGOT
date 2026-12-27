@@ -746,7 +746,6 @@ test "pre scheduler keeps the results with a call whose argument was made just b
         .operands = try ops(arena, &.{low}),
         .extra = .{ .result_register = 1 },
     });
-    // NOTE: a chain long enough to be preferred over reading the second result.
     try builder.emit(try binInst(arena, .mul, product, x, x));
     try builder.emit(try binInst(arena, .mul, scaled, product, x));
     try builder.emit(try binInst(arena, .add, sum, scaled, high));

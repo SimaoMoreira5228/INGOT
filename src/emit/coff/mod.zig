@@ -92,7 +92,7 @@ const image_rel_arm64_rel32: u16 = 0x0011;
 const image_sym_class_external: u8 = 2;
 const image_sym_class_static: u8 = 3;
 
-// NOTE: COFF weak symbols need an auxiliary record naming a fallback, which is not written yet.
+// TODO: COFF weak symbols need an auxiliary record naming a fallback, which is not written yet.
 fn storageClass(linkage: ir.Linkage) error{Unsupported}!u8 {
     return switch (linkage) {
         .exported => image_sym_class_external,

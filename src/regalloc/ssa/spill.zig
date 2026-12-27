@@ -67,7 +67,6 @@ pub fn regBit(reg: u8) u32 {
     return if (reg < 32) @as(u32, 1) << @intCast(reg) else 0;
 }
 
-// NOTE: the registers of `scratch_pool` an instruction destroys, as a mask of register numbers.
 pub fn clobbered(func: *const mir.Function, config: *const target.Config, inst: mir.Inst) u32 {
     const query = config.clobbers orelse return 0;
     var pool: u32 = 0;

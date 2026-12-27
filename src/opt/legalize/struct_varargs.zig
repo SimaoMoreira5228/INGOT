@@ -81,7 +81,7 @@ fn copyFromMemory(builder: Builder, temporary: *Value, layout: *const Layout, so
     try builder.cursor.copy(temporary, source, layout.size);
 }
 
-// NOTE: the struct came in registers only if every part fitted, otherwise the whole of it is on the stack.
+// NOTE: a struct came in registers only if every part fitted, otherwise all of it is on the stack.
 fn takeSystemV(builder: Builder, temporary: *Value, layout: *const Layout) Error!void {
     const ptr_ty = try builder.pointerType();
     const overflow = try builder.load(ptr_ty, 8);
@@ -160,7 +160,6 @@ fn takeAapcsRegisters(builder: Builder, temporary: *Value, layout: *const Layout
     try builder.store(0, try builder.select(fits, stack, next));
 }
 
-// NOTE: returns false for a struct passed by reference, whose slot holds a pointer.
 fn takeInline(builder: Builder, arch: ir.TargetArch, temporary: *Value, layout: *const Layout) Error!bool {
     switch (arch) {
         .x86_64 => try takeSystemV(builder, temporary, layout),

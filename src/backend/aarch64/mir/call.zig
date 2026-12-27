@@ -89,7 +89,7 @@ pub fn emitCall(ctx: anytype, inst: mir.Inst) !void {
 
 fn storeStackArgument(ctx: anytype, vreg: mir.VReg, index: usize) !void {
     const disp: i32 = @intCast(index * arg_places.stack_slot_size);
-    // NOTE: the argument is read from the frame first, then written relative to `sp` itself.
+    // NOTE: read from the frame before writing relative to `sp`.
     const location = try ctx.locationOf(vreg);
     if (location != .fpr) try ctx.loadRaw(vreg, R.x16);
     const base = ctx.base;

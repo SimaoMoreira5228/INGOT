@@ -28,7 +28,6 @@ fn emitCountZeros(ctx: anytype, inst: mir.Inst) !void {
     try ctx.loadRaw(inst.operands[0], acc);
     try ctx.canonicalizeReg(acc, bits);
     if (inst.op == .ctz) {
-        // NOTE: a set bit just above a narrow value stops the count at its width.
         if (bits < 32) {
             try loadConstant(ctx, R.x17, @as(u64, 1) << @intCast(bits));
             try encode.encode_ORR32rr(ctx.enc, acc, acc, R.x17);

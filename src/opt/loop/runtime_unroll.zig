@@ -24,7 +24,6 @@ const small_loop_instructions: usize = 48;
 const merge_instruction_limit: usize = 12;
 const small_factor: usize = 8;
 const large_factor: usize = 2;
-// NOTE: a loop known to run this few times is left to full unrolling and idiom recognition.
 const short_distance: u64 = 32;
 
 pub fn runtimeUnrollLoops(temp: std.mem.Allocator, func: *Function) !bool {
@@ -76,7 +75,6 @@ fn lowBits(bytes: []const u8) u64 {
     return bits;
 }
 
-// NOTE: whether the counter starts and stops at constants that are close together, whichever way it runs.
 fn isShort(canon: plan.Canonical) bool {
     if (canon.iv_index >= canon.outside_edge.args.len) return false;
     const start_value = canon.outside_edge.args[canon.iv_index] orelse return false;

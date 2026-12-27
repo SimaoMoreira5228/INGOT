@@ -1,8 +1,7 @@
 const std = @import("std");
 const ir = @import("mod.zig");
 
-// NOTE: each value comes above its uses, as the text parser and wide integer lowering need. The order is kept
-// when it does that already, and otherwise the blocks come in reverse postorder, which puts dominators first.
+// NOTE: the text parser and wide integer lowering need each value above its uses.
 pub fn definitionsFirst(gpa: std.mem.Allocator, func: *const ir.Function) ![]*ir.Block {
     const blocks = func.blocks.items;
     if (try ordered(gpa, blocks)) return gpa.dupe(*ir.Block, blocks);
@@ -12,7 +11,6 @@ pub fn definitionsFirst(gpa: std.mem.Allocator, func: *const ir.Function) ![]*ir
     errdefer walk.result.deinit(gpa);
 
     try walk.from(func.entry orelse blocks[0]);
-    // NOTE: dead code has an order of its own, starting at the blocks nothing jumps to.
     for (blocks) |block| {
         if (block.preds.items.len == 0) try walk.from(block);
     }
@@ -35,7 +33,6 @@ const Walk = struct {
         self.stack.deinit(self.gpa);
     }
 
-    // NOTE: appends what is newly reachable from `root` in reverse postorder.
     fn from(self: *Walk, root: *ir.Block) !void {
         if ((try self.seen.getOrPut(self.gpa, root)).found_existing) return;
         const start = self.result.items.len;

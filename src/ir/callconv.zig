@@ -26,7 +26,6 @@ pub const CallingConvention = union(enum) {
     win64,
     custom: []const u8,
 
-    // NOTE: these name their own registers, unlike the conventions that follow the target's C ABI.
     pub fn hasRegisterAssignment(self: CallingConvention) bool {
         return self == .custom or self == .win64;
     }

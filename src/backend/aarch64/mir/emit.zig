@@ -65,8 +65,6 @@ pub const Emitter = struct {
     hardening: ct.HardeningOptions,
     guard: ?hardening_mod.Guard = null,
     conventions: conventions_emit.Conventions,
-    // NOTE: what the frame is addressed from: `sp`, or `frame_register` once the prologue of a function that
-    // moves `sp` has copied it there.
     base: encode.Reg = R.sp,
     dynamic: bool = false,
     return_type: *const ir.Type,
@@ -190,7 +188,7 @@ pub const Emitter = struct {
         try encode.encode_LDR64rt(self.enc, dst, scratch, 0);
     }
 
-    // NOTE: a load forms a far address in its own destination, so it never disturbs another register.
+    // NOTE: a load forms a far address in its own destination, disturbing no other register.
     pub fn loadSlotGpr(self: *Emitter, dst: encode.Reg, disp: i32) Error!void {
         try self.loadSlotGprUsing(dst, disp, dst);
     }

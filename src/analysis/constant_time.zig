@@ -29,8 +29,7 @@ pub const Violation = struct {
     loc: ?ir.SourceLoc,
 };
 
-// NOTE: secrecy follows operands, block arguments, returns and the contents of `alloca`s. It is lost
-// through any other memory, so a front end marks the loads that read a secret back.
+// SECURITY: secrecy is lost through memory other than `alloca`s, so front ends must mark secret loads.
 const Taint = struct {
     gpa: std.mem.Allocator,
     module: *const ir.Module,
@@ -145,7 +144,6 @@ const Taint = struct {
             },
             .function => |callee| return self.brokenFunctionCall(v, callee),
             .symbol => |name| {
-                // NOTE: filling memory with a secret byte takes the same time whatever the byte is.
                 if (std.mem.eql(u8, name, "memset") and v.operands.len == 3) {
                     return if (self.is(v.operands[0]) or self.is(v.operands[2])) .address else null;
                 }

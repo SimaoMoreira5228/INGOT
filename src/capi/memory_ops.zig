@@ -9,7 +9,6 @@ pub const ScopeKind = enum(c_int) {
     _,
 };
 
-// NOTE: zero means no class, both as the parent of a root class and as the failure result.
 pub export fn ig_module_add_alias_class(module: ?*ir.Module, name: ?[*:0]const u8, parent: u32) u32 {
     const owner = module orelse return 0;
     const class_name = name orelse return 0;

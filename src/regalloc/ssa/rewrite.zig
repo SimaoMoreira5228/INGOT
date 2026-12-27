@@ -4,7 +4,7 @@ const mir = @import("../../mir/mod.zig");
 const ssa_flow = @import("flow.zig");
 const mir_flow = @import("../../mir/flow.zig");
 
-// NOTE: `vregs` owns the table while registers are added, and `func.vregs` is a view of it.
+// NOTE: `vregs` owns the table while registers are added; `func.vregs` is a view of it.
 fn appendVReg(
     arena: std.mem.Allocator,
     vregs: *std.ArrayList(mir.VRegInfo),
@@ -182,7 +182,6 @@ fn forcedAt(forced: ?[]const bool, index: usize) bool {
     return flags[index];
 }
 
-// NOTE: a constant that is put back before one instruction that reads it.
 const Remat = struct {
     block: u32,
     index: u32,
@@ -216,7 +215,6 @@ const SiteSink = struct {
     }
 };
 
-// NOTE: for each spilled register that can be made again, the constant that defines it.
 fn rematOriginals(
     arena: std.mem.Allocator,
     func: *const mir.Function,
@@ -247,7 +245,6 @@ fn rematOriginals(
     return originals;
 }
 
-// NOTE: each block is rebuilt once, however many of its registers are made again.
 pub fn rematerialize(
     arena: std.mem.Allocator,
     func: *mir.Function,
@@ -279,7 +276,6 @@ pub fn rematerialize(
             try remats.append(arena, .{ .block = site.block, .index = site.index, .vreg = v, .fresh = fresh });
         }
     }
-    // NOTE: the sort is stable, so constants before one instruction stay in the order of their registers.
     std.mem.sort(Remat, remats.items, {}, Remat.earlier);
 
     var next: usize = 0;
@@ -319,8 +315,6 @@ fn containsBlock(blocks: []const u32, target: u32) bool {
     return false;
 }
 
-// NOTE: for each register, the blocks that read it in ascending order. Splitting one register changes only
-// its own uses, so the lists stay right for those still to be split.
 fn collectUsers(arena: std.mem.Allocator, func: *const mir.Function, limit: usize) ![]std.ArrayList(u32) {
     const users = try arena.alloc(std.ArrayList(u32), limit);
     for (users) |*list| {

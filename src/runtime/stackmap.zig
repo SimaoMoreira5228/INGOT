@@ -50,7 +50,7 @@ pub const Builder = struct {
     }
 };
 
-// NOTE: compiled tables hold offsets from the start of the code, linked ones hold self-relative offsets.
+// NOTE: compiled tables hold offsets from the start of the code, linked ones self-relative offsets.
 pub const Origin = union(enum) {
     compiled,
     linked: u64,

@@ -767,7 +767,6 @@ test "division by a constant agrees with the division it replaces" {
                 const widen = if (bits == 64) "freeze" else "sext.i64";
                 try source.print(arena, "func @{s}(%a: i64) -> i64 {{\nentry:\n  %x = {s} %a\n  %d = const.i{d} {d}\n", .{ name, cast, bits, divisor });
                 if (exact) {
-                    // NOTE: shifting by the divisor's length first keeps the product from overflowing.
                     const room = 64 - @clz(@as(u64, @intCast(divisor)));
                     try source.print(arena, "  %k = const.i{d} {d}\n  %s = ashr.i{d} %x, %k\n  %m = mul.i{d} %s, %d\n  %q = sdiv.i{d} %m, %d, exact\n", .{ bits, room, bits, bits, bits });
                 } else {
@@ -792,7 +791,6 @@ test "division by a constant agrees with the division it replaces" {
             defer before.deinit(alloc);
             const after = try evalInt(&opt_ctx, opt, name, &.{input});
             defer after.deinit(alloc);
-            // NOTE: an input that overflows the multiplication leaves a remainder, which `exact` forbids.
             if (before.poison) continue;
             std.testing.expectEqual(before.bits, after.bits) catch |err| {
                 std.debug.print("{s} of {d}\n", .{ name, input });
@@ -800,7 +798,6 @@ test "division by a constant agrees with the division it replaces" {
             };
         }
     }
-    // NOTE: powers of two divide at every width.
     try std.testing.expectEqual(@as(usize, 0), countOp(opt.findFunction("sdiv64by64").?, .sdiv));
     try std.testing.expectEqual(@as(usize, 0), countOp(opt.findFunction("sdiv32by641").?, .sdiv));
     try std.testing.expectEqual(@as(usize, 0), countOp(opt.findFunction("urem32by10").?, .urem));

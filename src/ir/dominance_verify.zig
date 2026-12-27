@@ -12,7 +12,6 @@ const Check = struct {
     dominators: Dominators,
     defs: std.AutoHashMapUnmanaged(*Value, DefInfo) = .empty,
 
-    // NOTE: `order` counts from one through the block, after the parameters, which are zero.
     fn use(self: *const Check, operand: *Value, block: *const Block, order: u32) Error!void {
         const info = self.defs.get(operand) orelse return;
         const definition = info.block orelse return;
@@ -21,7 +20,6 @@ const Check = struct {
     }
 };
 
-// NOTE: what a block nothing reaches uses is not checked.
 pub fn verifyDominance(gpa: std.mem.Allocator, func: *Function, entry: *Block) Error!void {
     if (func.blocks.items.len == 0 or func.entry != entry) return error.MissingEntry;
     for (func.blocks.items) |block| {

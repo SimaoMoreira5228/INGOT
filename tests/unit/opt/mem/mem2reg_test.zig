@@ -500,9 +500,7 @@ test "mem2reg leaves escaping volatile and incompatible allocas untouched" {
         const func = opt.findFunction(name).?;
         try std.testing.expectEqual(@as(usize, 1), countOp(func, .alloca));
     }
-    // NOTE: forwarding leaves this one only written, so it goes with its store.
     try std.testing.expectEqual(@as(usize, 0), countOp(opt.findFunction("misaligned").?, .alloca));
-    // NOTE: an address at a constant offset is split off and promoted.
     try std.testing.expectEqual(@as(usize, 0), countOp(opt.findFunction("escape_ptradd").?, .alloca));
 
     try std.testing.expectEqual(@as(usize, 1), countOp(opt.findFunction("escape_call").?, .load));

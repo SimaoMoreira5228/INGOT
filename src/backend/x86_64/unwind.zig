@@ -44,7 +44,7 @@ pub fn buildMirUnwind(
     return unwind;
 }
 
-// NOTE: saves are recorded in the order the unwind entries list their registers.
+// NOTE: saves must be recorded in the order the unwind entries list their registers.
 pub const PrologueMarks = struct {
     saves: [@typeInfo(@FieldType(ct.UnwindInfo, "saved_regs")).array.len]u32 = undefined,
     count: usize = 0,

@@ -4,7 +4,7 @@ const verifier = @import("../../ir/verifier.zig");
 
 const Error = error{Unsupported} || std.mem.Allocator.Error;
 
-// NOTE: `fast` has no register assignment of its own yet, so it shares the platform ABI with `cold`.
+// TODO: `fast` has no register assignment of its own yet, so it shares the platform ABI with `cold`.
 fn usesPlatformAbi(cc: ir.CallingConvention) bool {
     return cc == .fast or cc == .cold;
 }
@@ -107,7 +107,6 @@ pub fn lowerBuiltinConventions(module: *ir.Module, target: ?ir.TargetArch) Error
             if (isPreserving(info.cc)) {
                 // NOTE: a tail call restores preserved registers last, which would overwrite arguments.
                 if (info.tail and (info.cc != .preserve_none or func.cc != .preserve_none)) return error.Unsupported;
-                // NOTE: the caller would count on registers that the callee never saves.
                 if (info.callee == .function and !info.callee.function.cc.eql(info.cc)) return error.Unsupported;
                 const arch = target orelse return error.Unsupported;
                 info.cc = try define(module, arch, info.cc, value.ty);

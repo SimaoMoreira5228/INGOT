@@ -9,7 +9,6 @@ pub const Dominators = struct {
     idom: []u32,
     order: []u32,
     entry_id: u32,
-    // NOTE: when a walk of the dominator tree enters and leaves each block, which decides dominance at once.
     enter: []u32,
     leave: []u32,
 
@@ -172,7 +171,6 @@ fn numberTree(
     enter: []u32,
     leave: []u32,
 ) !void {
-    // NOTE: the children of each block as a list threaded through `next`.
     const first = try alloc.alloc(u32, idom.len);
     defer alloc.free(first);
     const next = try alloc.alloc(u32, idom.len);

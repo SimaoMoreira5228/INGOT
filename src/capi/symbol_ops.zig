@@ -75,7 +75,6 @@ pub export fn ig_global_add_reloc(global: ?*ir.Global, offset: u32, symbol: ?[*:
     return .ok;
 }
 
-// NOTE: an address names a symbol, so a function's is taken through an external global of the same name.
 pub export fn ig_func_addr(builder: ?*capi.Builder, func: ?*Function) ?*Value {
     const b = builder orelse return null;
     const target = func orelse return null;
