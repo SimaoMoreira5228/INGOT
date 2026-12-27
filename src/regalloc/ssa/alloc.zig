@@ -346,6 +346,123 @@ fn sortEntries(entries: []Entry) void {
     }
 }
 
+fn findRoot(parent: []u32, value: u32) u32 {
+    var v = value;
+    while (parent[v] != v) {
+        parent[v] = parent[parent[v]];
+        v = parent[v];
+    }
+    return v;
+}
+
+const SlotGroups = struct {
+    parent: []u32,
+    next: []u32,
+    interference: *const ssa_flow.Interference,
+
+    fn interfere(self: *SlotGroups, a: u32, b: u32) bool {
+        var member = a;
+        while (true) {
+            for (self.interference.row(member)) |other| {
+                if (other < self.parent.len and findRoot(self.parent, other) == b) return true;
+            }
+            member = self.next[member];
+            if (member == a) return false;
+        }
+    }
+
+    // NOTE: the members form a ring, so joining two rings is one swap.
+    fn join(self: *SlotGroups, a: u32, b: u32) void {
+        self.parent[b] = a;
+        std.mem.swap(u32, &self.next[a], &self.next[b]);
+    }
+};
+
+// NOTE: spilled values that are never live together share a slot, named by their representative. A block
+// argument and its parameter come first, since sharing also removes the copy between them.
+fn shareSlots(
+    arena: std.mem.Allocator,
+    func: *const mir.Function,
+    analysis: *const ssa_flow.Analysis,
+    locations: []const Location,
+    representative: []mir.VReg,
+) !void {
+    // NOTE: stack maps name slots, so a function the collector walks keeps one slot for each value.
+    if (func.gc_strategy != null) return;
+    const vcount: u32 = @intCast(analysis.vcount);
+    const parent = try arena.alloc(u32, vcount);
+    const next = try arena.alloc(u32, vcount);
+    for (parent, next, 0..) |*p, *n, v| {
+        p.* = @intCast(v);
+        n.* = @intCast(v);
+    }
+    var groups = SlotGroups{ .parent = parent, .next = next, .interference = &analysis.interference };
+
+    for (func.blocks) |block| {
+        if (block.insts.len == 0) continue;
+        const term = block.insts[block.insts.len - 1];
+        switch (term.extra) {
+            .edge => |edge| coalesceEdge(&groups, func, locations, edge),
+            .brif => |info| {
+                coalesceEdge(&groups, func, locations, info.then_edge);
+                coalesceEdge(&groups, func, locations, info.else_edge);
+            },
+            else => {},
+        }
+    }
+
+    const slot_of = try arena.alloc(?u32, vcount);
+    @memset(slot_of, null);
+    // NOTE: the root each slot was first given to, and the last group that found each slot taken.
+    var owners: std.ArrayList(u32) = .empty;
+    var taken: std.ArrayList(u32) = .empty;
+    var vectors: std.ArrayList(bool) = .empty;
+    for (0..vcount) |index| {
+        const v: u32 = @intCast(index);
+        if (locations[v] != .slot or findRoot(parent, v) != v) continue;
+        const vector = func.vregs[v].ty.isVector();
+        var member = v;
+        while (true) {
+            for (analysis.interference.row(member)) |other| {
+                if (other >= vcount) continue;
+                if (slot_of[findRoot(parent, other)]) |slot| taken.items[slot] = v;
+            }
+            member = next[member];
+            if (member == v) break;
+        }
+        const slot: u32 = for (taken.items, vectors.items, 0..) |mark, kind, slot| {
+            if (mark != v and kind == vector) break @intCast(slot);
+        } else blk: {
+            try owners.append(arena, v);
+            try taken.append(arena, v);
+            try vectors.append(arena, vector);
+            break :blk @intCast(owners.items.len - 1);
+        };
+        slot_of[v] = slot;
+    }
+
+    for (0..vcount) |index| {
+        const v: u32 = @intCast(index);
+        if (locations[v] != .slot) continue;
+        representative[v] = @intCast(owners.items[slot_of[findRoot(parent, v)].?]);
+    }
+}
+
+fn coalesceEdge(groups: *SlotGroups, func: *const mir.Function, locations: []const Location, edge: mir.Edge) void {
+    if (edge.target >= func.blocks.len) return;
+    const params = func.blocks[edge.target].params;
+    if (edge.args.len != params.len) return;
+    for (edge.args, params) |arg, param| {
+        if (arg >= locations.len or param >= locations.len) continue;
+        if (locations[arg] != .slot or locations[param] != .slot) continue;
+        if (!ssa_flow.sameType(func.vregs[arg].ty, func.vregs[param].ty)) continue;
+        const a = findRoot(groups.parent, @intCast(param));
+        const b = findRoot(groups.parent, @intCast(arg));
+        if (a == b or groups.interfere(a, b)) continue;
+        groups.join(a, b);
+    }
+}
+
 fn color(
     arena: std.mem.Allocator,
     func: *const mir.Function,
@@ -461,6 +578,8 @@ fn color(
     for (representative, 0..) |*rep, index| {
         rep.* = @intCast(index);
     }
+
+    try shareSlots(arena, func, analysis, locations, representative);
 
     return .{
         .locations = locations,

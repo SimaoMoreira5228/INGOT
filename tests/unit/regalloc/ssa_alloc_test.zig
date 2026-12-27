@@ -142,8 +142,16 @@ pub fn validateSsaAlloc(
     const analysis = (try ssa_flow.analyze(arena, func)) orelse return error.InvalidSsa;
     try std.testing.expectEqual(func.vregs.len, alloc.locations.len);
     try std.testing.expectEqual(func.vregs.len, alloc.representative.len);
+    // NOTE: only spilled values share, and only ones that are never live together.
     for (alloc.representative, 0..) |rep, index| {
-        try std.testing.expectEqual(@as(mir.VReg, @intCast(index)), rep);
+        if (rep == index) continue;
+        try std.testing.expect(alloc.locations[index] == .slot);
+        try std.testing.expectEqual(rep, alloc.representative[rep]);
+    }
+    for (alloc.representative, 0..) |rep, a| {
+        for (alloc.representative[a + 1 ..], a + 1..) |other, b| {
+            if (rep == other) try std.testing.expect(!analysis.interference.has(a, b));
+        }
     }
 
     const pools = ssa_spill.classPools(func, config);
