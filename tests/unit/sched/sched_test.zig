@@ -716,3 +716,45 @@ test "post scheduler is a no-op without a model" {
     try std.testing.expectEqual(mir.Op.add, func.blocks[0].insts[0].op);
     try std.testing.expectEqual(mir.Op.mul, func.blocks[0].insts[1].op);
 }
+
+test "pre scheduler keeps the results with a call whose argument was made just before it" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    var builder = try FuncBuilder.init(arena);
+    const x = try builder.param(i64Type());
+    const arg = try builder.vreg(i64Type());
+    const low = try builder.vreg(i64Type());
+    const high = try builder.vreg(i64Type());
+    const product = try builder.vreg(i64Type());
+    const scaled = try builder.vreg(i64Type());
+    const sum = try builder.vreg(i64Type());
+
+    try builder.emit(try binInst(arena, .add, arg, x, x));
+    try builder.emit(.{
+        .op = .call,
+        .dst = low,
+        .ty = i64Type(),
+        .operands = try ops(arena, &.{arg}),
+        .extra = .{ .call = .{ .symbol = "pair" } },
+    });
+    try builder.emit(.{
+        .op = .call_result,
+        .dst = high,
+        .ty = i64Type(),
+        .operands = try ops(arena, &.{low}),
+        .extra = .{ .result_register = 1 },
+    });
+    // NOTE: a chain long enough to be preferred over reading the second result.
+    try builder.emit(try binInst(arena, .mul, product, x, x));
+    try builder.emit(try binInst(arena, .mul, scaled, product, x));
+    try builder.emit(try binInst(arena, .add, sum, scaled, high));
+    try builder.emit(try retInst(arena, sum));
+    const func = try builder.finish("call_pair");
+
+    const config = sched.Config{ .gpr_cap = 16, .fpr_cap = 16, .vector_cap = 8 };
+    _ = try sched.schedulePre(arena, func, &synthetic_model, config);
+    const call_at = findOpIndex(func, 0, .call, null).?;
+    try std.testing.expectEqual(mir.Op.call_result, func.blocks[0].insts[call_at + 1].op);
+}
