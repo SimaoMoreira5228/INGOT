@@ -76,12 +76,11 @@ pub fn removeUnreachable(temp: std.mem.Allocator, func: *ir.Function) !bool {
         }
     }
 
-    var changed = false;
-    var i: usize = 0;
-    while (i < func.blocks.items.len) {
-        const block = func.blocks.items[i];
+    var kept: usize = 0;
+    for (func.blocks.items) |block| {
         if (reachable[block.id]) {
-            i += 1;
+            func.blocks.items[kept] = block;
+            kept += 1;
             continue;
         }
 
@@ -94,10 +93,10 @@ pub fn removeUnreachable(temp: std.mem.Allocator, func: *ir.Function) !bool {
         }
         block.first = null;
         block.last = null;
-        _ = func.blocks.orderedRemove(i);
-        changed = true;
     }
 
+    const changed = kept != func.blocks.items.len;
+    func.blocks.shrinkRetainingCapacity(kept);
     if (changed) edit.compactValues(func);
     return changed;
 }
