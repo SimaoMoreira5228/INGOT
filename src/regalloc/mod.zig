@@ -227,24 +227,6 @@ fn extendEdgeParams(
     }
 }
 
-fn entryLess(a: Entry, b: Entry) bool {
-    if (a.start != b.start) return a.start < b.start;
-    if (a.end != b.end) return a.end < b.end;
-    return a.vreg < b.vreg;
-}
-
-fn sortEntries(entries: []Entry) void {
-    var i: usize = 1;
-    while (i < entries.len) : (i += 1) {
-        var j = i;
-        while (j > 0 and entryLess(entries[j], entries[j - 1])) : (j -= 1) {
-            const tmp = entries[j];
-            entries[j] = entries[j - 1];
-            entries[j - 1] = tmp;
-        }
-    }
-}
-
 fn poolIndex(reg: u8, pool: []const u8) ?usize {
     for (pool, 0..) |candidate, i| {
         if (candidate == reg) return i;
@@ -277,10 +259,12 @@ fn clearUsed(used: []bool, location: Location, pool: []const u8, comptime is_flo
 }
 
 fn crossesCall(start: u32, end: u32, call_positions: []const u32) bool {
-    for (call_positions) |call_pos| {
-        if (call_pos > start and call_pos < end) return true;
-    }
-    return false;
+    const after = std.sort.upperBound(u32, call_positions, start, orderPosition);
+    return after < call_positions.len and call_positions[after] < end;
+}
+
+fn orderPosition(wanted: u32, item: u32) std.math.Order {
+    return std.math.order(wanted, item);
 }
 
 fn idInPool(reg: u8, pool: []const u8) bool {
@@ -570,7 +554,7 @@ fn allocateLinear(
     }
 
     const entries = try entries_list.toOwnedSlice(arena);
-    sortEntries(entries);
+    std.mem.sort(Entry, entries, {}, Entry.earlier);
 
     var call_positions: std.ArrayList(u32) = .empty;
     for (func.blocks, 0..) |block, block_index| {
@@ -581,6 +565,8 @@ fn allocateLinear(
             try call_positions.append(arena, pos);
         }
     }
+
+    std.mem.sort(u32, call_positions.items, {}, std.sort.asc(u32));
 
     const scratch = try arena.alloc(usize, entries.len);
     const use_leaf_pool = !functionHasCall(func) and intParamCount(func) <= 1;

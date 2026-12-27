@@ -5,6 +5,8 @@ const regalloc = @import("../../../src/regalloc/mod.zig");
 const frame = @import("../../../src/mir/frame/layout.zig");
 const ssa_flow = @import("../../../src/regalloc/ssa/flow.zig");
 const ssa_spill = @import("../../../src/regalloc/ssa/spill.zig");
+const ssa_ranges = @import("../../../src/regalloc/ssa/ranges.zig");
+const ssa_points = @import("../../../src/regalloc/ssa/points.zig");
 
 const gpr_pool = [_]u8{ 30, 31, 32, 33, 34, 35 };
 const leaf_gpr_pool = [_]u8{ 40, 41, 42, 43, 44, 45 };
@@ -140,6 +142,8 @@ pub fn validateSsaAlloc(
     config: *const target.Config,
 ) !void {
     const analysis = (try ssa_flow.analyze(arena, func)) orelse return error.InvalidSsa;
+    const points = try ssa_points.Points.init(arena, func, analysis.rpo);
+    const ranges = try ssa_ranges.build(arena, func, &analysis, config, &points);
     try std.testing.expectEqual(func.vregs.len, alloc.locations.len);
     try std.testing.expectEqual(func.vregs.len, alloc.representative.len);
     for (alloc.representative, 0..) |rep, index| {
@@ -149,7 +153,7 @@ pub fn validateSsaAlloc(
     }
     for (alloc.representative, 0..) |rep, a| {
         for (alloc.representative[a + 1 ..], a + 1..) |other, b| {
-            if (rep == other) try std.testing.expect(!analysis.interference.has(a, b));
+            if (rep == other) try std.testing.expect(!ranges.interfere(@intCast(a), @intCast(b)));
         }
     }
 
@@ -166,7 +170,7 @@ pub fn validateSsaAlloc(
         {
             try std.testing.expect(location != .unused);
         }
-        if (analysis.call_crossing[index]) {
+        if (ranges.call_crossing[index]) {
             switch (location) {
                 .gpr => |reg| try std.testing.expect(isCallee(config, false, reg)),
                 .fpr => |reg| try std.testing.expect(isCallee(config, true, reg)),
@@ -177,7 +181,7 @@ pub fn validateSsaAlloc(
 
     for (0..func.vregs.len) |a| {
         for (a + 1..func.vregs.len) |b| {
-            if (!analysis.interference.has(a, b)) continue;
+            if (!ranges.interfere(@intCast(a), @intCast(b))) continue;
             try std.testing.expect(!sameRegister(alloc.locations[a], alloc.locations[b]));
         }
     }
@@ -657,7 +661,7 @@ test "ssa allocator spills vectors into aligned frame slots" {
     try validateSsaAlloc(arena, &call_func, &call_alloc, &vector_config);
 }
 
-test "ssa allocator uses sparse liveness for large straight-line functions" {
+test "ssa allocator handles large straight-line functions" {
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
@@ -696,160 +700,7 @@ test "ssa allocator uses sparse liveness for large straight-line functions" {
     };
 
     const alloc = try regalloc.allocateWithOptions(arena, &func, &test_config, .{ .opt_level = 1 });
-    const analysis = (try ssa_flow.analyze(arena, &func)) orelse return error.InvalidSsa;
-    try std.testing.expect(analysis.sparse_live);
-    try std.testing.expectEqual(@as(usize, 0), analysis.live_before_words.len);
-    const before_last = analysis.liveBefore(0, chain_length - 1);
-    try std.testing.expect(before_last.has(chain_length - 1));
     try validateSsaAlloc(arena, &func, &alloc, &test_config);
-}
-
-test "ssa interference drops repeated edges before coloring" {
-    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena_state.deinit();
-    const arena = arena_state.allocator();
-
-    var interference = try ssa_flow.Interference.init(arena, 3);
-    try interference.add(arena, 0, 1);
-    try interference.add(arena, 0, 1);
-    try interference.add(arena, 1, 0);
-    try interference.add(arena, 1, 2);
-    interference.finalize();
-
-    try std.testing.expectEqual(@as(usize, 1), interference.row(0).len);
-    try std.testing.expectEqual(@as(usize, 2), interference.row(1).len);
-    try std.testing.expectEqual(@as(usize, 1), interference.row(2).len);
-    try std.testing.expect(interference.has(0, 1));
-    try std.testing.expect(interference.has(2, 1));
-    try std.testing.expect(!interference.has(0, 2));
-}
-
-test "ssa liveness accounts for sparse span metadata in storage choice" {
-    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena_state.deinit();
-    const arena = arena_state.allocator();
-
-    const param_count = 88;
-    const chain_length = 2761;
-    const sum_length = param_count - 1;
-    const chain_start = param_count;
-    const sum_start = chain_start + chain_length;
-    const vcount = sum_start + sum_length;
-
-    const vregs = try arena.alloc(mir.VRegInfo, vcount);
-    for (0..param_count) |index| vregs[index] = .{ .ty = i64Type(), .param = .function };
-    for (param_count..vcount) |index| vregs[index] = .{ .ty = i64Type() };
-
-    const insts = try arena.alloc(mir.Inst, chain_length + sum_length + 1);
-    var prev: mir.VReg = 0;
-    for (0..chain_length) |index| {
-        const dst: mir.VReg = @intCast(chain_start + index);
-        insts[index] = .{
-            .op = .add,
-            .dst = dst,
-            .ty = i64Type(),
-            .operands = try ops(arena, &.{ prev, 0 }),
-        };
-        prev = dst;
-    }
-    var acc: mir.VReg = 1;
-    for (0..sum_length) |index| {
-        const dst: mir.VReg = @intCast(sum_start + index);
-        insts[chain_length + index] = .{
-            .op = .add,
-            .dst = dst,
-            .ty = i64Type(),
-            .operands = try ops(arena, &.{ acc, @as(mir.VReg, @intCast(index + 2)) }),
-        };
-        acc = dst;
-    }
-    insts[insts.len - 1] = .{
-        .op = .ret,
-        .ty = .{},
-        .operands = try ops(arena, &.{acc}),
-    };
-    const blocks = try arena.alloc(mir.Block, 1);
-    blocks[0] = .{ .params = &.{}, .insts = insts };
-    const params = try arena.alloc(mir.VReg, param_count);
-    for (0..param_count) |index| params[index] = @intCast(index);
-    const func = mir.Function{
-        .name = "span_boundary",
-        .ret_ty = i64Type(),
-        .params = params,
-        .entry = 0,
-        .blocks = blocks,
-        .vregs = vregs,
-    };
-
-    const analysis = (try ssa_flow.analyze(arena, &func)) orelse return error.InvalidSsa;
-    try std.testing.expect(!analysis.sparse_live);
-    try std.testing.expectEqual(@as(usize, 0), analysis.live_before_sparse.len);
-    try std.testing.expectEqual(@as(usize, 0), analysis.entry_live_sparse.len);
-}
-
-test "ssa liveness keeps dense storage when live sets are wide" {
-    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena_state.deinit();
-    const arena = arena_state.allocator();
-
-    const param_count = 300;
-    const chain_length = 2700;
-    const sum_length = param_count - 1;
-    const chain_start = param_count;
-    const sum_start = chain_start + chain_length;
-    const vcount = sum_start + sum_length;
-
-    const vregs = try arena.alloc(mir.VRegInfo, vcount);
-    for (0..param_count) |index| vregs[index] = .{ .ty = i64Type(), .param = .function };
-    for (param_count..vcount) |index| vregs[index] = .{ .ty = i64Type() };
-
-    const insts = try arena.alloc(mir.Inst, chain_length + sum_length + 1);
-    var prev: mir.VReg = 0;
-    for (0..chain_length) |index| {
-        const dst: mir.VReg = @intCast(chain_start + index);
-        insts[index] = .{
-            .op = .add,
-            .dst = dst,
-            .ty = i64Type(),
-            .operands = try ops(arena, &.{ prev, 0 }),
-        };
-        prev = dst;
-    }
-    var acc: mir.VReg = 1;
-    for (0..sum_length) |index| {
-        const dst: mir.VReg = @intCast(sum_start + index);
-        insts[chain_length + index] = .{
-            .op = .add,
-            .dst = dst,
-            .ty = i64Type(),
-            .operands = try ops(arena, &.{ acc, @as(mir.VReg, @intCast(index + 2)) }),
-        };
-        acc = dst;
-    }
-    insts[insts.len - 1] = .{
-        .op = .ret,
-        .ty = .{},
-        .operands = try ops(arena, &.{acc}),
-    };
-    const blocks = try arena.alloc(mir.Block, 1);
-    blocks[0] = .{ .params = &.{}, .insts = insts };
-    const params = try arena.alloc(mir.VReg, param_count);
-    for (0..param_count) |index| params[index] = @intCast(index);
-    const func = mir.Function{
-        .name = "wide_live",
-        .ret_ty = i64Type(),
-        .params = params,
-        .entry = 0,
-        .blocks = blocks,
-        .vregs = vregs,
-    };
-
-    const analysis = (try ssa_flow.analyze(arena, &func)) orelse return error.InvalidSsa;
-    try std.testing.expect(!analysis.sparse_live);
-    try std.testing.expectEqual(@as(usize, 0), analysis.live_before_sparse.len);
-    const middle = analysis.liveBefore(0, chain_length / 2);
-    try std.testing.expect(middle.has(0));
-    try std.testing.expect(middle.has(param_count - 1));
 }
 
 test "ssa allocator casts in place when the operand dies at the cast" {

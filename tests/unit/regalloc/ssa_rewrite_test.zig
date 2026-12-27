@@ -4,6 +4,8 @@ const target = @import("../../../src/mir/target.zig");
 const regalloc = @import("../../../src/regalloc/mod.zig");
 const ssa_flow = @import("../../../src/regalloc/ssa/flow.zig");
 const ssa_spill = @import("../../../src/regalloc/ssa/spill.zig");
+const ssa_ranges = @import("../../../src/regalloc/ssa/ranges.zig");
+const ssa_points = @import("../../../src/regalloc/ssa/points.zig");
 
 const small_gpr_pool = [_]u8{ 30, 31, 32, 33 };
 const small_fpr_pool = [_]u8{ 8, 9 };
@@ -59,6 +61,8 @@ fn validateSsaAlloc(
     config: *const target.Config,
 ) !void {
     const analysis = (try ssa_flow.analyze(arena, func)) orelse return error.InvalidSsa;
+    const points = try ssa_points.Points.init(arena, func, analysis.rpo);
+    const ranges = try ssa_ranges.build(arena, func, &analysis, config, &points);
     try std.testing.expectEqual(func.vregs.len, alloc.locations.len);
     const pools = try ssa_spill.classPools(arena, func, config);
     for (alloc.locations, 0..) |location, index| {
@@ -76,7 +80,7 @@ fn validateSsaAlloc(
     }
     for (0..func.vregs.len) |a| {
         for (a + 1..func.vregs.len) |b| {
-            if (!analysis.interference.has(a, b)) continue;
+            if (!ranges.interfere(@intCast(a), @intCast(b))) continue;
             try std.testing.expect(!sameRegister(alloc.locations[a], alloc.locations[b]));
         }
     }

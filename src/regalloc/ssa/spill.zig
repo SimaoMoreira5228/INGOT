@@ -1,7 +1,10 @@
 const std = @import("std");
 const mir = @import("../../mir/mod.zig");
 const target = @import("../../mir/target.zig");
+const mir_flow = @import("../../mir/flow.zig");
+const aliasing = @import("aliasing.zig");
 const ssa_flow = @import("flow.zig");
+const Points = @import("points.zig").Points;
 
 pub const ClassPools = struct {
     gpr: []const u8,
@@ -136,7 +139,7 @@ fn isRematDef(func: *const mir.Function, analysis: *const ssa_flow.Analysis, vre
     const insts = func.blocks[def.block].insts;
     if (def.index >= insts.len) return false;
     const inst = insts[def.index];
-    if (!ssa_flow.isRematOp(inst.op)) return false;
+    if (!aliasing.isRematOp(inst.op)) return false;
     if (inst.operands.len != 0 or inst.addr_index != null) return false;
     return true;
 }
@@ -176,181 +179,219 @@ fn computeCosts(
     return costs;
 }
 
-fn classCount(
-    live: ssa_flow.LiveSet,
-    spilled: []const bool,
-    is_fpr: []const bool,
-    want_fpr: bool,
-    skip: ?usize,
-    extra: ?usize,
-) usize {
-    var count: usize = 0;
-    var set_bits = live.iterator();
-    while (set_bits.next()) |vreg| {
-        if (vreg >= spilled.len) continue;
-        if (skip) |skipped| {
-            if (vreg == skipped) continue;
-        }
-        if (is_fpr[vreg] != want_fpr) continue;
-        if (spilled[vreg]) continue;
-        count += 1;
-    }
-    if (extra) |extra_vreg| {
-        if (extra_vreg < spilled.len and is_fpr[extra_vreg] == want_fpr and !spilled[extra_vreg]) {
-            if (skip == null or skip.? != extra_vreg) {
-                if (!live.has(extra_vreg)) count += 1;
-            }
-        }
-    }
-    return count;
-}
+const Victim = struct {
+    cost: u64,
+    vreg: mir.VReg,
 
-fn pickMin(
-    live: ssa_flow.LiveSet,
-    spilled: []const bool,
+    fn order(_: void, a: Victim, b: Victim) std.math.Order {
+        if (a.cost != b.cost) return std.math.order(a.cost, b.cost);
+        return std.math.order(a.vreg, b.vreg);
+    }
+};
+
+const Queue = std.PriorityQueue(Victim, void, Victim.order);
+
+const Class = struct {
+    queue: Queue = .empty,
+    armed: bool = false,
+    unspilled: usize = 0,
+};
+
+const Pressure = struct {
+    arena: std.mem.Allocator,
+    live: mir_flow.LiveSet,
+    spilled: []bool,
     is_fpr: []const bool,
     costs: []const u64,
-    want_fpr: bool,
-    skip: ?usize,
-    extra: ?usize,
-) ?usize {
-    var best: ?usize = null;
-    var best_cost: u64 = std.math.maxInt(u64);
-    var set_bits = live.iterator();
-    while (set_bits.next()) |vreg| {
-        if (vreg >= spilled.len) continue;
-        if (skip) |skipped| {
-            if (vreg == skipped) continue;
-        }
-        if (is_fpr[vreg] != want_fpr or spilled[vreg]) continue;
-        if (costs[vreg] < best_cost or (costs[vreg] == best_cost and best != null and vreg < best.?)) {
-            best = vreg;
-            best_cost = costs[vreg];
-        } else if (best == null) {
-            best = vreg;
-            best_cost = costs[vreg];
+    classes: [2]Class = @splat(.{}),
+    changed: bool = false,
+
+    fn clear(self: *Pressure) !void {
+        try self.live.reset(&.{});
+        for (&self.classes) |*class| {
+            class.queue.items.len = 0;
+            class.armed = false;
+            class.unspilled = 0;
         }
     }
-    if (extra) |extra_vreg| {
-        if (extra_vreg < spilled.len and is_fpr[extra_vreg] == want_fpr and !spilled[extra_vreg]) {
-            if ((skip == null or skip.? != extra_vreg) and !live.has(extra_vreg)) {
-                if (best == null or costs[extra_vreg] < best_cost or
-                    (costs[extra_vreg] == best_cost and extra_vreg < best.?))
-                {
-                    best = extra_vreg;
-                    best_cost = costs[extra_vreg];
+
+    fn add(self: *Pressure, vreg: mir.VReg) !void {
+        if (self.live.has(vreg)) return;
+        try self.live.add(vreg);
+        if (self.spilled[vreg]) return;
+
+        const class = &self.classes[@intFromBool(self.is_fpr[vreg])];
+        class.unspilled += 1;
+        if (class.armed) try class.queue.push(self.arena, .{ .cost = self.costs[vreg], .vreg = vreg });
+    }
+
+    fn remove(self: *Pressure, vreg: mir.VReg) void {
+        if (!self.live.has(vreg)) return;
+        self.live.remove(vreg);
+        if (!self.spilled[vreg]) self.classes[@intFromBool(self.is_fpr[vreg])].unspilled -= 1;
+    }
+
+    fn cheapest(self: *Pressure, class: *Class) ?Victim {
+        while (class.queue.peek()) |victim| {
+            if (self.live.has(victim.vreg) and !self.spilled[victim.vreg]) return victim;
+            _ = class.queue.pop();
+        }
+        return null;
+    }
+
+    // NOTE: `skip` is live but not counted, and `extra` is counted whether or not it is live.
+    fn spillExcess(self: *Pressure, want_fpr: bool, capacity: usize, skip: ?mir.VReg, extra: ?mir.VReg) !void {
+        const class = &self.classes[@intFromBool(want_fpr)];
+        while (true) {
+            var count = class.unspilled;
+            if (skip) |vreg| {
+                if (self.live.has(vreg) and !self.spilled[vreg] and self.is_fpr[vreg] == want_fpr) count -= 1;
+            }
+
+            var added: ?mir.VReg = null;
+            if (extra) |vreg| {
+                if (!self.live.has(vreg) and !self.spilled[vreg] and self.is_fpr[vreg] == want_fpr) {
+                    added = vreg;
+                    count += 1;
                 }
             }
+
+            if (count <= capacity) return;
+
+            if (!class.armed) {
+                class.armed = true;
+                for (self.live.items.items) |vreg| {
+                    if (self.spilled[vreg] or self.is_fpr[vreg] != want_fpr) continue;
+                    try class.queue.push(self.arena, .{ .cost = self.costs[vreg], .vreg = vreg });
+                }
+            }
+
+            var best = self.cheapest(class);
+            var skipped: ?Victim = null;
+            if (best != null and skip != null and best.?.vreg == skip.?) {
+                skipped = class.queue.pop();
+                best = self.cheapest(class);
+            }
+            if (skipped) |victim| try class.queue.push(self.arena, victim);
+
+            if (added) |vreg| {
+                const offered = Victim{ .cost = self.costs[vreg], .vreg = vreg };
+                if (best == null or Victim.order({}, offered, best.?) == .lt) best = offered;
+            }
+
+            const victim = (best orelse return).vreg;
+            self.spilled[victim] = true;
+            if (self.live.has(victim)) class.unspilled -= 1;
+            self.changed = true;
         }
     }
-    return best;
-}
+};
 
-fn spillExcess(
-    live: ssa_flow.LiveSet,
-    spilled: []bool,
-    is_fpr: []const bool,
-    costs: []const u64,
-    want_fpr: bool,
-    capacity: usize,
-    skip: ?usize,
-    extra: ?usize,
-) bool {
-    var changed = false;
-    while (classCount(live, spilled, is_fpr, want_fpr, skip, extra) > capacity) {
-        const victim = pickMin(live, spilled, is_fpr, costs, want_fpr, skip, extra) orelse {
-            forceSpill(live, spilled, is_fpr, want_fpr, skip, extra);
-            changed = true;
-            break;
+const Walk = struct {
+    func: *const mir.Function,
+    analysis: *const ssa_flow.Analysis,
+    config: *const target.Config,
+    pools: ClassPools,
+    points: Points,
+    pressure: Pressure,
+    dying_pos: u32 = 0,
+
+    fn canShareForUse(self: *const Walk, at: u32, index: usize, use_vreg: mir.VReg) bool {
+        const inst = &self.func.blocks[at].insts[index];
+        const dst = inst.dst.?;
+        if (use_vreg == dst or self.pressure.spilled[use_vreg] or self.analysis.ignored[use_vreg]) return false;
+        if (!aliasing.sameType(self.func.vregs[dst].ty, self.func.vregs[use_vreg].ty)) return false;
+        if (!self.pressure.live.has(use_vreg)) return false;
+        if (!aliasing.aliasSafe(inst, use_vreg)) return false;
+        if (aliasing.isCopyOp(inst.op) and inst.operands.len == 1 and inst.operands[0] == use_vreg) return true;
+        return self.points.dies(use_vreg, at, index);
+    }
+
+    fn canShareDef(self: *const Walk, at: u32, index: usize) bool {
+        const inst = &self.func.blocks[at].insts[index];
+        if (self.pressure.spilled[inst.dst.?]) return false;
+
+        for (inst.operands) |operand| {
+            if (self.canShareForUse(at, index, operand)) return true;
+        }
+
+        if (inst.addr_index) |address| {
+            if (self.canShareForUse(at, index, address)) return true;
+        }
+
+        return switch (inst.extra) {
+            .call => |target_value| switch (target_value) {
+                .indirect => |callee| self.canShareForUse(at, index, callee),
+                .symbol => false,
+            },
+            else => false,
         };
-        if (spilled[victim]) break;
-        spilled[victim] = true;
-        changed = true;
     }
-    return changed;
-}
 
-fn forceSpill(
-    live: ssa_flow.LiveSet,
-    spilled: []bool,
-    is_fpr: []const bool,
-    want_fpr: bool,
-    skip: ?usize,
-    extra: ?usize,
-) void {
-    var set_bits = live.iterator();
-    while (set_bits.next()) |vreg| {
-        if (vreg >= spilled.len) continue;
-        if (skip) |skipped| {
-            if (vreg == skipped) continue;
-        }
-        if (is_fpr[vreg] == want_fpr) spilled[vreg] = true;
+    pub fn use(self: *Walk, vreg: mir.VReg) error{}!void {
+        if (self.points.last[vreg] == self.dying_pos) self.pressure.remove(vreg);
     }
-    if (extra) |extra_vreg| {
-        if (extra_vreg < spilled.len and is_fpr[extra_vreg] == want_fpr) {
-            if (skip == null or skip.? != extra_vreg) spilled[extra_vreg] = true;
-        }
-    }
-}
 
-fn canShareForUse(
-    func: *const mir.Function,
-    analysis: *const ssa_flow.Analysis,
-    inst: mir.Inst,
-    live_before: ssa_flow.LiveSet,
-    live_after: ssa_flow.LiveSet,
-    use_vreg: mir.VReg,
-    dst: mir.VReg,
-    spilled: []const bool,
-) bool {
-    if (use_vreg >= spilled.len or spilled[use_vreg]) return false;
-    if (analysis.ignored[use_vreg] or use_vreg == dst) return false;
-    if (!ssa_flow.sameType(func.vregs[dst].ty, func.vregs[use_vreg].ty)) return false;
-    if (!live_before.has(use_vreg)) return false;
-    if (!ssa_flow.aliasSafe(&inst, use_vreg)) return false;
-    if (ssa_flow.isCopyOp(inst.op) and inst.operands.len == 1 and inst.operands[0] == use_vreg) {
-        return true;
-    }
-    return !live_after.has(use_vreg);
-}
+    fn block(self: *Walk, index: u32) !void {
+        const current = &self.func.blocks[index];
+        const flow = &self.analysis.live[index];
+        const pressure = &self.pressure;
+        const is_entry = index == self.func.entry;
+        const gpr_capacity = self.pools.gpr.len;
+        const fpr_capacity = self.pools.fpr.len;
 
-fn canShareDef(
-    func: *const mir.Function,
-    analysis: *const ssa_flow.Analysis,
-    inst: mir.Inst,
-    live_before: ssa_flow.LiveSet,
-    live_after: ssa_flow.LiveSet,
-    dst: mir.VReg,
-    spilled: []const bool,
-) bool {
-    if (dst >= spilled.len or spilled[dst] or analysis.ignored[dst]) return false;
-    for (inst.operands) |operand| {
-        if (canShareForUse(func, analysis, inst, live_before, live_after, operand, dst, spilled)) {
-            return true;
+        try pressure.clear();
+        for (flow.live_in) |vreg| try pressure.add(vreg);
+        for (current.params) |param| try pressure.add(param);
+        if (is_entry) {
+            for (self.func.params) |param| try pressure.add(param);
+        }
+
+        try pressure.spillExcess(false, gpr_capacity, null, null);
+        try pressure.spillExcess(true, fpr_capacity, null, null);
+
+        self.points.scan(self.func, index, flow.live_out);
+        const start = self.points.starts[index];
+        for (current.params) |param| {
+            if (!self.points.usedAfter(self.func, param, index, start)) pressure.remove(param);
+        }
+        if (is_entry) {
+            for (self.func.params) |param| {
+                if (!self.points.usedAfter(self.func, param, index, start)) pressure.remove(param);
+            }
+        }
+
+        for (current.insts, 0..) |inst, inst_index| {
+            const free_gprs = gpr_capacity - @popCount(clobbered(self.func, self.config, inst));
+            try pressure.spillExcess(false, free_gprs, null, null);
+            try pressure.spillExcess(true, fpr_capacity, null, null);
+
+            const has_next = inst_index + 1 < current.insts.len;
+            const defined: ?mir.VReg = if (inst.dst) |dst| (if (self.analysis.ignored[dst]) null else dst) else null;
+            if (has_next) {
+                if (defined) |dst| {
+                    if (!self.canShareDef(index, inst_index)) {
+                        const dst_fpr = pressure.is_fpr[dst];
+                        const capacity = if (dst_fpr) fpr_capacity else free_gprs;
+                        try pressure.spillExcess(dst_fpr, capacity, null, dst);
+                    }
+                }
+            }
+
+            self.dying_pos = self.points.usePos(index, inst_index);
+            try mir_flow.visitUses(inst, .{}, self);
+            if (defined) |dst| {
+                const def_pos = self.points.defPos(index, inst_index);
+                if (self.points.usedAfter(self.func, dst, index, def_pos)) try pressure.add(dst);
+            }
+
+            if (has_next and inst.op == .call) {
+                try pressure.spillExcess(false, self.pools.gpr_callee, inst.dst, null);
+                try pressure.spillExcess(true, self.pools.fpr_callee, inst.dst, null);
+            }
         }
     }
-    if (inst.addr_index) |index| {
-        if (canShareForUse(func, analysis, inst, live_before, live_after, index, dst, spilled)) {
-            return true;
-        }
-    }
-    return switch (inst.extra) {
-        .call => |target_value| switch (target_value) {
-            .indirect => |callee| canShareForUse(
-                func,
-                analysis,
-                inst,
-                live_before,
-                live_after,
-                callee,
-                dst,
-                spilled,
-            ),
-            .symbol => false,
-        },
-        else => false,
-    };
-}
+};
 
 fn forcedAt(forced: ?[]const bool, index: usize) bool {
     const flags = forced orelse return false;
@@ -377,96 +418,27 @@ pub fn reducePressure(
     for (func.vregs, 0..) |info, index| {
         is_fpr[index] = usesFpr(info.ty);
     }
-    const costs = try computeCosts(arena, func, analysis, opt_level, prefer_remat_spill);
-    const pools = try classPools(arena, func, config);
-    const gpr_capacity = pools.gpr.len;
-    const fpr_capacity = pools.fpr.len;
 
-    var changed = true;
-    while (changed) {
-        changed = false;
-        for (func.blocks, 0..) |block, block_index| {
-            const entry_live = analysis.entryLive(@intCast(block_index));
-            if (spillExcess(entry_live, spilled, is_fpr, costs, false, gpr_capacity, null, null)) {
-                changed = true;
-            }
-            if (spillExcess(entry_live, spilled, is_fpr, costs, true, fpr_capacity, null, null)) {
-                changed = true;
-            }
+    var walk = Walk{
+        .func = func,
+        .analysis = analysis,
+        .config = config,
+        .pools = try classPools(arena, func, config),
+        .points = try Points.init(arena, func, analysis.rpo),
+        .pressure = .{
+            .arena = arena,
+            .live = try mir_flow.LiveSet.init(arena, vcount),
+            .spilled = spilled,
+            .is_fpr = is_fpr,
+            .costs = try computeCosts(arena, func, analysis, opt_level, prefer_remat_spill),
+        },
+    };
 
-            for (block.insts, 0..) |inst, inst_index| {
-                const before = analysis.liveBefore(@intCast(block_index), @intCast(inst_index));
-                const free_gprs = gpr_capacity - @popCount(clobbered(func, config, inst));
-                if (spillExcess(before, spilled, is_fpr, costs, false, free_gprs, null, null)) {
-                    changed = true;
-                }
-                if (spillExcess(before, spilled, is_fpr, costs, true, fpr_capacity, null, null)) {
-                    changed = true;
-                }
-
-                if (inst_index + 1 < block.insts.len) {
-                    const after = analysis.liveBefore(
-                        @intCast(block_index),
-                        @intCast(inst_index + 1),
-                    );
-                    if (inst.dst) |dst| {
-                        if (dst < vcount and !analysis.ignored[dst]) {
-                            const share = canShareDef(
-                                func,
-                                analysis,
-                                inst,
-                                before,
-                                after,
-                                dst,
-                                spilled,
-                            );
-                            if (!share) {
-                                const dst_fpr = is_fpr[dst];
-                                const capacity = if (dst_fpr) fpr_capacity else free_gprs;
-                                if (spillExcess(
-                                    before,
-                                    spilled,
-                                    is_fpr,
-                                    costs,
-                                    dst_fpr,
-                                    capacity,
-                                    null,
-                                    dst,
-                                )) {
-                                    changed = true;
-                                }
-                            }
-                        }
-                    }
-                    if (inst.op == .call) {
-                        const skip: ?usize = if (inst.dst) |dst| @intCast(dst) else null;
-                        if (spillExcess(
-                            after,
-                            spilled,
-                            is_fpr,
-                            costs,
-                            false,
-                            pools.gpr_callee,
-                            skip,
-                            null,
-                        )) {
-                            changed = true;
-                        }
-                        if (spillExcess(
-                            after,
-                            spilled,
-                            is_fpr,
-                            costs,
-                            true,
-                            pools.fpr_callee,
-                            skip,
-                            null,
-                        )) {
-                            changed = true;
-                        }
-                    }
-                }
-            }
+    walk.pressure.changed = true;
+    while (walk.pressure.changed) {
+        walk.pressure.changed = false;
+        for (0..func.blocks.len) |block_index| {
+            try walk.block(@intCast(block_index));
         }
     }
 

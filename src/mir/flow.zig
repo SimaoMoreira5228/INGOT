@@ -62,6 +62,8 @@ pub const LiveSet = struct {
 
 pub const Options = struct {
     alloca_uses: bool = false,
+    // NOTE: unset keeps a parameter live around a back edge into the entry block.
+    params_defined_at_entry: bool = true,
 };
 
 pub fn visitUses(inst: mir.Inst, options: Options, sink: anytype) !void {
@@ -141,7 +143,7 @@ pub fn computeFlows(arena: std.mem.Allocator, func: *const mir.Function, options
         for (block.params) |param| {
             try found.def(param);
         }
-        if (index == func.entry) {
+        if (index == func.entry and options.params_defined_at_entry) {
             for (func.params) |param| {
                 try found.def(param);
             }

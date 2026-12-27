@@ -1,6 +1,7 @@
 const std = @import("std");
 const ir = @import("../../ir/mod.zig");
 const mir = @import("../../mir/mod.zig");
+const aliasing = @import("aliasing.zig");
 const ssa_flow = @import("flow.zig");
 const mir_flow = @import("../../mir/flow.zig");
 
@@ -19,143 +20,46 @@ fn appendVReg(
     return @intCast(vcount);
 }
 
-fn insertInstAtStart(
-    arena: std.mem.Allocator,
-    func: *mir.Function,
-    block_index: u32,
-    inst: mir.Inst,
-) !void {
-    const old = func.blocks[block_index].insts;
-    const new_insts = try arena.alloc(mir.Inst, old.len + 1);
-    new_insts[0] = inst;
-    @memcpy(new_insts[1..], old);
-    func.blocks[block_index].insts = new_insts;
+fn renamedTo(renamed: []const mir.VReg, vreg: mir.VReg) mir.VReg {
+    return if (vreg < renamed.len) renamed[vreg] else vreg;
 }
 
-fn rewriteArgs(
-    arena: std.mem.Allocator,
-    args: []const mir.VReg,
-    old: mir.VReg,
-    new: mir.VReg,
-) ![]const mir.VReg {
-    var changed = false;
+fn rewriteArgs(arena: std.mem.Allocator, args: []const mir.VReg, renamed: []const mir.VReg) ![]const mir.VReg {
     for (args) |arg| {
-        if (arg == old) {
-            changed = true;
-            break;
-        }
-    }
-    if (!changed) return args;
+        if (renamedTo(renamed, arg) != arg) break;
+    } else return args;
+
     const out = try arena.alloc(mir.VReg, args.len);
-    for (args, 0..) |arg, index| {
-        out[index] = if (arg == old) new else arg;
+    for (args, out) |arg, *new| {
+        new.* = renamedTo(renamed, arg);
     }
     return out;
 }
 
-fn rewriteEdgeValue(
-    arena: std.mem.Allocator,
-    edge: mir.Edge,
-    old: mir.VReg,
-    new: mir.VReg,
-) !mir.Edge {
-    const args = try rewriteArgs(arena, edge.args, old, new);
-    if (args.ptr == edge.args.ptr) return edge;
+fn rewriteEdgeValue(arena: std.mem.Allocator, edge: mir.Edge, renamed: []const mir.VReg) !mir.Edge {
     return .{
         .target = edge.target,
-        .args = args,
+        .args = try rewriteArgs(arena, edge.args, renamed),
     };
 }
 
-fn rewriteInstUse(
-    arena: std.mem.Allocator,
-    inst: *mir.Inst,
-    old: mir.VReg,
-    new: mir.VReg,
-) !void {
-    inst.operands = try rewriteArgs(arena, inst.operands, old, new);
+fn rewriteInstUses(arena: std.mem.Allocator, inst: *mir.Inst, renamed: []const mir.VReg) !void {
+    inst.operands = try rewriteArgs(arena, inst.operands, renamed);
     if (inst.addr_index) |index| {
-        if (index == old) inst.addr_index = new;
+        inst.addr_index = renamedTo(renamed, index);
     }
     switch (inst.extra) {
         .call => |target| switch (target) {
-            .indirect => |callee| {
-                if (callee == old) {
-                    inst.extra = .{ .call = .{ .indirect = new } };
-                }
-            },
+            .indirect => |callee| inst.extra = .{ .call = .{ .indirect = renamedTo(renamed, callee) } },
             .symbol => {},
         },
-        .edge => |edge| {
-            const rewritten = try rewriteEdgeValue(arena, edge, old, new);
-            if (rewritten.args.ptr != edge.args.ptr) {
-                inst.extra = .{ .edge = rewritten };
-            }
-        },
-        .brif => |info| {
-            const then_edge = try rewriteEdgeValue(arena, info.then_edge, old, new);
-            const else_edge = try rewriteEdgeValue(arena, info.else_edge, old, new);
-            if (then_edge.args.ptr != info.then_edge.args.ptr or
-                else_edge.args.ptr != info.else_edge.args.ptr)
-            {
-                inst.extra = .{ .brif = .{
-                    .then_edge = then_edge,
-                    .else_edge = else_edge,
-                } };
-            }
-        },
+        .edge => |edge| inst.extra = .{ .edge = try rewriteEdgeValue(arena, edge, renamed) },
+        .brif => |info| inst.extra = .{ .brif = .{
+            .then_edge = try rewriteEdgeValue(arena, info.then_edge, renamed),
+            .else_edge = try rewriteEdgeValue(arena, info.else_edge, renamed),
+        } },
         else => {},
     }
-}
-
-fn edgeHasUse(edge: mir.Edge, vreg: mir.VReg) bool {
-    for (edge.args) |arg| {
-        if (arg == vreg) return true;
-    }
-    return false;
-}
-
-fn instHasUse(inst: mir.Inst, vreg: mir.VReg) bool {
-    for (inst.operands) |operand| {
-        if (operand == vreg) return true;
-    }
-    if (inst.addr_index) |index| {
-        if (index == vreg) return true;
-    }
-    return switch (inst.extra) {
-        .call => |target| switch (target) {
-            .indirect => |callee| callee == vreg,
-            .symbol => false,
-        },
-        .edge => |edge| edgeHasUse(edge, vreg),
-        .brif => |info| edgeHasUse(info.then_edge, vreg) or edgeHasUse(info.else_edge, vreg),
-        else => false,
-    };
-}
-
-fn rewriteUsesInBlock(
-    arena: std.mem.Allocator,
-    func: *mir.Function,
-    block_index: u32,
-    old: mir.VReg,
-    new: mir.VReg,
-) !void {
-    const insts = func.blocks[block_index].insts;
-    for (insts) |*inst| {
-        if (!instHasUse(inst.*, old)) continue;
-        try rewriteInstUse(arena, inst, old, new);
-    }
-}
-
-fn findDefSourceLoc(func: *const mir.Function, vreg: mir.VReg) ?ir.SourceLoc {
-    for (func.blocks) |block| {
-        for (block.insts) |inst| {
-            if (inst.dst) |dst| {
-                if (dst == vreg) return inst.source_loc;
-            }
-        }
-    }
-    return null;
 }
 
 fn makeMove(
@@ -237,7 +141,7 @@ fn rematOriginals(
             if (def_ref.kind != .inst or def_ref.block != block_index) continue;
 
             seen[dst] = true;
-            if (!ssa_flow.isRematOp(inst.op)) continue;
+            if (!aliasing.isRematOp(inst.op)) continue;
             if (inst.operands.len != 0 or inst.addr_index != null) continue;
             originals[dst] = inst;
         }
@@ -278,20 +182,31 @@ pub fn rematerialize(
     }
     std.mem.sort(Remat, remats.items, {}, Remat.earlier);
 
+    const renamed = try arena.alloc(mir.VReg, analysis.vcount);
+    for (renamed, 0..) |*fresh, vreg| {
+        fresh.* = @intCast(vreg);
+    }
+
     var next: usize = 0;
     for (func.blocks, 0..) |block, block_index| {
         var rebuilt: std.ArrayList(mir.Inst) = .empty;
         try rebuilt.ensureTotalCapacity(arena, block.insts.len);
         for (block.insts, 0..) |inst, index| {
-            var rewritten = inst;
+            const first = next;
             while (next < remats.items.len) : (next += 1) {
                 const remat = remats.items[next];
                 if (remat.block != block_index or remat.index != index) break;
 
                 var clone = originals[remat.vreg].?;
                 clone.dst = remat.fresh;
-                try rewriteInstUse(arena, &rewritten, remat.vreg, remat.fresh);
+                renamed[remat.vreg] = remat.fresh;
                 try rebuilt.append(arena, clone);
+            }
+
+            var rewritten = inst;
+            if (next != first) {
+                try rewriteInstUses(arena, &rewritten, renamed);
+                for (remats.items[first..next]) |remat| renamed[remat.vreg] = remat.vreg;
             }
 
             if (inst.dst) |dst| {
@@ -308,12 +223,15 @@ pub fn rematerialize(
     }
 }
 
-fn containsBlock(blocks: []const u32, target: u32) bool {
-    for (blocks) |block| {
-        if (block == target) return true;
-    }
-    return false;
-}
+const Rename = struct {
+    old: mir.VReg,
+    new: mir.VReg,
+};
+
+const BlockPlan = struct {
+    renames: std.ArrayList(Rename) = .empty,
+    copies: std.ArrayList(mir.Inst) = .empty,
+};
 
 fn collectUsers(arena: std.mem.Allocator, func: *const mir.Function, limit: usize) ![]std.ArrayList(u32) {
     const users = try arena.alloc(std.ArrayList(u32), limit);
@@ -342,49 +260,128 @@ const UserSink = struct {
     }
 };
 
-fn chooseLoop(
+fn containsBlock(blocks: []const u32, wanted: u32) bool {
+    return std.sort.binarySearch(u32, blocks, wanted, orderBlock) != null;
+}
+
+fn orderBlock(wanted: u32, item: u32) std.math.Order {
+    return std.math.order(wanted, item);
+}
+
+const Loops = struct {
     analysis: *const ssa_flow.Analysis,
-    users: []const u32,
-    def_block: ?u32,
-) ?usize {
-    var best: ?usize = null;
-    for (analysis.loops, 0..) |loop, loop_index| {
-        if (loop.header >= analysis.block_count) continue;
-        if (def_block) |db| {
-            if (containsBlock(loop.blocks, db)) continue;
-            if (!analysis.dominates(db, loop.header)) continue;
-        }
-        var header_dominates_all = true;
-        for (loop.blocks) |block| {
-            if (!analysis.dominates(loop.header, block)) {
-                header_dominates_all = false;
-                break;
-            }
-        }
-        if (!header_dominates_all) continue;
+    offsets: []u32,
+    containing: []u32,
+    dominated: []bool,
+    visited: []u32,
 
-        var used_inside = false;
-        for (users) |block| {
-            if (containsBlock(loop.blocks, block)) {
-                used_inside = true;
-                break;
+    fn init(arena: std.mem.Allocator, analysis: *const ssa_flow.Analysis) !Loops {
+        const offsets = try arena.alloc(u32, analysis.block_count + 1);
+        @memset(offsets, 0);
+        const dominated = try arena.alloc(bool, analysis.loops.len);
+        for (analysis.loops, dominated) |loop, *header_dominates_all| {
+            header_dominates_all.* = true;
+            for (loop.blocks) |block| {
+                offsets[block] += 1;
+                if (!analysis.dominates(loop.header, block)) header_dominates_all.* = false;
             }
         }
-        if (!used_inside) continue;
 
-        const replace = if (best) |current| blk: {
-            const current_loop = analysis.loops[current];
-            const current_depth = analysis.block_depth[current_loop.header];
-            const candidate_depth = analysis.block_depth[loop.header];
-            if (candidate_depth != current_depth) break :blk candidate_depth > current_depth;
-            if (loop.blocks.len != current_loop.blocks.len) {
-                break :blk loop.blocks.len < current_loop.blocks.len;
+        var total: u32 = 0;
+        for (offsets) |*offset| {
+            total += offset.*;
+            offset.* = total;
+        }
+
+        const containing = try arena.alloc(u32, total);
+        for (analysis.loops, 0..) |loop, loop_index| {
+            for (loop.blocks) |block| {
+                offsets[block] -= 1;
+                containing[offsets[block]] = @intCast(loop_index);
             }
-            break :blk loop_index < current;
-        } else true;
-        if (replace) best = loop_index;
+        }
+
+        const visited = try arena.alloc(u32, analysis.loops.len);
+        @memset(visited, 0);
+
+        return .{
+            .analysis = analysis,
+            .offsets = offsets,
+            .containing = containing,
+            .dominated = dominated,
+            .visited = visited,
+        };
     }
-    return best;
+
+    fn preferred(self: *const Loops, candidate: u32, current: u32) bool {
+        const a = self.analysis.loops[candidate];
+        const b = self.analysis.loops[current];
+        const a_depth = self.analysis.block_depth[a.header];
+        const b_depth = self.analysis.block_depth[b.header];
+        if (a_depth != b_depth) return a_depth > b_depth;
+        if (a.blocks.len != b.blocks.len) return a.blocks.len < b.blocks.len;
+        return candidate < current;
+    }
+
+    // NOTE: `stamp` must differ between calls, and not be zero.
+    fn choose(self: *const Loops, users: []const u32, def_block: ?u32, stamp: u32) ?u32 {
+        var best: ?u32 = null;
+        for (users) |user| {
+            for (self.containing[self.offsets[user]..self.offsets[user + 1]]) |loop_index| {
+                if (self.visited[loop_index] == stamp) continue;
+                self.visited[loop_index] = stamp;
+                if (!self.dominated[loop_index]) continue;
+
+                const loop = self.analysis.loops[loop_index];
+                if (def_block) |db| {
+                    if (containsBlock(loop.blocks, db)) continue;
+                    if (!self.analysis.dominates(db, loop.header)) continue;
+                }
+
+                if (best == null or self.preferred(loop_index, best.?)) best = loop_index;
+            }
+        }
+        return best;
+    }
+};
+
+fn collectSourceLocs(arena: std.mem.Allocator, func: *const mir.Function, limit: usize) ![]?ir.SourceLoc {
+    const locs = try arena.alloc(?ir.SourceLoc, limit);
+    @memset(locs, null);
+    for (func.blocks) |block| {
+        for (block.insts) |inst| {
+            const dst = inst.dst orelse continue;
+            if (dst < limit) locs[dst] = inst.source_loc;
+        }
+    }
+    return locs;
+}
+
+fn applyPlans(arena: std.mem.Allocator, func: *mir.Function, plans: []const BlockPlan, limit: usize) !void {
+    const renamed = try arena.alloc(mir.VReg, limit);
+    for (renamed, 0..) |*new, old| {
+        new.* = @intCast(old);
+    }
+
+    for (plans, func.blocks) |plan, *block| {
+        if (plan.copies.items.len == 0 and plan.renames.items.len == 0) continue;
+
+        for (plan.renames.items) |rename| renamed[rename.old] = rename.new;
+        for (block.insts) |*inst| {
+            try rewriteInstUses(arena, inst, renamed);
+        }
+        for (plan.renames.items) |rename| renamed[rename.old] = rename.old;
+
+        const copies = plan.copies.items;
+        if (copies.len == 0) continue;
+
+        const insts = try arena.alloc(mir.Inst, copies.len + block.insts.len);
+        for (copies, 0..) |copy, index| {
+            insts[copies.len - 1 - index] = copy;
+        }
+        @memcpy(insts[copies.len..], block.insts);
+        block.insts = insts;
+    }
 }
 
 pub fn split(
@@ -397,9 +394,13 @@ pub fn split(
 ) !void {
     const limit = analysis.vcount;
     const block_count = func.blocks.len;
-    const loop_region = try arena.alloc(bool, block_count);
-    @memset(loop_region, false);
+    const loop_region = try arena.alloc(u32, block_count);
+    @memset(loop_region, 0);
     const users = try collectUsers(arena, func, limit);
+    const loops = try Loops.init(arena, analysis);
+    const source_locs = try collectSourceLocs(arena, func, limit);
+    const plans = try arena.alloc(BlockPlan, block_count);
+    @memset(plans, .{});
     var vregs: std.ArrayList(mir.VRegInfo) = .empty;
     try vregs.appendSlice(arena, func.vregs);
 
@@ -416,46 +417,40 @@ pub fn split(
             if (db >= block_count) continue;
         }
 
-        const chosen_loop = chooseLoop(analysis, users[vi].items, def_block);
-        const source_loc = findDefSourceLoc(func, v);
+        const source_loc = source_locs[vi];
+        const stamp = v + 1;
 
-        if (chosen_loop) |loop_index| {
+        if (loops.choose(users[vi].items, def_block, stamp)) |loop_index| {
             const loop = analysis.loops[loop_index];
             const fresh = try appendVReg(arena, &vregs, func, func.vregs[v].ty, loop.header);
-            for (loop.blocks) |block_index| {
-                try rewriteUsesInBlock(arena, func, block_index, v, fresh);
+            for (users[vi].items) |block_index| {
+                if (!containsBlock(loop.blocks, block_index)) continue;
+                loop_region[block_index] = stamp;
+                try plans[block_index].renames.append(arena, .{ .old = v, .new = fresh });
             }
             const copy_inst = try makeMove(arena, fresh, v, func.vregs[v].ty, source_loc);
-            try insertInstAtStart(arena, func, loop.header, copy_inst);
-            @memset(loop_region, false);
-            for (loop.blocks) |block_index| {
-                if (block_index < block_count) loop_region[block_index] = true;
-            }
-        } else {
-            @memset(loop_region, false);
+            try plans[loop.header].copies.append(arena, copy_inst);
         }
 
+        const own_block: ?u32 = if (analysis.defs[vi].kind == .inst) def_block else null;
         var use_block_count: usize = 0;
         var splittable_blocks: usize = 0;
         for (users[vi].items) |block_index| {
-            if (loop_region[block_index]) continue;
+            if (loop_region[block_index] == stamp) continue;
             use_block_count += 1;
-            if (analysis.defs[vi].kind == .inst and def_block != null and def_block.? == block_index) {
-                continue;
-            }
+            if (own_block == block_index) continue;
             splittable_blocks += 1;
         }
         if (use_block_count < 2 or splittable_blocks == 0) continue;
 
         for (users[vi].items) |block_index| {
-            if (loop_region[block_index]) continue;
-            if (analysis.defs[vi].kind == .inst and def_block != null and def_block.? == block_index) {
-                continue;
-            }
-            const fresh = try appendVReg(arena, &vregs, func, func.vregs[v].ty, @intCast(block_index));
-            try rewriteUsesInBlock(arena, func, @intCast(block_index), v, fresh);
+            if (loop_region[block_index] == stamp or own_block == block_index) continue;
+            const fresh = try appendVReg(arena, &vregs, func, func.vregs[v].ty, block_index);
+            try plans[block_index].renames.append(arena, .{ .old = v, .new = fresh });
             const copy_inst = try makeMove(arena, fresh, v, func.vregs[v].ty, source_loc);
-            try insertInstAtStart(arena, func, @intCast(block_index), copy_inst);
+            try plans[block_index].copies.append(arena, copy_inst);
         }
     }
+
+    try applyPlans(arena, func, plans, limit);
 }

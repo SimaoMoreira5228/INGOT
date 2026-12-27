@@ -21,6 +21,10 @@ pub const Loop = struct {
 const BackEdge = struct {
     header: u32,
     tail: u32,
+
+    fn earlier(_: void, a: BackEdge, b: BackEdge) bool {
+        return if (a.header != b.header) a.header < b.header else a.tail < b.tail;
+    }
 };
 
 pub const RpoResult = struct {
@@ -146,20 +150,6 @@ pub fn buildPredecessors(
     return predecessors;
 }
 
-pub fn dominatesWithIdom(idom: []const u32, block_count: usize, a: u32, b: u32) bool {
-    if (a == b) return true;
-    if (a >= block_count or b >= block_count) return false;
-    var current = b;
-    var steps: usize = 0;
-    while (steps <= block_count) : (steps += 1) {
-        if (current == a) return true;
-        const next = idom[current];
-        if (next == current) return false;
-        current = next;
-    }
-    return false;
-}
-
 fn intersect(
     idom: []u32,
     rpo_index: []const u32,
@@ -194,6 +184,13 @@ fn intersect(
 pub const Dominators = struct {
     idom: []u32,
     preorder: []u32,
+    // NOTE: a subtree is a contiguous run of `preorder`, `subtree` entries long from `index`.
+    index: []u32,
+    subtree: []u32,
+
+    pub fn dominates(self: *const Dominators, a: u32, b: u32) bool {
+        return self.index[b] >= self.index[a] and self.index[b] - self.index[a] < self.subtree[a];
+    }
 };
 
 pub fn computeDominators(
@@ -301,84 +298,86 @@ pub fn computeDominators(
         preorder_len += 1;
     }
 
+    const index = try arena.alloc(u32, block_count);
+    for (preorder, 0..) |block, position| {
+        index[block] = @intCast(position);
+    }
+
+    const subtree = try arena.alloc(u32, block_count);
+    @memset(subtree, 1);
+    var position = preorder_len;
+    while (position > 0) {
+        position -= 1;
+        const block = preorder[position];
+        if (!reachable[block] or block == entry) continue;
+        subtree[idom[block]] += subtree[block];
+    }
+
     return .{
         .idom = idom,
         .preorder = preorder,
+        .index = index,
+        .subtree = subtree,
     };
-}
-
-fn headerHasBackEdge(back_edges: []const BackEdge, header: u32) bool {
-    for (back_edges) |back| {
-        if (back.header == header) return true;
-    }
-    return false;
 }
 
 pub fn buildLoops(
     arena: std.mem.Allocator,
-    block_count: usize,
     predecessors: []const []u32,
     successors: []const Successors,
-    idom: []const u32,
+    dominators: *const Dominators,
     reachable: []const bool,
     block_depth: []u32,
 ) ![]Loop {
+    const block_count = successors.len;
     var back_edges: std.ArrayList(BackEdge) = .empty;
     for (successors, 0..) |succ, tail_index| {
         const tail: u32 = @intCast(tail_index);
         if (!reachable[tail]) continue;
         for (succ.slice()) |header| {
             if (!reachable[header]) continue;
-            if (!dominatesWithIdom(idom, block_count, header, tail)) continue;
+            if (!dominators.dominates(header, tail)) continue;
             try back_edges.append(arena, .{ .header = header, .tail = tail });
         }
     }
     if (back_edges.items.len == 0) return try arena.alloc(Loop, 0);
+    std.mem.sort(BackEdge, back_edges.items, {}, BackEdge.earlier);
 
     const marks = try arena.alloc(bool, block_count);
     @memset(marks, false);
-    const stack = try arena.alloc(u32, block_count);
+    var members: std.ArrayList(u32) = .empty;
     var loops: std.ArrayList(Loop) = .empty;
 
-    for (0..block_count) |header_index| {
-        const header: u32 = @intCast(header_index);
-        if (!headerHasBackEdge(back_edges.items, header)) continue;
+    var next: usize = 0;
+    while (next < back_edges.items.len) {
+        const header = back_edges.items[next].header;
+        members.clearRetainingCapacity();
+        marks[header] = true;
+        try members.append(arena, header);
 
-        for (back_edges.items) |back| {
-            if (back.header != header) continue;
-            marks[header] = true;
-            var top: usize = 0;
-            if (!marks[back.tail]) {
-                marks[back.tail] = true;
-                stack[top] = back.tail;
-                top += 1;
+        var scanned: usize = 1;
+        while (next < back_edges.items.len and back_edges.items[next].header == header) : (next += 1) {
+            const tail = back_edges.items[next].tail;
+            if (!marks[tail]) {
+                marks[tail] = true;
+                try members.append(arena, tail);
             }
-            while (top > 0) {
-                top -= 1;
-                const node = stack[top];
-                for (predecessors[node]) |pred| {
+
+            while (scanned < members.items.len) : (scanned += 1) {
+                for (predecessors[members.items[scanned]]) |pred| {
                     if (!reachable[pred] or marks[pred]) continue;
                     marks[pred] = true;
-                    stack[top] = pred;
-                    top += 1;
+                    try members.append(arena, pred);
                 }
             }
         }
 
-        var block_list: std.ArrayList(u32) = .empty;
-        for (0..block_count) |block_index| {
-            if (!marks[block_index]) continue;
-            try block_list.append(arena, @intCast(block_index));
-        }
-        if (block_list.items.len > 0) {
-            const loop_blocks = try block_list.toOwnedSlice(arena);
-            try loops.append(arena, .{ .header = header, .blocks = loop_blocks });
-            for (loop_blocks) |block| {
-                block_depth[block] += 1;
-            }
-        }
-        for (0..block_count) |block_index| {
-            marks[block_index] = false;
+        const blocks = try arena.dupe(u32, members.items);
+        std.mem.sort(u32, blocks, {}, std.sort.asc(u32));
+        try loops.append(arena, .{ .header = header, .blocks = blocks });
+        for (blocks) |block| {
+            marks[block] = false;
+            block_depth[block] += 1;
         }
     }
 
