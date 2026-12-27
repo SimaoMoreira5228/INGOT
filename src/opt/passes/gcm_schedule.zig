@@ -22,13 +22,15 @@ const OrderKey = struct {
     topo: u32,
     id: u32,
 
-    fn lessThan(self: OrderKey, other: OrderKey) bool {
-        if (self.gap != other.gap) return self.gap < other.gap;
-        if (self.original != other.original) return self.original < other.original;
-        if (self.topo != other.topo) return self.topo < other.topo;
-        return self.id < other.id;
+    fn order(_: void, self: OrderKey, other: OrderKey) std.math.Order {
+        if (self.gap != other.gap) return std.math.order(self.gap, other.gap);
+        if (self.original != other.original) return std.math.order(self.original, other.original);
+        if (self.topo != other.topo) return std.math.order(self.topo, other.topo);
+        return std.math.order(self.id, other.id);
     }
 };
+
+const ReadyQueue = std.PriorityQueue(OrderKey, void, OrderKey.order);
 
 pub const Input = struct {
     func: *Function,
@@ -147,6 +149,8 @@ pub fn scheduleBlocks(temp: std.mem.Allocator, state: *const Input) !ScheduleOut
     defer temp.free(indeg);
     const ordered_ids = try temp.alloc(u32, total_assigned);
     defer temp.free(ordered_ids);
+    var ready: ReadyQueue = .empty;
+    defer ready.deinit(temp);
 
     for (0..block_count) |bid| {
         const start = assigned_start[bid];
@@ -217,21 +221,13 @@ pub fn scheduleBlocks(temp: std.mem.Allocator, state: *const Input) !ScheduleOut
                 if (operand_target.id != bid) continue;
                 indeg[id] += 1;
             }
+            if (indeg[id] == 0) try ready.push(temp, state.orderKey(id, @intCast(bid), gap, original_pos));
         }
 
         var out_index: usize = start;
         while (out_index < end) : (out_index += 1) {
-            var best_id: ?u32 = null;
-            var best_key: OrderKey = undefined;
-            for (assigned_ids[start..end]) |candidate_id| {
-                if (indeg[candidate_id] != 0) continue;
-                const key = state.orderKey(candidate_id, @intCast(bid), gap, original_pos);
-                if (best_id == null or key.lessThan(best_key)) {
-                    best_id = candidate_id;
-                    best_key = key;
-                }
-            }
-            const chosen = best_id orelse return .{ .ok = false, .offending_id = assigned_ids[start] };
+            const next = ready.pop() orelse return .{ .ok = false, .offending_id = assigned_ids[start] };
+            const chosen = next.id;
             ordered_ids[out_index] = chosen;
             indeg[chosen] = sentinel;
 
@@ -245,6 +241,7 @@ pub fn scheduleBlocks(temp: std.mem.Allocator, state: *const Input) !ScheduleOut
                 if (target.id != bid) continue;
                 if (indeg[user_id] == sentinel or indeg[user_id] == 0) continue;
                 indeg[user_id] -= 1;
+                if (indeg[user_id] == 0) try ready.push(temp, state.orderKey(user_id, @intCast(bid), gap, original_pos));
             }
         }
     }
