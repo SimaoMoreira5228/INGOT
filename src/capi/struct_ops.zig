@@ -125,6 +125,13 @@ pub export fn ig_stack_save(builder: ?*capi.Builder) ?*ir.Value {
     return b.fb.stackSave() catch null;
 }
 
+pub export fn ig_value_set_inrange(address: ?*ir.Value, bytes: u32) Status {
+    const value = address orelse return .invalid_argument;
+    if (value.op != .ptradd or bytes == 0) return .invalid_argument;
+    value.extra = .{ .inrange = bytes };
+    return .ok;
+}
+
 pub export fn ig_prefetch(builder: ?*capi.Builder, ptr: ?*ir.Value, write: c_int, locality: c_uint) Status {
     const b = builder orelse return .invalid_argument;
     const p = ptr orelse return .invalid_argument;

@@ -104,7 +104,12 @@ pub const Extra = union(enum) {
     fence: MemoryOrdering,
     param_abi: ArgAbi,
     prefetch: PrefetchInfo,
+    // NOTE: on a `ptradd`, the result and what is derived from it stay within this many bytes from the base, as a
+    // subscript of an array inside a larger object does. `inrange_end` bounds it only from below.
+    inrange: u32,
 };
+
+pub const inrange_end = std.math.maxInt(u32);
 
 // NOTE: `locality` is how long the data is worth keeping, from 0 (not at all) to 3 (in every cache level).
 pub const PrefetchInfo = struct {

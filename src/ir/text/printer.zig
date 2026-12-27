@@ -461,6 +461,13 @@ pub const Printer = struct {
                 try self.write(", ");
                 try self.writeOperand(value.operands[1]);
                 try self.writeFlags(value.flags);
+                if (value.extra == .inrange) {
+                    if (value.extra.inrange == ir.inrange_end) {
+                        try self.write(", inrange(end)");
+                    } else {
+                        try self.print(", inrange({d})", .{value.extra.inrange});
+                    }
+                }
             },
             .ref_derive => {
                 try self.write("ref.derive ");

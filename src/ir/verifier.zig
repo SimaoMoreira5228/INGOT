@@ -498,6 +498,7 @@ fn verifyValue(func: *Function, v: *Value) Error!void {
             try expectOperands(v, 2);
             if (!v.ty.isPointer() or !v.operands[0].ty.eql(v.ty)) return error.TypeMismatch;
             if (!v.operands[1].ty.isInt()) return error.TypeMismatch;
+            if (v.extra != .none and (v.extra != .inrange or v.extra.inrange == 0)) return error.InvalidExtra;
         },
         .ref_derive => {
             try expectOperands(v, 2);

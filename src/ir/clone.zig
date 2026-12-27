@@ -109,6 +109,7 @@ pub fn remapExtra(
         .atomic => |info| .{ .atomic = info },
         .fence => |ordering| .{ .fence = ordering },
         .prefetch => |info| .{ .prefetch = info },
+        .inrange => |bytes| .{ .inrange = bytes },
         .param_abi => |abi| .{ .param_abi = abi },
         .br => |edge| .{ .br = try remapEdge(alloc, edge, value_map, block_map) },
         .switch_ => |info| blk: {

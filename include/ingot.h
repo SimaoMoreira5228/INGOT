@@ -482,6 +482,10 @@ IG_API ig_value *ig_atomic_cmpxchg(
 );
 IG_API ig_value *ig_fence(ig_builder *b, ig_ordering ordering);
 
+/* A promise about what `ig_ptradd` gave: it, and what is computed from it, stays within `bytes` of the base, as a
+   subscript of an array inside a larger object does. IG_INRANGE_END bounds it only from below. */
+#define IG_INRANGE_END 0xffffffffu
+IG_API ig_status ig_value_set_inrange(ig_value *address, uint32_t bytes);
 IG_API ig_status ig_value_set_alias_class(ig_value *access, uint32_t alias_class);
 IG_API ig_status ig_value_set_alias_scope(ig_value *access, uint32_t scope, ig_scope_kind kind);
 

@@ -128,3 +128,87 @@ test "comparing a truth value with zero folds into the comparison" {
     try std.testing.expectEqual(@as(usize, 1), countOp(func, .icmp));
     try std.testing.expectEqual(@as(usize, 0), countOp(func, .zext));
 }
+
+// NOTE: { u64 sum; u32 tag; u64 history[2]; }, cleared in eight-byte stores as `memset` leaves it.
+const indexed_source =
+    \\module @m {
+    \\func @indexed(%a: i64, %b: i64) -> i64 {
+    \\entry:
+    \\  %s = alloca.i64 4, align 8
+    \\  %zero = const.i64 0
+    \\  %o8 = const.i64 8
+    \\  %o16 = const.i64 16
+    \\  %o24 = const.i64 24
+    \\  %tag = ptradd %s, %o8
+    \\  %history = ptradd %s, %o16
+    \\  %second = ptradd %s, %o24
+    \\  store.i64 %s, %zero, align 8
+    \\  store.i64 %tag, %zero, align 8
+    \\  store.i64 %history, %a, align 8
+    \\  store.i64 %second, %b, align 8
+    \\  %one = const.i64 1
+    \\  %i = and.i64 %a, %one
+    \\  %eight = const.i64 8
+    \\  %off = mul.i64 %i, %eight
+    \\  %at = ptradd %history, %off, inrange(end)
+    \\  %picked = load.i64 %at, align 8
+    \\  store.i64 %s, %picked, align 8
+    \\  %low = load.i32 %tag, align 4
+    \\  %wide = zext.i64 %low
+    \\  %sum = load.i64 %s, align 8
+    \\  %first = load.i64 %history, align 8
+    \\  %t = add.i64 %sum, %wide
+    \\  %r = add.i64 %t, %first
+    \\  ret %r
+    \\}
+    \\}
+;
+
+test "a variable index inside a bounded array leaves the other fields to be split" {
+    var ctx = try ir.Context.init(alloc);
+    defer ctx.deinit();
+    const module = try text.parseModule(alloc, &ctx, indexed_source);
+    try optimize.optimizeModule(alloc, module, 2);
+    try verifier.verifyModule(alloc, module);
+    const printed = try text.printModule(alloc, module);
+    defer alloc.free(printed);
+    // NOTE: only the two elements stay in memory: they are written once and one of them picked.
+    const func = module.findFunction("indexed").?;
+    errdefer std.debug.print("{s}\n", .{printed});
+    try std.testing.expectEqual(@as(usize, 1), countOp(func, .alloca));
+    try std.testing.expect(countOp(func, .load) <= 2);
+    try std.testing.expect(countOp(func, .store) <= 2);
+
+    var jit_ctx = try ir.Context.init(alloc);
+    defer jit_ctx.deinit();
+    var jit = Jit.init(alloc);
+    defer jit.deinit();
+    try jit.addModule(try text.parseModule(alloc, &jit_ctx, indexed_source), .{ .opt_level = 2 });
+    const run: *const fn (i64, i64) callconv(.c) i64 = @ptrCast(@alignCast(jit.lookup("indexed").?));
+    try std.testing.expectEqual(@as(i64, 20), run(10, 20));
+    try std.testing.expectEqual(@as(i64, 33), run(11, 22));
+}
+
+test "an indexed address that leaves the function keeps the object whole" {
+    var ctx = try ir.Context.init(alloc);
+    defer ctx.deinit();
+    const module = try text.parseModule(alloc, &ctx,
+        \\module @m {
+        \\func @f(%i: i64) -> i64 {
+        \\entry:
+        \\  %s = alloca.i64 4, align 8
+        \\  %o16 = const.i64 16
+        \\  %history = ptradd %s, %o16
+        \\  store.i64 %s, %i, align 8
+        \\  %at = ptradd %history, %i, inrange(end)
+        \\  call.void @use(%at)
+        \\  %r = load.i64 %s, align 8
+        \\  ret %r
+        \\}
+        \\}
+    );
+    try optimize.optimizeModule(alloc, module, 2);
+    try verifier.verifyModule(alloc, module);
+    const func = module.findFunction("f").?;
+    try std.testing.expectEqual(@as(usize, 1), countOp(func, .load));
+}

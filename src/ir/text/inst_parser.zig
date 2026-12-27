@@ -601,7 +601,21 @@ fn parsePtrAdd(p: *Parser, func: *ir.Function, block: *ir.Block, lhs: ?[]const u
     const offset = try p.parseTypedOperand(func, block, i64_ty);
     const flags = try p.parseFlags();
     const ops = [_]*ir.Value{ base, offset };
-    return p.finishValue(func, block, lhs, .ptradd, base.ty, &ops, flags, .none);
+    var extra: ir.Extra = .none;
+    if (p.check(.comma) and p.commaStartsKeyword("inrange")) {
+        _ = try p.expect(.comma);
+        _ = try p.expect(.ident);
+        _ = try p.expect(.lparen);
+        if (p.check(.ident)) {
+            if (!eq((try p.expect(.ident)).text, "end")) return error.InvalidNumber;
+            extra = .{ .inrange = ir.inrange_end };
+        } else {
+            const bytes = std.fmt.parseInt(u32, (try p.expect(.int)).text, 10) catch return error.InvalidNumber;
+            extra = .{ .inrange = bytes };
+        }
+        _ = try p.expect(.rparen);
+    }
+    return p.finishValue(func, block, lhs, .ptradd, base.ty, &ops, flags, extra);
 }
 
 fn parseRefOp(p: *Parser, func: *ir.Function, block: *ir.Block, lhs: ?[]const u8, rest: []const u8) Error!*ir.Value {

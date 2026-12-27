@@ -161,6 +161,7 @@ fn eligible(v: *const Value) bool {
         .extract_index,
         .insert_lane,
         .shuffle,
+        .inrange,
         => true,
         else => false,
     };
@@ -275,6 +276,10 @@ fn extraEqual(a: ir.Extra, b: ir.Extra) bool {
         },
         .cmp => |pred_a| switch (b) {
             .cmp => |pred_b| pred_a == pred_b,
+            else => false,
+        },
+        .inrange => |bytes_a| switch (b) {
+            .inrange => |bytes_b| bytes_a == bytes_b,
             else => false,
         },
         .extract_index => |index_a| switch (b) {

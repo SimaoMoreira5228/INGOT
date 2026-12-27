@@ -717,6 +717,7 @@ pub const Parser = struct {
         var flags: ir.Flags = .{};
         while (self.check(.comma)) {
             if (self.commaStartsKeyword("frame_state")) break;
+            if (self.commaStartsKeyword("inrange")) break;
             if (self.commaStartsKeyword("trap")) break;
             if (self.commaStartsKeyword("loc")) break;
             self.pos += 1;
