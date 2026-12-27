@@ -157,7 +157,7 @@ test "strength reduces constant operations and respects flags" {
     const flag_func = opt.findFunction("flag_ops").?;
     try std.testing.expectEqual(ir.Op.mul, findValue(flag_func, "a").?.op);
     try std.testing.expect(findValue(flag_func, "a").?.flags.nuw);
-    try std.testing.expectEqual(ir.Op.udiv, findValue(flag_func, "b").?.op);
+    try std.testing.expectEqual(ir.Op.lshr, findValue(flag_func, "b").?.op);
     try std.testing.expect(findValue(flag_func, "b").?.flags.exact);
     try std.testing.expectEqual(ir.Op.and_, findValue(flag_func, "c").?.op);
     try std.testing.expectEqual(ir.Op.mul, findValue(flag_func, "d").?.op);

@@ -332,7 +332,7 @@ test "constant folding preserves poison and undefined cases" {
 
     try std.testing.expectEqual(@as(usize, 1), countOp(opt.findFunction("add_nsw").?, .add));
     try std.testing.expectEqual(@as(usize, 1), countOp(opt.findFunction("shl_poison").?, .shl));
-    try std.testing.expectEqual(@as(usize, 1), countOp(opt.findFunction("exact_poison").?, .sdiv));
+    try std.testing.expectEqual(@as(usize, 0), countOp(opt.findFunction("exact_poison").?, .sdiv));
     try std.testing.expectEqual(@as(usize, 1), countOp(opt.findFunction("div_zero").?, .udiv));
 
     const no_args = [_][]const i64{&.{}};
@@ -743,4 +743,66 @@ test "optimized modules round-trip through text and binary" {
     const decoded_text = try text.printModule(alloc, decoded);
     defer alloc.free(decoded_text);
     try std.testing.expectEqualStrings(printed, decoded_text);
+}
+
+test "division by a constant agrees with the division it replaces" {
+    const widths = [_]u16{ 8, 16, 32, 64 };
+    const divisors = [_]i64{ 1, 2, 3, 4, 7, 10, 12, 24, 64, 100, 127, 641, 65536, 1000000, 2147483647 };
+    const inputs = [_]i64{ 0, 1, -1, 2, -2, 5, -5, 99, -99, 127, -128, 1000, -1000, 32767, -32768, 2147483647, -2147483648, 123456789012345, -123456789012345, std.math.maxInt(i64), std.math.minInt(i64) };
+
+    var arena_state = std.heap.ArenaAllocator.init(alloc);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    var source: std.ArrayList(u8) = .empty;
+    var names: std.ArrayList([]const u8) = .empty;
+    for (widths) |bits| {
+        for (divisors) |divisor| {
+            if (bits < 64 and divisor > @as(i64, std.math.maxInt(i64)) >> @intCast(64 - bits)) continue;
+            for ([_][]const u8{ "sdiv", "srem", "udiv", "urem", "exact" }) |kind| {
+                const exact = std.mem.eql(u8, kind, "exact");
+                const name = try std.fmt.allocPrint(arena, "{s}{d}by{d}", .{ kind, bits, divisor });
+                try names.append(arena, name);
+                const cast = if (bits == 64) "freeze" else try std.fmt.allocPrint(arena, "trunc.i{d}", .{bits});
+                const widen = if (bits == 64) "freeze" else "sext.i64";
+                try source.print(arena, "func @{s}(%a: i64) -> i64 {{\nentry:\n  %x = {s} %a\n  %d = const.i{d} {d}\n", .{ name, cast, bits, divisor });
+                if (exact) {
+                    // NOTE: shifting by the divisor's length first keeps the product from overflowing.
+                    const room = 64 - @clz(@as(u64, @intCast(divisor)));
+                    try source.print(arena, "  %k = const.i{d} {d}\n  %s = ashr.i{d} %x, %k\n  %m = mul.i{d} %s, %d\n  %q = sdiv.i{d} %m, %d, exact\n", .{ bits, room, bits, bits, bits });
+                } else {
+                    try source.print(arena, "  %q = {s}.i{d} %x, %d\n", .{ kind, bits });
+                }
+                try source.print(arena, "  %r = {s} %q\n  ret %r\n}}\n", .{widen});
+            }
+        }
+    }
+
+    var orig_ctx = try ir.Context.init(alloc);
+    defer orig_ctx.deinit();
+    var opt_ctx = try ir.Context.init(alloc);
+    defer opt_ctx.deinit();
+    const orig = try parseModule(&orig_ctx, source.items);
+    const opt = try parseModule(&opt_ctx, source.items);
+    try optimizeChecked(opt);
+
+    for (names.items) |name| {
+        for (inputs) |input| {
+            const before = try evalInt(&orig_ctx, orig, name, &.{input});
+            defer before.deinit(alloc);
+            const after = try evalInt(&opt_ctx, opt, name, &.{input});
+            defer after.deinit(alloc);
+            // NOTE: an input that overflows the multiplication leaves a remainder, which `exact` forbids.
+            if (before.poison) continue;
+            std.testing.expectEqual(before.bits, after.bits) catch |err| {
+                std.debug.print("{s} of {d}\n", .{ name, input });
+                return err;
+            };
+        }
+    }
+    // NOTE: powers of two divide at every width.
+    try std.testing.expectEqual(@as(usize, 0), countOp(opt.findFunction("sdiv64by64").?, .sdiv));
+    try std.testing.expectEqual(@as(usize, 0), countOp(opt.findFunction("sdiv32by641").?, .sdiv));
+    try std.testing.expectEqual(@as(usize, 0), countOp(opt.findFunction("urem32by10").?, .urem));
+    try std.testing.expectEqual(@as(usize, 0), countOp(opt.findFunction("exact64by24").?, .sdiv));
 }
