@@ -453,6 +453,9 @@ const Solver = struct {
     }
 
     fn refreshParam(self: *Solver, param: *Value) !void {
+        // NOTE: lattices only descend, so a varying value needs no second look.
+        if (self.latticeOf(param) == .varying) return;
+
         if (param.secret) {
             _ = try self.setLat(param.id, .varying);
             return;
@@ -638,7 +641,7 @@ const Solver = struct {
         var constants = std.AutoHashMap(ConstKey, *Value).init(self.temp);
         defer constants.deinit();
 
-        var forwards: std.AutoHashMapUnmanaged(*Value, *Value) = .empty;
+        var forwards: ir.Forwarding = .{};
         defer forwards.deinit(self.temp);
         for (originals.items) |value| {
             if (isConstOp(value.op)) continue;
@@ -664,8 +667,8 @@ const Solver = struct {
 
             try forwards.put(self.temp, value, replacement);
         }
-        if (forwards.count() == 0) return false;
-        self.func.replaceAllUsesMapped(&forwards);
+        if (forwards.count == 0) return false;
+        forwards.apply(self.func);
         return true;
     }
 

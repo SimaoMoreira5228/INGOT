@@ -13,6 +13,8 @@ pub const ArgPlace = struct_abi.ArgPlace;
 pub const CallingConvention = callconv_mod.CallingConvention;
 pub const CallConvDesc = callconv_mod.CallConvDesc;
 pub const gc = @import("gc.zig");
+pub const Forwarding = @import("forwarding.zig").Forwarding;
+pub const UseIndex = @import("use_index.zig").UseIndex;
 const int_const_mod = @import("int_const.zig");
 const instruction_mod = @import("instruction.zig");
 pub const Flags = instruction_mod.Flags;
@@ -391,24 +393,6 @@ pub const Function = struct {
         }
     }
 
-    pub fn replaceAllUsesMapped(self: *Function, forwards: *const std.AutoHashMapUnmanaged(*Value, *Value)) void {
-        for (self.values.items) |v| {
-            for (v.operands) |*op| {
-                op.* = resolve(forwards, op.*);
-            }
-            const frame_state = @constCast(v.frame_state);
-            for (frame_state) |*fs| {
-                fs.* = resolve(forwards, fs.*);
-            }
-            var v_edges = v.edges();
-            while (v_edges.next()) |edge| {
-                for (edge.args) |*arg| {
-                    if (arg.*) |a| arg.* = resolve(forwards, a);
-                }
-            }
-        }
-    }
-
     pub fn removeParams(self: *Function, block: *Block, dead: *const std.AutoHashMapUnmanaged(*Value, void)) void {
         const params = block.params.items;
         var kept: usize = 0;
@@ -446,12 +430,6 @@ pub const Function = struct {
         return null;
     }
 };
-
-pub fn resolve(forwards: *const std.AutoHashMapUnmanaged(*Value, *Value), value: *Value) *Value {
-    var found = value;
-    while (forwards.get(found)) |next| found = next;
-    return found;
-}
 
 fn replaceInArgs(args: []?*Value, old: *Value, new: *Value) void {
     for (args) |*arg| {

@@ -42,6 +42,18 @@ pub fn removeValue(func: *ir.Function, v: *ir.Value) void {
     }
 }
 
+pub fn removeValues(func: *ir.Function, forwards: *const ir.Forwarding) void {
+    if (forwards.count == 0) return;
+
+    var write: usize = 0;
+    for (func.values.items) |v| {
+        if (forwards.contains(v)) continue;
+        func.values.items[write] = v;
+        write += 1;
+    }
+    func.values.shrinkRetainingCapacity(write);
+}
+
 pub fn compactValues(func: *ir.Function) void {
     var write: usize = 0;
     for (func.values.items) |v| {

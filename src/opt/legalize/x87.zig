@@ -51,11 +51,11 @@ fn isCast(value: *const Value) bool {
 }
 
 pub fn lowerCasts(gpa: std.mem.Allocator, module: *ir.Module) Error!void {
-    var forwards: std.AutoHashMapUnmanaged(*Value, *Value) = .empty;
+    var forwards: ir.Forwarding = .{};
     defer forwards.deinit(gpa);
 
     for (module.functions.items) |func| {
-        forwards.clearRetainingCapacity();
+        forwards.clear();
         var slot: ?*Value = null;
         for (func.blocks.items) |block| {
             var current = block.first;
@@ -66,7 +66,7 @@ pub fn lowerCasts(gpa: std.mem.Allocator, module: *ir.Module) Error!void {
                 const scratch = slot orelse try scratchSlot(func);
                 slot = scratch;
 
-                const source = ir.resolve(&forwards, value.operands[0]);
+                const source = forwards.resolve(value.operands[0]);
                 var cursor = Cursor{ .func = func, .block = block, .before = value, .loc = value.source_loc };
                 const void_ty = cursor.ctx().typeVoid() catch return error.OutOfMemory;
                 _ = try cursor.emit(.store, void_ty, &.{ scratch, source }, .{ .memory = .{} });
@@ -75,8 +75,8 @@ pub fn lowerCasts(gpa: std.mem.Allocator, module: *ir.Module) Error!void {
                 edit.removeInstruction(block, value);
             }
         }
-        if (forwards.count() == 0) continue;
-        func.replaceAllUsesMapped(&forwards);
+        if (forwards.count == 0) continue;
+        forwards.apply(func);
         edit.compactValues(func);
     }
 }

@@ -36,7 +36,7 @@ fn onlyArgument(self: *FunctionBuilder, phi: *Value) ?*Value {
         const term = pred.block.last orelse return null;
         const edge = self.func.edgePtr(term, pred.edge) orelse return null;
         if (phi.param_index >= edge.args.len) return null;
-        const arg = ir.resolve(&self.forwards, edge.args[phi.param_index] orelse return null);
+        const arg = self.forwards.resolve(edge.args[phi.param_index] orelse return null);
         if (arg == phi) continue;
         if (same != null and same.? != arg) return null;
         same = arg;

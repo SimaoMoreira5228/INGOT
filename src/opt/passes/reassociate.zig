@@ -52,12 +52,14 @@ pub fn reassociate(temp: std.mem.Allocator, func: *ir.Function) !bool {
     @memset(ranks, std.math.maxInt(u32));
 
     var changed = false;
+    var index = ir.UseIndex.init(temp);
+    defer index.deinit();
     for (func.blocks.items) |block| {
         var cur = block.first;
         while (cur) |v| {
             const next = v.next;
             if (v.id < value_count and isAssocNode(v) and !child[v.id] and uses[v.id] != 0) {
-                if (try reassociateRoot(temp, func, block, v, ranks)) changed = true;
+                if (try reassociateRoot(temp, func, &index, block, v, ranks)) changed = true;
             }
             cur = next;
         }
@@ -110,6 +112,7 @@ fn incrementUse(uses: []u32, v: *const Value) void {
 fn reassociateRoot(
     temp: std.mem.Allocator,
     func: *ir.Function,
+    index: *ir.UseIndex,
     block: *Block,
     root: *Value,
     ranks: []u32,
@@ -188,8 +191,10 @@ fn reassociateRoot(
         return false;
     }
 
+    const built = func.values.items.len;
     const replacement = try buildTree(func, block, root, op, ty, leaves.items, const_value);
-    func.replaceAllUses(root, replacement);
+    for (func.values.items[built..]) |node| try index.add(node);
+    try index.replace(func, root, replacement);
     return true;
 }
 

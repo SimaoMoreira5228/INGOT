@@ -75,7 +75,11 @@ fn unswitchOnce(temp: std.mem.Allocator, func: *Function) !bool {
         if (block.id < block_count) blocks_by_id[block.id] = block;
     }
 
-    for (loops.loops) |*loop| {
+    const escapes = try loops.escapes(temp, func);
+    defer temp.free(escapes);
+
+    for (loops.loops, escapes) |*loop, escape| {
+        if (escape.any()) continue;
         const candidate = matchCandidate(func, loop, &dom, blocks_by_id) orelse continue;
         if (!try cloneLoopVersions(temp, func, loop, candidate, blocks_by_id)) continue;
         try edit.rebuildPreds(func);
@@ -149,8 +153,6 @@ fn matchCandidate(
     for (outside.args) |maybe| {
         if (maybe == null) return null;
     }
-
-    if (unroll.hasOutsideUses(func, loop)) return null;
 
     for (loop.blocks) |block_id| {
         if (block_id == header.id) continue;

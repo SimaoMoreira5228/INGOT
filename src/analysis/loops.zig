@@ -1,6 +1,7 @@
 const std = @import("std");
 const ir = @import("../ir/mod.zig");
 const dominators = @import("dominators.zig");
+const PredTable = @import("preds.zig").PredTable;
 
 const Block = ir.Block;
 const Function = ir.Function;
@@ -14,6 +15,16 @@ pub const Loop = struct {
 
     pub fn contains(self: *const Loop, block_id: u32) bool {
         return loopContains(self, block_id);
+    }
+};
+
+pub const Escape = packed struct {
+    header: bool = false,
+    body: bool = false,
+    frame_state: bool = false,
+
+    pub fn any(self: Escape) bool {
+        return self.header or self.body;
     }
 };
 
@@ -41,22 +52,9 @@ pub const Loops = struct {
             }
         }
 
-        const preds = try alloc.alloc(std.ArrayList(u32), count);
-        defer {
-            for (preds) |*list| list.deinit(alloc);
-            alloc.free(preds);
-        }
-        for (preds) |*list| list.* = .empty;
-
-        for (dom.order) |pred_id| {
-            const block = blocks_by_id[pred_id] orelse continue;
-            var edge_index: u32 = 0;
-            while (successorAt(block, edge_index)) |successor| : (edge_index += 1) {
-                if (successor.id >= count) continue;
-                if (!isReachable(dom, successor)) continue;
-                try preds[successor.id].append(alloc, pred_id);
-            }
-        }
+        // NOTE: `dom.order` holds exactly the reachable blocks, so no edge leads out of them.
+        const preds = try PredTable.build(alloc, blocks_by_id, dom.order);
+        defer preds.deinit(alloc);
 
         const header_preds = try alloc.alloc(std.ArrayList(u32), count);
         defer {
@@ -96,67 +94,52 @@ pub const Loops = struct {
             loops_list.deinit(alloc);
         }
 
-        const seen = try alloc.alloc(bool, count);
+        const seen = try alloc.alloc(u32, count);
         defer alloc.free(seen);
+        @memset(seen, 0);
 
-        for (header_ids.items) |header_id| {
-            @memset(seen, false);
-            seen[header_id] = true;
+        const loop_of_header = try alloc.alloc(u32, count);
+        defer alloc.free(loop_of_header);
+        @memset(loop_of_header, Dominators.none);
 
-            var body: std.ArrayList(u32) = .empty;
-            defer body.deinit(alloc);
+        var body: std.ArrayList(u32) = .empty;
+        defer body.deinit(alloc);
+
+        var stack: std.ArrayList(u32) = .empty;
+        defer stack.deinit(alloc);
+
+        for (header_ids.items, 1..) |header_id, stamp| {
+            seen[header_id] = @intCast(stamp);
+            body.clearRetainingCapacity();
             try body.append(alloc, header_id);
-
-            var stack: std.ArrayList(u32) = .empty;
-            defer stack.deinit(alloc);
-
-            for (header_preds[header_id].items) |pred_id| {
-                if (!seen[pred_id]) {
-                    try stack.append(alloc, pred_id);
-                }
-            }
+            try stack.appendSlice(alloc, header_preds[header_id].items);
 
             while (stack.pop()) |block_id| {
-                if (seen[block_id]) continue;
-                seen[block_id] = true;
+                if (seen[block_id] == stamp) continue;
+                seen[block_id] = @intCast(stamp);
                 try body.append(alloc, block_id);
-
-                for (preds[block_id].items) |pred_id| {
-                    if (!seen[pred_id]) {
-                        try stack.append(alloc, pred_id);
-                    }
-                }
+                try stack.appendSlice(alloc, preds.of(block_id));
             }
 
             std.mem.sort(u32, body.items, {}, std.sort.asc(u32));
             const blocks = try alloc.dupe(u32, body.items);
             errdefer alloc.free(blocks);
+            loop_of_header[header_id] = @intCast(loops_list.items.len);
             try loops_list.append(alloc, .{ .header_id = header_id, .blocks = blocks });
         }
 
-        for (0..loops_list.items.len) |index| {
-            const loop = &loops_list.items[index];
-            var parent: ?u32 = null;
-            var parent_len: usize = std.math.maxInt(usize);
-            for (0..loops_list.items.len) |candidate_index| {
-                if (candidate_index == index) continue;
-                const candidate = &loops_list.items[candidate_index];
+        for (loops_list.items, 0..) |*candidate, candidate_index| {
+            for (candidate.blocks) |block_id| {
+                const index = loop_of_header[block_id];
+                if (index == Dominators.none or index == candidate_index) continue;
+                const loop = &loops_list.items[index];
                 if (candidate.blocks.len <= loop.blocks.len) continue;
-                if (!loopContains(candidate, loop.header_id)) continue;
-                var contained = true;
-                for (loop.blocks) |block_id| {
-                    if (!loopContains(candidate, block_id)) {
-                        contained = false;
-                        break;
-                    }
+                if (loop.parent) |parent| {
+                    if (candidate.blocks.len >= loops_list.items[parent].blocks.len) continue;
                 }
-                if (!contained) continue;
-                if (candidate.blocks.len < parent_len) {
-                    parent_len = candidate.blocks.len;
-                    parent = @intCast(candidate_index);
-                }
+                if (!containsAll(candidate, loop.blocks)) continue;
+                loop.parent = @intCast(candidate_index);
             }
-            loop.parent = parent;
         }
 
         for (0..loops_list.items.len) |index| {
@@ -197,6 +180,46 @@ pub const Loops = struct {
             .loops = loops_slice,
             .block_loop = block_loop,
         };
+    }
+
+    pub fn escapes(self: *const Loops, alloc: std.mem.Allocator, func: *Function) ![]Escape {
+        const found = try alloc.alloc(Escape, self.loops.len);
+        @memset(found, .{});
+
+        for (func.blocks.items) |block| {
+            var cur = block.first;
+            while (cur) |value| : (cur = value.next) {
+                for (value.operands) |operand| self.noteEscape(found, block.id, operand, false);
+                for (value.frame_state) |operand| self.noteEscape(found, block.id, operand, true);
+
+                var edges = value.edges();
+                while (edges.next()) |edge| {
+                    for (edge.args) |maybe_arg| {
+                        self.noteEscape(found, block.id, maybe_arg orelse continue, false);
+                    }
+                }
+            }
+        }
+        return found;
+    }
+
+    fn noteEscape(
+        self: *const Loops,
+        found: []Escape,
+        user_block: u32,
+        used: *const ir.Value,
+        frame_state: bool,
+    ) void {
+        const home = used.block orelse return;
+        var next = self.blockLoop(home.id);
+        while (next) |index| {
+            const loop = &self.loops[index];
+            if (loopContains(loop, user_block)) return;
+
+            if (home.id == loop.header_id) found[index].header = true else found[index].body = true;
+            if (frame_state) found[index].frame_state = true;
+            next = loop.parent;
+        }
     }
 
     pub fn deinit(self: *Loops) void {
@@ -247,6 +270,13 @@ fn containsId(items: []const u32, block_id: u32) bool {
         }
     }
     return false;
+}
+
+fn containsAll(loop: *const Loop, blocks: []const u32) bool {
+    for (blocks) |block_id| {
+        if (!loopContains(loop, block_id)) return false;
+    }
+    return true;
 }
 
 fn isReachable(dom: *const Dominators, block: *const Block) bool {

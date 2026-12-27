@@ -23,6 +23,7 @@ const Gcm = struct {
     use_end: []const u32,
     place: []?*Block,
     depth: []const u32,
+    jump: []const u32,
     topo: []const u32,
     topo_rank: []const u32,
     value_count: usize,
@@ -110,7 +111,7 @@ const Gcm = struct {
                 if (target_id == Dominators.none) {
                     target_id = block.id;
                 } else {
-                    target_id = lcaBlockId(target_id, block.id, self.dom.idom, self.depth);
+                    target_id = lcaBlockId(self.dom, self.jump, target_id, block.id);
                 }
             }
             if (!valid or target_id == Dominators.none) {
@@ -494,6 +495,10 @@ pub fn placeFloatingValues(temp: std.mem.Allocator, func: *ir.Function) !bool {
         depth[block_id] = depth[parent] + 1;
     }
 
+    const jump = try temp.alloc(u32, block_count);
+    defer temp.free(jump);
+    fillJumps(&dom, depth, jump);
+
     const topo_rank = try temp.alloc(u32, value_count);
     defer temp.free(topo_rank);
     @memset(topo_rank, 0);
@@ -517,6 +522,7 @@ pub fn placeFloatingValues(temp: std.mem.Allocator, func: *ir.Function) !bool {
         .use_end = use_end,
         .place = place,
         .depth = depth,
+        .jump = jump,
         .topo = topo_ids[0..topo_len],
         .topo_rank = topo_rank,
         .value_count = value_count,
@@ -611,16 +617,25 @@ fn fillEdgeUses(
     }
 }
 
-fn lcaBlockId(a: u32, b: u32, idom: []const u32, depth: []const u32) u32 {
-    var x = a;
-    var y = b;
-    while (depth[x] > depth[y]) x = idom[x];
-    while (depth[y] > depth[x]) y = idom[y];
-    while (x != y) {
-        x = idom[x];
-        y = idom[y];
+fn lcaBlockId(dom: *const Dominators, jump: []const u32, a: u32, b: u32) u32 {
+    var found = a;
+    while (!dom.dominatesId(found, b)) {
+        found = if (dom.dominatesId(jump[found], b)) dom.idom[found] else jump[found];
     }
-    return x;
+    return found;
+}
+
+fn fillJumps(dom: *const Dominators, depth: []const u32, jump: []u32) void {
+    for (dom.order) |block_id| {
+        if (block_id == dom.entry_id) {
+            jump[block_id] = block_id;
+            continue;
+        }
+        const parent = dom.idom[block_id];
+        const near = jump[parent];
+        const far = jump[near];
+        jump[block_id] = if (depth[parent] - depth[near] == depth[near] - depth[far]) far else parent;
+    }
 }
 
 fn heapPush(heap: []u32, length: *usize, id: u32) void {

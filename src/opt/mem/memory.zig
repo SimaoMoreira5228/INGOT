@@ -87,6 +87,7 @@ const Optimizer = struct {
     wanted_loads: []bool,
     processed: []bool,
     poison_memo: []?bool,
+    forwards: ir.Forwarding = .{},
     changed: bool = false,
 
     fn run(self: *Optimizer) !void {
@@ -146,6 +147,8 @@ const Optimizer = struct {
     }
 
     fn processInstruction(self: *Optimizer, value: *Value) !void {
+        self.forwards.resolveSlots(value.operands);
+
         switch (value.op) {
             .load => try self.processLoad(value),
             .store => try self.processStore(value),
@@ -196,7 +199,7 @@ const Optimizer = struct {
 
         if (self.table.getPtr(key)) |entry| {
             if (self.findReplacement(load, entry)) |replacement| {
-                self.func.replaceAllUses(load, replacement);
+                try self.forwards.put(self.temp, load, replacement);
                 try self.removed_values.append(self.temp, load);
                 self.changed = true;
                 return;
@@ -258,7 +261,7 @@ const Optimizer = struct {
         const splat = try self.func.newValue(.splat, load.ty, &.{common.?}, .{}, .none);
         splat.source_loc = load.source_loc;
         edit.insertBefore(load.block.?, load, splat);
-        self.func.replaceAllUses(load, splat);
+        try self.forwards.put(self.temp, load, splat);
         try self.removed_values.append(self.temp, load);
         self.changed = true;
         return true;
@@ -442,6 +445,8 @@ const Optimizer = struct {
     }
 
     fn removeMarked(self: *Optimizer) void {
+        self.forwards.apply(self.func);
+
         for (self.removed_values.items) |value| {
             const block = value.block orelse continue;
             edit.removeInstruction(block, value);
@@ -484,6 +489,7 @@ pub fn optimizeMemory(temp: std.mem.Allocator, func: *ir.Function) !bool {
         .poison_memo = try temp.alloc(?bool, func.next_value_id),
     };
     defer state.table.deinit();
+    defer state.forwards.deinit(temp);
     defer state.removals.deinit(temp);
     defer state.removed_values.deinit(temp);
     defer state.dead_stores.deinit(temp);

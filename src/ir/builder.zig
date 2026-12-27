@@ -56,7 +56,7 @@ pub const FunctionBuilder = struct {
     current: *Block,
     defs: std.AutoHashMap(DefKey, *Value),
     incomplete: std.AutoHashMap(u32, std.ArrayList(IncompletePhi)),
-    forwards: std.AutoHashMapUnmanaged(*Value, *Value) = .empty,
+    forwards: ir.Forwarding = .{},
     phis: std.ArrayList(*Value) = .empty,
     next_var_id: u32 = 0,
     source_loc: ?SourceLoc = null,
@@ -131,16 +131,16 @@ pub const FunctionBuilder = struct {
     }
 
     pub fn flush(self: *FunctionBuilder) void {
-        if (self.forwards.count() == 0) return;
-        self.func.replaceAllUsesMapped(&self.forwards);
-        self.forwards.clearRetainingCapacity();
+        if (self.forwards.count == 0) return;
+        self.forwards.apply(self.func);
+        self.forwards.clear();
     }
 
     pub const finish = ssa_finish.finish;
 
     fn readVariable(self: *FunctionBuilder, v: *Var, block: *Block) BuildError!*Value {
         const key = DefKey{ .block_id = block.id, .var_id = v.id };
-        if (self.defs.get(key)) |val| return ir.resolve(&self.forwards, val);
+        if (self.defs.get(key)) |val| return self.forwards.resolve(val);
         return self.readVariableRecursive(v, block);
     }
 
@@ -229,7 +229,7 @@ pub const FunctionBuilder = struct {
             const term = pred.block.last orelse continue;
             const edge = self.func.edgePtr(term, pred.edge) orelse continue;
             if (phi.param_index >= edge.args.len) continue;
-            const arg = ir.resolve(&self.forwards, edge.args[phi.param_index] orelse continue);
+            const arg = self.forwards.resolve(edge.args[phi.param_index] orelse continue);
             if (arg == phi) continue;
             if (same == null) {
                 same = arg;
@@ -239,7 +239,7 @@ pub const FunctionBuilder = struct {
         }
 
         if (same) |val| {
-            if (self.incomplete.count() == 0 and self.forwards.count() == 0) {
+            if (self.incomplete.count() == 0 and self.forwards.count == 0) {
                 self.func.replaceAllUses(phi, val);
             } else {
                 try self.forwards.put(self.alloc, phi, val);

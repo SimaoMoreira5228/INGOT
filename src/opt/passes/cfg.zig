@@ -113,7 +113,7 @@ fn markReachable(
 }
 
 fn removeTrivialParams(temp: std.mem.Allocator, func: *ir.Function) !bool {
-    var forwards: std.AutoHashMapUnmanaged(*Value, *Value) = .empty;
+    var forwards: ir.Forwarding = .{};
     defer forwards.deinit(temp);
     for (func.blocks.items) |block| {
         if (block == func.entry) continue;
@@ -145,22 +145,10 @@ fn removeTrivialParams(temp: std.mem.Allocator, func: *ir.Function) !bool {
             param.param_index = 0;
         }
     }
-    if (forwards.count() == 0) return false;
-    func.replaceAllUsesMapped(&forwards);
-    var kept: usize = 0;
-    for (func.values.items) |value| {
-        if (forwards.contains(value)) continue;
-        func.values.items[kept] = value;
-        kept += 1;
-    }
-    func.values.shrinkRetainingCapacity(kept);
+    if (forwards.count == 0) return false;
+    forwards.apply(func);
+    edit.removeValues(func, &forwards);
     return true;
-}
-
-fn resolve(forwards: *const std.AutoHashMapUnmanaged(*Value, *Value), initial: *Value) *Value {
-    var value = initial;
-    while (forwards.get(value)) |replacement| value = replacement;
-    return value;
 }
 
 fn trivialIncoming(
@@ -168,14 +156,14 @@ fn trivialIncoming(
     block: *ir.Block,
     param: *Value,
     index: usize,
-    forwards: *const std.AutoHashMapUnmanaged(*Value, *Value),
+    forwards: *const ir.Forwarding,
 ) ?*Value {
     var same: ?*Value = null;
     for (block.preds.items) |pred| {
         const term = pred.block.last orelse return null;
         const edge = func.edgePtr(term, pred.edge) orelse return null;
         if (index >= edge.args.len) return null;
-        const arg = resolve(forwards, edge.args[index] orelse return null);
+        const arg = forwards.resolve(edge.args[index] orelse return null);
         if (arg == param) continue;
         if (same == null) {
             same = arg;

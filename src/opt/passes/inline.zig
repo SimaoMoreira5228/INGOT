@@ -7,7 +7,6 @@ const inline_remarks = @import("inline_remarks.zig");
 
 const Allocator = std.mem.Allocator;
 const Value = ir.Value;
-pub const Forwards = std.AutoHashMapUnmanaged(*Value, *Value);
 const Block = ir.Block;
 const Function = ir.Function;
 const Module = ir.Module;
@@ -321,7 +320,7 @@ fn inlineFunctionCalls(
     var caller_limits = limits;
     caller_limits.caller_growth_limit = @max(limits.caller_growth_limit, caller_cost *| limits.caller_growth_factor);
     var changed = false;
-    var forwards: Forwards = .empty;
+    var forwards: ir.Forwarding = .{};
     for (sites.items) |call| {
         if (call.block == null) continue;
         if (!try maybeInlineCall(
@@ -339,7 +338,7 @@ fn inlineFunctionCalls(
     }
 
     if (!changed) return false;
-    if (forwards.count() != 0) caller.replaceAllUsesMapped(&forwards);
+    forwards.apply(caller);
     try edit.rebuildPreds(caller);
     edit.compactValues(caller);
     return true;
@@ -354,7 +353,7 @@ fn maybeInlineCall(
     limits: InlineLimits,
     caller_cost: *u64,
     reporter: *const inline_remarks.Reporter,
-    forwards: *Forwards,
+    forwards: *ir.Forwarding,
 ) !bool {
     if (call.block == null) return false;
     if (call.next == null) return false;
@@ -524,7 +523,7 @@ pub fn performInline(
     caller: *Function,
     call: *Value,
     callee: *Function,
-    forwards: *Forwards,
+    forwards: *ir.Forwarding,
 ) !void {
     const module_alloc = caller.module.ctx.alloc;
     const call_block = call.block.?;

@@ -56,6 +56,29 @@ fn operandDemand(user: *const Value, index: usize, wanted: u64) u64 {
     };
 }
 
+const Solver = struct {
+    temp: std.mem.Allocator,
+    demanded: DemandedBits,
+    queued: std.DynamicBitSetUnmanaged,
+    work: std.ArrayList(*const Value) = .empty,
+
+    fn demand(self: *Solver, value: *const Value, wanted: u64) !void {
+        if (!self.demanded.demand(value, wanted)) return;
+        if (value.block == null or value.operands.len == 0) return;
+        if (self.queued.isSet(value.id)) return;
+
+        self.queued.set(value.id);
+        try self.work.append(self.temp, value);
+    }
+
+    fn visit(self: *Solver, user: *Value) !void {
+        const wanted = self.demanded.of(user);
+        for (user.operands, 0..) |operand, index| {
+            try self.demand(operand, operandDemand(user, index, wanted));
+        }
+    }
+};
+
 pub fn compute(temp: std.mem.Allocator, func: *Function) std.mem.Allocator.Error!DemandedBits {
     var limit: usize = 0;
     for (func.values.items) |value| {
@@ -63,31 +86,35 @@ pub fn compute(temp: std.mem.Allocator, func: *Function) std.mem.Allocator.Error
     }
     const bits = try temp.alloc(u64, limit);
     @memset(bits, 0);
-    const demanded = DemandedBits{ .bits = bits };
 
-    var changed = true;
-    while (changed) {
-        changed = false;
-        for (func.blocks.items) |block| {
-            var current = block.last;
-            while (current) |user| : (current = user.prev) {
-                const wanted = demanded.of(user);
-                for (user.operands, 0..) |operand, index| {
-                    if (demanded.demand(operand, operandDemand(user, index, wanted))) changed = true;
-                }
-                for (user.frame_state) |operand| {
-                    if (demanded.demand(operand, all)) changed = true;
-                }
-                var edges = user.edges();
-                while (edges.next()) |edge| {
-                    for (edge.args) |maybe_arg| {
-                        if (maybe_arg) |arg| {
-                            if (demanded.demand(arg, all)) changed = true;
-                        }
-                    }
+    var solver = Solver{
+        .temp = temp,
+        .demanded = .{ .bits = bits },
+        .queued = try .initEmpty(temp, limit),
+    };
+
+    var index = func.blocks.items.len;
+    while (index > 0) {
+        index -= 1;
+        var current = func.blocks.items[index].last;
+        while (current) |user| : (current = user.prev) {
+            try solver.visit(user);
+
+            for (user.frame_state) |operand| try solver.demand(operand, all);
+
+            var edges = user.edges();
+            while (edges.next()) |edge| {
+                for (edge.args) |maybe_arg| {
+                    if (maybe_arg) |arg| try solver.demand(arg, all);
                 }
             }
         }
     }
-    return demanded;
+
+    while (solver.work.pop()) |user| {
+        solver.queued.unset(user.id);
+        try solver.visit(@constCast(user));
+    }
+
+    return solver.demanded;
 }

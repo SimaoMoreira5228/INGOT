@@ -55,7 +55,11 @@ fn unrollOnce(temp: std.mem.Allocator, func: *Function) !bool {
         if (block.id < block_count) blocks_by_id[block.id] = block;
     }
 
-    for (loops.loops) |*loop| {
+    const escapes = try loops.escapes(temp, func);
+    defer temp.free(escapes);
+
+    for (loops.loops, escapes) |*loop, escape| {
+        if (escape.any()) continue;
         if (try tryUnrollLoop(temp, func, loop, &loops, &dom, blocks_by_id)) return true;
     }
     return false;
@@ -230,8 +234,6 @@ fn tryUnrollLoop(
             if (isUnsupportedOp(value.op)) return false;
         }
     }
-
-    if (hasOutsideUses(func, loop)) return false;
 
     const old_value_count: usize = @intCast(func.next_value_id);
     const old_block_count = blocks_by_id.len;
@@ -492,34 +494,6 @@ pub fn removeBlockFromFunction(func: *Function, block: *Block) void {
             return;
         }
     }
-}
-
-pub fn hasOutsideUses(func: *Function, loop: *const Loop) bool {
-    for (func.blocks.items) |block| {
-        if (loops_mod.contains(loop, block.id)) continue;
-        var cur = block.first;
-        while (cur) |value| : (cur = value.next) {
-            for (value.operands) |operand| {
-                if (definedInLoop(operand, loop)) return true;
-            }
-            for (value.frame_state) |operand| {
-                if (definedInLoop(operand, loop)) return true;
-            }
-            var value_edges = value.edges();
-            while (value_edges.next()) |edge| {
-                if (edgeUsesLoop(edge.*, loop)) return true;
-            }
-        }
-    }
-    return false;
-}
-
-fn edgeUsesLoop(edge: Edge, loop: *const Loop) bool {
-    for (edge.args) |maybe_arg| {
-        const arg = maybe_arg orelse continue;
-        if (definedInLoop(arg, loop)) return true;
-    }
-    return false;
 }
 
 pub fn definedInLoop(value: *const Value, loop: *const Loop) bool {

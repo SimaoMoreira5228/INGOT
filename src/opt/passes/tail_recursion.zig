@@ -158,10 +158,13 @@ fn rewriteAsLoop(
 
     const param_count = func.params.items.len;
     const carried = try temp.alloc(*Value, param_count);
+    var forwards: ir.Forwarding = .{};
+    defer forwards.deinit(temp);
     for (func.params.items, carried) |param, *slot| {
         slot.* = try header.addParam(param.ty, null);
-        func.replaceAllUses(param, slot.*);
+        try forwards.put(temp, param, slot.*);
     }
+    forwards.apply(func);
 
     var accumulator: ?*Value = null;
     var identity: ?*Value = null;

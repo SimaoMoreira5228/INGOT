@@ -198,22 +198,16 @@ fn noteUse(temp: std.mem.Allocator, escaping: *BlockSet, home: *Block, used: *Va
     if (defined_in != home) try escaping.put(temp, defined_in, {});
 }
 
-const Forwards = std.AutoHashMapUnmanaged(*Value, *Value);
+const Forwards = ir.Forwarding;
 
 fn flush(func: *ir.Function, forwards: *Forwards) void {
-    if (forwards.count() == 0) return;
-    func.replaceAllUsesMapped(forwards);
-    forwards.clearRetainingCapacity();
-}
-
-fn resolveArgs(forwards: *const Forwards, args: []?*Value) void {
-    for (args) |*arg| {
-        while (forwards.get(arg.* orelse break)) |replacement| arg.* = replacement;
-    }
+    if (forwards.count == 0) return;
+    forwards.apply(func);
+    forwards.clear();
 }
 
 fn threadRound(temp: std.mem.Allocator, func: *ir.Function) !bool {
-    var forwards: Forwards = .empty;
+    var forwards: Forwards = .{};
     defer forwards.deinit(temp);
     var changed = false;
     for (func.blocks.items) |block| {
@@ -256,8 +250,8 @@ fn redirectEdge(
     if (target == intermediate) return false;
     if (target == block) return false;
 
-    resolveArgs(forwards, edge.args);
-    resolveArgs(forwards, out_edge.args);
+    forwards.resolveArgs(edge.args);
+    forwards.resolveArgs(out_edge.args);
     if (edge.args.len != intermediate.params.items.len) return false;
     if (out_edge.args.len != target.params.items.len) return false;
     if (!argsMappable(intermediate, edge, out_edge)) return false;
@@ -286,8 +280,7 @@ fn redirectEdge(
                 mapped = edge.args[param_index] orelse return false;
                 break;
             }
-            while (forwards.get(mapped)) |replacement| mapped = replacement;
-            args[index] = mapped;
+            args[index] = forwards.resolve(mapped);
         }
         new_args = args;
     }

@@ -88,7 +88,11 @@ fn recognizeOnce(temp: std.mem.Allocator, func: *Function) std.mem.Allocator.Err
         if (block.id < block_count) blocks_by_id[block.id] = block;
     }
 
-    for (loops.loops) |*loop| {
+    const escapes = try loops.escapes(temp, func);
+    defer temp.free(escapes);
+
+    for (loops.loops, escapes) |*loop, escape| {
+        if (escape.any()) continue;
         const matched = try matchLoop(func, loop, &loops, &dom, blocks_by_id) orelse continue;
         try rewrite(func, matched);
         try edit.rebuildPreds(func);
@@ -238,8 +242,6 @@ fn matchLoop(
         isOne(back_iv.operands[0]) and back_iv.operands[1] == iv;
     if (!step_ok) return null;
     if (back_iv.block == null or !loops_mod.contains(loop, back_iv.block.?.id)) return null;
-
-    if (hasOutsideLoopUse(func, loop)) return null;
 
     var loads: [4]*Value = undefined;
     var load_count: usize = 0;
@@ -468,40 +470,6 @@ fn isInvariantExpression(value: *const Value, loop: *const Loop, depth: usize) b
 fn definedInLoop(value: *const Value, loop: *const Loop) bool {
     const block = value.block orelse return false;
     return loops_mod.contains(loop, block.id);
-}
-
-fn hasOutsideLoopUse(func: *Function, loop: *const Loop) bool {
-    for (func.blocks.items) |block| {
-        if (loops_mod.contains(loop, block.id)) continue;
-        var cur = block.first;
-        while (cur) |value| : (cur = value.next) {
-            for (value.operands) |operand| {
-                if (operand.block) |def_block| {
-                    if (loops_mod.contains(loop, def_block.id)) return true;
-                }
-            }
-            for (value.frame_state) |operand| {
-                if (operand.block) |def_block| {
-                    if (loops_mod.contains(loop, def_block.id)) return true;
-                }
-            }
-            var value_edges = value.edges();
-            while (value_edges.next()) |edge| {
-                if (edgeUsesLoopValue(edge.*, loop)) return true;
-            }
-        }
-    }
-    return false;
-}
-
-fn edgeUsesLoopValue(edge: Edge, loop: *const Loop) bool {
-    for (edge.args) |maybe| {
-        const arg = maybe orelse continue;
-        if (arg.block) |def_block| {
-            if (loops_mod.contains(loop, def_block.id)) return true;
-        }
-    }
-    return false;
 }
 
 fn validRoot(root: *Value) bool {

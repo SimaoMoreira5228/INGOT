@@ -227,7 +227,7 @@ fn inverse(predicate: ir.CmpPred) ir.CmpPred {
 }
 
 pub fn rewriteFunction(temp: std.mem.Allocator, func: *ir.Function) !bool {
-    var forwards: std.AutoHashMapUnmanaged(*Value, *Value) = .empty;
+    var forwards: ir.Forwarding = .{};
     defer forwards.deinit(temp);
     const alloc = func.module.ctx.alloc;
     var changed = false;
@@ -238,7 +238,7 @@ pub fn rewriteFunction(temp: std.mem.Allocator, func: *ir.Function) !bool {
         while (cursor) |v| {
             const next = v.next;
             for (v.operands) |*operand| {
-                operand.* = ir.resolve(&forwards, operand.*);
+                operand.* = forwards.resolve(operand.*);
             }
             if (canRewrite(v)) {
                 var replacement: ?*Value = null;
@@ -272,7 +272,7 @@ pub fn rewriteFunction(temp: std.mem.Allocator, func: *ir.Function) !bool {
                     }
                 };
                 if (replacement) |new_value| {
-                    const target = ir.resolve(&forwards, new_value);
+                    const target = forwards.resolve(new_value);
                     if (target != v) {
                         try forwards.put(temp, v, target);
                         changed = true;
@@ -282,6 +282,6 @@ pub fn rewriteFunction(temp: std.mem.Allocator, func: *ir.Function) !bool {
             cursor = next;
         }
     }
-    if (forwards.count() != 0) func.replaceAllUsesMapped(&forwards);
+    forwards.apply(func);
     return changed;
 }

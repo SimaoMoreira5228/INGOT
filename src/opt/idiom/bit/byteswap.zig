@@ -135,21 +135,26 @@ fn detectByteSwap(root: *Value) ?*Value {
     return source.?;
 }
 
-pub fn rewriteOnce(func: *Function) std.mem.Allocator.Error!bool {
+pub fn rewriteOnce(temp: std.mem.Allocator, func: *Function) std.mem.Allocator.Error!bool {
     var changed = false;
-    const alloc = func.module.ctx.alloc;
-    const values = try alloc.dupe(*Value, func.values.items);
-    defer alloc.free(values);
+    const values = try temp.dupe(*Value, func.values.items);
+    defer temp.free(values);
+    var uses = ir.UseIndex.init(temp);
+    defer uses.deinit();
+    var replaced: ir.Forwarding = .{};
+    defer replaced.deinit(temp);
     for (values) |value| {
         const block = value.block orelse continue;
         if (block.func != func) continue;
         const source = detectByteSwap(value) orelse continue;
         var builder = Builder{ .func = func, .block = block, .before = value };
         const replacement = try builder.emit(.byteswap, value.ty, &.{source}, .none, value.source_loc);
-        func.replaceAllUses(value, replacement);
+        try uses.add(replacement);
+        try uses.replace(func, value, replacement);
+        try replaced.put(temp, value, replacement);
         edit.removeInstruction(block, value);
-        edit.removeValue(func, value);
         changed = true;
     }
+    edit.removeValues(func, &replaced);
     return changed;
 }

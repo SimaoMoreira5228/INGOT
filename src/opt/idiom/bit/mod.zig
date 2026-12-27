@@ -19,6 +19,6 @@ pub fn recognizeIdioms(temp: std.mem.Allocator, func: *ir.Function) std.mem.Allo
         }
         break;
     }
-    if (try byteswap.rewriteOnce(func)) changed = true;
+    if (try byteswap.rewriteOnce(temp, func)) changed = true;
     return changed;
 }

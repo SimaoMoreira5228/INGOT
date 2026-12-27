@@ -7,7 +7,7 @@ const Value = ir.Value;
 const GlobalCse = struct {
     temp: std.mem.Allocator,
     buckets: std.AutoHashMap(u64, std.ArrayList(*Value)),
-    forwards: std.AutoHashMapUnmanaged(*Value, *Value) = .empty,
+    forwards: ir.Forwarding = .{},
     added: std.ArrayList(u64) = .empty,
     children: []const std.ArrayList(u32),
     blocks_by_id: []const ?*ir.Block,
@@ -20,11 +20,7 @@ const GlobalCse = struct {
 
         var cur = block.first;
         while (cur) |v| : (cur = v.next) {
-            for (v.operands) |*operand| {
-                while (self.forwards.get(operand.*)) |replacement| {
-                    operand.* = replacement;
-                }
-            }
+            self.forwards.resolveSlots(v.operands);
             if (!eligible(v)) continue;
             const hash = hashDefinition(v);
             const gop = try self.buckets.getOrPut(hash);
@@ -109,7 +105,7 @@ pub fn globalCse(temp: std.mem.Allocator, func: *ir.Function) !bool {
     }
 
     try state.visit(dom.entry_id);
-    if (state.changed) func.replaceAllUsesMapped(&state.forwards);
+    state.forwards.apply(func);
     return state.changed;
 }
 

@@ -1,5 +1,6 @@
 const std = @import("std");
 const ir = @import("../ir/mod.zig");
+const PredTable = @import("preds.zig").PredTable;
 
 const Block = ir.Block;
 const Function = ir.Function;
@@ -73,22 +74,8 @@ pub const Dominators = struct {
             rpo_index[block_id] = @intCast(index);
         }
 
-        var preds = try alloc.alloc(std.ArrayList(u32), count);
-        defer {
-            for (preds) |*list| list.deinit(alloc);
-            alloc.free(preds);
-        }
-        for (preds) |*list| {
-            list.* = .empty;
-        }
-
-        for (order) |block_id| {
-            const block = blocks_by_id[block_id] orelse continue;
-            var edge_index: u32 = 0;
-            while (successorAt(block, edge_index)) |successor| : (edge_index += 1) {
-                try preds[successor.id].append(alloc, block_id);
-            }
-        }
+        const preds = try PredTable.build(alloc, blocks_by_id, order);
+        defer preds.deinit(alloc);
 
         const idom = try alloc.alloc(u32, count);
         errdefer alloc.free(idom);
@@ -102,7 +89,7 @@ pub const Dominators = struct {
                 if (block_id == entry_id) continue;
 
                 var new_idom: u32 = none;
-                for (preds[block_id].items) |pred_id| {
+                for (preds.of(block_id)) |pred_id| {
                     if (idom[pred_id] == none) continue;
                     if (new_idom == none) {
                         new_idom = pred_id;

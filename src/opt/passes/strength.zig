@@ -16,25 +16,33 @@ const OutsideEdge = struct {
     initial: *Value,
 };
 
+const Replaced = struct {
+    temp: std.mem.Allocator,
+    forwards: ir.Forwarding = .{},
+};
+
 pub fn reduceStrength(temp: std.mem.Allocator, func: *ir.Function) !bool {
     if (func.entry == null) return false;
 
     var changed = false;
+    var replaced: Replaced = .{ .temp = temp };
     for (func.blocks.items) |block| {
         var cur = block.first;
         while (cur) |value| {
             const next = value.next;
-            if (try reduceConstantOp(func, block, value)) changed = true;
+            replaced.forwards.resolveSlots(value.operands);
+            if (try reduceConstantOp(func, &replaced, block, value)) changed = true;
             cur = next;
         }
     }
+    replaced.forwards.apply(func);
 
     const derived = try reduceInductionMuls(temp, func);
     changed = changed or derived;
     return changed;
 }
 
-fn reduceConstantOp(func: *ir.Function, block: *Block, value: *Value) !bool {
+fn reduceConstantOp(func: *ir.Function, replaced: *Replaced, block: *Block, value: *Value) !bool {
     if (!value.ty.isInt()) return false;
     if (value.secret or value.frame_state.len != 0 or value.trap_code != 0) return false;
     const dividing = value.op == .sdiv or value.op == .udiv;
@@ -46,10 +54,10 @@ fn reduceConstantOp(func: *ir.Function, block: *Block, value: *Value) !bool {
 
     switch (value.op) {
         .mul => return try reduceMul(func, block, value),
-        .udiv => return try reduceUdiv(func, block, value),
+        .udiv => return try reduceUdiv(func, replaced, block, value),
         .urem => return try reduceUrem(func, block, value),
-        .sdiv => return try reduceSdiv(func, block, value),
-        .srem => return try reduceSrem(func, block, value),
+        .sdiv => return try reduceSdiv(func, replaced, block, value),
+        .srem => return try reduceSrem(func, replaced, block, value),
         else => return false,
     }
 }
@@ -75,11 +83,11 @@ fn reduceMul(func: *ir.Function, block: *Block, value: *Value) !bool {
     return true;
 }
 
-fn reduceUdiv(func: *ir.Function, block: *Block, value: *Value) !bool {
+fn reduceUdiv(func: *ir.Function, replaced: *Replaced, block: *Block, value: *Value) !bool {
     if (!isConst(value.operands[1])) return false;
     const divisor = value.operands[1];
     const bytes = constBytes(divisor) orelse return false;
-    const shift = int_arith.pow2Log2(value.ty, bytes) orelse return reduceUdivOther(func, block, value);
+    const shift = int_arith.pow2Log2(value.ty, bytes) orelse return reduceUdivOther(func, replaced, block, value);
     if (shift >= value.ty.bits) return false;
 
     const shift_const = try emitShiftConst(func, block, value, value.ty, shift);
@@ -119,8 +127,8 @@ fn emit(
     return value;
 }
 
-fn replace(func: *ir.Function, block: *Block, value: *Value, with: *Value) void {
-    func.replaceAllUses(value, with);
+fn replace(replaced: *Replaced, block: *Block, value: *Value, with: *Value) !void {
+    try replaced.forwards.put(replaced.temp, value, with);
     edit.removeInstruction(block, value);
 }
 
@@ -133,12 +141,12 @@ fn emitBias(func: *ir.Function, block: *Block, value: *Value, x: *Value, shift: 
     return emit(func, block, value, .add, ty, &.{ x, bias });
 }
 
-fn reduceSdiv(func: *ir.Function, block: *Block, value: *Value) !bool {
+fn reduceSdiv(func: *ir.Function, replaced: *Replaced, block: *Block, value: *Value) !bool {
     const divisor = positiveDivisor(value) orelse return false;
     const ty = value.ty;
     const x = value.operands[0];
     if (divisor == 1) {
-        replace(func, block, value, x);
+        try replace(replaced, block, value, x);
         return true;
     }
     const shift: u32 = @ctz(divisor);
@@ -159,7 +167,7 @@ fn reduceSdiv(func: *ir.Function, block: *Block, value: *Value) !bool {
             const factor = try emitNumber(func, block, value, ty, inverse);
             quotient = try emit(func, block, value, .mul, ty, &.{ quotient, factor });
         }
-        replace(func, block, value, quotient);
+        try replace(replaced, block, value, quotient);
         return true;
     }
 
@@ -186,12 +194,12 @@ fn reduceSdiv(func: *ir.Function, block: *Block, value: *Value) !bool {
     return true;
 }
 
-fn reduceSrem(func: *ir.Function, block: *Block, value: *Value) !bool {
+fn reduceSrem(func: *ir.Function, replaced: *Replaced, block: *Block, value: *Value) !bool {
     const divisor = positiveDivisor(value) orelse return false;
     const ty = value.ty;
     const x = value.operands[0];
     if (divisor == 1) {
-        replace(func, block, value, try emitNumber(func, block, value, ty, 0));
+        try replace(replaced, block, value, try emitNumber(func, block, value, ty, 0));
         return true;
     }
     if (divisor & (divisor - 1) == 0) {
@@ -203,7 +211,7 @@ fn reduceSrem(func: *ir.Function, block: *Block, value: *Value) !bool {
     }
     if (ty.bits != 32) return false;
     const quotient = try emit(func, block, value, .sdiv, ty, &.{ x, value.operands[1] });
-    if (!try reduceSdiv(func, block, quotient)) unreachable;
+    if (!try reduceSdiv(func, replaced, block, quotient)) unreachable;
     const reduced = value.prev.?;
     const back = try emit(func, block, value, .mul, ty, &.{ reduced, value.operands[1] });
     try rewriteBinary(func, value, .sub, x, back);
@@ -230,9 +238,9 @@ fn emitUnsignedQuotient(func: *ir.Function, block: *Block, value: *Value) !?*Val
     return try emit(func, block, value, .trunc, ty, &.{high});
 }
 
-fn reduceUdivOther(func: *ir.Function, block: *Block, value: *Value) !bool {
+fn reduceUdivOther(func: *ir.Function, replaced: *Replaced, block: *Block, value: *Value) !bool {
     const quotient = try emitUnsignedQuotient(func, block, value) orelse return false;
-    replace(func, block, value, quotient);
+    try replace(replaced, block, value, quotient);
     return true;
 }
 
@@ -322,19 +330,23 @@ fn reduceInductionMuls(temp: std.mem.Allocator, func: *ir.Function) !bool {
     }
 
     var changed = false;
+    var replaced: Replaced = .{ .temp = temp };
     for (loops.loops) |*loop| {
-        if (try reduceLoop(temp, func, loop, &dom, blocks_by_id)) changed = true;
+        if (try reduceLoop(func, &replaced, loop, &dom, blocks_by_id)) changed = true;
     }
+    replaced.forwards.apply(func);
+    edit.removeValues(func, &replaced.forwards);
     return changed;
 }
 
 fn reduceLoop(
-    temp: std.mem.Allocator,
     func: *ir.Function,
+    replaced: *Replaced,
     loop: *const loops_mod.Loop,
     dom: *const dominators.Dominators,
     blocks_by_id: []?*Block,
 ) !bool {
+    const temp = replaced.temp;
     if (loop.header_id >= blocks_by_id.len) return false;
     const header = blocks_by_id[loop.header_id] orelse return false;
     if (header.last == null) return false;
@@ -350,7 +362,7 @@ fn reduceLoop(
         if (iv.op != .param or !iv.ty.isInt()) continue;
         if (iv.secret or iv.frame_state.len != 0 or iv.trap_code != 0) continue;
 
-        var analysis = try analyzeInduction(temp, func, loop, dom, blocks_by_id, header, iv, param_index) orelse continue;
+        var analysis = try analyzeInduction(replaced, func, loop, dom, blocks_by_id, header, iv, param_index) orelse continue;
         defer {
             for (analysis.groups.items) |*group| group.muls.deinit(temp);
             analysis.groups.deinit(temp);
@@ -364,11 +376,8 @@ fn reduceLoop(
             const factor_bytes = group.factor_bytes;
             if (int_arith.isOne(factor_bytes)) {
                 for (group.muls.items) |mul_value| {
-                    func.replaceAllUses(mul_value, iv);
-                    if (mul_value.block) |mul_block| {
-                        edit.removeInstruction(mul_block, mul_value);
-                        edit.removeValue(func, mul_value);
-                    }
+                    try replaced.forwards.put(temp, mul_value, iv);
+                    if (mul_value.block) |mul_block| edit.removeInstruction(mul_block, mul_value);
                 }
                 changed = true;
                 continue;
@@ -409,11 +418,8 @@ fn reduceLoop(
             analysis.backedge_edge.args[new_index] = backedge_value;
 
             for (group.muls.items) |mul_value| {
-                func.replaceAllUses(mul_value, derived);
-                if (mul_value.block) |mul_block| {
-                    edit.removeInstruction(mul_block, mul_value);
-                    edit.removeValue(func, mul_value);
-                }
+                try replaced.forwards.put(temp, mul_value, derived);
+                if (mul_value.block) |mul_block| edit.removeInstruction(mul_block, mul_value);
             }
             changed = true;
         }
@@ -436,7 +442,7 @@ const InductionAnalysis = struct {
 };
 
 fn analyzeInduction(
-    temp: std.mem.Allocator,
+    replaced: *Replaced,
     func: *ir.Function,
     loop: *const loops_mod.Loop,
     dom: *const dominators.Dominators,
@@ -445,6 +451,7 @@ fn analyzeInduction(
     iv: *Value,
     param_index: usize,
 ) !?InductionAnalysis {
+    const temp = replaced.temp;
     var outside: std.ArrayList(OutsideEdge) = .empty;
     errdefer outside.deinit(temp);
     var backedge_edge: ?*Edge = null;
@@ -455,6 +462,7 @@ fn analyzeInduction(
         const edge = func.edgePtr(term, pred.edge) orelse return cleanupOutside(&outside, temp);
         if (edge.block != header) return cleanupOutside(&outside, temp);
         if (param_index >= edge.args.len) return cleanupOutside(&outside, temp);
+        replaced.forwards.resolveArgs(edge.args);
         if (loops_mod.contains(loop, pred.block.id)) {
             if (backedge_edge != null) return cleanupOutside(&outside, temp);
             if (!dom.dominatesId(header.id, pred.block.id)) return cleanupOutside(&outside, temp);
@@ -473,6 +481,7 @@ fn analyzeInduction(
     const back_pred = backedge_pred orelse return cleanupOutside(&outside, temp);
     const back_arg = back_edge.args[param_index] orelse return cleanupOutside(&outside, temp);
 
+    replaced.forwards.resolveSlots(back_arg.operands);
     const update = matchInductionUpdate(back_arg, iv) orelse return cleanupOutside(&outside, temp);
     const step_bytes = constBytes(update.step) orelse return cleanupOutside(&outside, temp);
     if (!update.step.ty.eql(iv.ty)) return cleanupOutside(&outside, temp);
@@ -489,6 +498,7 @@ fn analyzeInduction(
         const block = blocks_by_id[block_id] orelse continue;
         var cur = block.first;
         while (cur) |value| : (cur = value.next) {
+            replaced.forwards.resolveSlots(value.operands);
             const factor = matchInductionMul(value, iv) orelse continue;
             const factor_bytes = constBytes(factor) orelse continue;
             if (int_arith.allZero(factor_bytes)) continue;

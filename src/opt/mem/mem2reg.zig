@@ -99,6 +99,7 @@ pub fn promoteScalarAllocas(temp: std.mem.Allocator, func: *ir.Function) !bool {
         if (alloca_value.block != entry) continue;
         try state.processAlloca(alloca_value);
     }
+    state.forwards.apply(func);
 
     if (state.changed) {
         edit.compactValues(func);
@@ -119,6 +120,7 @@ const State = struct {
     has_store: []bool,
     in_idf: []bool,
     changed: bool,
+    forwards: ir.Forwarding = .{},
 
     fn processAlloca(self: *State, alloca_value: *Value) !void {
         const info = switch (alloca_value.extra) {
@@ -260,8 +262,10 @@ const State = struct {
             .param_of_block = self.param_of_block,
             .load_set = &load_set,
             .store_set = &store_set,
+            .temp = self.temp,
+            .forwards = &self.forwards,
         };
-        rename.renameBlock(entry, zero);
+        try rename.renameBlock(entry, zero);
 
         for (phi_blocks.items) |block_id| {
             const block = self.blocks_by_id[block_id] orelse continue;
@@ -311,7 +315,7 @@ const State = struct {
             for (self.func.values.items) |v| {
                 if (v.block == null) continue;
                 for (v.operands, 0..) |operand, operand_index| {
-                    if (operand != tracked_value) continue;
+                    if (self.forwards.resolve(operand) != tracked_value) continue;
 
                     if (v.op == .load and operand_index == 0) {
                         if (!self.acceptMemory(v, info, total_bytes, v.ty, &access_ty)) return null;
@@ -343,7 +347,7 @@ const State = struct {
                 }
 
                 for (v.frame_state) |frame_value| {
-                    if (frame_value == tracked_value) return null;
+                    if (self.forwards.resolve(frame_value) == tracked_value) return null;
                 }
             }
 
@@ -351,7 +355,7 @@ const State = struct {
                 const term = block.last orelse continue;
                 var term_edges = term.edges();
                 while (term_edges.next()) |edge| {
-                    if (edgeUses(edge.*, tracked_value)) return null;
+                    if (edgeUses(edge.*, tracked_value, &self.forwards)) return null;
                 }
             }
         }
@@ -434,8 +438,10 @@ const RenameContext = struct {
     param_of_block: []const ?*Value,
     load_set: *const std.AutoHashMap(*Value, void),
     store_set: *const std.AutoHashMap(*Value, void),
+    temp: std.mem.Allocator,
+    forwards: *ir.Forwarding,
 
-    fn renameBlock(self: *RenameContext, block: *Block, incoming: *Value) void {
+    fn renameBlock(self: *RenameContext, block: *Block, incoming: *Value) !void {
         var current = incoming;
         if (block.id < self.param_of_block.len) {
             if (self.param_of_block[block.id]) |param| {
@@ -446,9 +452,9 @@ const RenameContext = struct {
         var cur = block.first;
         while (cur) |v| : (cur = v.next) {
             if (self.load_set.contains(v)) {
-                self.func.replaceAllUses(v, current);
+                try self.forwards.put(self.temp, v, current);
             } else if (self.store_set.contains(v)) {
-                current = v.operands[1];
+                current = self.forwards.resolve(v.operands[1]);
             }
         }
 
@@ -459,7 +465,7 @@ const RenameContext = struct {
         for (self.children[block.id].items) |child_id| {
             if (child_id >= self.blocks_by_id.len) continue;
             const child = self.blocks_by_id[child_id] orelse continue;
-            self.renameBlock(child, current);
+            try self.renameBlock(child, current);
         }
     }
 
@@ -580,10 +586,10 @@ fn isReachable(dom: *const Dominators, block: *const Block) bool {
     return dom.idom[block.id] != Dominators.none;
 }
 
-fn edgeUses(edge: ir.Edge, value: *const Value) bool {
+fn edgeUses(edge: ir.Edge, value: *const Value, forwards: *const ir.Forwarding) bool {
     for (edge.args) |maybe_arg| {
         const arg = maybe_arg orelse continue;
-        if (arg == value) return true;
+        if (forwards.resolve(arg) == value) return true;
     }
     return false;
 }

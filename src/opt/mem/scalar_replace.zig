@@ -442,6 +442,9 @@ fn performVersion(
     var removed: std.ArrayList(*Value) = .empty;
     defer removed.deinit(temp);
 
+    var uses = ir.UseIndex.init(temp);
+    defer uses.deinit();
+
     for (dom.order) |block_id| {
         if (!loops_mod.contains(loop, block_id)) continue;
         if (block_id >= blocks_by_id.len) return error.InvalidEdge;
@@ -466,7 +469,7 @@ fn performVersion(
             if (target_kind.get(value)) |kind| {
                 switch (kind) {
                     .load => {
-                        func.replaceAllUses(value, current);
+                        try uses.replace(func, value, current);
                         try removed.append(temp, value);
                     },
                     .store => {

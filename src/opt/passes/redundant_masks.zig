@@ -6,7 +6,7 @@ const demanded_bits = @import("../../analysis/demanded_bits.zig");
 
 const Value = ir.Value;
 const Function = ir.Function;
-const Replacements = std.AutoHashMapUnmanaged(*Value, *Value);
+const Replacements = ir.Forwarding;
 
 fn maskedOperand(func: *Function, value: *Value) ?*Value {
     if (value.op != .and_ or !value.ty.isInt() or value.ty.bits > 64) return null;
@@ -29,18 +29,6 @@ fn reextendedOperand(func: *Function, value: *Value) ?*Value {
     return source;
 }
 
-fn resolve(replacements: *const Replacements, value: *Value) *Value {
-    var current = value;
-    while (replacements.get(current)) |next| current = next;
-    return current;
-}
-
-fn resolveArgs(replacements: *const Replacements, args: []?*Value) void {
-    for (args) |*slot| {
-        if (slot.*) |value| slot.* = resolve(replacements, value);
-    }
-}
-
 fn undemandedMask(demanded: demanded_bits.DemandedBits, value: *Value) ?*Value {
     if (value.op != .and_ or !value.ty.isInt() or value.ty.bits > 64) return null;
     for (0..2) |side| {
@@ -52,20 +40,9 @@ fn undemandedMask(demanded: demanded_bits.DemandedBits, value: *Value) ?*Value {
 }
 
 fn apply(func: *Function, replacements: *const Replacements) bool {
-    if (replacements.count() == 0) return false;
+    if (replacements.count == 0) return false;
 
-    for (func.values.items) |value| {
-        for (value.operands) |*operand| {
-            operand.* = resolve(replacements, operand.*);
-        }
-        for (@constCast(value.frame_state)) |*operand| {
-            operand.* = resolve(replacements, operand.*);
-        }
-        var value_edges = value.edges();
-        while (value_edges.next()) |edge| {
-            resolveArgs(replacements, edge.args);
-        }
-    }
+    replacements.apply(func);
 
     for (func.blocks.items) |block| {
         var current = block.first;
@@ -78,7 +55,7 @@ fn apply(func: *Function, replacements: *const Replacements) bool {
     return true;
 }
 fn removeKnownZeroMasks(temp: std.mem.Allocator, func: *Function) !bool {
-    var replacements: Replacements = .empty;
+    var replacements: Replacements = .{};
     for (func.blocks.items) |block| {
         var current = block.first;
         while (current) |value| : (current = value.next) {
@@ -93,7 +70,7 @@ fn removeKnownZeroMasks(temp: std.mem.Allocator, func: *Function) !bool {
 
 fn removeUndemandedMasks(temp: std.mem.Allocator, func: *Function) !bool {
     const demanded = try demanded_bits.compute(temp, func);
-    var replacements: Replacements = .empty;
+    var replacements: Replacements = .{};
     for (func.blocks.items) |block| {
         var current = block.first;
         while (current) |value| : (current = value.next) {

@@ -12,24 +12,28 @@ const max_chunks: usize = max_bytes / 8 + 3;
 const Kind = enum { copy, set };
 
 // NOTE: needs unaligned access; all loads precede the first store, so overlapping operands work.
-pub fn expandMemoryCalls(func: *Function) error{OutOfMemory}!bool {
+pub fn expandMemoryCalls(temp: std.mem.Allocator, func: *Function) error{OutOfMemory}!bool {
     var changed = false;
+    var forwards: ir.Forwarding = .{};
+    defer forwards.deinit(temp);
     for (func.blocks.items) |block| {
         var cur = block.first;
         while (cur) |v| {
             cur = v.next;
-            const expanded = expandCall(func, block, v) catch |err| switch (err) {
+            forwards.resolveSlots(v.operands);
+            const expanded = expandCall(temp, func, &forwards, block, v) catch |err| switch (err) {
                 error.OutOfMemory => return error.OutOfMemory,
                 else => unreachable,
             };
             if (expanded) changed = true;
         }
     }
+    forwards.apply(func);
     if (changed) edit.compactValues(func);
     return changed;
 }
 
-fn expandCall(func: *Function, block: *Block, call: *Value) !bool {
+fn expandCall(temp: std.mem.Allocator, func: *Function, forwards: *ir.Forwarding, block: *Block, call: *Value) !bool {
     if (call.op != .call or call.extra != .call) return false;
     const info = call.extra.call;
     if (info.tail or !info.cc.isC() or call.secret or call.frame_state.len != 0) return false;
@@ -82,7 +86,7 @@ fn expandCall(func: *Function, block: *Block, call: *Value) !bool {
         offset += size;
     }
 
-    if (!call.ty.isVoid()) func.replaceAllUses(call, destination);
+    if (!call.ty.isVoid()) try forwards.put(temp, call, destination);
     edit.removeInstruction(block, call);
     return true;
 }

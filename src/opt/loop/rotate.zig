@@ -70,7 +70,11 @@ fn rotateOnce(temp: std.mem.Allocator, func: *Function) !bool {
         if (block.id < block_count) blocks_by_id[block.id] = block;
     }
 
-    for (loops.loops) |*loop| {
+    const escapes = try loops.escapes(temp, func);
+    defer temp.free(escapes);
+
+    for (loops.loops, escapes) |*loop, escape| {
+        if (escape.any()) continue;
         const matched = try matchRotation(temp, func, loop, &dom, blocks_by_id) orelse continue;
         try performRotation(temp, func, matched);
         try edit.rebuildPreds(func);
@@ -164,7 +168,6 @@ fn matchRotation(
         if (maybe == null) return null;
     }
 
-    if (unroll.hasOutsideUses(func, loop)) return null;
     if (containsSecret(header_term.operands[0], 0)) return null;
 
     var header_insts: std.ArrayList(*Value) = .empty;
@@ -301,9 +304,12 @@ fn performRotation(temp: std.mem.Allocator, func: *Function, matched: Match) !vo
         edit.unlinkInstruction(header, instruction);
         edit.insertBefore(body, body_first, instruction);
     }
-    for (header.params.items, 0..) |param, index| {
-        func.replaceAllUses(param, q_params[index]);
+    var forwards: ir.Forwarding = .{};
+    defer forwards.deinit(temp);
+    for (header.params.items, q_params) |param, replacement| {
+        try forwards.put(temp, param, replacement);
     }
+    forwards.apply(func);
 
     const guard = try func.createBlock(null);
     guard.name = try std.fmt.allocPrint(ctx_alloc, "{s}_{d}", .{ guard_prefix, guard.id });

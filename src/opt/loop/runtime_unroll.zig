@@ -6,6 +6,7 @@ const dominators = @import("../../analysis/dominators.zig");
 const edit = @import("../../ir/edit.zig");
 const unroll = @import("unroll.zig");
 const plan = @import("runtime_unroll_plan.zig");
+const block_merge = @import("block_merge.zig");
 
 const Value = ir.Value;
 const Block = ir.Block;
@@ -29,44 +30,122 @@ const short_distance: u64 = 32;
 pub fn runtimeUnrollLoops(temp: std.mem.Allocator, func: *Function) !bool {
     if (func.entry == null) return false;
 
-    var changed = false;
     var attempts: usize = 0;
-    while (attempts < max_unroll_attempts) : (attempts += 1) {
-        const did = try runtimeUnrollOnce(temp, func);
-        if (!did) break;
-        changed = true;
+    while (attempts < max_unroll_attempts) {
+        const unrolled = try unrollRound(temp, func, max_unroll_attempts - attempts);
+        if (unrolled == 0) break;
+        attempts += unrolled;
     }
-    return changed;
+    return attempts != 0;
 }
 
-fn runtimeUnrollOnce(temp: std.mem.Allocator, func: *Function) !bool {
+// NOTE: unrolled loops leave the analyses of the others valid, so their rewrites are applied once.
+const Round = struct {
+    blocks_by_id: []?*Block,
+    value_map: []?*Value,
+    main_clones: []?*Block,
+    remainder_clones: []?*Block,
+    replaced: ir.Forwarding = .{},
+    removed: std.DynamicBitSetUnmanaged,
+    merge_groups: std.ArrayList(u32) = .empty,
+    merging: bool = false,
+    unrolled: u32 = 0,
+
+    fn init(temp: std.mem.Allocator, func: *Function) !Round {
+        const block_count: usize = @intCast(func.next_block_id);
+        const round: Round = .{
+            .blocks_by_id = try temp.alloc(?*Block, block_count),
+            .value_map = try temp.alloc(?*Value, func.next_value_id),
+            .main_clones = try temp.alloc(?*Block, small_factor * block_count),
+            .remainder_clones = try temp.alloc(?*Block, block_count),
+            .removed = try .initEmpty(temp, block_count),
+        };
+
+        @memset(round.blocks_by_id, null);
+        for (func.blocks.items) |block| round.blocks_by_id[block.id] = block;
+        @memset(round.value_map, null);
+        @memset(round.main_clones, null);
+        @memset(round.remainder_clones, null);
+        return round;
+    }
+
+    fn clearValues(self: *Round, loop: *const Loop) void {
+        for (loop.blocks) |block_id| {
+            const block = self.blocks_by_id[block_id] orelse continue;
+            for (block.params.items) |param| self.value_map[param.id] = null;
+
+            var cur = block.first;
+            while (cur) |value| : (cur = value.next) self.value_map[value.id] = null;
+        }
+    }
+
+    fn finish(self: *Round, temp: std.mem.Allocator, func: *Function) !void {
+        self.replaced.apply(func);
+
+        var kept: usize = 0;
+        for (func.blocks.items) |block| {
+            if (block.id < self.blocks_by_id.len and self.removed.isSet(block.id)) {
+                detach(block);
+                continue;
+            }
+            func.blocks.items[kept] = block;
+            kept += 1;
+        }
+        func.blocks.shrinkRetainingCapacity(kept);
+        edit.compactValues(func);
+        try edit.rebuildPreds(func);
+
+        if (self.merging) {
+            const grouped = self.merge_groups.items.len;
+            try self.merge_groups.appendNTimes(temp, block_merge.no_group, func.next_block_id - grouped);
+            try block_merge.mergeGeneratedBlocks(temp, func, self.merge_groups.items);
+            edit.compactValues(func);
+            try edit.rebuildPreds(func);
+        }
+    }
+
+    fn mergeFrom(self: *Round, temp: std.mem.Allocator, func: *Function, first_block: u32) !void {
+        const grouped = self.merge_groups.items.len;
+        try self.merge_groups.appendNTimes(temp, block_merge.no_group, first_block - grouped);
+        try self.merge_groups.appendNTimes(temp, first_block, func.next_block_id - first_block);
+        self.merging = true;
+    }
+};
+
+fn detach(block: *Block) void {
+    var cur = block.first;
+    while (cur) |value| : (cur = value.next) value.block = null;
+    for (block.params.items) |param| param.block = null;
+    block.first = null;
+    block.last = null;
+}
+
+fn unrollRound(temp: std.mem.Allocator, func: *Function, limit: usize) !u32 {
     try edit.rebuildPreds(func);
 
     var loops = Loops.compute(temp, func) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
-        error.MissingEntry => return false,
+        error.MissingEntry => return 0,
     };
     defer loops.deinit();
-    if (loops.loops.len == 0) return false;
+    if (loops.loops.len == 0) return 0;
 
     var dom = Dominators.compute(temp, func) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
-        error.MissingEntry => return false,
+        error.MissingEntry => return 0,
     };
     defer dom.deinit();
 
-    const block_count: usize = @intCast(func.next_block_id);
-    const blocks_by_id = try temp.alloc(?*Block, block_count);
-    defer temp.free(blocks_by_id);
-    @memset(blocks_by_id, null);
-    for (func.blocks.items) |block| {
-        if (block.id < block_count) blocks_by_id[block.id] = block;
+    const escapes = try loops.escapes(temp, func);
+    var round = try Round.init(temp, func);
+    for (loops.loops, escapes) |*loop, escape| {
+        if (round.unrolled == limit) break;
+        if (escape.body) continue;
+        if (try tryRuntimeUnroll(temp, func, loop, &loops, &dom, &round)) round.unrolled += 1;
     }
 
-    for (loops.loops) |*loop| {
-        if (try tryRuntimeUnroll(temp, func, loop, &loops, &dom, blocks_by_id)) return true;
-    }
-    return false;
+    if (round.unrolled != 0) try round.finish(temp, func);
+    return round.unrolled;
 }
 
 fn lowBits(bytes: []const u8) u64 {
@@ -90,8 +169,9 @@ fn tryRuntimeUnroll(
     loop: *const Loop,
     loops: *const Loops,
     dom: *const Dominators,
-    blocks_by_id: []?*Block,
+    round: *Round,
 ) !bool {
+    const blocks_by_id = round.blocks_by_id;
     const canon = plan.analyzeCanonical(func, loop, loops, dom, blocks_by_id) orelse return false;
     const header = canon.header;
     if (isShort(canon)) return false;
@@ -102,6 +182,7 @@ fn tryRuntimeUnroll(
     const header_term = header.last orelse return false;
     const void_ty = header_term.ty;
 
+    const first_block = func.next_block_id;
     const main = try func.createBlock(null);
     main.name = try std.fmt.allocPrint(ctx_alloc, "{s}_main_{d}", .{ marker_prefix, main.id });
     for (header.params.items) |param| {
@@ -115,8 +196,7 @@ fn tryRuntimeUnroll(
     }
 
     const header_copies = try temp.alloc(*Block, factor);
-    const main_clones = try temp.alloc(?*Block, factor * block_count);
-    @memset(main_clones, null);
+    const main_clones = round.main_clones;
     for (0..factor) |k| {
         header_copies[k] = try func.createBlock(null);
         for (loop.blocks) |block_id| {
@@ -126,8 +206,7 @@ fn tryRuntimeUnroll(
         }
     }
 
-    const remainder_clones = try temp.alloc(?*Block, block_count);
-    @memset(remainder_clones, null);
+    const remainder_clones = round.remainder_clones;
     for (loop.blocks) |block_id| {
         const original = blocks_by_id[block_id] orelse return false;
         if (original == header) continue;
@@ -161,7 +240,7 @@ fn tryRuntimeUnroll(
         header_term.source_loc,
     );
 
-    const value_map = try temp.alloc(?*Value, old_value_count);
+    const value_map = round.value_map;
     const current_header = try temp.alloc(*Value, header.params.items.len);
     const next_header = try temp.alloc(*Value, header.params.items.len);
     for (main.params.items, 0..) |param, index| {
@@ -169,7 +248,7 @@ fn tryRuntimeUnroll(
     }
 
     for (0..factor) |k| {
-        @memset(value_map, null);
+        round.clearValues(loop);
         for (header.params.items, current_header) |param, mapped| {
             if (param.id >= value_map.len) return error.InvalidOperand;
             value_map[param.id] = mapped;
@@ -285,7 +364,7 @@ fn tryRuntimeUnroll(
         }
     }
 
-    @memset(value_map, null);
+    round.clearValues(loop);
     for (remainder.params.items, 0..) |param, index| {
         const original_param = header.params.items[index];
         if (original_param.id >= value_map.len) return error.InvalidOperand;
@@ -402,139 +481,41 @@ fn tryRuntimeUnroll(
         }
     }
 
-    replaceOutsideUses(func, loop, header, value_map, old_value_count);
+    try redirectUses(temp, round, header, old_value_count);
 
+    for (canon.exit_edge.block.preds.items) |*pred| {
+        if (pred.block == header) pred.block = remainder;
+    }
+    round.clearValues(loop);
     for (loop.blocks) |block_id| {
-        const old = blocks_by_id[block_id] orelse continue;
-        var cur = old.first;
-        while (cur) |value| : (cur = value.next) {
-            value.block = null;
-        }
-        for (old.params.items) |param| {
-            param.block = null;
-        }
-        old.first = null;
-        old.last = null;
-        unroll.removeBlockFromFunction(func, old);
+        round.removed.set(block_id);
+        remainder_clones[block_id] = null;
+        for (0..factor) |k| main_clones[k * block_count + block_id] = null;
     }
-    edit.compactValues(func);
-    try edit.rebuildPreds(func);
     if (canon.instruction_count <= merge_instruction_limit) {
-        try mergeGeneratedBlocks(func, block_count);
+        try round.mergeFrom(temp, func, first_block);
     }
-    edit.compactValues(func);
-    try edit.rebuildPreds(func);
     return true;
 }
 
-fn replaceOutsideUses(
-    func: *Function,
-    loop: *const Loop,
+fn redirectUses(
+    temp: std.mem.Allocator,
+    round: *Round,
     header: *Block,
-    value_map: []const ?*Value,
     old_value_count: usize,
-) void {
+) !void {
     var cur = header.first;
     while (cur) |value| : (cur = value.next) {
         if (value.isTerminator()) break;
-        const id: usize = @intCast(value.id);
-        if (id >= old_value_count) break;
-        const replacement = value_map[id] orelse continue;
-        replaceOutsideValue(func, loop, value, replacement);
+        if (value.id >= old_value_count) break;
+        const replacement = round.value_map[value.id] orelse continue;
+        try round.replaced.put(temp, value, replacement);
     }
     for (header.params.items) |param| {
-        const id: usize = @intCast(param.id);
-        if (id >= old_value_count) continue;
-        const replacement = value_map[id] orelse continue;
-        replaceOutsideValue(func, loop, param, replacement);
+        if (param.id >= old_value_count) continue;
+        const replacement = round.value_map[param.id] orelse continue;
+        try round.replaced.put(temp, param, replacement);
     }
-}
-
-fn replaceOutsideValue(func: *Function, loop: *const Loop, old: *Value, new: *Value) void {
-    if (old == new) return;
-    for (func.blocks.items) |block| {
-        if (loops_mod.contains(loop, block.id)) continue;
-        var cur = block.first;
-        while (cur) |value| : (cur = value.next) {
-            for (value.operands) |*operand| {
-                if (operand.* == old) operand.* = new;
-            }
-            const frame_state = @constCast(value.frame_state);
-            for (frame_state) |*operand| {
-                if (operand.* == old) operand.* = new;
-            }
-            var value_edges = value.edges();
-            while (value_edges.next()) |edge| {
-                replaceInEdgeArgs(edge.args, old, new);
-            }
-        }
-    }
-}
-
-fn replaceInEdgeArgs(args: []?*Value, old: *Value, new: *Value) void {
-    for (args) |*maybe_arg| {
-        const arg = maybe_arg.* orelse continue;
-        if (arg == old) maybe_arg.* = new;
-    }
-}
-
-pub fn mergeGeneratedBlocks(func: *Function, min_block_id: usize) !void {
-    var merged = true;
-    while (merged) {
-        merged = false;
-        var index: usize = 0;
-        while (index < func.blocks.items.len) {
-            const block = func.blocks.items[index];
-            if (block.id < min_block_id) {
-                index += 1;
-                continue;
-            }
-            if (try mergeSuccessor(func, block, min_block_id)) {
-                merged = true;
-                try edit.rebuildPreds(func);
-                index = 0;
-                continue;
-            }
-            index += 1;
-        }
-    }
-}
-
-fn mergeSuccessor(func: *Function, block: *Block, min_block_id: usize) !bool {
-    const term = block.last orelse return false;
-    if (term.op != .br) return false;
-    const edge = switch (term.extra) {
-        .br => |br_edge| br_edge,
-        else => return false,
-    };
-    const target = edge.block;
-    if (target == block or target.id < min_block_id) return false;
-    if (target.preds.items.len != 1) return false;
-    if (target.preds.items[0].block != block) return false;
-    if (target.params.items.len != edge.args.len) return false;
-
-    for (target.params.items, 0..) |param, param_index| {
-        const arg = edge.args[param_index] orelse return false;
-        func.replaceAllUses(param, arg);
-    }
-
-    edit.unlinkInstruction(block, term);
-    term.block = null;
-
-    var cur = target.first;
-    while (cur) |inst| {
-        const next = inst.next;
-        try func.appendInst(block, inst);
-        cur = next;
-    }
-    for (target.params.items) |param| {
-        param.block = null;
-        param.param_index = 0;
-    }
-    target.first = null;
-    target.last = null;
-    unroll.removeBlockFromFunction(func, target);
-    return true;
 }
 
 fn buildGuard(

@@ -37,40 +37,6 @@ pub const Canonical = struct {
     instruction_count: usize,
 };
 
-pub fn hasUnsupportedOutsideUses(func: *Function, loop: *const Loop, header: *Block) bool {
-    for (func.blocks.items) |block| {
-        if (loops_mod.contains(loop, block.id)) continue;
-        var cur = block.first;
-        while (cur) |value| : (cur = value.next) {
-            for (value.operands) |operand| {
-                if (isLoopNonHeaderValue(operand, loop, header)) return true;
-            }
-            for (value.frame_state) |operand| {
-                if (isLoopNonHeaderValue(operand, loop, header)) return true;
-            }
-            var value_edges = value.edges();
-            while (value_edges.next()) |edge| {
-                if (edgeUsesNonHeader(edge.*, loop, header)) return true;
-            }
-        }
-    }
-    return false;
-}
-
-fn edgeUsesNonHeader(edge: Edge, loop: *const Loop, header: *Block) bool {
-    for (edge.args) |maybe_arg| {
-        const arg = maybe_arg orelse continue;
-        if (isLoopNonHeaderValue(arg, loop, header)) return true;
-    }
-    return false;
-}
-
-fn isLoopNonHeaderValue(value: *const Value, loop: *const Loop, header: *Block) bool {
-    const block = value.block orelse return false;
-    if (!loops_mod.contains(loop, block.id)) return false;
-    return block != header;
-}
-
 pub fn analyzeCanonical(
     func: *Function,
     loop: *const Loop,
@@ -234,7 +200,6 @@ pub fn analyzeCanonical(
             if (unroll.isUnsupportedOp(value.op)) return null;
         }
     }
-    if (hasUnsupportedOutsideUses(func, loop, header)) return null;
 
     return .{
         .header = header,

@@ -82,8 +82,11 @@ fn versionOnce(temp: std.mem.Allocator, func: *Function) !bool {
         if (block.id < block_count) blocks_by_id[block.id] = block;
     }
 
-    for (loops.loops) |*loop| {
-        const matched = try matchLoop(temp, func, loop, &dom, blocks_by_id) orelse continue;
+    const escapes = try loops.escapes(temp, func);
+    defer temp.free(escapes);
+
+    for (loops.loops, escapes) |*loop, escape| {
+        const matched = try matchLoop(temp, func, loop, escape, &dom, blocks_by_id) orelse continue;
         defer temp.free(matched.checks);
         try performVersion(temp, func, loop, matched, blocks_by_id);
         try edit.rebuildPreds(func);
@@ -96,6 +99,7 @@ fn matchLoop(
     temp: std.mem.Allocator,
     func: *Function,
     loop: *const Loop,
+    escape: loops_mod.Escape,
     dom: *const Dominators,
     blocks_by_id: []?*Block,
 ) !?Match {
@@ -223,7 +227,7 @@ fn matchLoop(
     if (!matchesIncrement(back_iv, iv)) return null;
     if (back_iv.block == null or !loops_mod.contains(loop, back_iv.block.?.id)) return null;
 
-    if (!closable(func, loop, header, exit_edge.block)) return null;
+    if (!closable(escape, header, exit_edge.block)) return null;
 
     var checks: std.ArrayList(Check) = .empty;
     defer checks.deinit(temp);
@@ -285,29 +289,10 @@ fn matchesIncrement(next: *Value, iv: *Value) bool {
     return false;
 }
 
-fn closable(func: *Function, loop: *const Loop, header: *Block, exit: *Block) bool {
-    if (!unroll.hasOutsideUses(func, loop)) return true;
+fn closable(escape: loops_mod.Escape, header: *Block, exit: *Block) bool {
+    if (!escape.any()) return true;
     if (exit.preds.items.len != 1 or exit.preds.items[0].block != header) return false;
-    for (func.blocks.items) |block| {
-        if (loops_mod.contains(loop, block.id)) continue;
-        var cur = block.first;
-        while (cur) |value| : (cur = value.next) {
-            for (value.frame_state) |used| {
-                if (unroll.definedInLoop(used, loop)) return false;
-            }
-            for (value.operands) |used| {
-                if (unroll.definedInLoop(used, loop) and used.block != header) return false;
-            }
-            var edges = value.edges();
-            while (edges.next()) |edge| {
-                for (edge.args) |maybe| {
-                    const used = maybe orelse continue;
-                    if (unroll.definedInLoop(used, loop) and used.block != header) return false;
-                }
-            }
-        }
-    }
-    return true;
+    return !escape.frame_state and !escape.body;
 }
 
 fn exitParam(

@@ -26,7 +26,7 @@ const Pass = struct {
     func: *ir.Function,
     masks: std.AutoHashMapUnmanaged(*Value, []*Value) = .empty,
     wides: std.AutoHashMapUnmanaged(*Value, ?*Value) = .empty,
-    forwards: std.AutoHashMapUnmanaged(*Value, *Value) = .empty,
+    forwards: ir.Forwarding = .{},
     dead: std.AutoArrayHashMapUnmanaged(*Value, void) = .empty,
 
     fn rewrite(self: *Pass) Error!bool {
@@ -53,7 +53,7 @@ const Pass = struct {
             try self.dead.put(self.arena, value, {});
         }
 
-        self.func.replaceAllUsesMapped(&self.forwards);
+        self.forwards.apply(self.func);
         try self.rejectStrayMasks();
         for (self.dead.keys()) |value| edit.removeInstruction(value.block.?, value);
         edit.compactValues(self.func);
@@ -65,7 +65,7 @@ const Pass = struct {
     }
 
     fn lane(self: *Pass, cursor: *Cursor, vector_value: *Value, index: u32) Error!*Value {
-        const source = ir.resolve(&self.forwards, vector_value);
+        const source = self.forwards.resolve(vector_value);
         return cursor.emit(.extract, source.ty.elem.?, &.{source}, .{ .extract_index = index });
     }
 
@@ -75,7 +75,7 @@ const Pass = struct {
     }
 
     fn current(self: *Pass, value: *Value) *Value {
-        return ir.resolve(&self.forwards, value);
+        return self.forwards.resolve(value);
     }
 
     fn wideMask(self: *Pass, value: *Value) Error!?*Value {

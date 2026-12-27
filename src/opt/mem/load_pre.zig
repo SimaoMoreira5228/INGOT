@@ -137,6 +137,8 @@ pub fn hoistLoads(temp: std.mem.Allocator, func: *ir.Function) !bool {
     }
 
     var changed = false;
+    var uses = ir.UseIndex.init(temp);
+    defer uses.deinit();
 
     var paths = memory_ssa.Paths{ .gpa = temp };
     for (groups.values()) |group| {
@@ -153,7 +155,7 @@ pub fn hoistLoads(temp: std.mem.Allocator, func: *ir.Function) !bool {
                 target.access,
             );
             if (clobbered) continue;
-            func.replaceAllUses(target.value, source.value);
+            try uses.replace(func, target.value, source.value);
             try removed.append(temp, target.value);
             target.active = false;
             changed = true;
@@ -224,7 +226,7 @@ pub fn hoistLoads(temp: std.mem.Allocator, func: *ir.Function) !bool {
             if (index == chosen_idx) continue;
             const site = &sites.items[index];
             if (!site.active) continue;
-            func.replaceAllUses(site.value, chosen.value);
+            try uses.replace(func, site.value, chosen.value);
             try removed.append(temp, site.value);
             site.active = false;
         }

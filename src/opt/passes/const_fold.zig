@@ -6,7 +6,7 @@ const checked = @import("../../interp/checked.zig");
 
 const Type = types.Type;
 const Value = ir.Value;
-const Forwards = std.AutoHashMapUnmanaged(*Value, *Value);
+const Forwards = ir.Forwarding;
 
 const ScalarOp = enum {
     int_binary,
@@ -29,18 +29,18 @@ pub fn foldConstants(temp: std.mem.Allocator, func: *ir.Function) !bool {
     const results = try temp.alloc(?val.Result, func.next_value_id);
     for (results) |*slot| slot.* = null;
 
-    var forwards: Forwards = .empty;
+    var forwards: Forwards = .{};
     var changed = false;
     for (func.blocks.items) |block| {
         var cur = block.first;
         while (cur) |v| : (cur = v.next) {
             for (v.operands) |*operand| {
-                operand.* = ir.resolve(&forwards, operand.*);
+                operand.* = forwards.resolve(operand.*);
             }
             if (try foldValue(temp, func, v, results, &forwards)) changed = true;
         }
     }
-    if (forwards.count() != 0) func.replaceAllUsesMapped(&forwards);
+    forwards.apply(func);
     return changed;
 }
 
@@ -128,7 +128,7 @@ fn foldSelect(temp: std.mem.Allocator, forwards: *Forwards, v: *Value) !bool {
     if (bytes.len != 1) return false;
     const chosen = if ((bytes[0] & 1) != 0) v.operands[1] else v.operands[2];
     if (chosen == v) return false;
-    try forwards.put(temp, v, ir.resolve(forwards, chosen));
+    try forwards.put(temp, v, chosen);
     return true;
 }
 

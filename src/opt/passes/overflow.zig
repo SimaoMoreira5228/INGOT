@@ -20,15 +20,21 @@ const Overflow = struct {
 pub fn mergeOverflowChecks(temp: std.mem.Allocator, func: *Function) !bool {
     if (func.entry == null) return false;
 
+    var memo_arena = std.heap.ArenaAllocator.init(temp);
+    defer memo_arena.deinit();
+
     var changed = false;
+    var uses = ir.UseIndex.init(temp);
+    defer uses.deinit();
     for (func.blocks.items) |block| {
         var chains: std.ArrayList(Chain) = .empty;
         defer chains.deinit(temp);
 
-        try collectChains(temp, block, &chains);
+        _ = memo_arena.reset(.retain_capacity);
+        try collectChains(temp, memo_arena.allocator(), block, &chains);
         for (chains.items) |chain| {
             const owner = chain.ops[0].block orelse continue;
-            if (try rewriteChain(temp, func, owner, chain)) {
+            if (try rewriteChain(temp, func, &uses, owner, chain)) {
                 changed = true;
             }
         }
@@ -41,7 +47,13 @@ pub fn mergeOverflowChecks(temp: std.mem.Allocator, func: *Function) !bool {
     return changed;
 }
 
-fn collectChains(temp: std.mem.Allocator, block: *Block, chains: *std.ArrayList(Chain)) !void {
+fn collectChains(
+    temp: std.mem.Allocator,
+    memo_alloc: std.mem.Allocator,
+    block: *Block,
+    chains: *std.ArrayList(Chain),
+) !void {
+    var secrets: Secrets = .{ .alloc = memo_alloc };
     var active: std.ArrayList(*Value) = .empty;
     defer active.deinit(temp);
     var active_code: u16 = 0;
@@ -70,7 +82,7 @@ fn collectChains(temp: std.mem.Allocator, block: *Block, chains: *std.ArrayList(
             continue;
         }
 
-        if (!canSeparate(value)) {
+        if (active.items.len > 0 and !try canSeparate(&secrets, value)) {
             try finishChain(temp, chains, &active, active_code, active_loc);
         }
     }
@@ -120,24 +132,44 @@ fn eligibleTrap(value: *const Value) bool {
     return true;
 }
 
-fn canSeparate(value: *const Value) bool {
+fn canSeparate(secrets: *Secrets, value: *const Value) !bool {
     if (value.secret or value.frame_state.len != 0 or value.trap_code != 0) return false;
     if (!value.op.isPure()) return false;
-    if (containsSecret(value, 0)) return false;
+    if (try secrets.reaches(value)) return false;
     return switch (value.op) {
         .udiv, .sdiv, .urem, .srem, .fptosi, .fptoui => false,
         else => true,
     };
 }
 
-fn containsSecret(value: *const Value, depth: u32) bool {
-    if (depth > 32) return true;
-    if (value.secret) return true;
-    for (value.operands) |operand| {
-        if (containsSecret(operand, depth + 1)) return true;
+const max_depth: u32 = 32;
+
+const Secrets = struct {
+    alloc: std.mem.Allocator,
+    heights: std.AutoHashMapUnmanaged(*const Value, u32) = .empty,
+
+    const tainted = max_depth + 1;
+
+    fn reaches(self: *Secrets, value: *const Value) !bool {
+        return try self.height(value, 0) == tainted;
     }
-    return false;
-}
+
+    fn height(self: *Secrets, value: *const Value, depth: u32) !u32 {
+        if (value.secret) return tainted;
+        if (value.operands.len == 0) return 0;
+        if (self.heights.get(value)) |known| return known;
+        if (depth == max_depth) return tainted;
+
+        var found: u32 = 0;
+        for (value.operands) |operand| {
+            const below = try self.height(operand, depth + 1);
+            found = @max(found, @min(below + 1, tainted));
+            if (found == tainted) break;
+        }
+        if (found < tainted or depth == 0) try self.heights.put(self.alloc, value, found);
+        return found;
+    }
+};
 
 fn definitelyNonPoison(value: *const Value, depth: u32) bool {
     if (depth > 32) return false;
@@ -242,6 +274,7 @@ fn shiftNonPoison(value: *const Value, depth: u32) bool {
 fn rewriteChain(
     temp: std.mem.Allocator,
     func: *Function,
+    uses: *ir.UseIndex,
     block: *Block,
     chain: Chain,
 ) !bool {
@@ -270,7 +303,10 @@ fn rewriteChain(
         flag.source_loc = value.source_loc;
         edit.insertBefore(block, value, flag);
 
-        func.replaceAllUses(value, result);
+        try uses.add(ovf);
+        try uses.add(result);
+        try uses.add(flag);
+        try uses.replace(func, value, result);
         overflows[index] = .{ .flag = flag, .loc = value.source_loc };
         single_location = single_location and std.meta.eql(value.source_loc, chain.loc);
         edit.removeInstruction(block, value);
@@ -281,6 +317,7 @@ fn rewriteChain(
         const combined_value = try func.newValue(.or_, i1_ty, &.{ combined, overflow.flag }, .{}, .none);
         combined_value.source_loc = chain.loc;
         edit.insertBefore(block, anchor, combined_value);
+        try uses.add(combined_value);
         combined = combined_value;
     }
 
@@ -288,17 +325,19 @@ fn rewriteChain(
         const check = try newCheck(func, combined, chain.trap_code, chain.loc);
         edit.insertBefore(block, anchor, check.one);
         edit.insertBefore(block, anchor, check.check);
+        try uses.add(check.check);
         return true;
     }
 
     const rest = try splitBlockBefore(func, block, anchor);
-    const cold = try splitOffReports(func, overflows, chain.trap_code);
+    const cold = try splitOffReports(func, uses, overflows, chain.trap_code);
     const branch = try func.newValue(.brif, void_ty, &.{combined}, .{}, .{ .brif = .{
         .then_edge = .{ .block = cold },
         .else_edge = .{ .block = rest },
     } });
     branch.source_loc = chain.loc;
     try func.appendInst(block, branch);
+    try uses.add(branch);
     return true;
 }
 
@@ -322,13 +361,14 @@ fn newCheck(func: *Function, flag: *Value, trap_code: u16, loc: ?ir.SourceLoc) !
     return .{ .one = one, .check = check };
 }
 
-fn splitOffReports(func: *Function, overflows: []const Overflow, trap_code: u16) !*Block {
+fn splitOffReports(func: *Function, uses: *ir.UseIndex, overflows: []const Overflow, trap_code: u16) !*Block {
     const void_ty = func.module.ctx.typeVoid() catch return error.OutOfMemory;
     const cold = try func.createBlock(null);
     for (overflows) |overflow| {
         const check = try newCheck(func, overflow.flag, trap_code, overflow.loc);
         try func.appendInst(cold, check.one);
         try func.appendInst(cold, check.check);
+        try uses.add(check.check);
     }
 
     const end = try func.newValue(.unreachable_, void_ty, &.{}, .{}, .none);
