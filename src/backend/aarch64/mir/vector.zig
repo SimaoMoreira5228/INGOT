@@ -286,7 +286,7 @@ fn emitStore(ctx: anytype, inst: mir.Inst) !void {
 
 pub fn emitInst(ctx: anytype, inst: mir.Inst) !void {
     switch (inst.op) {
-        .mov, .freeze => {
+        .mov, .freeze, .bitcast => {
             const dst = inst.dst orelse return error.MissingSlot;
             try write(ctx, dst, try read(ctx, inst.operands[0], 0));
         },

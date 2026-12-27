@@ -458,8 +458,11 @@ fn verifyValue(func: *Function, v: *Value) Error!void {
         .bitcast => {
             try expectOperands(v, 1);
             if (v.ty.isTuple() or v.operands[0].ty.isTuple()) return error.TypeMismatch;
-            if (v.ty.isVector() or v.operands[0].ty.isVector()) return error.InvalidVector;
-            if (v.operands[0].ty.totalBits() != v.ty.totalBits()) return error.TypeMismatch;
+            // NOTE: a vector casts only to a vector of its size, which keeps the bytes.
+            const from = v.operands[0].ty;
+            if (v.ty.isVector() != from.isVector()) return error.InvalidVector;
+            if (v.ty.isVector() and (v.ty.scalable or from.scalable)) return error.InvalidVector;
+            if (from.totalBits() != v.ty.totalBits()) return error.TypeMismatch;
         },
         .sitofp, .uitofp => {
             try expectOperands(v, 1);

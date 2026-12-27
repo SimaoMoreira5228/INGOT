@@ -206,12 +206,63 @@ const Optimizer = struct {
         }
 
         self.markObserved(key);
+        if (try self.splatFromLanes(load)) return;
         try self.table.put(key, .{
             .kind = .load,
             .value = load,
             .store = null,
             .exposed = false,
         });
+    }
+
+    // NOTE: a vector filled lane by lane with one scalar is that scalar splat. The search goes back
+    // through the stores to the same object and gives up at anything else that may write.
+    fn splatFromLanes(self: *Optimizer, load: *Value) !bool {
+        if (!load.ty.isVector() or load.ty.scalable or load.secret or load.frame_state.len != 0) return false;
+        const lane_ty = load.ty.elem.?;
+        const lane_size = memory_ssa.storageSize(lane_ty) orelse return false;
+        const size = memory_ssa.storageSize(load.ty) orelse return false;
+        const lanes = load.ty.lanes;
+        if (lanes > 64 or @as(u64, lane_size) * lanes != size) return false;
+        const location = memory_ssa.resolvePointer(load.operands[0]);
+        const base = location.offset orelse return false;
+        if (!isKnownRoot(location.root)) return false;
+
+        var missing: u64 = @as(u64, std.math.maxInt(u64)) >> @intCast(64 - lanes);
+        var common: ?*Value = null;
+        var cur = load.prev;
+        while (missing != 0) : (cur = cur.?.prev) {
+            const value = cur orelse return false;
+            switch (value.op) {
+                .store => {},
+                .load => if (memory_ssa.isVolatile(value)) return false else continue,
+                else => if (value.op.isPure() or value.op == .alloca) continue else return false,
+            }
+            if (memory_ssa.isVolatile(value) or value.operands.len != 2) return false;
+            const target = memory_ssa.resolvePointer(value.operands[0]);
+            const offset = target.offset orelse return false;
+            if (!sameRoot(location.root, target.root)) return false;
+            const stored = value.operands[1];
+            const stored_size = memory_ssa.storageSize(stored.ty) orelse return false;
+            for (0..lanes) |lane| {
+                const bit = @as(u64, 1) << @intCast(lane);
+                const at = base + @as(i128, lane) * lane_size;
+                if (missing & bit == 0 or !rangesOverlap(at, lane_size, offset, stored_size)) continue;
+                if (at != offset or stored_size != lane_size or !stored.ty.eql(lane_ty)) return false;
+                if (value.secret or stored.secret or value.frame_state.len != 0) return false;
+                if (common != null and common.? != stored) return false;
+                common = stored;
+                missing &= ~bit;
+            }
+        }
+
+        const splat = try self.func.newValue(.splat, load.ty, &.{common.?}, .{}, .none);
+        splat.source_loc = load.source_loc;
+        edit.insertBefore(load.block.?, load, splat);
+        self.func.replaceAllUses(load, splat);
+        try self.removed_values.append(self.temp, load);
+        self.changed = true;
+        return true;
     }
 
     fn processStore(self: *Optimizer, store_inst: *Value) !void {

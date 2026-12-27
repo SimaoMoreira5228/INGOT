@@ -322,7 +322,7 @@ fn evalScalarOp(alloc: std.mem.Allocator, results: []?Result, v: *ir.Value) Erro
             break :blk try val.evalIntConv(results, v);
         },
         .bitcast => blk: {
-            if (v.ty.isVector() or v.operands[0].ty.isVector()) return error.UnsupportedType;
+            if (v.ty.isVector()) break :blk try vector_mod.bitcast(alloc, results, v);
             if (v.ty.totalBits() > 128 or v.operands[0].ty.totalBits() > 128) {
                 break :blk try wide_mod.evalBitcast(alloc, results, v);
             }

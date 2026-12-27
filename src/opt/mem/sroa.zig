@@ -29,7 +29,7 @@ const Address = struct {
 
 // NOTE: scalar replacement of aggregates. An `alloca` that is only read and written at constant
 // offsets, in pieces that do not partly overlap, becomes one `alloca` for each piece, which mem2reg
-// can then promote.
+// can then promote. One that is only written goes away with its stores.
 pub fn splitAggregates(temp: Allocator, func: *Function) !bool {
     const entry = func.entry orelse return false;
     if (func.gc_strategy != null) return false;
@@ -90,6 +90,8 @@ fn splitOne(
     var accesses: std.ArrayList(Access) = .empty;
     var slots: std.ArrayList(Slot) = .empty;
     try addresses.append(temp, .{ .value = alloca, .offset = 0 });
+    var read = false;
+    var splittable = true;
 
     var index: usize = 0;
     while (index < addresses.items.len) : (index += 1) {
@@ -115,15 +117,28 @@ fn splitOne(
                     };
                     if (memory.volatile_ or user.flags.volatile_) return false;
                     const ty = if (user.op == .load) user.ty else user.operands[1].ty;
-                    if (!mem2reg.isRegisterType(ty)) return false;
-                    const slot = try place(temp, &slots, address.offset, ty, size) orelse return false;
-                    slot.alignment = @max(slot.alignment, memory.alignment);
+                    if (user.op == .load) read = true;
+                    // NOTE: an access outside the object is left for the program to fault on.
+                    if (address.offset + ty.sizeBytes() > size) return false;
+                    if (!mem2reg.isRegisterType(ty)) {
+                        splittable = false;
+                    } else if (try place(temp, &slots, address.offset, ty, size)) |slot| {
+                        slot.alignment = @max(slot.alignment, memory.alignment);
+                    } else {
+                        splittable = false;
+                    }
                     try accesses.append(temp, .{ .inst = user, .offset = address.offset });
                 },
                 else => return false,
             }
         }
     }
+    if (!read) {
+        for (accesses.items) |access| edit.removeInstruction(access.inst.block.?, access.inst);
+        removeAddresses(addresses.items);
+        return true;
+    }
+    if (!splittable) return false;
     // NOTE: a single piece that is the whole object is already what mem2reg handles.
     if (addresses.items.len == 1 and slots.items.len < 2) return false;
 
@@ -141,13 +156,18 @@ fn splitOne(
         }
         access.inst.operands[0] = slot.address.?;
     }
-    var last = addresses.items.len;
+    removeAddresses(addresses.items);
+    return true;
+}
+
+// NOTE: last first, so that every address goes before the one it was derived from.
+fn removeAddresses(addresses: []const Address) void {
+    var last = addresses.len;
     while (last > 0) {
         last -= 1;
-        const dead = addresses.items[last].value;
+        const dead = addresses[last].value;
         edit.removeInstruction(dead.block.?, dead);
     }
-    return true;
 }
 
 fn find(slots: []Slot, offset: u64) ?*Slot {

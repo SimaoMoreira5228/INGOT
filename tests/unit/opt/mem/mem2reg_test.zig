@@ -495,12 +495,13 @@ test "mem2reg leaves escaping volatile and incompatible allocas untouched" {
         "dynamic_count",
         "too_small",
         "mixed_access",
-        "misaligned",
     };
     for (untouched) |name| {
         const func = opt.findFunction(name).?;
         try std.testing.expectEqual(@as(usize, 1), countOp(func, .alloca));
     }
+    // NOTE: forwarding leaves this one only written, so it goes with its store.
+    try std.testing.expectEqual(@as(usize, 0), countOp(opt.findFunction("misaligned").?, .alloca));
     // NOTE: an address at a constant offset is split off and promoted.
     try std.testing.expectEqual(@as(usize, 0), countOp(opt.findFunction("escape_ptradd").?, .alloca));
 
@@ -708,6 +709,21 @@ test "optimized mem2reg modules round-trip through text and binary" {
     try std.testing.expectEqualStrings(printed, decoded_text);
 }
 
+const lanes_source =
+    \\func @lanes(%out: ptr, %x: i64) -> void {
+    \\entry:
+    \\  %slot = alloca.v2xi64, align 16
+    \\  %eight = const.i64 8
+    \\  %high = ptradd %slot, %eight
+    \\  store.i64 %slot, %x, align 8
+    \\  store.i64 %high, %x, align 8
+    \\  %v = load.v2xi64 %slot, align 16
+    \\  %c = bitcast.v4xi32 %v
+    \\  store.v4xi32 %out, %c, align 1
+    \\  ret
+    \\}
+;
+
 const vector_source =
     \\func @pick(%out: ptr, %in: ptr, %flag: i64) -> void {
     \\entry:
@@ -725,6 +741,17 @@ const vector_source =
     \\  ret
     \\}
 ;
+
+test "a vector filled with one scalar becomes a splat and its array goes away" {
+    var ctx = try ir.Context.init(alloc);
+    defer ctx.deinit();
+    const module = try parseModule(&ctx, lanes_source);
+    try optimizeChecked(module);
+    const func = module.findFunction("lanes").?;
+    try std.testing.expectEqual(@as(usize, 0), countOp(func, .alloca));
+    try std.testing.expectEqual(@as(usize, 0), countOp(func, .load));
+    try std.testing.expectEqual(@as(usize, 1), countOp(func, .splat));
+}
 
 test "mem2reg promotes a vector local across a branch" {
     var ctx = try ir.Context.init(alloc);

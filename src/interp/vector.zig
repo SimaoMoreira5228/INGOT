@@ -29,6 +29,29 @@ pub fn splat(alloc: std.mem.Allocator, results: []?Result, v: *ir.Value) Error!R
     return Result.fromVector(v.ty, out);
 }
 
+// NOTE: the lanes lie in memory order, least significant first, and are cut again at the new width.
+pub fn bitcast(alloc: std.mem.Allocator, results: []?Result, v: *ir.Value) Error!Result {
+    const elem_ty = try fixedVectorType(v.ty);
+    const source = try value.getResult(results, v.operands[0]);
+    if (!source.ty.isVector() or source.ty.scalable) return error.TypeMismatch;
+    if (source.poison) return value.poisonResult(v.ty);
+    const from_bits: u32 = source.ty.elem.?.sizeBytes() * 8;
+    const to_bits: u32 = elem_ty.sizeBytes() * 8;
+    const total: u32 = from_bits * source.ty.lanes;
+    if (total != to_bits * v.ty.lanes or total > 128 or from_bits == 0) return error.UnsupportedType;
+
+    var whole: u128 = 0;
+    for (source.elements, 0..) |lane, i| {
+        if (lane.poison) return value.poisonResult(v.ty);
+        whole |= value.maskToBits(lane.bits, from_bits) << @intCast(i * from_bits);
+    }
+    const out = try alloc.alloc(Result, v.ty.lanes);
+    for (out, 0..) |*lane, i| {
+        lane.* = value.makeResult(elem_ty, whole >> @intCast(i * to_bits), false);
+    }
+    return Result.fromVector(v.ty, out);
+}
+
 pub fn extract(results: []?Result, v: *ir.Value) Error!Result {
     const source = try value.getResult(results, v.operands[0]);
     if (!source.ty.isVector()) return error.TypeMismatch;

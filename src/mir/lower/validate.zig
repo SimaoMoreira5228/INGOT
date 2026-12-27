@@ -225,6 +225,12 @@ pub fn valueSupported(v: *const Value, config: *const LowerConfig) bool {
         },
         .bitcast => {
             if (v.operands.len != 1) return false;
+            if (v.ty.isVector()) {
+                const from = v.operands[0].ty;
+                if (!from.isVector() or from.totalBits() != v.ty.totalBits()) return false;
+                // NOTE: the element type of either side may be one the unit has no arithmetic for.
+                return vectorOpSupported(.bitcast, v.ty, config) and vectorOpSupported(.bitcast, from, config);
+            }
             if (!scalarTypeSupported(v.ty, config) or !scalarTypeSupported(v.operands[0].ty, config)) return false;
             const bits = v.ty.totalBits();
             if (bits == 0 or bits > 64) return false;
