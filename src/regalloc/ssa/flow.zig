@@ -126,7 +126,7 @@ fn instUsesVreg(inst: *const mir.Inst, vreg: mir.VReg) bool {
 
 pub fn aliasSafe(inst: *const mir.Inst, vreg: mir.VReg) bool {
     if (!instUsesVreg(inst, vreg)) return true;
-    if (inst.ty.isVector()) {
+    if (inst.ty.isWide()) {
         return switch (inst.op) {
             .mov, .freeze => inst.operands.len == 1 and inst.operands[0] == vreg,
             else => false,

@@ -3,7 +3,7 @@ const ir = @import("../mod.zig");
 const types = @import("../types.zig");
 
 pub const magic = [_]u8{ 'I', 'G', 'B', 0 };
-pub const version: u32 = 28;
+pub const version: u32 = 29;
 pub const max_type_depth: usize = 64;
 pub const max_tuple_elems: u32 = 1024;
 
@@ -216,7 +216,7 @@ pub fn readType(reader: *Reader, ctx: *ir.Context, depth: usize) !*const types.T
     if (depth > max_type_depth) return error.TypeTooDeep;
 
     const kind_tag = try reader.readU8();
-    if (kind_tag > @backingInt(types.Type.Kind.tuple)) return error.InvalidTypeTag;
+    if (kind_tag > @backingInt(types.Type.Kind.x87)) return error.InvalidTypeTag;
     const kind: types.Type.Kind = @fromBackingInt(@intCast(kind_tag));
     const bits = try reader.readU16();
     const lanes = try reader.readU32();
@@ -233,10 +233,15 @@ pub fn readType(reader: *Reader, ctx: *ir.Context, depth: usize) !*const types.T
             if (bits != 16) return error.InvalidType;
         },
         .ptr, .ref => {},
+        .x87 => {
+            if (bits != 80) return error.InvalidType;
+        },
         .vector => {
             if (lanes == 0) return error.InvalidType;
             const element = try readType(reader, ctx, depth + 1);
-            if (element.kind == .void or element.kind == .vector or element.kind == .tuple) return error.InvalidType;
+            if (element.kind == .void or element.kind == .vector or element.kind == .tuple or element.kind == .x87) {
+                return error.InvalidType;
+            }
             elem = element;
         },
         .tuple => {

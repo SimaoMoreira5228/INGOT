@@ -48,10 +48,10 @@ pub fn layoutFrameWithCanary(
     const alloca_disp = try arena.alloc(i32, vcount);
     @memset(alloca_disp, no_disp);
 
-    var has_vector = false;
+    var has_wide = false;
     for (func.vregs) |info| {
-        if (info.ty.isVector()) {
-            has_vector = true;
+        if (info.ty.isWide()) {
+            has_wide = true;
             break;
         }
     }
@@ -64,9 +64,9 @@ pub fn layoutFrameWithCanary(
             else => continue,
         }
         if (vreg < alloc.representative.len and alloc.representative[vreg] != vreg) continue;
-        const vector_slot = info.ty.isVector();
-        const slot_alignment: u64 = if (vector_slot) 16 else config.word_size;
-        const slot_size: u64 = if (vector_slot) 16 else config.word_size;
+        const wide_slot = info.ty.isWide();
+        const slot_alignment: u64 = if (wide_slot) 16 else config.word_size;
+        const slot_size: u64 = if (wide_slot) 16 else config.word_size;
         cursor = alignUp(cursor, slot_alignment);
         value_disp[vreg] = @intCast(cursor);
         cursor += slot_size;
@@ -84,8 +84,8 @@ pub fn layoutFrameWithCanary(
     const needs_temp = try edges.anyEdgeNeedsTemp(arena, func, alloc, value_disp);
     const temp_len: usize = if (needs_temp) max_params else 0;
     const temp_disp = try arena.alloc(i32, temp_len);
-    const temp_alignment: u64 = if (has_vector) 16 else config.word_size;
-    const temp_size: u64 = if (has_vector) 16 else config.word_size;
+    const temp_alignment: u64 = if (has_wide) 16 else config.word_size;
+    const temp_size: u64 = if (has_wide) 16 else config.word_size;
     for (temp_disp) |*disp| {
         cursor = alignUp(cursor, temp_alignment);
         disp.* = @intCast(cursor);
@@ -94,7 +94,7 @@ pub fn layoutFrameWithCanary(
     }
 
     var scratch_disp: i32 = no_disp;
-    if (has_vector) {
+    if (has_wide) {
         cursor = alignUp(cursor, 16);
         if (cursor + 48 > target.max_frame_size) return error.OutputTooLarge;
         scratch_disp = @intCast(cursor);
@@ -102,7 +102,7 @@ pub fn layoutFrameWithCanary(
     }
 
     var has_call = false;
-    var max_align: u64 = if (has_vector) 16 else config.word_size;
+    var max_align: u64 = if (has_wide) 16 else config.word_size;
     for (func.blocks) |block| {
         for (block.insts) |inst| {
             if (inst.op.isCallLike() or inst.op.movesStack()) has_call = true;

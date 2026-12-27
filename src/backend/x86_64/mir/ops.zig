@@ -6,6 +6,7 @@ const mir_memory = @import("memory.zig");
 const inline_asm = @import("inline_asm.zig");
 const mir_call = @import("call.zig");
 const mir_float = @import("float.zig");
+const mir_x87 = @import("x87.zig");
 const mir_isel = @import("isel.zig");
 const mir_vector = @import("vector.zig");
 const mir_gc = @import("gc.zig");
@@ -157,7 +158,7 @@ pub fn emitInst(ctx: anytype, inst: mir.Inst) !void {
     switch (inst.op) {
         .mov, .freeze => {
             if (try alreadyThere(ctx, inst)) return;
-            if (inst.ty.isVector()) {
+            if (inst.ty.isWide()) {
                 try mir_vector.emitMove(ctx, inst);
             } else {
                 try emitMove(ctx, inst);
@@ -193,13 +194,17 @@ pub fn emitInst(ctx: anytype, inst: mir.Inst) !void {
             }
         },
         .fadd, .fsub, .fmul, .fdiv => {
-            if (inst.ty.isVector()) {
+            if (inst.ty.isX87()) {
+                try mir_x87.emitBinary(ctx, inst);
+            } else if (inst.ty.isVector()) {
                 try mir_vector.emitFloatBinary(ctx, inst);
             } else {
                 try mir_float.emitFloatBinary(ctx, inst);
             }
         },
-        .fneg, .fabs => {
+        .fneg, .fabs => if (inst.ty.isX87()) {
+            try mir_x87.emitUnary(ctx, inst);
+        } else {
             if (inst.ty.isVector()) {
                 try mir_vector.emitFloatUnary(ctx, inst);
             } else {
@@ -223,10 +228,28 @@ pub fn emitInst(ctx: anytype, inst: mir.Inst) !void {
                 try emitBitcast(ctx, inst);
             }
         },
-        .sitofp, .uitofp => try mir_float.emitIntToFloat(ctx, inst),
-        .fptosi, .fptoui => try mir_float.emitFloatToInt(ctx, inst),
-        .fpext, .fptrunc => try mir_float.emitFloatCast(ctx, inst),
-        .select => try emitSelect(ctx, inst),
+        .sitofp, .uitofp => if (inst.ty.isX87()) {
+            try mir_x87.emitFromInt(ctx, inst);
+        } else {
+            try mir_float.emitIntToFloat(ctx, inst);
+        },
+        .fptosi, .fptoui => if (ctx.func.vregs[inst.operands[0]].ty.isX87()) {
+            try mir_x87.emitToInt(ctx, inst);
+        } else {
+            try mir_float.emitFloatToInt(ctx, inst);
+        },
+        .fpext, .fptrunc => if (inst.ty.isX87()) {
+            try mir_x87.emitExtend(ctx, inst);
+        } else if (ctx.func.vregs[inst.operands[0]].ty.isX87()) {
+            try mir_x87.emitTruncate(ctx, inst);
+        } else {
+            try mir_float.emitFloatCast(ctx, inst);
+        },
+        .select => if (inst.ty.isX87()) {
+            try mir_x87.emitSelect(ctx, inst);
+        } else {
+            try emitSelect(ctx, inst);
+        },
         .ptradd, .ref_derive => try emitPtrAdd(ctx, inst),
         .alloca => try mir_memory.emitAlloca(ctx, inst),
         .alloca_dynamic => try mir_memory.emitDynamicAlloca(ctx, inst),

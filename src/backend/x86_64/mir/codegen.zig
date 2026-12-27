@@ -464,7 +464,7 @@ pub const Emitter = struct {
             if (arg >= func.vregs.len) return null;
             const ty = func.vregs[arg].ty;
             switch (ty.kind) {
-                .float, .vector => {},
+                .float, .vector, .x87 => {},
                 .int, .ptr, .ref => {
                     if (arg == vreg) return int_index;
                     int_index += 1;
@@ -517,7 +517,7 @@ pub const Emitter = struct {
         const dst = inst.dst orelse return false;
         if (dst >= self.use_counts.len or self.use_counts[dst] != 1) return false;
         if (dst >= self.func.vregs.len) return false;
-        if (self.func.vregs[dst].ty.isFloat() or self.func.vregs[dst].ty.isVector()) return false;
+        if (self.func.vregs[dst].ty.isFloat() or self.func.vregs[dst].ty.isWide()) return false;
         if (next.arg_places.len != 0) return false;
         const int_index = callArgIntIndex(self.func, next, dst) orelse return false;
         if (int_index >= 2) return false;

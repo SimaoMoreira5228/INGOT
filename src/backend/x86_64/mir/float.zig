@@ -2,6 +2,7 @@ const std = @import("std");
 const mir = @import("../../../mir/mod.zig");
 const encode = @import("x86_64_gen");
 const mir_isel = @import("isel.zig");
+const mir_x87 = @import("x87.zig");
 
 fn floatBinaryId(op: mir.Op, bits: u16) !encode.InstId {
     const expected: []const encode.InstId = switch (op) {
@@ -92,22 +93,13 @@ pub fn emitFloatUnary(ctx: anytype, inst: mir.Inst) !void {
     try ctx.storeRaw(dst, .rax);
 }
 
-pub fn emitFcmp(ctx: anytype, inst: mir.Inst) !void {
-    const dst = inst.dst orelse return error.MissingSlot;
-    const pred = switch (inst.extra) {
-        .cmp => |p| p,
-        else => return error.Unsupported,
-    };
-    const lhs = inst.operands[0];
-    const rhs = inst.operands[1];
-    const is_f32 = ctx.func.vregs[lhs].ty.bits == 32;
-    const bits = ctx.func.vregs[lhs].ty.bits;
-    const expected: []const encode.InstId = if (is_f32) &.{.UCOMISSrr} else &.{.UCOMISDrr};
-    const cmp_id = try mir_isel.requireFcmp(bits, pred, expected);
-    _ = try mir_isel.requireInst(.SETccReg);
-    _ = try mir_isel.requireCast(.zext, 8, 32, &.{.MOVZX32r8});
-    _ = try mir_isel.requirePattern(.and_, 64, null, &.{.AND64rr});
-    _ = try mir_isel.requirePattern(.or_, 64, null, &.{.OR64rr});
+// NOTE: sets the flags as `ucomiss` and `ucomisd` do.
+fn emitFlags(ctx: anytype, lhs: mir.VReg, rhs: mir.VReg, pred: mir.CmpPred) !void {
+    const ty = ctx.func.vregs[lhs].ty;
+    if (ty.isX87()) return mir_x87.emitCompare(ctx, lhs, rhs);
+
+    const expected: []const encode.InstId = if (ty.bits == 32) &.{.UCOMISSrr} else &.{.UCOMISDrr};
+    const cmp_id = try mir_isel.requireFcmp(ty.bits, pred, expected);
     try ctx.loadFloat(lhs, 0);
     try ctx.loadFloat(rhs, 1);
     switch (cmp_id) {
@@ -115,6 +107,19 @@ pub fn emitFcmp(ctx: anytype, inst: mir.Inst) !void {
         .UCOMISDrr => try encode.encode_UCOMISDrr(ctx.enc, 0, 1),
         else => return error.Unsupported,
     }
+}
+
+pub fn emitFcmp(ctx: anytype, inst: mir.Inst) !void {
+    const dst = inst.dst orelse return error.MissingSlot;
+    const pred = switch (inst.extra) {
+        .cmp => |p| p,
+        else => return error.Unsupported,
+    };
+    _ = try mir_isel.requireInst(.SETccReg);
+    _ = try mir_isel.requireCast(.zext, 8, 32, &.{.MOVZX32r8});
+    _ = try mir_isel.requirePattern(.and_, 64, null, &.{.AND64rr});
+    _ = try mir_isel.requirePattern(.or_, 64, null, &.{.OR64rr});
+    try emitFlags(ctx, inst.operands[0], inst.operands[1], pred);
 
     const dst_gpr = try ctx.gprLocation(dst);
     const out_reg: encode.Reg = dst_gpr orelse .rax;

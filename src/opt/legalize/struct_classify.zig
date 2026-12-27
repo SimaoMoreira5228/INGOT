@@ -49,23 +49,66 @@ pub fn wordPart(layout: *const Layout, word: u32) Part {
     return .{ .offset = offset, .bytes = @min(8, layout.size - offset), .is_float = false };
 }
 
-pub fn systemVParts(layout: *const Layout) ?Parts {
+// NOTE: the psABI classes of one eightbyte. `x87up` is the upper half of an `x87` value.
+const Class = enum {
+    none,
+    integer,
+    sse,
+    x87,
+    x87up,
+    memory,
+};
+
+fn merge(a: Class, b: Class) Class {
+    if (a == b or b == .none) return a;
+    if (a == .none) return b;
+    if (a == .memory or b == .memory) return .memory;
+    if (a == .integer or b == .integer) return .integer;
+    if (a == .x87 or a == .x87up or b == .x87 or b == .x87up) return .memory;
+    return .sse;
+}
+
+// NOTE: null means the whole struct goes to memory.
+fn systemVClasses(layout: *const Layout) ?[2]Class {
     if (layout.size > 16) return null;
 
-    var used = [2]bool{ false, false };
-    var integer = [2]bool{ false, false };
+    var classes = [2]Class{ .none, .none };
     for (layout.fields) |field| {
         if (field.offset % fieldWidth(field.ty) != 0) return null;
         const word = field.offset / 8;
-        used[word] = true;
-        if (!field.ty.isFloat()) integer[word] = true;
+        if (field.ty.isX87()) {
+            classes[word] = merge(classes[word], .x87);
+            classes[word + 1] = merge(classes[word + 1], .x87up);
+            continue;
+        }
+        classes[word] = merge(classes[word], if (field.ty.isFloat()) .sse else .integer);
     }
 
+    for (classes) |class| {
+        if (class == .memory) return null;
+    }
+    if (classes[1] == .x87up and classes[0] != .x87) return null;
+    if (classes[0] == .x87 and classes[1] != .x87up) return null;
+    return classes;
+}
+
+// NOTE: a struct that is one `x87` value is passed in memory but returned in `st0`.
+pub fn returnsInX87(arch: ir.TargetArch, layout: *const Layout) bool {
+    if (arch != .x86_64) return false;
+    const classes = systemVClasses(layout) orelse return false;
+    return classes[0] == .x87;
+}
+
+// NOTE: null also for an `x87` struct, which takes no argument registers.
+pub fn systemVParts(layout: *const Layout) ?Parts {
+    const classes = systemVClasses(layout) orelse return null;
+    if (classes[0] == .x87) return null;
+
     var parts = Parts{};
-    for (used, integer, 0..) |present, is_integer, word| {
-        if (!present) continue;
+    for (classes, 0..) |class, word| {
+        if (class == .none) continue;
         var part = wordPart(layout, @intCast(word));
-        part.is_float = !is_integer;
+        part.is_float = class == .sse;
         if (part.is_float and part.bytes != 4 and part.bytes != 8) return null;
         parts.append(part);
     }
@@ -124,6 +167,11 @@ pub const Registers = struct {
     }
 
     pub fn scalar(self: *Registers, ty: *const Type) ir.ArgPlace {
+        // NOTE: always on the stack, in two slots aligned to 16 bytes.
+        if (ty.isX87()) {
+            self.stack = std.mem.alignForward(usize, self.stack, 2) + 2;
+            return .stack;
+        }
         if (ty.isFloat() and self.floats < float_registers) {
             self.floats += 1;
             return .assigned;

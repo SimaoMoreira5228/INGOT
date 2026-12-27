@@ -6,6 +6,7 @@ const mir_config = @import("config.zig");
 const custom_calls = @import("../custom_calls.zig");
 const mir_isel = @import("isel.zig");
 const frame_emit = @import("frame_emit.zig");
+const mir_x87 = @import("x87.zig");
 const conventions = @import("conventions.zig");
 
 const parallel = @import("parallel.zig");
@@ -51,7 +52,7 @@ pub fn emitCall(ctx: anytype, inst: mir.Inst) !void {
         const ty = ctx.func.vregs[arg].ty;
         switch (ty.kind) {
             .float => if (ty.bits != 32 and ty.bits != 64) return error.Unsupported,
-            .int, .ptr, .ref, .vector => {},
+            .int, .ptr, .ref, .vector, .x87 => {},
             else => return error.Unsupported,
         }
         switch (assigner.nextFor(ty.kind, arg_places.markOf(inst.arg_places, i))) {
@@ -123,6 +124,7 @@ pub fn emitCall(ctx: anytype, inst: mir.Inst) !void {
     switch (inst.ty.kind) {
         .float => try ctx.storeXmm(dst, 0),
         .vector => try ctx.storeVector(dst, 0),
+        .x87 => try mir_x87.popCallResult(ctx, dst),
         .int => {
             try ctx.canonicalizeRax(inst.ty.bits);
             try ctx.storeRaw(dst, .rax);
@@ -253,7 +255,7 @@ pub fn storeParams(ctx: anytype) !void {
 
 fn storeStackArgument(ctx: anytype, vreg: mir.VReg, index: usize) !void {
     const address = encode.AddrMode{ .base = .rsp, .disp = @intCast(index * arg_places.stack_slot_size) };
-    if (ctx.func.vregs[vreg].ty.kind == .vector) {
+    if (ctx.func.vregs[vreg].ty.isWide()) {
         try ctx.loadVector(vreg, 0);
         try encode.encode_MOVDQUmr(ctx.enc, 0, address);
         return;
@@ -279,7 +281,7 @@ fn loadStackParam(ctx: anytype, vreg: mir.VReg, index: usize) !void {
     const above_frame = (pushed + 1 + index) * arg_places.stack_slot_size;
     const address = encode.AddrMode{ .base = ctx.base, .disp = @intCast(ctx.frame.frame_size + above_frame) };
     const ty = ctx.func.vregs[vreg].ty;
-    if (ty.kind == .vector) {
+    if (ty.isWide()) {
         switch (try ctx.locationOf(vreg)) {
             .fpr => |dst| try encode.encode_MOVDQUrm(ctx.enc, dst, address),
             // NOTE: copied through `rax`, since every vector register may hold a parameter by now.

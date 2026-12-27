@@ -20,6 +20,7 @@ pub const CompiledModule = object_types.CompiledModule;
 
 pub const Error = error{
     SecretLeak,
+    LongDoubleUnsupported,
     Unsupported,
     OutputTooLarge,
     MissingSlot,
@@ -47,7 +48,7 @@ pub fn typeSupported(ty: *const Type) bool {
         .int => ty.bits == 1 or ty.bits == 8 or ty.bits == 16 or ty.bits == 32 or ty.bits == 64,
         .float => ty.bits == 32 or ty.bits == 64,
         .ptr, .ref => true,
-        .vector, .bf16, .tuple => false,
+        .vector, .bf16, .tuple, .x87 => false,
     };
 }
 

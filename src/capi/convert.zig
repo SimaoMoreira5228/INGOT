@@ -211,6 +211,7 @@ pub fn naturalAlign(ty: *const Type) u32 {
             break :blk @min(bytes, 16);
         },
         .bf16 => 2,
+        .x87 => 16,
         .ptr, .ref => 8,
         else => 1,
     };

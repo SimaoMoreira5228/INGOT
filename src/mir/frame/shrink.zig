@@ -102,7 +102,7 @@ fn safeVreg(
     vreg: mir.VReg,
 ) bool {
     if (vreg >= alloc.locations.len) return false;
-    if (vreg < func.vregs.len and func.vregs[vreg].ty.isVector()) return false;
+    if (vreg < func.vregs.len and func.vregs[vreg].ty.isWide()) return false;
     return switch (alloc.locations[vreg]) {
         .gpr => |id| !containsId(config.callee_gprs, id),
         .fpr => |id| !containsId(config.callee_fprs, id),
@@ -118,7 +118,7 @@ fn instSafe(
     inst: mir.Inst,
 ) bool {
     if (inst.op.isCallLike() or inst.op == .alloca) return false;
-    if (inst.ty.isVector()) return false;
+    if (inst.ty.isWide()) return false;
     if (inst.dst) |dst| {
         if (!safeVreg(func, alloc, config, dst)) return false;
     }

@@ -461,7 +461,8 @@ fn verifyValue(func: *Function, v: *Value) Error!void {
                 try vector_verify.fcmpVector(v);
             } else {
                 if (!v.ty.isInt() or v.ty.bits != 1) return error.TypeMismatch;
-                if (!v.operands[0].ty.isFloat()) return error.TypeMismatch;
+                const operand = v.operands[0].ty;
+                if (!operand.isFloat() and !operand.isX87()) return error.TypeMismatch;
             }
         },
         .sext, .zext, .trunc => {
@@ -492,18 +493,31 @@ fn verifyValue(func: *Function, v: *Value) Error!void {
             if (v.ty.isVector() and (v.ty.scalable or from.scalable)) return error.InvalidVector;
             const padded = gathers and from.lanes < 8 and v.ty.bits == 8;
             if (from.totalBits() != v.ty.totalBits() and !padded) return error.TypeMismatch;
+            // NOTE: the 80 bits of an `x87` value are only an integer's to any other type.
+            if (from.isX87() and !v.ty.isInt() and !v.ty.isX87()) return error.TypeMismatch;
+            if (v.ty.isX87() and !from.isInt() and !from.isX87()) return error.TypeMismatch;
         },
         .sitofp, .uitofp => {
             try expectOperands(v, 1);
-            if (!v.operands[0].ty.isInt() or !v.ty.isFloat()) return error.TypeMismatch;
+            if (!v.operands[0].ty.isInt() or !(v.ty.isFloat() or v.ty.isX87())) return error.TypeMismatch;
+            if (v.ty.isX87() and v.operands[0].ty.bits > 64) return error.TypeMismatch;
         },
         .fptosi, .fptoui => {
             try expectOperands(v, 1);
-            if (!v.operands[0].ty.isFloat() or !v.ty.isInt()) return error.TypeMismatch;
+            const from = v.operands[0].ty;
+            if (!(from.isFloat() or from.isX87()) or !v.ty.isInt()) return error.TypeMismatch;
+            if (from.isX87() and v.ty.bits > 64) return error.TypeMismatch;
         },
         .fpext, .fptrunc => {
             try expectOperands(v, 1);
             const from = v.operands[0].ty;
+            // NOTE: only `f32` and `f64` convert to and from `x87`, which is wider than both.
+            if (from.isX87() or v.ty.isX87()) {
+                const other = if (from.isX87()) v.ty else from;
+                if (other.kind != .float or (other.bits != 32 and other.bits != 64)) return error.TypeMismatch;
+                if (v.ty.isX87() != (v.op == .fpext)) return error.TypeMismatch;
+                return;
+            }
             if (!from.isFloat() or !v.ty.isFloat()) return error.TypeMismatch;
             switch (v.op) {
                 .fpext => if (v.ty.bits <= from.bits) return error.TypeMismatch,
@@ -682,7 +696,7 @@ fn verifyValue(func: *Function, v: *Value) Error!void {
         .va_arg => {
             try expectOperands(v, 1);
             const scalar = (v.ty.isInt() and (v.ty.bits == 32 or v.ty.bits == 64)) or
-                (v.ty.isFloat() and v.ty.bits == 64) or v.ty.isPtr();
+                (v.ty.isFloat() and v.ty.bits == 64) or v.ty.isPtr() or v.ty.isX87();
             if (!v.operands[0].ty.isPtr() or !scalar) return error.TypeMismatch;
             if (v.extra == .param_abi and !v.ty.isPtr()) return error.TypeMismatch;
         },

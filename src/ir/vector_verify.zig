@@ -27,7 +27,7 @@ pub fn floatBinary(v: *const Value) !void {
     if (v.ty.isVector()) {
         try validateFixedVector(v.ty);
         if (!v.ty.elem.?.isFloat()) return error.TypeMismatch;
-    } else if (!v.ty.isFloat()) {
+    } else if (!v.ty.isFloat() and !v.ty.isX87()) {
         return error.TypeMismatch;
     }
     if (!v.operands[0].ty.eql(v.ty) or !v.operands[1].ty.eql(v.ty)) return error.TypeMismatch;
@@ -38,7 +38,7 @@ pub fn floatUnary(v: *const Value) !void {
     if (v.ty.isVector()) {
         try validateFixedVector(v.ty);
         if (!v.ty.elem.?.isFloat()) return error.TypeMismatch;
-    } else if (!v.ty.isFloat()) {
+    } else if (!v.ty.isFloat() and !v.ty.isX87()) {
         return error.TypeMismatch;
     }
     if (!v.operands[0].ty.eql(v.ty)) return error.TypeMismatch;

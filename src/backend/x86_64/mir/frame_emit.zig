@@ -2,6 +2,7 @@ const mir = @import("../../../mir/mod.zig");
 const encode = @import("x86_64_gen");
 const mir_config = @import("config.zig");
 const mir_call = @import("call.zig");
+const mir_x87 = @import("x87.zig");
 const mir_isel = @import("isel.zig");
 const conventions = @import("conventions.zig");
 const hardening = @import("../hardening.zig");
@@ -186,6 +187,7 @@ pub fn emitRet(ctx: anytype, inst: mir.Inst) !void {
                 keep_fprs |= hardening.registerBit(float_count);
                 float_count += 1;
             },
+            .x87 => try mir_x87.pushReturn(ctx, value),
             .int, .ptr, .ref => {
                 if (int_count >= int_return_regs.len) return error.Unsupported;
                 try ctx.loadRaw(value, int_return_regs[int_count]);

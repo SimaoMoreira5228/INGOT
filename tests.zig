@@ -28,6 +28,7 @@ test {
     _ = @import("tests/unit/backend/x86_64/mir_opt_test.zig");
     _ = @import("tests/unit/backend/x86_64/mir_rotate_test.zig");
     _ = @import("tests/unit/backend/x86_64/mir_sched_test.zig");
+    _ = @import("tests/unit/backend/x86_64/x87_test.zig");
     _ = @import("tests/unit/backend/x86_64/mir_ssa_alloc_test.zig");
     _ = @import("tests/unit/backend/x86_64/mir_test.zig");
     _ = @import("tests/unit/backend/x86_64/vector_codegen_test.zig");

@@ -1292,6 +1292,106 @@ target x86_64 {
     sched: mem, lat 1
     asm: "prefetcht2 {m}"
   }
+  inst FLD80m(m: base_index_scale_disp) {
+    encode: REX DB /5(m)
+    sched: mem, lat 4
+    asm: "fldt {m}"
+  }
+  inst FSTP80m(m: base_index_scale_disp) {
+    encode: REX DB /7(m)
+    sched: mem, lat 4
+    asm: "fstpt {m}"
+  }
+  inst FLD32m(m: base_index_scale_disp) {
+    encode: REX D9 /0(m)
+    sched: mem, lat 4
+    asm: "flds {m}"
+  }
+  inst FSTP32m(m: base_index_scale_disp) {
+    encode: REX D9 /3(m)
+    sched: mem, lat 4
+    asm: "fstps {m}"
+  }
+  inst FLD64m(m: base_index_scale_disp) {
+    encode: REX DD /0(m)
+    sched: mem, lat 4
+    asm: "fldl {m}"
+  }
+  inst FSTP64m(m: base_index_scale_disp) {
+    encode: REX DD /3(m)
+    sched: mem, lat 4
+    asm: "fstpl {m}"
+  }
+  inst FILD64m(m: base_index_scale_disp) {
+    encode: REX DF /5(m)
+    sched: mem, lat 4
+    asm: "fildll {m}"
+  }
+  inst FISTP64m(m: base_index_scale_disp) {
+    encode: REX DF /7(m)
+    sched: mem, lat 4
+    asm: "fistpll {m}"
+  }
+  inst FADD32m(m: base_index_scale_disp) {
+    encode: REX D8 /0(m)
+    sched: mem, lat 4
+    asm: "fadds {m}"
+  }
+  inst FSUB32m(m: base_index_scale_disp) {
+    encode: REX D8 /4(m)
+    sched: mem, lat 4
+    asm: "fsubs {m}"
+  }
+  inst FLDCWm(m: base_index_scale_disp) {
+    encode: REX D9 /5(m)
+    sched: mem, lat 4
+    asm: "fldcw {m}"
+  }
+  inst FNSTCWm(m: base_index_scale_disp) {
+    encode: REX D9 /7(m)
+    sched: mem, lat 4
+    asm: "fnstcw {m}"
+  }
+  inst FADDP() {
+    encode: DE C1
+    sched: alu, lat 5
+    asm: "faddp %st, %st(1)"
+  }
+  inst FSUBP() {
+    encode: DE E9
+    sched: alu, lat 5
+    asm: "fsubrp %st, %st(1)"
+  }
+  inst FMULP() {
+    encode: DE C9
+    sched: alu, lat 5
+    asm: "fmulp %st, %st(1)"
+  }
+  inst FDIVP() {
+    encode: DE F9
+    sched: alu, lat 20
+    asm: "fdivrp %st, %st(1)"
+  }
+  inst FCHS() {
+    encode: D9 E0
+    sched: alu, lat 1
+    asm: "fchs"
+  }
+  inst FABS() {
+    encode: D9 E1
+    sched: alu, lat 1
+    asm: "fabs"
+  }
+  inst FUCOMIP() {
+    encode: DF E9
+    sched: alu, lat 2
+    asm: "fucompi %st(1), %st"
+  }
+  inst FDROP() {
+    encode: DD D8
+    sched: alu, lat 1
+    asm: "fstp %st(0)"
+  }
   inst MFENCE() {
     encode: 0F AE F0
     sched: mem, lat 1

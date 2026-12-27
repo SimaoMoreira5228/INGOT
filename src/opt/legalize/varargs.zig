@@ -168,6 +168,19 @@ fn nextAddress(cursor: *Cursor, arch: ir.TargetArch, list: *Value, is_float: boo
     return address;
 }
 
+// NOTE: `x87` arguments are on the stack, each in 16 bytes aligned to 16.
+fn nextX87Address(cursor: *Cursor, list: *Value) Error!*Value {
+    const ptr_ty = cursor.ctx().typePtr(0) catch return error.OutOfMemory;
+    const word = try cursor.intType(8);
+    const overflow = try loadAt(cursor, ptr_ty, list, 8);
+    const bits = try cursor.emit(.bitcast, word, &.{overflow}, .none);
+    const negated = try cursor.emit(.sub, word, &.{ try cursor.constant(word, 0), bits }, .none);
+    const padding = try cursor.emit(.and_, word, &.{ negated, try cursor.constant(word, 15) }, .none);
+    const address = try cursor.emit(.ptradd, ptr_ty, &.{ overflow, padding }, .none);
+    try storeAt(cursor, list, 8, try cursor.address(address, 16));
+    return address;
+}
+
 fn nextPointerSlot(cursor: *Cursor, arch: ir.TargetArch, list: *Value) Error!*Value {
     return nextAddress(cursor, arch, list, false);
 }
@@ -185,7 +198,10 @@ pub fn lower(func: *ir.Function, arch: ir.TargetArch, named: Registers, found: [
             const copy = try struct_varargs.lower(&cursor, arch, list, layout, nextPointerSlot);
             func.replaceAllUses(value, copy);
         } else {
-            const address = try nextAddress(&cursor, arch, list, value.ty.isFloat());
+            const address = if (value.ty.isX87())
+                try nextX87Address(&cursor, list)
+            else
+                try nextAddress(&cursor, arch, list, value.ty.isFloat());
             const loaded = try cursor.emit(.load, value.ty, &.{address}, .{ .memory = .{} });
             func.replaceAllUses(value, loaded);
         }

@@ -666,8 +666,9 @@ pub const Module = struct {
         }
         for (layout.fields) |field| {
             const scalar = field.ty.isInt() or field.ty.isFloat() or field.ty.isPtr() or field.ty.isRef();
-            const width: u32 = if (field.ty.isPtr() or field.ty.isRef()) 8 else (@as(u32, field.ty.bits) + 7) / 8;
-            if (!scalar or width > 8 or @as(u64, field.offset) + width > layout.size) return error.InvalidLayout;
+            const width: u32 = if (field.ty.isPtr() or field.ty.isRef()) 8 else field.ty.sizeBytes();
+            const fits = (scalar and width <= 8) or field.ty.isX87();
+            if (!fits or @as(u64, field.offset) + width > layout.size) return error.InvalidLayout;
         }
 
         const alloc = self.ctx.alloc;
@@ -794,6 +795,10 @@ pub const Context = struct {
         return self.internType(.{ .kind = .bf16, .bits = 16 });
     }
 
+    pub fn typeX87(self: *Context) !*const Type {
+        return self.internType(.{ .kind = .x87, .bits = 80 });
+    }
+
     pub fn typePtr(self: *Context, address_space: u32) !*const Type {
         return self.internType(.{ .kind = .ptr, .address_space = address_space });
     }
@@ -804,7 +809,9 @@ pub const Context = struct {
 
     pub fn typeVector(self: *Context, lanes: u32, elem: *const Type, scalable: bool) !*const Type {
         if (lanes == 0) return error.InvalidType;
-        if (elem.kind == .void or elem.kind == .vector or elem.kind == .tuple) return error.InvalidType;
+        if (elem.kind == .void or elem.kind == .vector or elem.kind == .tuple or elem.kind == .x87) {
+            return error.InvalidType;
+        }
         return self.internType(.{
             .kind = .vector,
             .lanes = lanes,

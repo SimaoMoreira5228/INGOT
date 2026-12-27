@@ -3,6 +3,7 @@ pub const inline_asm = @import("mir/inline_asm.zig");
 const constant_time = @import("../../analysis/constant_time.zig");
 const abi_args = @import("../../opt/legalize/abi_args.zig");
 const windows_convention = @import("../../opt/legalize/windows_convention.zig");
+const x87 = @import("../../opt/legalize/x87.zig");
 const ir = @import("../../ir/mod.zig");
 const types = @import("../../ir/types.zig");
 const verifier = @import("../../ir/verifier.zig");
@@ -69,6 +70,8 @@ pub fn compileModuleWithFunctionOptions(
     try verifier.verifyModule(gpa, module);
     try constant_time.enforce(gpa, module);
     const windows = options.hardening.runtime == .windows;
+    // NOTE: Windows passes `long double` by reference, which is not lowered.
+    if (windows and x87.isUsed(module)) return error.LongDoubleUnsupported;
     if (module.lowered_for_windows) |previous| {
         if (previous != windows) return error.Unsupported;
     }
@@ -88,6 +91,7 @@ pub fn compileModuleWithFunctionOptions(
             .unaligned_memory = true,
         });
     }
+    try x87.lowerCasts(gpa, module);
     _ = try vector_scalarize.run(gpa, module);
     _ = try legalize.legalizeModule(gpa, module, .{
         .legal_widths = mir_config.lower_config.int_widths,

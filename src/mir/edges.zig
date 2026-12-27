@@ -62,7 +62,7 @@ fn edgeParamType(func: *const mir.Function, arg: mir.VReg, param: mir.VReg) !mir
     if (arg >= func.vregs.len or param >= func.vregs.len) return error.InvalidEdgeArg;
     const arg_ty = func.vregs[arg].ty;
     const param_ty = func.vregs[param].ty;
-    if (arg_ty.isVector() or param_ty.isVector()) {
+    if (arg_ty.isWide() or param_ty.isWide()) {
         if (!arg_ty.eql(param_ty)) return error.InvalidEdgeArg;
         return param_ty;
     }

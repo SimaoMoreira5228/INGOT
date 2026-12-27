@@ -106,12 +106,13 @@ const TypeIndexBuilder = struct {
 
         const kind: object_types.DebugTypeKind = switch (ty.kind) {
             .int => .signed_int,
-            .float, .bf16 => .float,
+            .float, .bf16, .x87 => .float,
             .ptr, .ref => .pointer,
             else => return null,
         };
         const byte_size: u32 = switch (ty.kind) {
             .int, .float, .bf16 => (@as(u32, ty.bits) + 7) / 8,
+            .x87 => 16,
             .ptr, .ref => 8,
             else => return null,
         };
@@ -122,6 +123,7 @@ const TypeIndexBuilder = struct {
             .float, .bf16 => try std.fmt.allocPrint(self.arena, "f{d}", .{ty.bits}),
             .ptr => try self.arena.dupe(u8, "ptr"),
             .ref => try self.arena.dupe(u8, "ref"),
+            .x87 => try self.arena.dupe(u8, "long double"),
             else => return null,
         };
         if (self.types.items.len > std.math.maxInt(u32)) return error.OutputTooLarge;

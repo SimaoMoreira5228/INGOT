@@ -25,6 +25,8 @@ pub const LowerConfig = struct {
     win64_convention: bool = false,
     // NOTE: whether the C convention passes and returns vectors in vector registers.
     c_vectors: bool = false,
+    // NOTE: whether the target has the x87 unit that `x87` values compute on.
+    x87: bool = false,
     // NOTE: whether the backend compares integer vectors, giving lanes of all ones or zeros.
     vector_compare: bool = false,
     tail_calls: bool = false,
@@ -53,6 +55,7 @@ pub fn mirTypeOf(ty: *const Type, config: *const LowerConfig) ?mir.MirType {
             null,
         .ptr => mir.MirType{ .kind = .ptr, .bits = 64 },
         .ref => mir.MirType{ .kind = .ref, .bits = 64 },
+        .x87 => if (config.x87) mir.MirType{ .kind = .x87, .bits = 80 } else null,
         .vector => blk: {
             const gate = config.vector_gate orelse break :blk null;
             if (ty.scalable or ty.lanes == 0 or ty.lanes > std.math.maxInt(u16)) break :blk null;
@@ -88,6 +91,10 @@ pub fn vectorElemSupported(ty: *const Type, config: *const LowerConfig, expect_f
     return (mt.elem_kind == .float) == expect_float;
 }
 
+fn x87Supported(ty: *const Type, config: *const LowerConfig) bool {
+    return ty.isX87() and config.x87;
+}
+
 fn customArgsSupported(args: []const *Value, config: *const LowerConfig) bool {
     for (args) |arg| {
         if (!scalarTypeSupported(arg.ty, config)) return false;
@@ -113,6 +120,7 @@ pub fn callArgsSupported(args: []const *Value, config: *const LowerConfig) bool 
         switch (mt.kind) {
             .float, .int, .ptr, .ref => {},
             .vector => if (!config.c_vectors) return false,
+            .x87 => {},
             else => return false,
         }
     }
@@ -154,7 +162,7 @@ pub fn valueSupported(v: *const Value, config: *const LowerConfig) bool {
         .stack_restore => return v.operands.len == 1 and v.operands[0].ty.isPtr(),
         .prefetch => return v.operands.len == 1 and v.operands[0].ty.isPtr() and v.extra == .prefetch,
         .param => {
-            if (scalarTypeSupported(v.ty, config)) return true;
+            if (scalarTypeSupported(v.ty, config) or x87Supported(v.ty, config)) return true;
             // NOTE: `supports` decides which function parameters may be vectors.
             if (v.block == null) return cVector(v.ty, .c, config);
             if (!vectorElemSupported(v.ty, config, false) and !vectorElemSupported(v.ty, config, true)) return false;
@@ -210,13 +218,13 @@ pub fn valueSupported(v: *const Value, config: *const LowerConfig) bool {
             if (v.operands.len != 2) return false;
             if (!v.ty.eql(v.operands[0].ty) or !v.ty.eql(v.operands[1].ty)) return false;
             if (v.ty.isVector()) return vectorElemSupported(v.ty, config, true) and vectorOpSupported(v.op, v.ty, config);
-            return v.ty.kind == .float;
+            return v.ty.kind == .float or x87Supported(v.ty, config);
         },
         .fneg, .fabs => {
             if (v.operands.len != 1) return false;
             if (!v.ty.eql(v.operands[0].ty)) return false;
             if (v.ty.isVector()) return vectorElemSupported(v.ty, config, true) and vectorOpSupported(v.op, v.ty, config);
-            return v.ty.kind == .float;
+            return v.ty.kind == .float or x87Supported(v.ty, config);
         },
         .popcount, .byteswap, .ctz, .clz => {
             if (v.operands.len != 1) return false;
@@ -233,7 +241,9 @@ pub fn valueSupported(v: *const Value, config: *const LowerConfig) bool {
         .fcmp => {
             if (v.operands.len != 2 or !v.ty.isInt() or v.ty.bits != 1) return false;
             if (v.extra != .cmp) return false;
-            return v.operands[0].ty.kind == .float and v.operands[0].ty.eql(v.operands[1].ty);
+            const operand = v.operands[0].ty;
+            if (operand.kind != .float and !x87Supported(operand, config)) return false;
+            return operand.eql(v.operands[1].ty);
         },
         .sext, .zext, .trunc => {
             if (v.operands.len != 1) return false;
@@ -256,15 +266,19 @@ pub fn valueSupported(v: *const Value, config: *const LowerConfig) bool {
         },
         .sitofp, .uitofp => {
             if (v.operands.len != 1) return false;
-            return v.operands[0].ty.isInt() and v.ty.kind == .float;
+            return v.operands[0].ty.isInt() and (v.ty.kind == .float or x87Supported(v.ty, config));
         },
         .fptosi, .fptoui => {
             if (v.operands.len != 1) return false;
-            return v.operands[0].ty.kind == .float and v.ty.isInt();
+            const from = v.operands[0].ty;
+            return (from.kind == .float or x87Supported(from, config)) and v.ty.isInt();
         },
         .fpext, .fptrunc => {
             if (v.operands.len != 1) return false;
-            return v.operands[0].ty.kind == .float and v.ty.kind == .float;
+            const from = v.operands[0].ty;
+            if (x87Supported(from, config)) return v.ty.kind == .float;
+            if (x87Supported(v.ty, config)) return from.kind == .float;
+            return from.kind == .float and v.ty.kind == .float;
         },
         .splat => {
             if (v.operands.len != 1) return false;
@@ -334,7 +348,7 @@ pub fn valueSupported(v: *const Value, config: *const LowerConfig) bool {
         },
         .select => {
             if (v.operands.len != 3) return false;
-            if (!scalarTypeSupported(v.ty, config)) return false;
+            if (!scalarTypeSupported(v.ty, config) and !x87Supported(v.ty, config)) return false;
             if (!v.ty.eql(v.operands[1].ty) or !v.ty.eql(v.operands[2].ty)) return false;
             return v.operands[0].ty.isInt() and v.operands[0].ty.bits == 1;
         },
@@ -417,7 +431,8 @@ pub fn valueSupported(v: *const Value, config: *const LowerConfig) bool {
                 if (mirTypeOf(v.ty, config) == null) return false;
                 const vector_result = v.ty.isVector() and
                     (info.cc == .win64 or (info.cc == .c and config.c_vectors));
-                if (!v.ty.isVoid() and !vector_result and !scalarTypeSupported(v.ty, config)) return false;
+                const x87_result = info.cc == .c and x87Supported(v.ty, config);
+                if (!v.ty.isVoid() and !vector_result and !x87_result and !scalarTypeSupported(v.ty, config)) return false;
             }
             const args: []const *Value = switch (info.callee) {
                 .indirect => blk: {
@@ -455,7 +470,8 @@ pub fn valueSupported(v: *const Value, config: *const LowerConfig) bool {
             if (v.operands.len > config.max_int_results + config.max_float_results) return false;
             for (v.operands) |operand| {
                 // NOTE: `supports` decides which functions may return a vector at all.
-                if (!operand.ty.isVector() and !scalarTypeSupported(operand.ty, config)) return false;
+                if (operand.ty.isVector() or x87Supported(operand.ty, config)) continue;
+                if (!scalarTypeSupported(operand.ty, config)) return false;
             }
             return true;
         },
@@ -570,6 +586,7 @@ pub fn supports(func: *const Function, config: *const LowerConfig) bool {
         }
     } else {
         if (mirTypeOf(func.ret_type, config) == null) return false;
+        if (func.ret_type.isX87() and func.cc != .c) return false;
         if (func.ret_type.isVector() and func.cc != .win64 and !cVector(func.ret_type, func.cc, config)) return false;
     }
     if (func.entry == null) return false;
@@ -580,6 +597,8 @@ pub fn supports(func: *const Function, config: *const LowerConfig) bool {
         if (param.op != .param or param.block != null) return false;
         if (param.ty.isVector()) {
             if (!cVector(param.ty, func.cc, config)) return false;
+        } else if (param.ty.isX87()) {
+            if (func.cc != .c or !config.x87) return false;
         } else {
             if (!scalarTypeSupported(param.ty, config)) return false;
             switch (param.ty.kind) {

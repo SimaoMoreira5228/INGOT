@@ -213,7 +213,16 @@ pub fn x86ModrmCompatible(a: X86Form, b: X86Form) bool {
     return true;
 }
 
+// NOTE: a memory operand's ModR/M byte has a `mod` below 11, so a fixed byte from C0 up cannot be one.
+fn x86FixedByteIsNotMemory(fixed: X86Form, memory: X86Form) bool {
+    if (fixed.modrm != .none or memory.modrm != .mem) return false;
+    if (fixed.opcode_len <= memory.opcode_len) return false;
+    const at = memory.opcode_len;
+    return fixed.opcode_mask[at] & 0xc0 == 0xc0 and fixed.opcode[at] & 0xc0 == 0xc0;
+}
+
 pub fn x86Overlaps(a: X86Form, b: X86Form) bool {
+    if (x86FixedByteIsNotMemory(a, b) or x86FixedByteIsNotMemory(b, a)) return false;
     if (!std.mem.eql(u8, a.prefixes, b.prefixes)) return false;
     if (!x86RexCompatible(a.rex_mode, b.rex_mode)) return false;
     const common_len = @min(a.opcode_len, b.opcode_len);

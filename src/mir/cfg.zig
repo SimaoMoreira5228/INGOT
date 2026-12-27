@@ -311,7 +311,7 @@ fn simplifyDiamonds(arena: std.mem.Allocator, func: *mir.Function) !bool {
                 break;
             }
             const param_ty = func.vregs[param].ty;
-            if (param_ty.isVector()) {
+            if (param_ty.isWide()) {
                 valid = false;
                 break;
             }

@@ -195,6 +195,7 @@ pub fn resolveType(ctx: *ir.Context, text: []const u8) error{ InvalidType, OutOf
     if (eq(text, "ptr")) return ctx.typePtr(0);
     if (eq(text, "ref")) return ctx.typeRef();
     if (eq(text, "bf16")) return ctx.typeBf16();
+    if (eq(text, "x87")) return ctx.typeX87();
     if (std.mem.startsWith(u8, text, "ptr.address_space")) {
         const digits = text["ptr.address_space".len..];
         const space = parseUnsigned(u32, digits) catch return error.InvalidType;

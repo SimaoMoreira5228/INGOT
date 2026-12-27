@@ -6,6 +6,7 @@ const wide_mod = @import("wide.zig");
 const memory_mod = @import("memory.zig");
 const checked = @import("checked.zig");
 const vector_mod = @import("vector.zig");
+const x87 = @import("../opt/legalize/x87.zig");
 
 pub const wide = wide_mod;
 
@@ -23,6 +24,9 @@ const State = struct {
 };
 
 pub fn evalFunction(gpa: std.mem.Allocator, func: *ir.Function, args: []const Result) Error!Result {
+    // NOTE: the interpreter has no 80-bit arithmetic.
+    if (x87.isUsed(func.module)) return error.LongDoubleUnsupported;
+
     var arena = std.heap.ArenaAllocator.init(gpa);
     defer arena.deinit();
 

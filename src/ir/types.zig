@@ -20,6 +20,8 @@ pub const Type = struct {
         ref,
         bf16,
         tuple,
+        // NOTE: appended, since the binary format stores kinds by number.
+        x87,
     };
 
     pub fn isVoid(self: *const Type) bool {
@@ -36,6 +38,11 @@ pub const Type = struct {
 
     pub fn isBf16(self: *const Type) bool {
         return self.kind == .bf16;
+    }
+
+    // NOTE: not a float to `isFloat`, so that a float path refuses it unless it asks for it.
+    pub fn isX87(self: *const Type) bool {
+        return self.kind == .x87;
     }
 
     pub fn isPtr(self: *const Type) bool {
@@ -97,6 +104,8 @@ pub const Type = struct {
             const elem_size = @as(u64, self.elem.?.sizeBytes());
             return @intCast(@min(lanes * elem_size, std.math.maxInt(u32)));
         }
+        // NOTE: 80 bits of value in 16 bytes, as the x86-64 ABI lays it out.
+        if (self.kind == .x87) return 16;
         const total = @as(u64, self.totalBits()) + 7;
         return @intCast(@min(total / 8, std.math.maxInt(u32)));
     }
@@ -124,6 +133,7 @@ pub const Type = struct {
             .ptr => if (self.address_space == 0) "ptr" else std.fmt.bufPrint(buf, "ptr.address_space{d}", .{self.address_space}) catch "ptr",
             .ref => if (self.address_space == 0) "ref" else std.fmt.bufPrint(buf, "ref.address_space{d}", .{self.address_space}) catch "ref",
             .bf16 => "bf16",
+            .x87 => "x87",
             .int => std.fmt.bufPrint(buf, "i{d}", .{self.bits}) catch "i?",
             .float => std.fmt.bufPrint(buf, "f{d}", .{self.bits}) catch "f?",
             .vector => blk: {

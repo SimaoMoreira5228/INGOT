@@ -88,6 +88,11 @@ pub export fn ig_type_bf16(ctx: ?*Context) ?*const Type {
     return c.typeBf16() catch null;
 }
 
+pub export fn ig_type_x87(ctx: ?*Context) ?*const Type {
+    const c = ctx orelse return null;
+    return c.typeX87() catch null;
+}
+
 pub export fn ig_type_ptr(ctx: ?*Context) ?*const Type {
     const c = ctx orelse return null;
     return c.typePtr(0) catch null;

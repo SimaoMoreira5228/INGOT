@@ -240,6 +240,8 @@ IG_API ig_type *ig_type_void(ig_context *ctx);
 IG_API ig_type *ig_type_int(ig_context *ctx, uint32_t bits);
 IG_API ig_type *ig_type_float(ig_context *ctx, uint32_t bits);
 IG_API ig_type *ig_type_bf16(ig_context *ctx);
+/* x87 extended precision, 80 bits in 16 bytes. Compiles for x86-64 only. */
+IG_API ig_type *ig_type_x87(ig_context *ctx);
 IG_API ig_type *ig_type_ptr(ig_context *ctx);
 IG_API ig_type *ig_type_ref(ig_context *ctx);
 IG_API ig_type *ig_type_vector(ig_context *ctx, uint32_t lanes, ig_type *elem, int scalable);

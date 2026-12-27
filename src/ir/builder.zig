@@ -179,6 +179,8 @@ pub const FunctionBuilder = struct {
     }
 
     fn zeroAtStart(self: *FunctionBuilder, ty: *const Type, block: *Block) BuildError!*Value {
+        if (ty.isX87()) return self.x87ZeroAtStart(ty, block);
+
         const extra: Extra = switch (ty.kind) {
             .int => .{ .int_const = try ir.intConstFromI128(self.alloc, ty, 0) },
             .float, .bf16 => .{ .float_const = 0 },
@@ -193,6 +195,18 @@ pub const FunctionBuilder = struct {
         const value = try self.func.newValue(op, ty, &.{}, .{}, extra);
         if (block.first) |first| {
             edit.insertBefore(block, first, value);
+        } else {
+            try self.func.appendInst(block, value);
+        }
+        return value;
+    }
+
+    // NOTE: there is no `x87` constant, so zero is the cast of its bits.
+    fn x87ZeroAtStart(self: *FunctionBuilder, ty: *const Type, block: *Block) BuildError!*Value {
+        const bits = try self.zeroAtStart(try self.func.module.ctx.typeInt(80), block);
+        const value = try self.func.newValue(.bitcast, ty, &.{bits}, .{}, .none);
+        if (bits.next) |next| {
+            edit.insertBefore(block, next, value);
         } else {
             try self.func.appendInst(block, value);
         }

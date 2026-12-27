@@ -120,7 +120,7 @@ fn isRegisterVreg(func: *const mir.Function, alloc: *const regalloc.Alloc, vreg:
         return false;
     }
     const ty = func.vregs[vreg].ty;
-    if (ty.isVoid() or ty.isVector()) {
+    if (ty.isVoid() or ty.isWide()) {
         return false;
     }
     const location = alloc.locations[vreg];

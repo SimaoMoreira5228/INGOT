@@ -59,8 +59,15 @@ pub const Assigner = struct {
         return .{ .stack = self.stack_used - 2 };
     }
 
+    // NOTE: System V passes `x87` values in memory, in two slots aligned to 16 bytes.
+    pub fn nextX87(self: *Assigner) Place {
+        self.stack_used = std.mem.alignForward(usize, self.stack_used, 2) + 2;
+        return .{ .stack = self.stack_used - 2 };
+    }
+
     pub fn nextFor(self: *Assigner, kind: mir.TypeKind, mark: ir.ArgPlace) Place {
         if (kind == .vector) return self.nextVector();
+        if (kind == .x87) return self.nextX87();
         return self.next(kind == .float, mark);
     }
 };

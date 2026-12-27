@@ -59,7 +59,7 @@ fn lowerParams(func: *ir.Function, arch: ir.TargetArch, hidden: *?*Value) Error!
     const entry = func.entry orelse return error.Unsupported;
 
     if (func.ret_layout) |layout| {
-        if (classify.resultParts(arch, layout) == null) {
+        if (classify.resultParts(arch, layout) == null and !classify.returnsInX87(arch, layout)) {
             const ptr_ty = func.module.ctx.typePtr(0) catch return error.OutOfMemory;
             hidden.* = try params.add(func, ptr_ty, hiddenPlace(&registers, ptr_ty));
         }
@@ -114,8 +114,11 @@ fn lowerParams(func: *ir.Function, arch: ir.TargetArch, hidden: *?*Value) Error!
 fn lowerReturns(func: *ir.Function, arch: ir.TargetArch, hidden: ?*Value) Error!void {
     const layout = func.ret_layout orelse return;
     const parts = classify.resultParts(arch, layout);
+    const in_x87 = classify.returnsInX87(arch, layout);
     const ret_ty = if (parts) |in_registers|
         try returnType(func.module.ctx, in_registers)
+    else if (in_x87)
+        func.module.ctx.typeX87() catch return error.OutOfMemory
     else
         try memoryResultType(func.module.ctx, arch);
 
@@ -133,6 +136,9 @@ fn lowerReturns(func: *ir.Function, arch: ir.TargetArch, hidden: ?*Value) Error!
                 results[count] = try cursor.load(source, part);
                 count += 1;
             }
+        } else if (in_x87) {
+            results[0] = try cursor.emit(.load, ret_ty, &.{source}, .{ .memory = .{} });
+            count = 1;
         } else {
             try cursor.copy(hidden.?, source, layout.size);
             if (!ret_ty.isVoid()) {
@@ -244,11 +250,15 @@ fn lowerCall(func: *ir.Function, arch: ir.TargetArch, call: *Value) Error!void {
     var result: ?*Value = null;
     var result_parts: ?Parts = null;
     var ret_ty = call.ty;
+    var in_x87 = false;
     if (info.result_layout) |layout| {
         result = try newTemporary(func, layout);
         result_parts = classify.resultParts(arch, layout);
+        in_x87 = classify.returnsInX87(arch, layout);
         if (result_parts) |parts| {
             ret_ty = try returnType(func.module.ctx, parts);
+        } else if (in_x87) {
+            ret_ty = func.module.ctx.typeX87() catch return error.OutOfMemory;
         } else {
             try arguments.add(result.?, hiddenPlace(&registers, result.?.ty));
             ret_ty = try memoryResultType(func.module.ctx, arch);
@@ -286,6 +296,10 @@ fn lowerCall(func: *ir.Function, arch: ir.TargetArch, call: *Value) Error!void {
                 }
                 try cursor.store(temporary, part, piece);
             }
+        }
+        if (in_x87) {
+            const void_ty = func.module.ctx.typeVoid() catch return error.OutOfMemory;
+            _ = try cursor.emit(.store, void_ty, &.{ temporary, replacement }, .{ .memory = .{} });
         }
         func.replaceAllUses(call, temporary);
     } else {

@@ -448,12 +448,27 @@ pub fn allocateWithOptions(
     config: *const mir_target.Config,
     options: Options,
 ) !Alloc {
+    const forced = try forceX87Slots(arena, func, options.force_slots);
     if (options.opt_level >= 1) {
-        if (try ssa_alloc.tryAllocate(arena, func, config, options.opt_level, options.force_slots)) |alloc| {
+        if (try ssa_alloc.tryAllocate(arena, func, config, options.opt_level, forced)) |alloc| {
             return alloc;
         }
     }
-    return allocateLinear(arena, func, config, options.force_slots);
+    return allocateLinear(arena, func, config, forced);
+}
+
+// NOTE: no register holds an `x87` value between instructions, so each has to have a stack slot.
+fn forceX87Slots(arena: std.mem.Allocator, func: *const mir.Function, forced: ?[]const bool) !?[]const bool {
+    for (func.vregs) |info| {
+        if (info.ty.isX87()) break;
+    } else return forced;
+
+    const result = try arena.alloc(bool, func.vregs.len);
+    for (result, func.vregs, 0..) |*slot, info, vreg| {
+        const already = if (forced) |flags| vreg < flags.len and flags[vreg] else false;
+        slot.* = already or info.ty.isX87();
+    }
+    return result;
 }
 
 fn allocateLinear(

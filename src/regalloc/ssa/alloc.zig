@@ -435,7 +435,7 @@ fn shareSlots(
     for (0..vcount) |index| {
         const v: u32 = @intCast(index);
         if (locations[v] != .slot or findRoot(parent, v) != v) continue;
-        const vector = func.vregs[v].ty.isVector();
+        const vector = func.vregs[v].ty.isWide();
         var member = v;
         while (true) {
             for (analysis.interference.row(member)) |other| {

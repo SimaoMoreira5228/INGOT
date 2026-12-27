@@ -358,7 +358,7 @@ fn appendAsm(
             if (info.inputTiedTo(output)) |input| {
                 copy.op = .mov;
                 copy.operands = try arena.dupe(mir.VReg, &.{operands[input]});
-            } else if (ty.isFloat() or ty.isVector()) {
+            } else if (ty.isFloat() or ty.isWide()) {
                 return error.Unsupported;
             }
             try insts.append(arena, copy);

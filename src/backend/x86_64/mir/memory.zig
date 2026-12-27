@@ -2,6 +2,7 @@ const std = @import("std");
 const mir = @import("../../../mir/mod.zig");
 const ct = @import("../../../emit/types.zig");
 const encode = @import("x86_64_gen");
+const mir_x87 = @import("x87.zig");
 const mir_config = @import("config.zig");
 const mir_isel = @import("isel.zig");
 const hardening = @import("../hardening.zig");
@@ -271,6 +272,12 @@ pub fn emitLoad(ctx: anytype, inst: mir.Inst) !void {
     const base_vreg: ?mir.VReg = if (inst.addr_alloca != null) null else inst.operands[0];
     const addr = try resolveAddress(ctx, inst, base_vreg);
 
+    if (ty.isX87()) {
+        try encode.encode_MOVDQUrm(ctx.enc, 0, addr);
+        try ctx.storeVector(dst, 0);
+        return;
+    }
+
     if (ty.isVector()) {
         if (try ctx.xmmLocation(dst)) |xdst| {
             try emitVectorLoadMemory(ctx, xdst, addr, ty);
@@ -307,6 +314,8 @@ pub fn emitStore(ctx: anytype, inst: mir.Inst) !void {
     const ty = ctx.func.vregs[value].ty;
     const base_vreg: ?mir.VReg = if (inst.addr_alloca != null) null else inst.operands[0];
     const addr = try resolveAddress(ctx, inst, base_vreg);
+
+    if (ty.isX87()) return mir_x87.emitStore(ctx, value, addr);
 
     if (ty.isVector()) {
         switch (try ctx.locationOf(value)) {

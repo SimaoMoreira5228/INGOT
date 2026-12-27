@@ -18,6 +18,7 @@ pub const Error = error{
     UnsupportedExternalCall,
     UnsupportedIndirectCall,
     UnsupportedGlobal,
+    LongDoubleUnsupported,
     StackOverflow,
     InvalidMemoryAccess,
     InvalidAllocation,
@@ -684,7 +685,7 @@ pub fn maskForType(ty: *const Type, bits: u128) u128 {
     return switch (ty.kind) {
         .void => 0,
         .int => maskToBits(bits, ty.bits),
-        .float, .bf16 => maskToBits(bits, ty.bits),
+        .float, .bf16, .x87 => maskToBits(bits, ty.bits),
         .ptr, .ref => maskToBits(bits, 64),
         .vector => maskToBits(bits, ty.totalBits()),
         .tuple => 0,

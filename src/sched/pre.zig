@@ -64,7 +64,8 @@ const PressureState = struct {
     ignored: []const bool,
 
     fn classIndex(ty: mir.MirType) ?usize {
-        if (ty.isVoid()) {
+        // NOTE: an `x87` value takes no register.
+        if (ty.isVoid() or ty.isX87()) {
             return null;
         }
         if (ty.isVector()) {

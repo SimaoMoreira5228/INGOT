@@ -12,6 +12,7 @@ pub const TypeKind = enum {
     ptr,
     ref,
     vector,
+    x87,
 };
 
 pub const MirType = struct {
@@ -38,6 +39,15 @@ pub const MirType = struct {
 
     pub fn isVector(self: MirType) bool {
         return self.kind == .vector;
+    }
+
+    pub fn isX87(self: MirType) bool {
+        return self.kind == .x87;
+    }
+
+    // NOTE: a value of 16 bytes, which moves whole. An `x87` one is only ever held in a stack slot.
+    pub fn isWide(self: MirType) bool {
+        return self.kind == .vector or self.kind == .x87;
     }
 
     pub fn totalBits(self: MirType) u32 {

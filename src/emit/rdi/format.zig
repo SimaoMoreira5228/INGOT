@@ -293,6 +293,7 @@ pub fn signedTypeKind(byte_size: u32) ?TypeKind {
 
 pub fn floatTypeKind(byte_size: u32, name: []const u8) ?TypeKind {
     if (byte_size == 2 and std.mem.indexOf(u8, name, "bf") != null) return .bf16;
+    if (std.mem.eql(u8, name, "long double")) return .f80;
     return switch (byte_size) {
         2 => .f16,
         4 => .f32,

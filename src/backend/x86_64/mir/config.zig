@@ -53,7 +53,7 @@ pub const scratch_pool = [_]u8{ @backingInt(encode.Reg.rdx), @backingInt(encode.
 // operation is listed here; everything else destroys both.
 pub fn clobbers(func: *const mir.Function, inst: mir.Inst) u32 {
     const both = scratch_rcx | scratch_rdx;
-    if (inst.ty.isVector()) return both;
+    if (inst.ty.isWide()) return both;
     return switch (inst.op) {
         .asm_ => if (inst.extra.asm_.usesRegisters()) both else 0,
         .mov,
@@ -201,7 +201,7 @@ fn schedLookup(inst: *const mir.Inst) sched_mod.InstSchedule {
     const ty = inst.ty;
     const bits = if (ty.isPointer()) @as(u16, 64) else ty.bits;
     const is32 = bits == 32;
-    const vector = ty.isVector();
+    const vector = ty.isWide();
     const imm = inst.imm_operand != .none;
     const id: encode.InstId = switch (inst.op) {
         .va_area => .LEA64rm,
@@ -342,6 +342,7 @@ pub const lower_config = mir_lower.LowerConfig{
     .c_vectors = true,
     .vector_compare = true,
     .inline_asm = true,
+    .x87 = true,
 };
 
 pub const opt_config = mir_opt.Config{

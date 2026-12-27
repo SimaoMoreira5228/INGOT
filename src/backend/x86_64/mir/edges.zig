@@ -39,7 +39,7 @@ fn emitVectorMove(ctx: anytype, src: LocRef, dst: LocRef) !void {
 }
 
 fn emitLocMove(ctx: anytype, src: LocRef, dst: LocRef, ty: mir.MirType) !void {
-    if (ty.isVector()) {
+    if (ty.isWide()) {
         try emitVectorMove(ctx, src, dst);
         return;
     }
