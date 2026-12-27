@@ -530,8 +530,8 @@ test "rewriteFunction is idempotent on canonical forms" {
     defer ctx.deinit();
     const module = try parseModule(&ctx, identities_source);
     const func = module.findFunction("untouched").?;
-    const first = try rewrite.rewriteFunction(func);
+    const first = try rewrite.rewriteFunction(alloc, func);
     try std.testing.expect(!first);
-    const second = try rewrite.rewriteFunction(func);
+    const second = try rewrite.rewriteFunction(alloc, func);
     try std.testing.expect(!second);
 }

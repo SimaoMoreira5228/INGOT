@@ -232,7 +232,10 @@ fn inverse(predicate: ir.CmpPred) ir.CmpPred {
     };
 }
 
-pub fn rewriteFunction(func: *ir.Function) !bool {
+// NOTE: replacements wait in a map, so that the function is walked once however many rules apply.
+pub fn rewriteFunction(temp: std.mem.Allocator, func: *ir.Function) !bool {
+    var forwards: std.AutoHashMapUnmanaged(*Value, *Value) = .empty;
+    defer forwards.deinit(temp);
     const alloc = func.module.ctx.alloc;
     var changed = false;
     var bindings: generated.Bindings = .{};
@@ -241,6 +244,9 @@ pub fn rewriteFunction(func: *ir.Function) !bool {
         var cursor = block.first;
         while (cursor) |v| {
             const next = v.next;
+            for (v.operands) |*operand| {
+                operand.* = ir.resolve(&forwards, operand.*);
+            }
             if (canRewrite(v)) {
                 var replacement: ?*Value = null;
                 if (try narrowCompare(func, block, v)) changed = true;
@@ -274,12 +280,16 @@ pub fn rewriteFunction(func: *ir.Function) !bool {
                     }
                 };
                 if (replacement) |new_value| {
-                    func.replaceAllUses(v, new_value);
-                    changed = true;
+                    const target = ir.resolve(&forwards, new_value);
+                    if (target != v) {
+                        try forwards.put(temp, v, target);
+                        changed = true;
+                    }
                 }
             }
             cursor = next;
         }
     }
+    if (forwards.count() != 0) func.replaceAllUsesMapped(&forwards);
     return changed;
 }

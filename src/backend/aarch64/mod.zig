@@ -38,12 +38,10 @@ pub fn compileModule(gpa: std.mem.Allocator, module: *ir.Module, options: Compil
     try verifier.verifyModule(gpa, module);
     try constant_time.enforce(gpa, module);
     try abi_args.lowerModule(module, .aarch64);
-    if (options.opt_level > 0) {
-        try opt.optimizeModuleWithOptions(gpa, module, options.opt_level, .{
-            .unit = targetVecUnit(),
-            .unaligned_memory = true,
-        });
-    }
+    try opt.optimizeModuleWithOptions(gpa, module, options.opt_level, .{
+        .unit = targetVecUnit(),
+        .unaligned_memory = true,
+    });
     _ = try legalize.legalizeModule(gpa, module, .{
         .legal_widths = mir_config.lower_config.int_widths,
         .arch = .aarch64,

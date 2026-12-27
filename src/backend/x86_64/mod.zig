@@ -82,7 +82,7 @@ pub fn compileModuleWithFunctionOptions(
             .budget = active_budget,
             .ledger = function_options.ledger,
         });
-    } else if (options.opt_level > 0) {
+    } else {
         try opt.optimizeModuleWithOptions(gpa, module, options.opt_level, .{
             .unit = targetVecUnit(),
             .unaligned_memory = true,

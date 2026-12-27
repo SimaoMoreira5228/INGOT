@@ -94,7 +94,15 @@ pub fn optimizeModuleWithOptions(
         if (opt_level > 0) try tabulateSwitches(gpa, func);
         _ = try switch_lowering.lowerSwitches(func);
     }
-    if (opt_level == 0) return;
+    if (opt_level == 0) {
+        // NOTE: code behind a constant condition may name symbols that exist nowhere.
+        var arena_state = std.heap.ArenaAllocator.init(gpa);
+        defer arena_state.deinit();
+        for (module.functions.items) |func| {
+            _ = try cfg.removeDeadArms(scratch(&arena_state), func);
+        }
+        return;
+    }
     _ = try inliner.inlineModuleWithRemarks(gpa, module, opt_level, options.remarks);
     var specialize_arena = std.heap.ArenaAllocator.init(gpa);
     defer specialize_arena.deinit();
@@ -352,7 +360,7 @@ fn optimizeFunctionWithPlan(
         changed = changed or deduped;
 
         if (!chargeStage(active_budget, features, .rewrite, &skipped)) break;
-        const rewritten = try rewrite.rewriteFunction(func);
+        const rewritten = try rewrite.rewriteFunction(scratch(&arena_state), func);
         changed = changed or rewritten;
 
         if (!chargeStage(active_budget, features, .redundant_masks, &skipped)) break;

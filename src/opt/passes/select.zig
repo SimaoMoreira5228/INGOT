@@ -42,16 +42,22 @@ pub fn formSelects(temp: std.mem.Allocator, func: *ir.Function) !bool {
     var changed = false;
     var rounds: usize = 0;
     const limit = func.blocks.items.len + 1;
+    var round_arena = std.heap.ArenaAllocator.init(temp);
+    defer round_arena.deinit();
+
     while (rounds < limit) : (rounds += 1) {
+        _ = round_arena.reset(.retain_capacity);
         try edit.rebuildPreds(func);
         if (!try selectRound(func)) break;
         changed = true;
-        _ = try cfg.simplifyCfg(temp, func);
+        _ = try cfg.simplifyCfg(round_arena.allocator(), func);
     }
     return changed;
 }
 
+// NOTE: forming a select only rewrites its own header, so one walk can form any number of them.
 fn selectRound(func: *ir.Function) !bool {
+    var changed = false;
     for (func.blocks.items) |block| {
         const term = block.last orelse continue;
         if (term.op != .brif or term.operands.len != 1) continue;
@@ -164,9 +170,9 @@ fn selectRound(func: *ir.Function) !bool {
         term.flags = .{};
         term.trap_code = 0;
         term.extra = .{ .br = Edge{ .block = join, .args = new_args } };
-        return true;
+        changed = true;
     }
-    return false;
+    return changed;
 }
 
 fn armCandidate(entry: *Block, parent: *Block, target: *Block, edge: Edge) ?ArmCandidate {

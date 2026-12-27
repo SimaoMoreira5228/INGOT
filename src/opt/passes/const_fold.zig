@@ -6,6 +6,7 @@ const checked = @import("../../interp/checked.zig");
 
 const Type = types.Type;
 const Value = ir.Value;
+const Forwards = std.AutoHashMapUnmanaged(*Value, *Value);
 
 const ScalarOp = enum {
     int_binary,
@@ -28,13 +29,19 @@ pub fn foldConstants(temp: std.mem.Allocator, func: *ir.Function) !bool {
     const results = try temp.alloc(?val.Result, func.next_value_id);
     for (results) |*slot| slot.* = null;
 
+    // NOTE: replacements wait in a map, so that the function is walked once however many fold.
+    var forwards: Forwards = .empty;
     var changed = false;
     for (func.blocks.items) |block| {
         var cur = block.first;
         while (cur) |v| : (cur = v.next) {
-            if (try foldValue(temp, func, v, results)) changed = true;
+            for (v.operands) |*operand| {
+                operand.* = ir.resolve(&forwards, operand.*);
+            }
+            if (try foldValue(temp, func, v, results, &forwards)) changed = true;
         }
     }
+    if (forwards.count() != 0) func.replaceAllUsesMapped(&forwards);
     return changed;
 }
 
@@ -43,10 +50,11 @@ fn foldValue(
     func: *ir.Function,
     v: *Value,
     results: []?val.Result,
+    forwards: *Forwards,
 ) !bool {
     switch (v.op) {
-        .select => return foldSelect(func, v),
-        .freeze => return foldFreeze(func, v),
+        .select => return foldSelect(temp, forwards, v),
+        .freeze => return foldFreeze(temp, forwards, v),
         .extract => return try foldExtract(temp, func, v, results),
         else => {},
     }
@@ -108,7 +116,7 @@ fn evaluate(
     };
 }
 
-fn foldSelect(func: *ir.Function, v: *Value) bool {
+fn foldSelect(temp: std.mem.Allocator, forwards: *Forwards, v: *Value) !bool {
     if (v.secret or v.frame_state.len != 0) return false;
     if (v.operands.len != 3) return false;
     const cond = v.operands[0];
@@ -121,16 +129,16 @@ fn foldSelect(func: *ir.Function, v: *Value) bool {
     if (bytes.len != 1) return false;
     const chosen = if ((bytes[0] & 1) != 0) v.operands[1] else v.operands[2];
     if (chosen == v) return false;
-    func.replaceAllUses(v, chosen);
+    try forwards.put(temp, v, ir.resolve(forwards, chosen));
     return true;
 }
 
-fn foldFreeze(func: *ir.Function, v: *Value) bool {
+fn foldFreeze(temp: std.mem.Allocator, forwards: *Forwards, v: *Value) !bool {
     if (v.secret or v.frame_state.len != 0) return false;
     if (v.operands.len != 1) return false;
     const operand = v.operands[0];
     if (!isConstantValue(operand)) return false;
-    func.replaceAllUses(v, operand);
+    try forwards.put(temp, v, operand);
     return true;
 }
 

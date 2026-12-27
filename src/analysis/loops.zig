@@ -128,7 +128,7 @@ pub const Loops = struct {
                 }
             }
 
-            sortU32(body.items);
+            std.mem.sort(u32, body.items, {}, std.sort.asc(u32));
             const blocks = try alloc.dupe(u32, body.items);
             errdefer alloc.free(blocks);
             try loops_list.append(alloc, .{ .header_id = header_id, .blocks = blocks });
@@ -247,18 +247,6 @@ fn containsId(items: []const u32, block_id: u32) bool {
         }
     }
     return false;
-}
-
-fn sortU32(items: []u32) void {
-    var i: usize = 1;
-    while (i < items.len) : (i += 1) {
-        const value = items[i];
-        var j = i;
-        while (j > 0 and items[j - 1] > value) : (j -= 1) {
-            items[j] = items[j - 1];
-        }
-        items[j] = value;
-    }
 }
 
 fn isReachable(dom: *const Dominators, block: *const Block) bool {
