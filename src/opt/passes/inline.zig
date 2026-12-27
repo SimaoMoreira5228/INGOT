@@ -14,6 +14,8 @@ const Module = ir.Module;
 const InlineLimits = struct {
     callee_cost_limit: u64,
     caller_growth_limit: u64,
+    // NOTE: how many times over a caller already past that may grow.
+    caller_growth_factor: u64,
 };
 
 const max_callee_blocks: usize = 128;
@@ -137,12 +139,12 @@ fn matchesSignature(call: *const Value, callee: *const Function) bool {
 
 fn limitsFor(opt_level: u8) InlineLimits {
     if (opt_level <= 1) {
-        return .{ .callee_cost_limit = 20, .caller_growth_limit = 256 };
+        return .{ .callee_cost_limit = 20, .caller_growth_limit = 256, .caller_growth_factor = 2 };
     }
     if (opt_level == 2) {
-        return .{ .callee_cost_limit = 120, .caller_growth_limit = 1024 };
+        return .{ .callee_cost_limit = 120, .caller_growth_limit = 1024, .caller_growth_factor = 4 };
     }
-    return .{ .callee_cost_limit = 480, .caller_growth_limit = 4096 };
+    return .{ .callee_cost_limit = 480, .caller_growth_limit = 4096, .caller_growth_factor = 4 };
 }
 
 fn buildCallGraph(temp: Allocator, module: *Module) !CallGraph {
@@ -318,9 +320,10 @@ fn inlineFunctionCalls(
 
     const reporter = inline_remarks.Reporter.init(temp, caller, recorder);
     var caller_cost = analyzeFunction(caller).cost;
-    // NOTE: a large function may double, so that its size alone does not keep small helpers as calls.
+    // NOTE: a large function may grow to a multiple of itself, so that its size alone, much of it often
+    // forced on it, does not keep small helpers as calls.
     var caller_limits = limits;
-    caller_limits.caller_growth_limit = @max(limits.caller_growth_limit, caller_cost *| 2);
+    caller_limits.caller_growth_limit = @max(limits.caller_growth_limit, caller_cost *| limits.caller_growth_factor);
     var changed = false;
     for (sites.items) |call| {
         if (call.block == null) continue;
