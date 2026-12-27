@@ -560,6 +560,20 @@ IG_API ig_value *ig_shuffle(
     const uint32_t *mask,
     size_t mask_count
 );
+/* GNU inline assembly. Constraints and clobbers are spelled as in C, and `%` in the template is read as
+ * extended `asm` reads it. The result holds the outputs, a tuple read with ig_extract when there are several.
+ * The x86-64 backend assembles a small set of instructions, and others only take blank templates. */
+IG_API ig_value *ig_asm(
+    ig_builder *b,
+    const char *text,
+    const char *const *outputs,
+    ig_type *const *output_types,
+    size_t output_count,
+    const char *const *inputs,
+    ig_value *const *input_values,
+    size_t input_count,
+    const char *const *clobbers,
+    size_t clobber_count);
 IG_API ig_value *ig_popcount(ig_builder *b, ig_value *a);
 /* Zeros below the lowest set bit, or above the highest. Both give the width for zero. */
 IG_API ig_value *ig_ctz(ig_builder *b, ig_value *a);

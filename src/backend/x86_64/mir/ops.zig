@@ -3,6 +3,7 @@ const mir = @import("../../../mir/mod.zig");
 const narrow = @import("../../../mir/narrow.zig");
 const encode = @import("x86_64_gen");
 const mir_memory = @import("memory.zig");
+const inline_asm = @import("inline_asm.zig");
 const mir_call = @import("call.zig");
 const mir_float = @import("float.zig");
 const mir_isel = @import("isel.zig");
@@ -238,6 +239,8 @@ pub fn emitInst(ctx: anytype, inst: mir.Inst) !void {
         .global_addr => try mir_memory.emitGlobalAddr(ctx, inst),
         .call => try mir_call.emitCall(ctx, inst),
         .call_result => try mir_call.emitCallResult(ctx, inst),
+        .asm_ => try inline_asm.emit(ctx, inst),
+        .asm_result => try inline_asm.emitResult(ctx, inst),
         .check_bounds => try emitCheckBounds(ctx, inst),
         .gc_load_ref => try mir_gc.emitLoadRef(ctx, inst),
         .gc_store_ref => try mir_gc.emitStoreRef(ctx, inst),

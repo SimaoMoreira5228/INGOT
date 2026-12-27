@@ -20,6 +20,13 @@ pub fn encodeExtra(
             try struct_codec.writeArgAbi(writer, abi, &tables.layouts);
         },
         .none => try writer.writeU8(0),
+        .asm_ => |info| {
+            try writer.writeU8(19);
+            try writer.writeString(info.template);
+            try writeStrings(writer, info.outputs);
+            try writeStrings(writer, info.inputs);
+            try writeStrings(writer, info.clobbers);
+        },
         .inrange => |bytes| {
             try writer.writeU8(18);
             try writer.writeU32(bytes);
@@ -139,6 +146,21 @@ pub fn encodeExtra(
             try writer.writeU8(@backingInt(ordering));
         },
     }
+}
+
+fn writeStrings(writer: *format.Writer, strings: []const []const u8) !void {
+    try writer.writeCount(strings.len);
+    for (strings) |string| {
+        try writer.writeString(string);
+    }
+}
+
+fn readStrings(reader: *format.Reader, tmp: std.mem.Allocator) ![]const []const u8 {
+    const strings = try tmp.alloc([]const u8, try reader.readCount(4));
+    for (strings) |*string| {
+        string.* = try reader.readString();
+    }
+    return strings;
 }
 
 pub fn encodeEdge(writer: *format.Writer, edge: ir.Edge) !void {
@@ -319,6 +341,15 @@ pub fn readExtra(
             return .{ .resolved = .{ .fence = ordering } };
         },
         18 => return .{ .resolved = .{ .inrange = try reader.readU32() } },
+        19 => {
+            const info = ir.AsmInfo{
+                .template = try reader.readString(),
+                .outputs = try readStrings(reader, tmp),
+                .inputs = try readStrings(reader, tmp),
+                .clobbers = try readStrings(reader, tmp),
+            };
+            return .{ .resolved = .{ .asm_ = try info.dupe(ctx.alloc) } };
+        },
         17 => {
             const write = try reader.readU8();
             const locality = try reader.readU8();

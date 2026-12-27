@@ -294,6 +294,7 @@ fn rejectOp(op: ir.Op) bool {
         .atomic_rmw,
         .atomic_cmpxchg,
         .fence,
+        .asm_,
         .trap,
         .unreachable_,
         .ret,

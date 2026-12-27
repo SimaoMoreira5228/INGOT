@@ -146,7 +146,9 @@ pub fn tokenize(gpa: std.mem.Allocator, source: []const u8) Error![]Token {
                 i += 1;
                 const text_start = i;
                 while (i < source.len and source[i] != '"') {
-                    if (source[i] == '\n' or source[i] == '\\') return error.InvalidToken;
+                    if (source[i] == '\n') return error.InvalidToken;
+                    // NOTE: the character after a backslash never ends the string.
+                    if (source[i] == '\\' and i + 1 < source.len and source[i + 1] != '\n') i += 1;
                     i += 1;
                 }
                 if (i >= source.len) return error.InvalidToken;

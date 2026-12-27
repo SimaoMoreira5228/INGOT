@@ -107,6 +107,62 @@ pub const Extra = union(enum) {
     // NOTE: on a `ptradd`, the result and what is derived from it stay within this many bytes from the base, as a
     // subscript of an array inside a larger object does. `inrange_end` bounds it only from below.
     inrange: u32,
+    asm_: *const AsmInfo,
+};
+
+// NOTE: constraints and clobbers are spelled as in C. The template uses `%` as extended `asm` does, the inputs
+// are the operands and the outputs are the result, a tuple when there is more than one.
+pub const AsmInfo = struct {
+    template: []const u8,
+    outputs: []const []const u8 = &.{},
+    inputs: []const []const u8 = &.{},
+    clobbers: []const []const u8 = &.{},
+
+    // NOTE: whether the statement names registers, which it may then change.
+    pub fn usesRegisters(self: *const AsmInfo) bool {
+        if (self.outputs.len != 0 or self.inputs.len != 0) return true;
+        for (self.clobbers) |clobber| {
+            if (!std.mem.eql(u8, clobber, "cc") and !std.mem.eql(u8, clobber, "memory")) return true;
+        }
+        return false;
+    }
+
+    // NOTE: a template that assembles to nothing only hides values from the optimizer.
+    pub fn isBlank(self: *const AsmInfo) bool {
+        return std.mem.trim(u8, self.template, " \t\r\n;").len == 0;
+    }
+
+    // NOTE: the output an input shares its register with, as `"0"` says.
+    pub fn tiedOutput(self: *const AsmInfo, input: usize) ?usize {
+        const index = std.fmt.parseInt(usize, self.inputs[input], 10) catch return null;
+        return if (index < self.outputs.len) index else null;
+    }
+
+    pub fn inputTiedTo(self: *const AsmInfo, output: usize) ?usize {
+        for (0..self.inputs.len) |input| {
+            if (self.tiedOutput(input) == output) return input;
+        }
+        return null;
+    }
+
+    pub fn dupe(self: *const AsmInfo, alloc: std.mem.Allocator) !*const AsmInfo {
+        const copy = try alloc.create(AsmInfo);
+        copy.* = .{
+            .template = try alloc.dupe(u8, self.template),
+            .outputs = try dupeAll(alloc, self.outputs),
+            .inputs = try dupeAll(alloc, self.inputs),
+            .clobbers = try dupeAll(alloc, self.clobbers),
+        };
+        return copy;
+    }
+
+    fn dupeAll(alloc: std.mem.Allocator, strings: []const []const u8) ![]const []const u8 {
+        const copies = try alloc.alloc([]const u8, strings.len);
+        for (copies, strings) |*copy, string| {
+            copy.* = try alloc.dupe(u8, string);
+        }
+        return copies;
+    }
 };
 
 pub const inrange_end = std.math.maxInt(u32);

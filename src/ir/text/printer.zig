@@ -5,6 +5,7 @@ const gc_text = @import("gc.zig");
 const struct_text = @import("struct_text.zig");
 const types = @import("../types.zig");
 const bigint = @import("../bigint.zig");
+const asm_text = @import("asm_text.zig");
 const call_printer_mod = @import("call_printer.zig");
 
 const Type = types.Type;
@@ -565,6 +566,7 @@ pub const Printer = struct {
                 try self.write(" ");
                 try self.writeOperand(value.operands[0]);
             },
+            .asm_ => try asm_text.write(self, value),
             .stack_restore => {
                 try self.write("stack_restore ");
                 try self.writeOperand(value.operands[0]);

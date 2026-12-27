@@ -55,6 +55,7 @@ pub fn clobbers(func: *const mir.Function, inst: mir.Inst) u32 {
     const both = scratch_rcx | scratch_rdx;
     if (inst.ty.isVector()) return both;
     return switch (inst.op) {
+        .asm_ => if (inst.extra.asm_.usesRegisters()) both else 0,
         .mov,
         .freeze,
         .const_int,
@@ -289,7 +290,7 @@ fn schedLookup(inst: *const mir.Inst) sched_mod.InstSchedule {
         .alloca => .LEA64rm,
         .global_addr => .LEA64rip,
         .call => .CALLrel32,
-        .call_result => .CALLrel32,
+        .call_result, .asm_, .asm_result => .CALLrel32,
         .check_bounds => .CMP64rr,
         .br => .JMPrel32,
         .brif => .JCCrel32,
@@ -340,6 +341,7 @@ pub const lower_config = mir_lower.LowerConfig{
     .win64_convention = true,
     .c_vectors = true,
     .vector_compare = true,
+    .inline_asm = true,
 };
 
 pub const opt_config = mir_opt.Config{

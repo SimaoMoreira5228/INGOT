@@ -61,8 +61,12 @@ pub fn smallLoopHeaders(
 }
 
 pub fn padToLine(enc: *encode.Encoder) !void {
-    while (enc.len() % line_bytes != 0) {
-        const gap = line_bytes - enc.len() % line_bytes;
+    try padTo(enc, line_bytes);
+}
+
+pub fn padTo(enc: *encode.Encoder, alignment: usize) !void {
+    while (enc.len() % alignment != 0) {
+        const gap = alignment - enc.len() % alignment;
         try enc.code.appendSlice(enc.gpa, nops[@min(gap, nops.len) - 1]);
     }
 }

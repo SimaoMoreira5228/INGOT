@@ -135,6 +135,9 @@ pub const Op = enum {
     stack_save,
     stack_restore,
     prefetch,
+    // NOTE: inline assembly. The result is the first output, and an `asm_result` follows for each further one.
+    asm_,
+    asm_result,
 
     br,
     brif,
@@ -216,6 +219,7 @@ pub const Extra = union(enum) {
     shuffle: []const u32,
     result_register: u8,
     prefetch: ir.PrefetchInfo,
+    asm_: *const ir.AsmInfo,
 };
 
 pub const ImmOperand = enum {
@@ -266,6 +270,15 @@ pub const Function = struct {
     value_vregs: []const VReg = &.{},
 
     // NOTE: whether the stack pointer moves in the body, so the frame has to be addressed some other way.
+    pub fn hasInlineAsm(self: *const Function) bool {
+        for (self.blocks) |block| {
+            for (block.insts) |inst| {
+                if (inst.op == .asm_) return true;
+            }
+        }
+        return false;
+    }
+
     pub fn hasDynamicFrame(self: *const Function) bool {
         for (self.blocks) |block| {
             for (block.insts) |inst| {

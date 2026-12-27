@@ -45,12 +45,14 @@ pub const capi_struct = @import("capi/struct_ops.zig");
 pub const capi_layout = @import("capi/layout_ops.zig");
 pub const capi_memory = @import("capi/memory_ops.zig");
 pub const capi_atomic = @import("capi/atomic_ops.zig");
+pub const capi_asm = @import("capi/asm_ops.zig");
 pub const capi_lazy = @import("capi/lazy.zig");
 pub const capi_session = @import("capi/session.zig");
 
 comptime {
     _ = capi;
     _ = capi_builder_ops;
+    _ = capi_asm;
     _ = capi_compile;
     _ = capi_callconv;
     _ = capi_constant_time;

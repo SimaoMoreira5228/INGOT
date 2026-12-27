@@ -20,6 +20,8 @@ pub const LowerConfig = struct {
     max_alloca_alignment: u32 = 16,
     vector_gate: ?VectorGate = null,
     custom_conventions: bool = false,
+    // NOTE: whether the target assembles templates that are not blank.
+    inline_asm: bool = false,
     win64_convention: bool = false,
     // NOTE: whether the C convention passes and returns vectors in vector registers.
     c_vectors: bool = false,
@@ -143,7 +145,7 @@ fn vectorOpSupported(op: ir.Op, ty: *const Type, config: *const LowerConfig) boo
 
 pub fn valueSupported(v: *const Value, config: *const LowerConfig) bool {
     if (mirTypeOf(v.ty, config) == null and !foldedCompare(v, config)) {
-        if (!(v.ty.isTuple() and v.op == .call)) return false;
+        if (!(v.ty.isTuple() and (v.op == .call or v.op == .asm_))) return false;
     }
 
     switch (v.op) {
@@ -280,7 +282,8 @@ pub fn valueSupported(v: *const Value, config: *const LowerConfig) bool {
                 else => return false,
             };
             if (source_ty.isTuple()) {
-                if (!resultsFit(source_ty.elems, config)) return false;
+                // NOTE: an `asm` names a register for each result, so they need not fit the return registers.
+                if (v.operands[0].op != .asm_ and !resultsFit(source_ty.elems, config)) return false;
                 if (extract_index >= source_ty.elems.len) return false;
                 if (!v.ty.eql(source_ty.elems[extract_index])) return false;
                 return scalarTypeSupported(v.ty, config);
@@ -502,6 +505,21 @@ pub fn valueSupported(v: *const Value, config: *const LowerConfig) bool {
             if (v.extra != .atomic) return false;
             return atomicMemoryValid(v.ty, v.extra.atomic.memory);
         },
+        .asm_ => {
+            if (v.extra != .asm_) return false;
+            const info = v.extra.asm_;
+            if (info.isBlank()) return true;
+            if (!config.inline_asm) return false;
+            for (v.operands) |operand| {
+                if (!asmTypeSupported(operand.ty)) return false;
+            }
+            if (v.ty.isVoid()) return true;
+            const types: []const *const Type = if (v.ty.isTuple()) v.ty.elems else &.{v.ty};
+            for (types) |ty| {
+                if (!asmTypeSupported(ty)) return false;
+            }
+            return true;
+        },
         .fence => {
             if (v.operands.len != 0 or !v.ty.isVoid()) return false;
             if (v.extra != .fence) return false;
@@ -509,6 +527,11 @@ pub fn valueSupported(v: *const Value, config: *const LowerConfig) bool {
         },
         else => return false,
     }
+}
+
+// NOTE: what fits a general register.
+fn asmTypeSupported(ty: *const Type) bool {
+    return ty.isPointer() or (ty.isInt() and ty.bits <= 64);
 }
 
 fn atomicTypeSupported(ty: *const Type, config: *const LowerConfig) bool {

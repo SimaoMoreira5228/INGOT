@@ -110,6 +110,7 @@ pub fn remapExtra(
         .fence => |ordering| .{ .fence = ordering },
         .prefetch => |info| .{ .prefetch = info },
         .inrange => |bytes| .{ .inrange = bytes },
+        .asm_ => |info| .{ .asm_ = try info.dupe(alloc) },
         .param_abi => |abi| .{ .param_abi = abi },
         .br => |edge| .{ .br = try remapEdge(alloc, edge, value_map, block_map) },
         .switch_ => |info| blk: {

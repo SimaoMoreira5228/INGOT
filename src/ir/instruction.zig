@@ -125,6 +125,8 @@ pub const Op = enum {
     // NOTE: the zeros below the lowest set bit, or above the highest. Both give the width for zero.
     ctz,
     clz,
+    // NOTE: GNU inline assembly. Nothing is known about it beyond its constraints and clobbers.
+    asm_,
 
     pub fn isTerminator(self: Op) bool {
         return switch (self) {
@@ -166,6 +168,7 @@ pub const Op = enum {
             .stack_save,
             .stack_restore,
             .prefetch,
+            .asm_,
             => false,
             else => true,
         };

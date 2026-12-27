@@ -48,12 +48,16 @@ pub fn forceSlots(
             index -= 1;
             const inst = &block.insts[index];
             const custom_call = inst.op == .call and inst.call_cc.hasRegisterAssignment();
-            if (custom_call) {
+            const names_registers = inst.op == .asm_ and inst.extra.asm_.usesRegisters();
+            if (custom_call or names_registers) {
                 for (live.items.items) |vreg| {
                     forced[vreg] = true;
                 }
             }
-            if (custom_call or (inst.tail and frame.clobbers_before_tail)) {
+            if (names_registers or inst.op == .asm_result) {
+                if (inst.dst) |dst| try force(forced, dst);
+            }
+            if (custom_call or names_registers or (inst.tail and frame.clobbers_before_tail)) {
                 try forceOperands(forced, inst);
             }
             if (inst.op == .ret and frame.custom_function) {

@@ -116,6 +116,22 @@ pub fn verifyModule(gpa: std.mem.Allocator, module: *Module) Error!void {
     }
 }
 
+fn verifyAsm(v: *Value) Error!void {
+    if (v.extra != .asm_) return error.InvalidExtra;
+    const info = v.extra.asm_;
+    try expectOperands(v, info.inputs.len);
+
+    const outputs: usize = if (v.ty.isVoid()) 0 else if (v.ty.isTuple()) v.ty.elems.len else 1;
+    if (outputs != info.outputs.len) return error.TypeMismatch;
+    if (v.ty.isTuple()) try validateTupleType(v.ty);
+
+    for (v.operands, 0..) |input, index| {
+        const output = info.tiedOutput(index) orelse continue;
+        const ty = if (v.ty.isTuple()) v.ty.elems[output] else v.ty;
+        if (!input.ty.eql(ty)) return error.TypeMismatch;
+    }
+}
+
 pub fn verifyCallConv(desc: *const ir.CallConvDesc) Error!void {
     callconv_mod.verifyCallConv(desc) catch |err| switch (err) {
         error.DuplicateCallConv => return error.DuplicateCallConv,
@@ -651,6 +667,7 @@ fn verifyValue(func: *Function, v: *Value) Error!void {
             if (!v.operands[0].ty.isPtr() or !v.ty.isVoid()) return error.TypeMismatch;
             if (v.extra != .prefetch) return error.InvalidExtra;
         },
+        .asm_ => try verifyAsm(v),
         .stack_restore => {
             try expectOperands(v, 1);
             if (!v.operands[0].ty.isPtr() or !v.ty.isVoid()) return error.InvalidOperand;

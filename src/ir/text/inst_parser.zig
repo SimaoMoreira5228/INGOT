@@ -5,6 +5,7 @@ const types = @import("../types.zig");
 const syntax = @import("syntax.zig");
 const parser_mod = @import("parser.zig");
 const vector_parser = @import("vector_parser.zig");
+const asm_text = @import("asm_text.zig");
 const memory_parser_mod = @import("memory_parser.zig");
 const parseAlloca = memory_parser_mod.parseAlloca;
 const parseAtomic = memory_parser_mod.parseAtomic;
@@ -217,6 +218,7 @@ fn parseInstructionBody(
     if (eq(root, "fence")) return parseFence(p, func, block, lhs, rest);
     if (eq(root, "call")) return parseCall(p, func, block, lhs, rest);
     if (eq(root, "prefetch")) return parsePrefetch(p, func, block, lhs, rest);
+    if (eq(root, "asm")) return asm_text.parse(p, func, block, lhs);
     if (eq(root, "stack_save")) {
         const saved_ty = try p.ctx.typePtr(0);
         return p.finishValue(func, block, lhs, .stack_save, saved_ty, &.{}, .{}, .none);

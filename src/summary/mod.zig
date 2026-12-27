@@ -329,6 +329,7 @@ fn scanEntry(
                     effects.reads_memory = true;
                     effects.writes_memory = true;
                 },
+                .asm_ => effects = effects.merge(Effects.unknown()),
                 .alloca, .va_area => effects.may_allocate = true,
                 .va_start => effects.writes_memory = true,
                 .va_arg => effects.reads_memory = true,

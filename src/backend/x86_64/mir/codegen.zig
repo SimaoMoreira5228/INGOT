@@ -3,6 +3,7 @@ const ir = @import("../../../ir/mod.zig");
 const mir = @import("../../../mir/mod.zig");
 const ct = @import("../types.zig");
 const encode = @import("x86_64_gen");
+const inline_asm = @import("inline_asm.zig");
 const loop_align = @import("loop_align.zig");
 const mir_config = @import("config.zig");
 const mir_ops = @import("ops.zig");
@@ -688,7 +689,7 @@ pub fn compileFunction(
     }
     const stackmap_pre = try mir_stackmap.analyzeForAlloc(arena, mir_func);
     const want_canary = hardening.stack_protector and hardening_mod.mirNeedsCanary(mir_func);
-    if (conventions.needsFullFrame() or want_canary) {
+    if (conventions.needsFullFrame() or want_canary or mir_func.hasInlineAsm()) {
         const shape = mir_convention.Frame{
             .custom_function = conventions.own != null,
             .clobbers_before_tail = conventions.saved.len > 0 or want_canary,
@@ -721,6 +722,10 @@ pub fn compileFunction(
         const used = try arena.alloc(bool, target_config.callee_gprs.len);
         @memcpy(used[0..alloc.callee_used.len], alloc.callee_used);
         used[used.len - 1] = true;
+        alloc.callee_used = used;
+    }
+    if (try inline_asm.savedRegisters(arena, mir_func, alloc.callee_used)) |used| {
+        if (dynamic and used[used.len - 1]) return error.Unsupported;
         alloc.callee_used = used;
     }
     try conventions_emit.narrowSaved(arena, &conventions, mir_func, &alloc);

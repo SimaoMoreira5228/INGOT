@@ -462,6 +462,21 @@ pub const FunctionBuilder = struct {
         return self.emit(.prefetch, void_ty, &.{ptr}, .{}, .{ .prefetch = info });
     }
 
+    pub fn inlineAsm(
+        self: *FunctionBuilder,
+        info: ir.AsmInfo,
+        output_types: []const *const Type,
+        inputs: []const *Value,
+    ) !*Value {
+        const ctx = self.func.module.ctx;
+        const ty = switch (output_types.len) {
+            0 => try ctx.typeVoid(),
+            1 => output_types[0],
+            else => try ctx.typeTuple(output_types),
+        };
+        return self.emit(.asm_, ty, inputs, .{}, .{ .asm_ = try info.dupe(ctx.alloc) });
+    }
+
     pub fn vaStart(self: *FunctionBuilder, list: *Value) !*Value {
         const void_ty = try self.func.module.ctx.typeVoid();
         return self.emit(.va_start, void_ty, &.{list}, .{}, .none);

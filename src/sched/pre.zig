@@ -134,6 +134,8 @@ fn isEffectful(op: mir.Op) bool {
         .stack_save,
         .stack_restore,
         .prefetch,
+        .asm_,
+        .asm_result,
         .udiv,
         .sdiv,
         .urem,
@@ -239,8 +241,14 @@ fn buildUnits(
             dst = block.insts[index + 1].dst;
         }
         // NOTE: a `call_result` reads the registers its call returned in, so nothing may come between them.
-        if (block.insts[index + count - 1].op == .call) {
-            while (index + count < block.insts.len and block.insts[index + count].op == .call_result) {
+        // NOTE: the same holds for an `asm_result` and its `asm_`.
+        const results: ?mir.Op = switch (block.insts[index + count - 1].op) {
+            .call => .call_result,
+            .asm_ => .asm_result,
+            else => null,
+        };
+        if (results) |result| {
+            while (index + count < block.insts.len and block.insts[index + count].op == result) {
                 effectful = true;
                 count += 1;
             }

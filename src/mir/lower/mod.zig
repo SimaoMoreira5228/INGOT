@@ -141,7 +141,7 @@ pub fn lower(arena: std.mem.Allocator, func: *const Function, config: *const Low
             if (validate.foldedCompare(v, config)) continue;
             if (v.op == .extract and v.operands.len == 1 and v.operands[0].ty.isTuple()) continue;
             if (v.ty.isTuple()) {
-                if (v.op != .call or v.ty.elems.len == 0) return error.Unsupported;
+                if ((v.op != .call and v.op != .asm_) or v.ty.elems.len == 0) return error.Unsupported;
                 for (v.ty.elems, 0..) |elem, i| {
                     const ty = mirTypeOf(elem, config) orelse return error.Unsupported;
                     if (i == 0) {
@@ -197,6 +197,10 @@ pub fn lower(arena: std.mem.Allocator, func: *const Function, config: *const Low
             if (v.op == .param) continue;
             if (validate.foldedCompare(v, config)) continue;
             if (v.op == .extract and v.operands.len == 1 and v.operands[0].ty.isTuple()) continue;
+            if (v.op == .asm_) {
+                try appendAsm(arena, &insts, v, map, extra_vregs, config);
+                continue;
+            }
             const inst = try lowerInst(arena, v, map, block_map, config, strategy);
             try insts.append(arena, inst);
             if (v.op == .call and v.ty.isTuple()) try appendCallResults(arena, &insts, v, inst, extra_vregs, config);
@@ -330,6 +334,55 @@ fn appendCallResults(
         });
         try earlier.append(arena, dst);
         used.* += 1;
+    }
+}
+
+// NOTE: a blank template leaves only the copies that hide the inputs from the optimizer.
+fn appendAsm(
+    arena: std.mem.Allocator,
+    insts: *std.ArrayList(mir.Inst),
+    v: *const Value,
+    map: []const u32,
+    extra_vregs: []const u32,
+    config: *const LowerConfig,
+) Error!void {
+    const info = v.extra.asm_;
+    const operands = try mapOperands(arena, v.operands, map);
+    const types: []const *const ir.Type = if (v.ty.isTuple()) v.ty.elems else &.{v.ty};
+
+    if (info.isBlank()) {
+        for (info.outputs, 0..) |_, output| {
+            const dst: mir.VReg = if (output == 0) try vregOf(map, v) else @intCast(extra_vregs[v.id] + output - 1);
+            const ty = mirTypeOf(types[output], config) orelse return error.Unsupported;
+            var copy = mir.Inst{ .op = .const_int, .dst = dst, .ty = ty, .source_loc = v.source_loc };
+            if (info.inputTiedTo(output)) |input| {
+                copy.op = .mov;
+                copy.operands = try arena.dupe(mir.VReg, &.{operands[input]});
+            } else if (ty.isFloat() or ty.isVector()) {
+                return error.Unsupported;
+            }
+            try insts.append(arena, copy);
+        }
+        return;
+    }
+
+    if (!config.inline_asm) return error.Unsupported;
+    var first = mir.Inst{ .op = .asm_, .operands = operands, .extra = .{ .asm_ = info }, .source_loc = v.source_loc };
+    if (info.outputs.len != 0) {
+        first.dst = try vregOf(map, v);
+        first.ty = mirTypeOf(types[0], config) orelse return error.Unsupported;
+    }
+    try insts.append(arena, first);
+
+    for (1..@max(info.outputs.len, 1)) |output| {
+        try insts.append(arena, .{
+            .op = .asm_result,
+            .dst = @intCast(extra_vregs[v.id] + output - 1),
+            .ty = mirTypeOf(types[output], config) orelse return error.Unsupported,
+            .extra = .{ .asm_ = info },
+            .imm = @intCast(output),
+            .source_loc = v.source_loc,
+        });
     }
 }
 

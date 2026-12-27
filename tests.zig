@@ -62,6 +62,7 @@ test {
     _ = @import("tests/unit/ir/features_test.zig");
     _ = @import("tests/unit/ir/gc_test.zig");
     _ = @import("tests/unit/ir/record_layout_test.zig");
+    _ = @import("tests/unit/ir/inline_asm_test.zig");
     _ = @import("tests/unit/ir/ir_test.zig");
     _ = @import("tests/unit/ir/text/text_test.zig");
     _ = @import("tests/unit/ir/vector_test.zig");
