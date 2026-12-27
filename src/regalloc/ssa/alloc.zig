@@ -378,8 +378,10 @@ const SlotGroups = struct {
     }
 };
 
-// NOTE: spilled values that are never live together share a slot, named by their representative. A block
-// argument and its parameter come first, since sharing also removes the copy between them.
+// NOTE: spilled values that are never live together share a slot, named by their representative. A copy and
+// its source hold one value, so they share whether or not both are live, which removes the copy. This is what
+// becomes of a copy made to split a range that found no register either. A block argument and its parameter
+// come next, since sharing also removes the copy between them.
 fn shareSlots(
     arena: std.mem.Allocator,
     func: *const mir.Function,
@@ -397,6 +399,19 @@ fn shareSlots(
         n.* = @intCast(v);
     }
     var groups = SlotGroups{ .parent = parent, .next = next, .interference = &analysis.interference };
+
+    for (func.blocks) |block| {
+        for (block.insts) |inst| {
+            if (!ssa_flow.isCopyOp(inst.op) or inst.operands.len != 1) continue;
+            const dst = inst.dst orelse continue;
+            const src = inst.operands[0];
+            if (dst >= vcount or src >= vcount or locations[dst] != .slot or locations[src] != .slot) continue;
+            if (!ssa_flow.sameType(func.vregs[dst].ty, func.vregs[src].ty)) continue;
+            const a = findRoot(parent, src);
+            const b = findRoot(parent, dst);
+            if (a != b) groups.join(a, b);
+        }
+    }
 
     for (func.blocks) |block| {
         if (block.insts.len == 0) continue;

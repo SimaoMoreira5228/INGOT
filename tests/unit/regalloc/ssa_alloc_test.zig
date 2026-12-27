@@ -885,3 +885,61 @@ test "ssa allocator casts in place when the operand dies at the cast" {
     try std.testing.expect(sameRegister(alloc.locations[1], alloc.locations[2]));
     try validateSsaAlloc(arena, &func, &alloc, &test_config);
 }
+
+test "ssa allocator gives a spilled copy the slot of its source" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    // NOTE: six values, a copy of each, and then both of every pair, so they are all live at once.
+    const count = 6;
+    const vregs = try arena.alloc(mir.VRegInfo, count * 4 - 1);
+    for (vregs, 0..) |*info, index| {
+        info.* = .{ .ty = i64Type(), .param = if (index < count) .function else .none };
+    }
+    const insts = try arena.alloc(mir.Inst, count * 3);
+    for (0..count) |index| {
+        insts[index] = .{
+            .op = .mov,
+            .dst = @intCast(count + index),
+            .ty = i64Type(),
+            .operands = try ops(arena, &.{@intCast(index)}),
+        };
+    }
+    var sum: mir.VReg = 0;
+    for (1..count * 2) |index| {
+        const dst: mir.VReg = @intCast(count * 2 + index - 1);
+        insts[count + index - 1] = .{
+            .op = .add,
+            .dst = dst,
+            .ty = i64Type(),
+            .operands = try ops(arena, &.{ sum, @intCast(index) }),
+        };
+        sum = dst;
+    }
+    insts[count * 3 - 1] = .{ .op = .ret, .ty = .{}, .operands = try ops(arena, &.{sum}) };
+    const blocks = try arena.alloc(mir.Block, 1);
+    blocks[0] = .{ .params = &.{}, .insts = insts };
+    const params = try arena.alloc(mir.VReg, count);
+    for (params, 0..) |*param, index| param.* = @intCast(index);
+    var func = mir.Function{
+        .name = "copies",
+        .ret_ty = i64Type(),
+        .params = params,
+        .entry = 0,
+        .blocks = blocks,
+        .vregs = vregs,
+    };
+
+    const alloc = try regalloc.allocateWithOptions(arena, &func, &small_config, .{ .opt_level = 1 });
+    var shared: usize = 0;
+    for (func.blocks[0].insts) |inst| {
+        if (inst.op != .mov) continue;
+        const dst = inst.dst.?;
+        const src = inst.operands[0];
+        if (alloc.locations[dst] != .slot or alloc.locations[src] != .slot) continue;
+        try std.testing.expectEqual(alloc.representative[src], alloc.representative[dst]);
+        shared += 1;
+    }
+    try std.testing.expect(shared > 0);
+}

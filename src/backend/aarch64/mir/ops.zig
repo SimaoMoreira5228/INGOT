@@ -495,10 +495,18 @@ fn emitPtrAdd(ctx: anytype, inst: mir.Inst) !void {
     }
 }
 
+// NOTE: whether a copy's value and its source share a stack slot, where it already is.
+fn alreadyThere(ctx: anytype, inst: mir.Inst) !bool {
+    const dst = inst.dst orelse return false;
+    const src = inst.operands[0];
+    if (try ctx.locationOf(dst) != .slot or try ctx.locationOf(src) != .slot) return false;
+    return try ctx.valueDisp(dst) == try ctx.valueDisp(src);
+}
+
 pub fn emitInst(ctx: anytype, inst: mir.Inst) !void {
     if (mir_vector.involvesVector(ctx.func, inst)) return mir_vector.emitInst(ctx, inst);
     switch (inst.op) {
-        .mov, .freeze => try emitMove(ctx, inst),
+        .mov, .freeze => if (!try alreadyThere(ctx, inst)) try emitMove(ctx, inst),
         .const_int, .const_null => try emitConstInt(ctx, inst),
         .const_float => try emitConstFloat(ctx, inst),
         .rotl => try emitRotate(ctx, inst),

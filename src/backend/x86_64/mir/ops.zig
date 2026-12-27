@@ -144,9 +144,18 @@ pub fn imm32Of(value: u64) i32 {
     return @bitCast(@as(u32, @truncate(value)));
 }
 
+// NOTE: whether a copy's value and its source share a stack slot, where it already is.
+fn alreadyThere(ctx: anytype, inst: mir.Inst) !bool {
+    const dst = inst.dst orelse return false;
+    const src = inst.operands[0];
+    if (try ctx.locationOf(dst) != .slot or try ctx.locationOf(src) != .slot) return false;
+    return try ctx.valueDisp(dst) == try ctx.valueDisp(src);
+}
+
 pub fn emitInst(ctx: anytype, inst: mir.Inst) !void {
     switch (inst.op) {
         .mov, .freeze => {
+            if (try alreadyThere(ctx, inst)) return;
             if (inst.ty.isVector()) {
                 try mir_vector.emitMove(ctx, inst);
             } else {
