@@ -139,7 +139,7 @@ test "riscv64 ELF maps branch, jal, absolute, and call relocation kinds" {
     }
 }
 
-test "riscv64 ELF emits trap table entries with absolute relocations" {
+test "riscv64 ELF emits trap table entries with relative relocations" {
     const text = [_]u8{ 0x13, 0x73, 0x00, 0x10, 0x73, 0x00, 0x10, 0x00 };
     const functions = [_]object_types.FunctionInfo{
         .{ .name = "guarded", .offset = 0, .size = text.len },
@@ -165,18 +165,18 @@ test "riscv64 ELF emits trap table entries with absolute relocations" {
     try std.testing.expectEqual(@as(u32, 4), readU32(bytes, 48));
     const traps_section = sectionOffset(bytes, 4);
     const rela_offset = sectionOffset(bytes, 5);
-    try std.testing.expectEqual(@as(usize, 48), sectionSize(bytes, 4));
+    try std.testing.expectEqual(@as(usize, 40), sectionSize(bytes, 4));
     try std.testing.expectEqual(@as(usize, 48), sectionSize(bytes, 5));
     for (traps, 0..) |trap, i| {
-        const entry = traps_section + i * 24;
-        try std.testing.expectEqual(@as(u64, 0), readU64(bytes, entry));
-        try std.testing.expectEqual(trap.code, readU16(bytes, entry + 8));
-        try std.testing.expectEqual(trap.line, readU32(bytes, entry + 12));
-        try std.testing.expectEqual(trap.column, readU32(bytes, entry + 16));
+        const entry = traps_section + i * 20;
+        try std.testing.expectEqual(@as(u32, 0), readU32(bytes, entry));
+        try std.testing.expectEqual(trap.code, readU16(bytes, entry + 4));
+        try std.testing.expectEqual(trap.line, readU32(bytes, entry + 8));
+        try std.testing.expectEqual(trap.column, readU32(bytes, entry + 12));
 
         const rela_entry = rela_offset + i * 24;
-        try std.testing.expectEqual(@as(u64, i * 24), readU64(bytes, rela_entry));
-        try std.testing.expectEqual((@as(u64, 1) << 32) | 2, readU64(bytes, rela_entry + 8));
+        try std.testing.expectEqual(@as(u64, i * 20), readU64(bytes, rela_entry));
+        try std.testing.expectEqual((@as(u64, 1) << 32) | 57, readU64(bytes, rela_entry + 8));
         try std.testing.expectEqual(@as(i64, trap.offset), readI64(bytes, rela_entry + 16));
     }
 }
@@ -247,5 +247,5 @@ test "riscv64 object emitter selects riscv64 ELF with globals and traps" {
     try std.testing.expectEqual(@as(u64, 23), readU64(bytes, rela + 8) & 0xFFFFFFFF);
     try std.testing.expectEqual(@as(u64, 24), readU64(bytes, rela + 24 + 8) & 0xFFFFFFFF);
     const traps_rela = sectionOffset(bytes, 5);
-    try std.testing.expectEqual(@as(u64, 2), readU64(bytes, traps_rela + 8) & 0xFFFFFFFF);
+    try std.testing.expectEqual(@as(u64, 57), readU64(bytes, traps_rela + 8) & 0xFFFFFFFF);
 }

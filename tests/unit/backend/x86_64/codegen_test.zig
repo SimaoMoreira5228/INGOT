@@ -368,21 +368,21 @@ test "x86 codegen records trap sites and emits trap table" {
     const rela_section = shoff + 5 * 64;
     const traps_offset: usize = @intCast(std.mem.readInt(u64, bytes[traps_section + 24 ..][0..8], .little));
     const rela_offset: usize = @intCast(std.mem.readInt(u64, bytes[rela_section + 24 ..][0..8], .little));
-    try std.testing.expectEqual(@as(u64, 72), std.mem.readInt(u64, bytes[traps_section + 32 ..][0..8], .little));
+    try std.testing.expectEqual(@as(u64, 60), std.mem.readInt(u64, bytes[traps_section + 32 ..][0..8], .little));
     try std.testing.expectEqual(@as(u64, 72), std.mem.readInt(u64, bytes[rela_section + 32 ..][0..8], .little));
     try std.testing.expectEqual(@as(u32, 6), std.mem.readInt(u32, bytes[rela_section + 40 ..][0..4], .little));
     try std.testing.expectEqual(@as(u32, 4), std.mem.readInt(u32, bytes[rela_section + 44 ..][0..4], .little));
 
     for (compiled.traps, 0..) |trap, i| {
-        const entry = traps_offset + i * 24;
-        try std.testing.expectEqual(@as(u64, 0), std.mem.readInt(u64, bytes[entry..][0..8], .little));
-        try std.testing.expectEqual(trap.code, std.mem.readInt(u16, bytes[entry + 8 ..][0..2], .little));
+        const entry = traps_offset + i * 20;
+        try std.testing.expectEqual(@as(u32, 0), std.mem.readInt(u32, bytes[entry..][0..4], .little));
+        try std.testing.expectEqual(trap.code, std.mem.readInt(u16, bytes[entry + 4 ..][0..2], .little));
         const rela_entry = rela_offset + i * 24;
         const rela_r_offset = std.mem.readInt(u64, bytes[rela_entry..][0..8], .little);
         const rela_info = std.mem.readInt(u64, bytes[rela_entry + 8 ..][0..8], .little);
         const rela_addend = std.mem.readInt(i64, bytes[rela_entry + 16 ..][0..8], .little);
-        try std.testing.expectEqual(@as(u64, i * 24), rela_r_offset);
-        try std.testing.expectEqual((@as(u64, 1) << 32) | 1, rela_info);
+        try std.testing.expectEqual(@as(u64, i * 20), rela_r_offset);
+        try std.testing.expectEqual((@as(u64, 1) << 32) | 2, rela_info);
         try std.testing.expectEqual(@as(i64, trap.offset), rela_addend);
     }
 
@@ -391,9 +391,9 @@ test "x86 codegen records trap sites and emits trap table" {
     const object_shoff: usize = @intCast(std.mem.readInt(u64, object_bytes[40..48], .little));
     const object_traps = object_shoff + 4 * 64;
     const object_traps_size = std.mem.readInt(u64, object_bytes[object_traps + 32 ..][0..8], .little);
-    try std.testing.expectEqual(@as(u64, 72), object_traps_size);
+    try std.testing.expectEqual(@as(u64, 60), object_traps_size);
     const object_traps_offset: usize = @intCast(std.mem.readInt(u64, object_bytes[object_traps + 24 ..][0..8], .little));
-    const first_code = std.mem.readInt(u16, object_bytes[object_traps_offset + 8 ..][0..2], .little);
+    const first_code = std.mem.readInt(u16, object_bytes[object_traps_offset + 4 ..][0..2], .little);
     try std.testing.expectEqual(@as(u16, 2), first_code);
 }
 

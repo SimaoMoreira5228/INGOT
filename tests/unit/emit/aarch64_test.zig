@@ -172,7 +172,7 @@ test "object emitter selects x86_64 and aarch64 ELF machines" {
     try std.testing.expect(std.mem.indexOf(u8, aarch64_bytes, "counter") != null);
 }
 
-test "aarch64 object emits trap table and absolute relocations" {
+test "aarch64 object emits trap table and relative relocations" {
     var ctx = try ir.Context.init(std.testing.allocator);
     defer ctx.deinit();
     const source =
@@ -206,9 +206,9 @@ test "aarch64 object emits trap table and absolute relocations" {
     try std.testing.expectEqual(@as(u32, 1), readU32(bytes, traps_section + 4));
     try std.testing.expectEqual(@as(u64, 0x2), readU64(bytes, traps_section + 8));
     try std.testing.expectEqual(@as(u64, 0), traps_offset % 8);
-    try std.testing.expectEqual(@as(u64, 72), traps_size);
-    try std.testing.expectEqual(@as(u64, 8), readU64(bytes, traps_section + 48));
-    try std.testing.expectEqual(@as(u64, 24), readU64(bytes, traps_section + 56));
+    try std.testing.expectEqual(@as(u64, 60), traps_size);
+    try std.testing.expectEqual(@as(u64, 4), readU64(bytes, traps_section + 48));
+    try std.testing.expectEqual(@as(u64, 20), readU64(bytes, traps_section + 56));
 
     try std.testing.expectEqual(@as(u32, 4), readU32(bytes, rela_section + 4));
     try std.testing.expectEqual(@as(u64, 0x40), readU64(bytes, rela_section + 8));
@@ -221,17 +221,17 @@ test "aarch64 object emits trap table and absolute relocations" {
     const expected_codes = [_]u16{ 2, 1, 42 };
     var previous_addend: i64 = -1;
     for (expected_codes, 0..) |code, i| {
-        const entry = traps_offset + i * 24;
-        try std.testing.expectEqual(@as(u64, 0), readU64(bytes, entry));
-        try std.testing.expectEqual(code, readU16(bytes, entry + 8));
-        try std.testing.expectEqual(@as(u16, 0), readU16(bytes, entry + 10));
+        const entry = traps_offset + i * 20;
+        try std.testing.expectEqual(@as(u32, 0), readU32(bytes, entry));
+        try std.testing.expectEqual(code, readU16(bytes, entry + 4));
+        try std.testing.expectEqual(@as(u16, 0), readU16(bytes, entry + 6));
+        try std.testing.expectEqual(@as(u32, 0), readU32(bytes, entry + 8));
         try std.testing.expectEqual(@as(u32, 0), readU32(bytes, entry + 12));
         try std.testing.expectEqual(@as(u32, 0), readU32(bytes, entry + 16));
-        try std.testing.expectEqual(@as(u32, 0), readU32(bytes, entry + 20));
 
         const rela_entry = rela_offset + i * 24;
-        try std.testing.expectEqual(@as(u64, i * 24), readU64(bytes, rela_entry));
-        try std.testing.expectEqual((@as(u64, 1) << 32) | 257, readU64(bytes, rela_entry + 8));
+        try std.testing.expectEqual(@as(u64, i * 20), readU64(bytes, rela_entry));
+        try std.testing.expectEqual((@as(u64, 1) << 32) | 261, readU64(bytes, rela_entry + 8));
         const addend = readI64(bytes, rela_entry + 16);
         try std.testing.expect(addend >= 0);
         try std.testing.expect(addend > previous_addend);

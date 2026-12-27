@@ -111,7 +111,6 @@ test "COFF object is accepted by llvm-readobj and llvm-objdump" {
         "IMAGE_FILE_MACHINE_AMD64",
         ".ingot_traps",
         "IMAGE_REL_AMD64_REL32",
-        "IMAGE_REL_AMD64_ADDR64",
         "external_fn",
         "counter",
     };
@@ -305,7 +304,7 @@ test "ARM64 COFF object is accepted by llvm-readobj and llvm-objdump" {
         "IMAGE_REL_ARM64_BRANCH26",
         "IMAGE_REL_ARM64_PAGEBASE_REL21",
         "IMAGE_REL_ARM64_PAGEOFFSET_12A",
-        "IMAGE_REL_ARM64_ADDR64",
+        "IMAGE_REL_ARM64_REL32",
         "IMAGE_SCN_ALIGN_4BYTES",
         "external_fn",
         "counter",

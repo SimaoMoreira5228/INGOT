@@ -93,8 +93,8 @@ test "empty ELF object has expected header and sections" {
     try std.testing.expectEqual(@as(u32, 1), traps.section_type);
     try std.testing.expectEqual(@as(u64, 0x2), traps.flags);
     try std.testing.expectEqual(@as(u64, 0), traps.size);
-    try std.testing.expectEqual(@as(u64, 8), traps.addralign);
-    try std.testing.expectEqual(@as(u64, 24), traps.entsize);
+    try std.testing.expectEqual(@as(u64, 4), traps.addralign);
+    try std.testing.expectEqual(@as(u64, 20), traps.entsize);
     try std.testing.expectEqualStrings(".eh_frame", sectionName(bytes, shoff, 8, 9));
     try std.testing.expectEqualStrings(".rela.eh_frame", sectionName(bytes, shoff, 8, 10));
 
@@ -281,7 +281,7 @@ test "ELF maps jump32 relocation to PLT32" {
     try std.testing.expectEqual(@as(i64, -4), readI64(bytes, base + 16));
 }
 
-test "ELF emits trap table entries and absolute relocations" {
+test "ELF emits trap table entries and relative relocations" {
     const text = [_]u8{ 0x90, 0x0F, 0x0B, 0x90, 0x90, 0x0F, 0x0B };
     const functions = [_]codegen.FunctionInfo{
         .{ .name = "guarded", .offset = 0, .size = text.len },
@@ -310,10 +310,10 @@ test "ELF emits trap table entries and absolute relocations" {
     try std.testing.expectEqualStrings(".ingot_traps", sectionName(bytes, shoff, 8, 4));
     try std.testing.expectEqual(@as(u32, 1), traps_section.section_type);
     try std.testing.expectEqual(@as(u64, 0x2), traps_section.flags);
-    try std.testing.expectEqual(@as(u64, 0), traps_section.offset % 8);
-    try std.testing.expectEqual(@as(u64, 48), traps_section.size);
-    try std.testing.expectEqual(@as(u64, 8), traps_section.addralign);
-    try std.testing.expectEqual(@as(u64, 24), traps_section.entsize);
+    try std.testing.expectEqual(@as(u64, 0), traps_section.offset % 4);
+    try std.testing.expectEqual(@as(u64, 40), traps_section.size);
+    try std.testing.expectEqual(@as(u64, 4), traps_section.addralign);
+    try std.testing.expectEqual(@as(u64, 20), traps_section.entsize);
 
     const rela_section = parseSection(bytes, shoff, 5);
     try std.testing.expectEqualStrings(".rela.ingot_traps", sectionName(bytes, shoff, 8, 5));
@@ -328,17 +328,17 @@ test "ELF emits trap table entries and absolute relocations" {
     const traps_offset: usize = @intCast(traps_section.offset);
     const rela_offset: usize = @intCast(rela_section.offset);
     for (traps, 0..) |trap, i| {
-        const entry = traps_offset + i * 24;
-        try std.testing.expectEqual(@as(u64, 0), readU64(bytes, entry));
-        try std.testing.expectEqual(trap.code, readU16(bytes, entry + 8));
-        try std.testing.expectEqual(@as(u16, 0), readU16(bytes, entry + 10));
-        try std.testing.expectEqual(trap.line, readU32(bytes, entry + 12));
-        try std.testing.expectEqual(trap.column, readU32(bytes, entry + 16));
-        try std.testing.expectEqual(@as(u32, 0), readU32(bytes, entry + 20));
+        const entry = traps_offset + i * 20;
+        try std.testing.expectEqual(@as(u32, 0), readU32(bytes, entry));
+        try std.testing.expectEqual(trap.code, readU16(bytes, entry + 4));
+        try std.testing.expectEqual(@as(u16, 0), readU16(bytes, entry + 6));
+        try std.testing.expectEqual(trap.line, readU32(bytes, entry + 8));
+        try std.testing.expectEqual(trap.column, readU32(bytes, entry + 12));
+        try std.testing.expectEqual(@as(u32, 0), readU32(bytes, entry + 16));
 
         const rela_entry = rela_offset + i * 24;
-        try std.testing.expectEqual(@as(u64, i * 24), readU64(bytes, rela_entry));
-        try std.testing.expectEqual((@as(u64, 1) << 32) | 1, readU64(bytes, rela_entry + 8));
+        try std.testing.expectEqual(@as(u64, i * 20), readU64(bytes, rela_entry));
+        try std.testing.expectEqual((@as(u64, 1) << 32) | 2, readU64(bytes, rela_entry + 8));
         try std.testing.expectEqual(@as(i64, trap.offset), readI64(bytes, rela_entry + 16));
     }
 }

@@ -19,7 +19,7 @@ pub const section_index = struct {
 };
 
 const symbol_size: u64 = 24;
-const trap_entry_size: u64 = 24;
+const trap_entry_size: u64 = 20;
 const rela_size: u64 = 24;
 const shf_write: u64 = 0x1;
 const shf_alloc: u64 = 0x2;
@@ -292,7 +292,7 @@ pub fn write(out: []u8, layout: Layout) void {
         layout.traps_bytes,
         0,
         0,
-        8,
+        4,
         trap_entry_size,
     );
 

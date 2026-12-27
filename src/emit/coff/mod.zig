@@ -32,7 +32,7 @@ const coff_header_size: usize = 20;
 const section_header_size: usize = 40;
 const reloc_entry_size: usize = 10;
 const symbol_entry_size: usize = 18;
-const trap_entry_size: usize = 24;
+const trap_entry_size: usize = 20;
 const section_count: usize = 3;
 
 const section_text: u16 = 1;
@@ -82,13 +82,12 @@ const characteristics_traps: u32 =
     image_scn_mem_read |
     image_scn_align_8bytes;
 
-const image_rel_amd64_addr64: u16 = 0x0001;
 const image_rel_amd64_rel32: u16 = 0x0004;
 const image_rel_amd64_addr32nb: u16 = 0x0003;
 const image_rel_arm64_branch26: u16 = 0x0003;
 const image_rel_arm64_pagebase_rel21: u16 = 0x0004;
 const image_rel_arm64_pageoffset_12a: u16 = 0x0006;
-const image_rel_arm64_addr64: u16 = 0x000E;
+const image_rel_arm64_rel32: u16 = 0x0011;
 
 const image_sym_class_external: u8 = 2;
 const image_sym_class_static: u8 = 3;
@@ -223,8 +222,8 @@ fn dataRelocType(arch: Arch) Error!u16 {
 
 fn trapRelocTypeFor(arch: Arch) Error!u16 {
     return switch (arch) {
-        .x86_64 => image_rel_amd64_addr64,
-        .aarch64 => image_rel_arm64_addr64,
+        .x86_64 => image_rel_amd64_rel32,
+        .aarch64 => image_rel_arm64_rel32,
         .riscv64 => error.UnsupportedArch,
     };
 }
@@ -565,12 +564,13 @@ pub fn emitCoff64ForArch(
 
     for (traps, 0..) |trap, i| {
         const base = traps_offset + i * trap_entry_size;
-        putU64(out, base + 0, trap.offset);
-        putU16(out, base + 8, trap.code);
-        putU16(out, base + 10, 0);
-        putU32(out, base + 12, trap.line);
-        putU32(out, base + 16, trap.column);
-        putU32(out, base + 20, trap.file);
+        // NOTE: a `REL32` counts from the end of its field, and the table holds offsets from the start.
+        putU32(out, base + 0, try u32Value(@as(usize, trap.offset) + 4));
+        putU16(out, base + 4, trap.code);
+        putU16(out, base + 6, 0);
+        putU32(out, base + 8, trap.line);
+        putU32(out, base + 12, trap.column);
+        putU32(out, base + 16, trap.file);
     }
 
     for (relocs, 0..) |reloc, i| {

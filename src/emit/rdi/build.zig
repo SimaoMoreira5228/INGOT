@@ -654,7 +654,7 @@ const Builder = struct {
     }
 
     fn trapsBytes(self: *const Builder) !u64 {
-        return std.math.mul(u64, @intCast(self.compiled.traps.len), 24) catch return error.OutputTooLarge;
+        return std.math.mul(u64, @intCast(self.compiled.traps.len), 20) catch return error.OutputTooLarge;
     }
 
     fn writeBinarySections(self: *Builder) !void {

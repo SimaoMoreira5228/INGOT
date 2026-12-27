@@ -347,7 +347,7 @@ test "x86-64 RDI top level, strings, sections, paths, sources and unit" {
     const traps_section = binarySectionAt(bytes, 3);
     try std.testing.expectEqualStrings(".ingot_traps", traps_section.name);
     try std.testing.expectEqual(rdi_format.BinarySectionFlag.read, traps_section.flags);
-    try std.testing.expectEqual(@as(u64, compiled.traps.len * 24), traps_section.voff_opl);
+    try std.testing.expectEqual(@as(u64, compiled.traps.len * 20), traps_section.voff_opl);
 
     const paths = sectionSlice(bytes, .file_path_nodes);
     try std.testing.expectEqual(@as(usize, 3), paths.len / rdi_format.sizes.file_path_node);

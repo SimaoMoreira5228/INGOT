@@ -33,8 +33,10 @@ pub fn writeText(
     }
 }
 
+// NOTE: the address is relative to the field that holds it, so that the table needs no relocating once
+// it is loaded and can stay read-only in a shared object.
 pub fn writeTraps(table: []u8, arch: Arch, code: *const code_sections.Layout, record_size: usize) void {
-    const kind = target.trapRelocType(arch);
+    const kind = target.ehFrameRelocType(arch);
     for (code.traps, 0..) |trap, index| {
         const location = code.locate(trap.offset);
         writeEntry(table, index, index * record_size, location.section.symbol, kind, location.offset);
@@ -60,7 +62,7 @@ pub fn writeLines(
     code: *const code_sections.Layout,
     addresses: []const debug_line.Address,
 ) void {
-    const kind = target.trapRelocType(arch);
+    const kind = target.addressRelocType(arch);
     for (addresses, 0..) |address, index| {
         const location = code.locate(address.addend);
         writeEntry(table, index, address.offset, location.section.symbol, kind, location.offset);
@@ -92,7 +94,7 @@ pub fn writeDebugInfo(
             .debug_str => symbols.str,
             .debug_line => symbols.line,
         };
-        const kind = if (reloc.address) target.trapRelocType(arch) else target.abs32RelocType(arch);
+        const kind = if (reloc.address) target.addressRelocType(arch) else target.abs32RelocType(arch);
         writeEntry(table, index, reloc.offset, symbol, kind, addend);
     }
 }

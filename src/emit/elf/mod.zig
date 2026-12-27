@@ -38,7 +38,7 @@ const elf_header_size: usize = 64;
 const section_header_size: usize = elf_sections.section_header_size;
 const symbol_size: usize = 24;
 const rela_size: usize = elf_relocations.entry_size;
-const trap_entry_size: usize = 24;
+const trap_entry_size: usize = 20;
 const shn_loreserve: u16 = 0xff00;
 
 const section_index = elf_sections.section_index;
@@ -627,12 +627,12 @@ pub fn emitElf64ForArchDebugStackmaps(
 
     for (traps, 0..) |trap, i| {
         const base = traps_offset + i * trap_entry_size;
-        putU64(out, base + 0, 0);
-        putU16(out, base + 8, trap.code);
-        putU16(out, base + 10, 0);
-        putU32(out, base + 12, trap.line);
-        putU32(out, base + 16, trap.column);
-        putU32(out, base + 20, trap.file);
+        putU32(out, base + 0, 0);
+        putU16(out, base + 4, trap.code);
+        putU16(out, base + 6, 0);
+        putU32(out, base + 8, trap.line);
+        putU32(out, base + 12, trap.column);
+        putU32(out, base + 16, trap.file);
     }
 
     for (code.sections[1..]) |section| {

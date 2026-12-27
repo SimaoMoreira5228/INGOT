@@ -205,8 +205,8 @@ test "COFF object header, sections, symbols, relocations, and trap table" {
     try std.testing.expectEqual(@as(u8, '/'), traps_section.name_raw[0]);
     try std.testing.expectEqual(@as(u32, 0), traps_section.pointer_to_raw_data % 8);
     try std.testing.expectEqualStrings(".ingot_traps", sectionName(bytes, traps_section));
-    try std.testing.expectEqual(@as(u32, 48), traps_section.virtual_size);
-    try std.testing.expectEqual(@as(u32, 48), traps_section.size_of_raw_data);
+    try std.testing.expectEqual(@as(u32, 40), traps_section.virtual_size);
+    try std.testing.expectEqual(@as(u32, 40), traps_section.size_of_raw_data);
     try std.testing.expect(traps_section.pointer_to_relocations != 0);
     try std.testing.expectEqual(@as(u16, 2), traps_section.number_of_relocations);
     try std.testing.expectEqual(@as(u32, 0x40400040), traps_section.characteristics);
@@ -256,24 +256,25 @@ test "COFF object header, sections, symbols, relocations, and trap table" {
     }
 
     const traps_offset = traps_section.pointer_to_raw_data;
-    try std.testing.expectEqual(@as(u64, 1), readU64(bytes, traps_offset));
-    try std.testing.expectEqual(@as(u16, 42), readU16(bytes, traps_offset + 8));
-    try std.testing.expectEqual(@as(u16, 0), readU16(bytes, traps_offset + 10));
-    try std.testing.expectEqual(@as(u32, 7), readU32(bytes, traps_offset + 12));
-    try std.testing.expectEqual(@as(u32, 9), readU32(bytes, traps_offset + 16));
-    try std.testing.expectEqual(@as(u32, 0), readU32(bytes, traps_offset + 20));
-    try std.testing.expectEqual(@as(u64, 15), readU64(bytes, traps_offset + 24));
-    try std.testing.expectEqual(@as(u16, 3), readU16(bytes, traps_offset + 32));
-    try std.testing.expectEqual(@as(u16, 0), readU16(bytes, traps_offset + 34));
+    // NOTE: each address is stored four past the trap, which is what `REL32` needs.
+    try std.testing.expectEqual(@as(u32, 5), readU32(bytes, traps_offset));
+    try std.testing.expectEqual(@as(u16, 42), readU16(bytes, traps_offset + 4));
+    try std.testing.expectEqual(@as(u16, 0), readU16(bytes, traps_offset + 6));
+    try std.testing.expectEqual(@as(u32, 7), readU32(bytes, traps_offset + 8));
+    try std.testing.expectEqual(@as(u32, 9), readU32(bytes, traps_offset + 12));
+    try std.testing.expectEqual(@as(u32, 0), readU32(bytes, traps_offset + 16));
+    try std.testing.expectEqual(@as(u32, 19), readU32(bytes, traps_offset + 20));
+    try std.testing.expectEqual(@as(u16, 3), readU16(bytes, traps_offset + 24));
+    try std.testing.expectEqual(@as(u16, 0), readU16(bytes, traps_offset + 26));
+    try std.testing.expectEqual(@as(u32, 0), readU32(bytes, traps_offset + 28));
+    try std.testing.expectEqual(@as(u32, 0), readU32(bytes, traps_offset + 32));
     try std.testing.expectEqual(@as(u32, 0), readU32(bytes, traps_offset + 36));
-    try std.testing.expectEqual(@as(u32, 0), readU32(bytes, traps_offset + 40));
-    try std.testing.expectEqual(@as(u32, 0), readU32(bytes, traps_offset + 44));
 
     for (0..2) |i| {
         const reloc = parseReloc(bytes, traps_section.pointer_to_relocations + i * 10);
-        try std.testing.expectEqual(@as(u32, @intCast(i * 24)), reloc.offset);
+        try std.testing.expectEqual(@as(u32, @intCast(i * 20)), reloc.offset);
         try std.testing.expectEqual(@as(u32, 0), reloc.symbol_index);
-        try std.testing.expectEqual(@as(u16, 1), reloc.rel_type);
+        try std.testing.expectEqual(@as(u16, 4), reloc.rel_type);
     }
 }
 
@@ -532,8 +533,8 @@ test "COFF ARM64 object header, sections, symbols, relocations, and trap table" 
     try std.testing.expectEqual(@as(u8, '/'), traps_section.name_raw[0]);
     try std.testing.expectEqual(@as(u32, 0), traps_section.pointer_to_raw_data % 8);
     try std.testing.expectEqualStrings(".ingot_traps", sectionName(bytes, traps_section));
-    try std.testing.expectEqual(@as(u32, 48), traps_section.virtual_size);
-    try std.testing.expectEqual(@as(u32, 48), traps_section.size_of_raw_data);
+    try std.testing.expectEqual(@as(u32, 40), traps_section.virtual_size);
+    try std.testing.expectEqual(@as(u32, 40), traps_section.size_of_raw_data);
     try std.testing.expectEqual(@as(u16, 2), traps_section.number_of_relocations);
     try std.testing.expectEqual(@as(u32, 0x40400040), traps_section.characteristics);
 
@@ -581,17 +582,17 @@ test "COFF ARM64 object header, sections, symbols, relocations, and trap table" 
     }
 
     const traps_offset = traps_section.pointer_to_raw_data;
-    try std.testing.expectEqual(@as(u64, 4), readU64(bytes, traps_offset));
-    try std.testing.expectEqual(@as(u16, 42), readU16(bytes, traps_offset + 8));
-    try std.testing.expectEqual(@as(u32, 7), readU32(bytes, traps_offset + 12));
-    try std.testing.expectEqual(@as(u32, 9), readU32(bytes, traps_offset + 16));
-    try std.testing.expectEqual(@as(u64, 12), readU64(bytes, traps_offset + 24));
-    try std.testing.expectEqual(@as(u16, 3), readU16(bytes, traps_offset + 32));
+    try std.testing.expectEqual(@as(u32, 8), readU32(bytes, traps_offset));
+    try std.testing.expectEqual(@as(u16, 42), readU16(bytes, traps_offset + 4));
+    try std.testing.expectEqual(@as(u32, 7), readU32(bytes, traps_offset + 8));
+    try std.testing.expectEqual(@as(u32, 9), readU32(bytes, traps_offset + 12));
+    try std.testing.expectEqual(@as(u32, 16), readU32(bytes, traps_offset + 20));
+    try std.testing.expectEqual(@as(u16, 3), readU16(bytes, traps_offset + 24));
     for (0..2) |i| {
         const reloc = parseReloc(bytes, traps_section.pointer_to_relocations + i * 10);
-        try std.testing.expectEqual(@as(u32, @intCast(i * 24)), reloc.offset);
+        try std.testing.expectEqual(@as(u32, @intCast(i * 20)), reloc.offset);
         try std.testing.expectEqual(@as(u32, 0), reloc.symbol_index);
-        try std.testing.expectEqual(@as(u16, 0x000E), reloc.rel_type);
+        try std.testing.expectEqual(@as(u16, 0x0011), reloc.rel_type);
     }
 
     const again = try coff.emitCoff64ForArch(

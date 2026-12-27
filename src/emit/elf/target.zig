@@ -75,7 +75,7 @@ pub fn relocType(arch: Arch, kind: object_types.RelocKind) error{RelocationArchM
     };
 }
 
-pub fn trapRelocType(arch: Arch) u32 {
+pub fn addressRelocType(arch: Arch) u32 {
     return switch (arch) {
         .x86_64 => r_x86_64_64,
         .aarch64 => r_aarch64_abs64,
