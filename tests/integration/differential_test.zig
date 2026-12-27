@@ -309,7 +309,7 @@ test "differential vector comparisons, mask arithmetic and gathered masks" {
     }
 }
 
-test "differential ctz and clz at every width, also into spilled values" {
+test "differential popcount, ctz and clz at every width, also into spilled values" {
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
@@ -319,7 +319,7 @@ test "differential ctz and clz at every width, also into spilled values" {
     var source: std.ArrayList(u8) = .empty;
     var names: std.ArrayList([]const u8) = .empty;
     for (widths) |bits| {
-        for ([_][]const u8{ "ctz", "clz" }) |op| {
+        for ([_][]const u8{ "popcount", "ctz", "clz" }) |op| {
             const name = try std.fmt.allocPrint(arena, "{s}{d}", .{ op, bits });
             try names.append(arena, name);
             try source.print(arena, "func @{s}(%a: i64) -> i64 {{\nentry:\n", .{name});

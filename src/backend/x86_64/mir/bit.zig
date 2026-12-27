@@ -11,33 +11,40 @@ pub fn emitInst(ctx: anytype, inst: mir.Inst) !void {
     }
 }
 
+// NOTE: `popcnt` is not part of x86-64, so bits are summed in pairs, nibbles and bytes, and a multiplication
+// adds the bytes into the top one. The value is zero-extended, so one 64-bit sequence serves every width.
 fn emitPopcount(ctx: anytype, inst: mir.Inst) !void {
     const dst = inst.dst orelse return error.MissingSlot;
     const bits = inst.ty.bits;
     if (inst.operands.len != 1) return error.Unsupported;
     if (bits != 8 and bits != 16 and bits != 32 and bits != 64) return error.Unsupported;
-    const source = inst.operands[0];
+    try ctx.loadRaw(inst.operands[0], .rax);
+    try ctx.canonicalizeReg(.rax, bits);
 
-    if (try ctx.gprLocation(dst)) |dst_reg| {
-        try ctx.loadRaw(source, dst_reg);
-        try emitPopcountReg(ctx, dst_reg, bits);
-        return;
-    }
+    _ = try mir_isel.requireInst(.IMUL64rr);
+    try encode.encode_MOV64rr(ctx.enc, .rdx, .rax);
+    try encode.encode_SHR64ri8(ctx.enc, .rdx, 1);
+    try encode.encode_MOV64ri(ctx.enc, .rcx, 0x5555555555555555);
+    try encode.encode_AND64rr(ctx.enc, .rdx, .rcx);
+    try encode.encode_SUB64rr(ctx.enc, .rax, .rdx);
 
-    try ctx.loadRaw(source, .rax);
-    try emitPopcountReg(ctx, .rax, bits);
+    try encode.encode_MOV64ri(ctx.enc, .rcx, 0x3333333333333333);
+    try encode.encode_MOV64rr(ctx.enc, .rdx, .rax);
+    try encode.encode_SHR64ri8(ctx.enc, .rdx, 2);
+    try encode.encode_AND64rr(ctx.enc, .rax, .rcx);
+    try encode.encode_AND64rr(ctx.enc, .rdx, .rcx);
+    try encode.encode_ADD64rr(ctx.enc, .rax, .rdx);
+
+    try encode.encode_MOV64rr(ctx.enc, .rdx, .rax);
+    try encode.encode_SHR64ri8(ctx.enc, .rdx, 4);
+    try encode.encode_ADD64rr(ctx.enc, .rax, .rdx);
+    try encode.encode_MOV64ri(ctx.enc, .rcx, 0x0f0f0f0f0f0f0f0f);
+    try encode.encode_AND64rr(ctx.enc, .rax, .rcx);
+
+    try encode.encode_MOV64ri(ctx.enc, .rcx, 0x0101010101010101);
+    try encode.encode_IMUL64rr(ctx.enc, .rax, .rcx);
+    try encode.encode_SHR64ri8(ctx.enc, .rax, 56);
     try ctx.storeRaw(dst, .rax);
-}
-
-fn emitPopcountReg(ctx: anytype, reg: encode.Reg, bits: u16) !void {
-    try ctx.canonicalizeReg(reg, bits);
-    if (bits == 64) {
-        _ = try mir_isel.requireInst(.POPCNT64rr);
-        try encode.encode_POPCNT64rr(ctx.enc, reg, reg);
-        return;
-    }
-    _ = try mir_isel.requireInst(.POPCNT32rr);
-    try encode.encode_POPCNT32rr(ctx.enc, reg, reg);
 }
 
 // NOTE: `bsf` and `bsr` leave nothing defined for zero, so narrow values are given a bit that answers for it
