@@ -463,6 +463,32 @@ fn coalesceEdge(groups: *SlotGroups, func: *const mir.Function, locations: []con
     }
 }
 
+// NOTE: a value may not be in a register that an instruction destroys while it is live, or that holds one of
+// the instruction's operands or its result, since the emitter is free to write it at any point.
+fn forbiddenRegs(
+    arena: std.mem.Allocator,
+    func: *const mir.Function,
+    analysis: *const ssa_flow.Analysis,
+    config: *const target.Config,
+) ![]u32 {
+    const forbidden = try arena.alloc(u32, analysis.vcount);
+    @memset(forbidden, 0);
+    for (func.blocks, 0..) |block, block_index| {
+        for (block.insts, 0..) |inst, inst_index| {
+            const mask = ssa_spill.clobbered(func, config, inst);
+            if (mask == 0) continue;
+            var live = analysis.liveBefore(@intCast(block_index), @intCast(inst_index)).iterator();
+            while (live.next()) |vreg| {
+                if (vreg < forbidden.len) forbidden[vreg] |= mask;
+            }
+            for (inst.operands) |operand| forbidden[operand] |= mask;
+            if (inst.addr_index) |index| forbidden[index] |= mask;
+            if (inst.dst) |dst| forbidden[dst] |= mask;
+        }
+    }
+    return forbidden;
+}
+
 fn color(
     arena: std.mem.Allocator,
     func: *const mir.Function,
@@ -486,7 +512,8 @@ fn color(
     const prefs = try buildPreferences(arena, func, analysis, active);
     const order = try buildOrder(arena, func, analysis, active);
     const hints = try argumentHints(arena, func, config, vcount);
-    const pools = ssa_spill.classPools(func, config);
+    const pools = try ssa_spill.classPools(arena, func, config);
+    const forbidden = try forbiddenRegs(arena, func, analysis, config);
     const max_pool = @max(pools.gpr.len, pools.fpr.len);
     const used_buf = try arena.alloc(bool, max_pool);
     if (max_pool > 0) @memset(used_buf, false);
@@ -511,6 +538,11 @@ fn color(
             pool,
             used,
         );
+        if (!is_fpr) {
+            for (pool, used) |reg, *taken| {
+                if (forbidden[v] & ssa_spill.regBit(reg) != 0) taken.* = true;
+            }
+        }
         const crossing = analysis.call_crossing[v];
         if (tryPreferred(
             prefs[v].items,

@@ -38,6 +38,18 @@ const LocSet = struct {
 const LocInfo = struct {
     reads: LocSet = .{},
     writes: LocSet = .{},
+    // NOTE: registers destroyed on the way, as a mask of register numbers.
+    clobbers: u32 = 0,
+
+    fn touched(self: *const LocInfo) u32 {
+        var mask: u32 = 0;
+        for ([_]LocSet{ self.reads, self.writes }) |set| {
+            for (set.items[0..set.len]) |key| {
+                if (key < 32) mask |= @as(u32, 1) << @intCast(key);
+            }
+        }
+        return mask;
+    }
 };
 
 const Graph = struct {
@@ -239,6 +251,7 @@ fn collectLocInfo(
 }
 
 fn hasHazard(earlier: *const LocInfo, later: *const LocInfo) bool {
+    if (earlier.clobbers & later.touched() != 0 or later.clobbers & earlier.touched() != 0) return true;
     for (later.reads.items[0..later.reads.len]) |read_key| {
         if (earlier.writes.has(read_key)) {
             return true;
@@ -276,6 +289,7 @@ fn scheduleRegion(
     start: usize,
     end: usize,
     model: *const sched_model.Model,
+    config: anytype,
 ) !bool {
     const count = end - start;
     if (count < 2) {
@@ -288,6 +302,7 @@ fn scheduleRegion(
     for (0..count) |offset| {
         const inst = block.insts[start + offset];
         infos[offset] = collectLocInfo(func, alloc, inst) orelse return false;
+        if (config.clobbers) |query| infos[offset].clobbers = query(func, inst);
     }
 
     const succs = try arena.alloc(std.ArrayList(u32), count);
@@ -372,6 +387,7 @@ fn scheduleBlock(
     block: *mir.Block,
     model: *const sched_model.Model,
     use_counts: []const u32,
+    config: anytype,
 ) !bool {
     if (block.insts.len < 2) {
         return false;
@@ -391,7 +407,7 @@ fn scheduleBlock(
         }
         const start = index;
         while (index < block.insts.len and movable[index]) : (index += 1) {}
-        if (try scheduleRegion(arena, func, alloc, block, start, index, model)) {
+        if (try scheduleRegion(arena, func, alloc, block, start, index, model, config)) {
             changed = true;
         }
     }
@@ -407,7 +423,6 @@ pub fn schedule(
     config: anytype,
 ) !bool {
     _ = frame_info;
-    _ = config;
     const active_model = model orelse return false;
     if (func.blocks.len == 0) {
         return false;
@@ -415,7 +430,7 @@ pub fn schedule(
     const use_counts = try collectUseCounts(arena, func);
     var changed = false;
     for (func.blocks) |*block| {
-        if (try scheduleBlock(arena, func, alloc, block, active_model, use_counts)) {
+        if (try scheduleBlock(arena, func, alloc, block, active_model, use_counts, config)) {
             changed = true;
         }
     }

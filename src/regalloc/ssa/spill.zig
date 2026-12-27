@@ -51,14 +51,29 @@ fn countInPool(pool: []const u8, wanted: []const u8) usize {
     return count;
 }
 
-pub fn classPools(func: *const mir.Function, config: *const target.Config) ClassPools {
-    const gpr = if (useLeafPool(func)) config.leaf_gpr_pool else config.gpr_pool;
+pub fn classPools(arena: std.mem.Allocator, func: *const mir.Function, config: *const target.Config) !ClassPools {
+    const base = if (useLeafPool(func)) config.leaf_gpr_pool else config.gpr_pool;
+    const gpr = try std.mem.concat(arena, u8, &.{ base, config.scratch_pool });
     return .{
         .gpr = gpr,
         .fpr = config.fpr_pool,
         .gpr_callee = countInPool(gpr, config.callee_gprs),
         .fpr_callee = countInPool(config.fpr_pool, config.callee_fprs),
     };
+}
+
+// NOTE: register numbers of 32 and up have no bit, and are never destroyed.
+pub fn regBit(reg: u8) u32 {
+    return if (reg < 32) @as(u32, 1) << @intCast(reg) else 0;
+}
+
+// NOTE: the registers of `scratch_pool` an instruction destroys, as a mask of register numbers.
+pub fn clobbered(func: *const mir.Function, config: *const target.Config, inst: mir.Inst) u32 {
+    const query = config.clobbers orelse return 0;
+    var pool: u32 = 0;
+    for (config.scratch_pool) |reg| pool |= regBit(reg);
+    if (pool == 0) return 0;
+    return query(func, inst) & pool;
 }
 
 fn loopWeight(depth: u32) u64 {
@@ -364,7 +379,7 @@ pub fn reducePressure(
         is_fpr[index] = usesFpr(info.ty);
     }
     const costs = try computeCosts(arena, func, analysis, opt_level, prefer_remat_spill);
-    const pools = classPools(func, config);
+    const pools = try classPools(arena, func, config);
     const gpr_capacity = pools.gpr.len;
     const fpr_capacity = pools.fpr.len;
 
@@ -382,7 +397,8 @@ pub fn reducePressure(
 
             for (block.insts, 0..) |inst, inst_index| {
                 const before = analysis.liveBefore(@intCast(block_index), @intCast(inst_index));
-                if (spillExcess(before, spilled, is_fpr, costs, false, gpr_capacity, null, null)) {
+                const free_gprs = gpr_capacity - @popCount(clobbered(func, config, inst));
+                if (spillExcess(before, spilled, is_fpr, costs, false, free_gprs, null, null)) {
                     changed = true;
                 }
                 if (spillExcess(before, spilled, is_fpr, costs, true, fpr_capacity, null, null)) {
@@ -407,7 +423,7 @@ pub fn reducePressure(
                             );
                             if (!share) {
                                 const dst_fpr = is_fpr[dst];
-                                const capacity = if (dst_fpr) fpr_capacity else gpr_capacity;
+                                const capacity = if (dst_fpr) fpr_capacity else free_gprs;
                                 if (spillExcess(
                                     before,
                                     spilled,

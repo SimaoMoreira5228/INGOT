@@ -60,7 +60,7 @@ fn validateSsaAlloc(
 ) !void {
     const analysis = (try ssa_flow.analyze(arena, func)) orelse return error.InvalidSsa;
     try std.testing.expectEqual(func.vregs.len, alloc.locations.len);
-    const pools = ssa_spill.classPools(func, config);
+    const pools = try ssa_spill.classPools(arena, func, config);
     for (alloc.locations, 0..) |location, index| {
         switch (location) {
             .gpr => |reg| try std.testing.expect(inPool(reg, pools.gpr)),

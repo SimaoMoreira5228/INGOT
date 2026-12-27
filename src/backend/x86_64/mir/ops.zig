@@ -87,6 +87,32 @@ fn emitRegBinOp(ctx: anytype, op: mir.Op, dst: encode.Reg, src: encode.Reg, bits
     }
 }
 
+pub fn slotAddr(ctx: anytype, vreg: mir.VReg) !encode.AddrMode {
+    if (try ctx.locationOf(vreg) != .slot) return error.Unsupported;
+    return .{ .base = ctx.base, .disp = try ctx.valueDisp(vreg) };
+}
+
+// NOTE: `op` on `dst` with a value in whichever register or stack slot it lives in.
+fn emitBinOpWith(ctx: anytype, op: mir.Op, dst: encode.Reg, src: mir.VReg, bits: u16) !void {
+    if (try ctx.gprLocation(src)) |reg| return emitRegBinOp(ctx, op, dst, reg, bits);
+    const slot = try slotAddr(ctx, src);
+    switch (try mir_isel.regBinId(op, bits)) {
+        .ADD32rr => try encode.encode_ADD32rm(ctx.enc, dst, slot),
+        .SUB32rr => try encode.encode_SUB32rm(ctx.enc, dst, slot),
+        .IMUL32rr => try encode.encode_IMUL32rm(ctx.enc, dst, slot),
+        .AND32rr => try encode.encode_AND32rm(ctx.enc, dst, slot),
+        .OR32rr => try encode.encode_OR32rm(ctx.enc, dst, slot),
+        .XOR32rr => try encode.encode_XOR32rm(ctx.enc, dst, slot),
+        .ADD64rr => try encode.encode_ADD64rm(ctx.enc, dst, slot),
+        .SUB64rr => try encode.encode_SUB64rm(ctx.enc, dst, slot),
+        .IMUL64rr => try encode.encode_IMUL64rm(ctx.enc, dst, slot),
+        .AND64rr => try encode.encode_AND64rm(ctx.enc, dst, slot),
+        .OR64rr => try encode.encode_OR64rm(ctx.enc, dst, slot),
+        .XOR64rr => try encode.encode_XOR64rm(ctx.enc, dst, slot),
+        else => return error.Unsupported,
+    }
+}
+
 fn emitShiftReg(ctx: anytype, op: mir.Op, reg: encode.Reg, bits: u16) !void {
     const id = try mir_isel.shiftRegId(op, bits);
     switch (id) {
@@ -305,7 +331,7 @@ fn emitRotate(ctx: anytype, inst: mir.Inst) !void {
     try ctx.storeRaw(dst, .rax);
 }
 
-// NOTE: `rdx` is never allocated, so the high half can be taken from it directly.
+// NOTE: nothing lives in `rdx` here, so the high half can be taken from it directly.
 fn emitHighProduct(ctx: anytype, inst: mir.Inst) !void {
     const dst = inst.dst orelse return error.MissingSlot;
     try ctx.loadRaw(inst.operands[0], .rax);
@@ -410,26 +436,12 @@ fn emitIntBinary(ctx: anytype, inst: mir.Inst) !void {
                         }
                         return;
                     }
-                    if (lhs_reg) |lreg| {
-                        if (inst.op == .add) {
-                            try emitLea(ctx, bits, dreg, .{ .base = lreg, .index = dreg, .scale = 1, .disp = 0 });
-                        } else {
-                            try emitRegBinOp(ctx, inst.op, dreg, lreg, bits);
-                        }
-                    } else {
-                        try ctx.loadRaw(lhs, .rcx);
-                        try emitRegBinOp(ctx, inst.op, dreg, .rcx, bits);
-                    }
+                    try emitBinOpWith(ctx, inst.op, dreg, lhs, bits);
                     if (canonicalize) try ctx.canonicalizeReg(dreg, bits);
                     return;
                 }
                 try ctx.loadRaw(lhs, dreg);
-                if (rhs_reg) |rreg| {
-                    try emitRegBinOp(ctx, inst.op, dreg, rreg, bits);
-                } else {
-                    try ctx.loadRaw(rhs, .rcx);
-                    try emitRegBinOp(ctx, inst.op, dreg, .rcx, bits);
-                }
+                try emitBinOpWith(ctx, inst.op, dreg, rhs, bits);
                 if (canonicalize) try ctx.canonicalizeReg(dreg, bits);
                 return;
             },
@@ -449,12 +461,7 @@ fn emitIntBinary(ctx: anytype, inst: mir.Inst) !void {
 
     switch (inst.op) {
         .add, .sub, .mul, .and_, .or_, .xor => {
-            if (try ctx.gprLocation(rhs)) |rreg| {
-                try emitRegBinOp(ctx, inst.op, .rax, rreg, bits);
-            } else {
-                try ctx.loadRaw(rhs, .rcx);
-                try emitRegBinOp(ctx, inst.op, .rax, .rcx, bits);
-            }
+            try emitBinOpWith(ctx, inst.op, .rax, rhs, bits);
             if (canonicalize) try ctx.canonicalizeRax(bits);
         },
         .shl, .lshr, .ashr => {
@@ -558,15 +565,6 @@ fn emitIntBinary(ctx: anytype, inst: mir.Inst) !void {
     try ctx.storeRaw(dst, .rax);
 }
 
-// NOTE: the register an operand is already in, or `scratch` with it loaded when it is in none or in `taken`.
-fn operandReg(ctx: anytype, vreg: mir.VReg, scratch: encode.Reg, taken: encode.Reg) !encode.Reg {
-    if (try ctx.gprLocation(vreg)) |reg| {
-        if (reg != taken) return reg;
-    }
-    try ctx.loadRaw(vreg, scratch);
-    return scratch;
-}
-
 fn emitSelect(ctx: anytype, inst: mir.Inst) !void {
     const dst = inst.dst orelse return error.MissingSlot;
     const cond = inst.operands[0];
@@ -578,16 +576,55 @@ fn emitSelect(ctx: anytype, inst: mir.Inst) !void {
 
     const dreg = try ctx.gprLocation(dst);
     const out = dreg orelse .rax;
-    try ctx.loadRaw(if_false, out);
-    const value = try operandReg(ctx, if_true, .rcx, out);
-    const test_reg = try operandReg(ctx, cond, .rdx, out);
+    // NOTE: the condition is tested first, since the moves that follow leave the flags alone.
+    const test_reg = (try ctx.gprLocation(cond)) orelse blk: {
+        try ctx.loadRaw(cond, .rax);
+        break :blk .rax;
+    };
     try encode.encode_TEST64rr(ctx.enc, test_reg, test_reg);
-    switch (id) {
-        .CMOV32rr => try encode.encode_CMOV32rr(ctx.enc, .ne, out, value),
-        .CMOV64rr => try encode.encode_CMOV64rr(ctx.enc, .ne, out, value),
-        else => return error.Unsupported,
+
+    var source = if_true;
+    var condition: encode.Condition = .ne;
+    const true_reg = try ctx.gprLocation(if_true);
+    if (true_reg != null and true_reg.? == out) {
+        source = if_false;
+        condition = .e;
+    } else {
+        try ctx.loadRaw(if_false, out);
+    }
+    var source_reg = try ctx.gprLocation(source);
+    if (try ctx.locationOf(source) == .fpr) {
+        // NOTE: a float select keeps nothing in `rcx`, and `movq` leaves the flags alone.
+        try ctx.loadRaw(source, .rcx);
+        source_reg = .rcx;
+    }
+    if (source_reg) |reg| {
+        switch (id) {
+            .CMOV32rr => try encode.encode_CMOV32rr(ctx.enc, condition, out, reg),
+            .CMOV64rr => try encode.encode_CMOV64rr(ctx.enc, condition, out, reg),
+            else => return error.Unsupported,
+        }
+    } else {
+        const slot = try slotAddr(ctx, source);
+        switch (id) {
+            .CMOV32rr => try encode.encode_CMOV32rm(ctx.enc, condition, out, slot),
+            .CMOV64rr => try encode.encode_CMOV64rm(ctx.enc, condition, out, slot),
+            else => return error.Unsupported,
+        }
     }
     if (dreg == null) try ctx.storeRaw(dst, out);
+}
+
+fn emitWidened(ctx: anytype, reg: encode.Reg, vreg: mir.VReg, bits: u16) !void {
+    if (bits == 32) {
+        if (try ctx.gprLocation(vreg)) |source| {
+            _ = try mir_isel.requireCast(.sext, 32, 64, &.{.MOVSXD64});
+            try encode.encode_MOVSXD64(ctx.enc, reg, source);
+            return;
+        }
+    }
+    try ctx.loadRaw(vreg, reg);
+    try ctx.signExtend64(reg, bits);
 }
 
 fn emitPtrAdd(ctx: anytype, inst: mir.Inst) !void {
@@ -609,19 +646,18 @@ fn emitPtrAdd(ctx: anytype, inst: mir.Inst) !void {
                 return;
             }
             try ctx.loadRaw(base, dreg);
-            try loadImmToReg(ctx, .rcx, inst.imm);
+            try loadImmToRax(ctx, inst.imm);
             _ = try mir_isel.requirePattern(.add, 64, null, &.{.ADD64rr});
-            try encode.encode_ADD64rr(ctx.enc, dreg, .rcx);
+            try encode.encode_ADD64rr(ctx.enc, dreg, .rax);
             return;
         }
-        try ctx.loadRaw(base, .rax);
         if (fits) {
+            try ctx.loadRaw(base, .rax);
             _ = try mir_isel.requirePattern(.add, 64, null, &.{.ADD64ri32});
             try encode.encode_ADD64ri32(ctx.enc, .rax, @intCast(signed));
         } else {
-            try loadImmToReg(ctx, .rcx, inst.imm);
-            _ = try mir_isel.requirePattern(.add, 64, null, &.{.ADD64rr});
-            try encode.encode_ADD64rr(ctx.enc, .rax, .rcx);
+            try loadImmToRax(ctx, inst.imm);
+            try emitBinOpWith(ctx, .add, .rax, base, 64);
         }
         try ctx.storeRaw(dst, .rax);
         return;
@@ -643,19 +679,21 @@ fn emitPtrAdd(ctx: anytype, inst: mir.Inst) !void {
             return;
         }
     }
-    const direct = offset_ty.bits == 64 and oreg != null and oreg.? != out;
-    try ctx.loadRaw(base, out);
-    var addend: encode.Reg = .rcx;
-    if (direct) {
-        addend = oreg.?;
-    } else if (offset_ty.bits == 32 and oreg != null and oreg.? != out) {
-        _ = try mir_isel.requireCast(.sext, 32, 64, &.{.MOVSXD64});
-        try encode.encode_MOVSXD64(ctx.enc, .rcx, oreg.?);
+    if (offset_ty.bits == 64) {
+        if (oreg != null and oreg.? == out) {
+            try emitBinOpWith(ctx, .add, out, base, 64);
+        } else {
+            try ctx.loadRaw(base, out);
+            try emitBinOpWith(ctx, .add, out, offset, 64);
+        }
+    } else if (breg != null and breg.? == out) {
+        // NOTE: the offset is widened aside, since the sum overwrites the base.
+        try emitWidened(ctx, .rax, offset, offset_ty.bits);
+        try encode.encode_ADD64rr(ctx.enc, out, .rax);
     } else {
-        try ctx.loadRaw(offset, .rcx);
-        try ctx.signExtend64(.rcx, offset_ty.bits);
+        try emitWidened(ctx, out, offset, offset_ty.bits);
+        try emitBinOpWith(ctx, .add, out, base, 64);
     }
-    try encode.encode_ADD64rr(ctx.enc, out, addend);
     if (dreg == null) try ctx.storeRaw(dst, out);
 }
 

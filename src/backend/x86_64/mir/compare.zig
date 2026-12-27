@@ -29,26 +29,32 @@ pub fn emitIcmpFlags(ctx: anytype, inst: mir.Inst) !encode.Condition {
     } else {
         _ = try mir_isel.requirePattern(.icmp, 64, pred, &.{.CMP64rr});
         const rhs = inst.operands[1];
-        if (narrow_signed) {
+        if (narrow_signed and lhs_ty.bits < 32) {
             try ctx.loadRaw(lhs, .rax);
             try ctx.loadRaw(rhs, .rcx);
             try ctx.signExtend64(.rax, lhs_ty.bits);
             try ctx.signExtend64(.rcx, lhs_ty.bits);
             try encode.encode_CMP64rr(ctx.enc, .rax, .rcx);
-        } else if (try ctx.gprLocation(lhs)) |lreg| {
-            if (try ctx.gprLocation(rhs)) |rreg| {
-                try encode.encode_CMP64rr(ctx.enc, lreg, rreg);
-            } else {
-                try ctx.loadRaw(rhs, .rcx);
-                try encode.encode_CMP64rr(ctx.enc, lreg, .rcx);
-            }
-        } else if (try ctx.gprLocation(rhs)) |rreg| {
-            try ctx.loadRaw(lhs, .rax);
-            try encode.encode_CMP64rr(ctx.enc, .rax, rreg);
         } else {
-            try ctx.loadRaw(lhs, .rax);
-            try ctx.loadRaw(rhs, .rcx);
-            try encode.encode_CMP64rr(ctx.enc, .rax, .rcx);
+            const lreg = (try ctx.gprLocation(lhs)) orelse blk: {
+                try ctx.loadRaw(lhs, .rax);
+                break :blk .rax;
+            };
+            // NOTE: a signed 32-bit compare reads only the low halves, which need no extension.
+            if (try ctx.gprLocation(rhs)) |rreg| {
+                if (narrow_signed) {
+                    try encode.encode_CMP32rr(ctx.enc, lreg, rreg);
+                } else {
+                    try encode.encode_CMP64rr(ctx.enc, lreg, rreg);
+                }
+            } else {
+                const slot = try ops.slotAddr(ctx, rhs);
+                if (narrow_signed) {
+                    try encode.encode_CMP32rm(ctx.enc, lreg, slot);
+                } else {
+                    try encode.encode_CMP64rm(ctx.enc, lreg, slot);
+                }
+            }
         }
     }
 

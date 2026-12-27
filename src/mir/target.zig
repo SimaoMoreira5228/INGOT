@@ -1,5 +1,6 @@
 const std = @import("std");
 const sched_mod = @import("../sched/model.zig");
+const mir = @import("mod.zig");
 
 pub const no_disp: i32 = std.math.minInt(i32);
 pub const max_frame_size: u64 = @intCast(std.math.maxInt(i32) - 16);
@@ -10,6 +11,10 @@ pub const Config = struct {
     // NOTE: the integer argument registers in order, for a value to prefer the one it arrives or leaves
     // in. Empty where the allocator gets no such hint.
     int_arg_regs: []const u8 = &.{},
+    // NOTE: registers that only the SSA allocator hands out, to values that live across no instruction
+    // whose `clobbers` names them.
+    scratch_pool: []const u8 = &.{},
+    clobbers: ?*const fn (*const mir.Function, mir.Inst) u32 = null,
     fpr_pool: []const u8,
     callee_gprs: []const u8,
     callee_fprs: []const u8 = &.{},

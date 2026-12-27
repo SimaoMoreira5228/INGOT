@@ -709,6 +709,7 @@ pub fn compileFunction(
     if (conventions.own == null and mir_func.gc_strategy == null and !hasAssignedCall(mir_func)) {
         registers.gpr_pool = registers.leaf_gpr_pool;
         registers.gpr_caller_count = registers.leaf_gpr_caller_count;
+        registers.scratch_pool = &mir_config.scratch_pool;
     }
     var alloc = try regalloc.allocateWithOptions(
         arena,

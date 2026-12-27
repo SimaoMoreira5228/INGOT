@@ -8,8 +8,10 @@ const hardening = @import("../hardening.zig");
 
 const AddrOperand = encode.AddrMode;
 
+// NOTE: the address an instruction names, using no scratch register but `rax`.
 fn resolveAddress(ctx: anytype, inst: mir.Inst, base_vreg: ?mir.VReg) !AddrOperand {
-    var base: encode.Reg = undefined;
+    var base: ?encode.Reg = null;
+    var base_slot: ?mir.VReg = null;
     var disp: i32 = inst.addr_disp;
 
     if (inst.addr_alloca) |alloca_vreg| {
@@ -22,37 +24,59 @@ fn resolveAddress(ctx: anytype, inst: mir.Inst, base_vreg: ?mir.VReg) !AddrOpera
         base = ctx.base;
     } else {
         const vreg = base_vreg orelse return error.MissingSlot;
-        const location = try ctx.locationOf(vreg);
-        switch (location) {
+        switch (try ctx.locationOf(vreg)) {
             .gpr => |id| base = try mir_config.regFromId(id),
-            .slot => {
-                try ctx.loadRaw(vreg, .rcx);
-                base = .rcx;
-            },
+            .slot => base_slot = vreg,
             else => return error.Unsupported,
         }
     }
 
     var index_reg: ?encode.Reg = null;
     if (inst.addr_index) |index_vreg| {
-        const location = try ctx.locationOf(index_vreg);
-        switch (location) {
+        switch (try ctx.locationOf(index_vreg)) {
             .gpr => |id| index_reg = try mir_config.regFromId(id),
             .slot => {
-                const scratch: encode.Reg = if (base == .rcx) .rdx else .rcx;
-                try ctx.loadRaw(index_vreg, scratch);
-                index_reg = scratch;
+                try ctx.loadRaw(index_vreg, .rax);
+                index_reg = .rax;
+                if (base_slot) |vreg| {
+                    // NOTE: both are in memory, so the whole address but the displacement goes in `rax`.
+                    if (inst.addr_scale != 1) try encode.encode_SHL64ri8(ctx.enc, .rax, std.math.log2_int(u8, inst.addr_scale));
+                    try encode.encode_ADD64rm(ctx.enc, .rax, .{ .base = ctx.base, .disp = try ctx.valueDisp(vreg) });
+                    return .{ .base = .rax, .index = null, .scale = 1, .disp = disp };
+                }
             },
             else => return error.Unsupported,
         }
     }
+    if (base_slot) |vreg| {
+        try ctx.loadRaw(vreg, .rax);
+        base = .rax;
+    }
 
     return .{
-        .base = base,
+        .base = base.?,
         .index = index_reg,
         .scale = inst.addr_scale,
         .disp = disp,
     };
+}
+
+fn usesRax(addr: AddrOperand) bool {
+    return addr.base == .rax or (addr.index != null and addr.index.? == .rax);
+}
+
+// NOTE: a value and an address that both come from memory need two registers. The second is taken from
+// whichever the address does not use, and put back afterwards.
+fn emitStoreBorrowing(ctx: anytype, addr: AddrOperand, value: mir.VReg, ty: mir.MirType) !void {
+    const save: u8 = 7;
+    const borrowed: encode.Reg = for ([_]encode.Reg{ .rdx, .rcx, .r8 }) |reg| {
+        if (reg != addr.base and (addr.index == null or reg != addr.index.?)) break reg;
+    } else unreachable;
+    try encode.encode_LEA64rm(ctx.enc, .rax, addr);
+    try encode.encode_MOVQGprXmm64(ctx.enc, save, borrowed);
+    try ctx.loadRaw(value, borrowed);
+    try emitStoreBits(ctx, .{ .base = .rax, .index = null, .scale = 1, .disp = 0 }, borrowed, ty);
+    try encode.encode_MOVQXmmGpr64(ctx.enc, borrowed, save);
 }
 
 fn emitLoadBits(ctx: anytype, dst: encode.Reg, addr: AddrOperand, ty: mir.MirType) !void {
@@ -326,6 +350,7 @@ pub fn emitStore(ctx: anytype, inst: mir.Inst) !void {
         .unused => return error.MissingSlot,
     }
 
+    if (usesRax(addr)) return emitStoreBorrowing(ctx, addr, value, ty);
     try ctx.loadRaw(value, .rax);
     try emitStoreBits(ctx, addr, .rax, ty);
 }

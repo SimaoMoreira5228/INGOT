@@ -44,6 +44,65 @@ pub const callee_gprs = [_]u8{
     @backingInt(encode.Reg.r15),
 };
 
+const scratch_rcx: u32 = 1 << @backingInt(encode.Reg.rcx);
+const scratch_rdx: u32 = 1 << @backingInt(encode.Reg.rdx);
+
+pub const scratch_pool = [_]u8{ @backingInt(encode.Reg.rdx), @backingInt(encode.Reg.rcx) };
+
+// NOTE: which of `scratch_pool` emitting an instruction may destroy. An emitter has to be checked before its
+// operation is listed here; everything else destroys both.
+pub fn clobbers(func: *const mir.Function, inst: mir.Inst) u32 {
+    const both = scratch_rcx | scratch_rdx;
+    if (inst.ty.isVector()) return both;
+    return switch (inst.op) {
+        .mov,
+        .freeze,
+        .const_int,
+        .const_null,
+        .const_float,
+        .add,
+        .sub,
+        .mul,
+        .and_,
+        .or_,
+        .xor,
+        .rotl,
+        .popcount,
+        .byteswap,
+        .fadd,
+        .fsub,
+        .fmul,
+        .fdiv,
+        .sext,
+        .zext,
+        .trunc,
+        .bitcast,
+        .fpext,
+        .fptrunc,
+        .ptradd,
+        .ref_derive,
+        .load,
+        .store,
+        .call,
+        .br,
+        .brif,
+        .ret,
+        .unreachable_,
+        => 0,
+        .shl, .lshr, .ashr => if (inst.imm_operand == .rhs) 0 else scratch_rcx,
+        // NOTE: a signed compare narrower than 32 bits extends both sides.
+        .icmp => blk: {
+            const ty = func.vregs[inst.operands[0]].ty;
+            if (ty.isVector()) break :blk both;
+            break :blk if (inst.imm_operand != .rhs and ty.kind == .int and ty.bits < 32) both else 0;
+        },
+        // NOTE: a float cannot be moved conditionally from its vector register.
+        .select => if (inst.ty.isFloat()) both else 0,
+        .global_addr => if (inst.extra == .tls_descriptor) both else 0,
+        else => both,
+    };
+}
+
 pub fn regFromId(id: u8) error{InvalidRegister}!encode.Reg {
     if (id > @backingInt(encode.Reg.r15)) return error.InvalidRegister;
     return @fromBackingInt(@intCast(id));
@@ -259,6 +318,7 @@ pub const target_config = mir_target.Config{
         @backingInt(encode.Reg.r9),
     },
     .fpr_pool = &fpr_pool,
+    .clobbers = clobbers,
     .callee_gprs = &callee_gprs,
     .gpr_caller_count = 2,
     .leaf_gpr_caller_count = 6,

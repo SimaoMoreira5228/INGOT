@@ -154,7 +154,7 @@ pub fn validateSsaAlloc(
         }
     }
 
-    const pools = ssa_spill.classPools(func, config);
+    const pools = try ssa_spill.classPools(arena, func, config);
     for (alloc.locations, 0..) |location, index| {
         switch (location) {
             .gpr => |reg| try std.testing.expect(inPool(reg, pools.gpr)),

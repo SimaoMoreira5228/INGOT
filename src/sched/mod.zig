@@ -12,6 +12,7 @@ pub const Config = struct {
     fpr_cap: ?u16 = null,
     vector_cap: ?u16 = null,
     pressure_slack: u16 = 0,
+    clobbers: ?*const fn (*const mir.Function, mir.Inst) u32 = null,
 
     pub fn fromTarget(config: *const target.Config) Config {
         const fpr_count: u16 = @intCast(config.fpr_pool.len);
@@ -20,6 +21,7 @@ pub const Config = struct {
             .fpr_cap = fpr_count,
             .vector_cap = fpr_count,
             .pressure_slack = config.sched_pressure_slack,
+            .clobbers = config.clobbers,
         };
     }
 };
