@@ -175,9 +175,44 @@ fn truthTest(v: *const Value) ?TruthTest {
     for (zero.extra.int_const) |byte| {
         if (byte != 0) return null;
     }
-    if (truth.op == .zext) truth = truth.operands[0];
+    // NOTE: neither extension changes whether a value is zero.
+    while (truth.op == .zext or truth.op == .sext) truth = truth.operands[0];
     if (!truth.ty.isInt() or truth.ty.bits != 1) return null;
     return .{ .truth = truth, .negated = v.extra.cmp == .eq };
+}
+
+// NOTE: compares an extended value with a constant at the width it came from. `sext` keeps both the signed
+// and the unsigned order; `zext` keeps the unsigned one, which is then the order of the wider signed one too.
+fn narrowCompare(func: *ir.Function, block: *ir.Block, v: *Value) !bool {
+    if (v.op != .icmp or v.extra != .cmp or v.operands.len != 2 or v.ty.isVector()) return false;
+    const extended = v.operands[0];
+    if (extended.op != .sext and extended.op != .zext) return false;
+    const narrow = extended.operands[0].ty;
+    if (!narrow.isInt() or (narrow.bits != 8 and narrow.bits != 16 and narrow.bits != 32)) return false;
+    const constant = v.operands[1];
+    if (constant.op != .const_int or constant.extra != .int_const) return false;
+    const bytes = constant.extra.int_const;
+    const kept = narrow.bits / 8;
+    if (bytes.len < kept) return false;
+    const fill: u8 = if (extended.op == .sext and bytes[kept - 1] & 0x80 != 0) 0xff else 0;
+    for (bytes[kept..]) |byte| {
+        if (byte != fill) return false;
+    }
+
+    const copy = try func.module.ctx.alloc.dupe(u8, bytes[0..kept]);
+    const small = try func.newValue(.const_int, narrow, &.{}, .{}, .{ .int_const = copy });
+    small.source_loc = v.source_loc;
+    edit.insertBefore(block, v, small);
+    if (extended.op == .zext) v.extra = .{ .cmp = switch (v.extra.cmp) {
+        .slt => .ult,
+        .sle => .ule,
+        .sgt => .ugt,
+        .sge => .uge,
+        else => |same| same,
+    } };
+    v.operands[0] = extended.operands[0];
+    v.operands[1] = small;
+    return true;
 }
 
 fn inverse(predicate: ir.CmpPred) ir.CmpPred {
@@ -208,6 +243,7 @@ pub fn rewriteFunction(func: *ir.Function) !bool {
             const next = v.next;
             if (canRewrite(v)) {
                 var replacement: ?*Value = null;
+                if (try narrowCompare(func, block, v)) changed = true;
                 if (truthTest(v)) |found| {
                     // NOTE: a negated comparison is rewritten in place, over the opposite predicate.
                     if (!found.negated) {
