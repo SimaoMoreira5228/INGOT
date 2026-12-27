@@ -13,23 +13,24 @@ const Successors = struct {
     len: usize = 0,
 };
 
-// NOTE: which of the registers that a copy could join are live at once. Others are never asked about.
+// NOTE: which of the registers that a copy could join must stay apart: those live at once, and those
+// where the instruction that defines one cannot write over the other. Others are never asked about.
 const Interference = struct {
     arena: std.mem.Allocator,
     candidate: []const bool,
     pairs: std.AutoHashMapUnmanaged(u64, void) = .empty,
+    // NOTE: per root once registers merge, so an entry may name a register that has since been merged.
+    neighbors: []std.ArrayList(mir.VReg),
 
-    fn add(self: *Interference, a: usize, b: usize) !void {
+    fn add(self: *Interference, a: mir.VReg, b: mir.VReg) !void {
         if (a == b or !self.candidate[a] or !self.candidate[b]) return;
-        try self.pairs.put(self.arena, key(a, b), {});
-    }
 
-    fn has(self: *const Interference, a: usize, b: usize) bool {
-        return a != b and self.pairs.contains(key(a, b));
-    }
+        const key = @as(u64, @min(a, b)) << 32 | @max(a, b);
+        const found = try self.pairs.getOrPut(self.arena, key);
+        if (found.found_existing) return;
 
-    fn key(a: usize, b: usize) u64 {
-        return @as(u64, @min(a, b)) << 32 | @max(a, b);
+        try self.neighbors[a].append(self.arena, b);
+        try self.neighbors[b].append(self.arena, a);
     }
 };
 
@@ -38,7 +39,6 @@ const Coalescer = struct {
     func: *const mir.Function,
     vcount: usize,
     parent: []mir.VReg,
-    members: []std.ArrayList(mir.VReg),
     uses: []u32,
     defs: []?DefRef,
     is_alloca: []bool,
@@ -66,19 +66,43 @@ const Coalescer = struct {
         return &self.func.blocks[ref.block].insts[ref.index];
     }
 
+    // NOTE: walking the shorter list keeps a long chain of copies from costing its square.
     fn canMerge(self: *Coalescer, root_a: mir.VReg, root_b: mir.VReg) bool {
-        for (self.members[root_a].items) |a| {
-            for (self.members[root_b].items) |b| {
-                if (self.interference.has(a, b)) return false;
-                if (self.defInst(a)) |inst| {
-                    if (!instSafeAlias(inst, b)) return false;
-                }
-                if (self.defInst(b)) |inst| {
-                    if (!instSafeAlias(inst, a)) return false;
-                }
-            }
+        const neighbors = self.interference.neighbors;
+        const a_is_shorter = neighbors[root_a].items.len <= neighbors[root_b].items.len;
+        const walked = if (a_is_shorter) root_a else root_b;
+        const other = if (a_is_shorter) root_b else root_a;
+
+        for (neighbors[walked].items) |neighbor| {
+            if (self.find(neighbor) == other) return false;
         }
         return true;
+    }
+
+    // NOTE: separates each definition from the registers it uses and may not share a location with.
+    fn separateUnsafeAliases(self: *Coalescer) !void {
+        for (0..self.vcount) |index| {
+            const vreg: mir.VReg = @intCast(index);
+            const inst = self.defInst(vreg) orelse continue;
+            for (inst.operands) |operand| {
+                try self.separateUnsafe(inst, vreg, operand);
+            }
+            if (inst.addr_index) |address_index| {
+                try self.separateUnsafe(inst, vreg, address_index);
+            }
+            switch (inst.extra) {
+                .call => |target| switch (target) {
+                    .indirect => |callee| try self.separateUnsafe(inst, vreg, callee),
+                    .symbol => {},
+                },
+                else => {},
+            }
+        }
+    }
+
+    fn separateUnsafe(self: *Coalescer, inst: *const mir.Inst, defined: mir.VReg, used: mir.VReg) !void {
+        if (used >= self.vcount or instSafeAlias(inst, used)) return;
+        try self.interference.add(defined, used);
     }
 
     fn merge(self: *Coalescer, a: mir.VReg, b: mir.VReg) !void {
@@ -91,8 +115,13 @@ const Coalescer = struct {
             root_b = tmp;
         }
         self.parent[root_b] = root_a;
-        try self.members[root_a].appendSlice(self.arena, self.members[root_b].items);
-        self.members[root_b].clearRetainingCapacity();
+
+        const neighbors = self.interference.neighbors;
+        if (neighbors[root_a].items.len < neighbors[root_b].items.len) {
+            std.mem.swap(std.ArrayList(mir.VReg), &neighbors[root_a], &neighbors[root_b]);
+        }
+        try neighbors[root_a].appendSlice(self.arena, neighbors[root_b].items);
+        neighbors[root_b].clearRetainingCapacity();
     }
 
     fn tryMerge(self: *Coalescer, a: mir.VReg, b: mir.VReg) !bool {
@@ -527,17 +556,14 @@ pub fn coalesce(arena: std.mem.Allocator, func: *mir.Function) ![]mir.VReg {
     for (parent, 0..) |*entry, i| {
         entry.* = @intCast(i);
     }
-    const members = try arena.alloc(std.ArrayList(mir.VReg), vcount);
-    for (members, 0..) |*list, i| {
-        list.* = .empty;
-        try list.append(arena, @intCast(i));
-    }
+    const neighbors = try arena.alloc(std.ArrayList(mir.VReg), vcount);
+    @memset(neighbors, .empty);
 
     const uses = try collectUseCounts(arena, func);
     const defs = try collectDefs(arena, func);
     const is_alloca = try collectAllocas(arena, func);
     const candidate = try collectCandidates(arena, func, uses, is_alloca);
-    var interference = Interference{ .arena = arena, .candidate = candidate };
+    var interference = Interference{ .arena = arena, .candidate = candidate, .neighbors = neighbors };
     try buildInterference(arena, func, flows, &interference);
 
     var coalescer = Coalescer{
@@ -545,12 +571,12 @@ pub fn coalesce(arena: std.mem.Allocator, func: *mir.Function) ![]mir.VReg {
         .func = func,
         .vcount = vcount,
         .parent = parent,
-        .members = members,
         .uses = uses,
         .defs = defs,
         .is_alloca = is_alloca,
         .interference = interference,
     };
+    try coalescer.separateUnsafeAliases();
 
     for (func.blocks, 0..) |block, block_index| {
         if (block.insts.len == 0) continue;
