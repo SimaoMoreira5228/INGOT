@@ -1,4 +1,5 @@
 const std = @import("std");
+const legality = @import("legality.zig");
 const ir = @import("../../ir/mod.zig");
 const loops_mod = @import("../../analysis/loops.zig");
 
@@ -116,7 +117,7 @@ fn linearValue(value: *Value, iv: *Value, loop: *const loops_mod.Loop, depth: us
         return .{ .root = value };
     }
     if (value.secret or value.frame_state.len != 0 or value.trap_code != 0) return null;
-    if (ir.flagsToBits(value.flags) != 0) return null;
+    if (!legality.flagsEmpty(value)) return null;
 
     switch (value.op) {
         .add => {

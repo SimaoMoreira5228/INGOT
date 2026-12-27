@@ -96,7 +96,6 @@ pub fn analyze(
     blocks_by_id: []?*Block,
     unit: *const vec_unit.VecUnit,
 ) std.mem.Allocator.Error!?Plan {
-    if (loop.parent != null) return null;
     if (loop.blocks.len < 2 or loop.blocks.len > 3) return null;
     for (loops.loops) |other| {
         if (other.header_id == loop.header_id) continue;

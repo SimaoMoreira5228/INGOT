@@ -73,7 +73,7 @@ test "loop vectorizer rejects calls multiple exits and noncontiguous accesses" {
     }, "", &support.test_unit);
 }
 
-test "loop vectorizer rejects volatile secret and flagged operations" {
+test "loop vectorizer rejects volatile and secret operations" {
     try checkVariant(&.{
         .{ .needle = "%v = load.i32 %pin, align 4", .text = "%v = load.i32 %pin, align 4, volatile" },
     }, "", &support.test_unit);
@@ -81,14 +81,33 @@ test "loop vectorizer rejects volatile secret and flagged operations" {
     try checkVariant(&.{
         .{ .needle = "%res = add.i32 %v, %k", .text = "secret %res = add.i32 %v, %k" },
     }, "", &support.test_unit);
+}
 
-    try checkVariant(&.{
+test "loop vectorizer accepts wrap flags and drops them" {
+    const base = try support.buildI32ElementSource(alloc);
+    defer alloc.free(base);
+    const source = try replaceAll(alloc, base, &.{
         .{ .needle = "%res = add.i32 %v, %k", .text = "%res = add.i32 %v, %k, nsw" },
-    }, "", &support.test_unit);
-
-    try checkVariant(&.{
         .{ .needle = "shl.i64 %i, 2", .text = "shl.i64 %i, 2, nuw" },
-    }, "", &support.test_unit);
+    });
+    defer alloc.free(source);
+
+    var ctx = try ir.Context.init(alloc);
+    defer ctx.deinit();
+    const module = try parseValid(&ctx, source);
+    try optimizeCheckedWithUnit(module, 3, &support.test_unit);
+
+    const kernel = module.findFunction("kernel").?;
+    var vector_adds: usize = 0;
+    for (kernel.blocks.items) |block| {
+        var current = block.first;
+        while (current) |value| : (current = value.next) {
+            if (value.op != .add or !value.ty.isVector()) continue;
+            try std.testing.expect(!value.flags.nsw);
+            vector_adds += 1;
+        }
+    }
+    try std.testing.expect(vector_adds > 0);
 }
 
 const nested_body =
@@ -151,7 +170,7 @@ const iv_data_body =
     \\
 ;
 
-test "loop vectorizer rejects nested loops and induction data uses" {
+test "loop vectorizer takes inner loops and rejects induction data uses" {
     const zeroes = try alloc.alloc(u8, 32);
     defer alloc.free(zeroes);
     @memset(zeroes, 0);
@@ -162,7 +181,7 @@ test "loop vectorizer rejects nested loops and induction data uses" {
     defer nested_ctx.deinit();
     const nested = try parseValid(&nested_ctx, nested_source);
     try optimizeCheckedWithUnit(nested, 3, &support.test_unit);
-    try expectNoVectors(nested);
+    try std.testing.expect(countVectorOp(nested.findFunction("kernel").?, .store) > 0);
 
     const in_bytes = try support.i64Bytes(alloc, &.{ 1, 2, 3, 4 });
     defer alloc.free(in_bytes);

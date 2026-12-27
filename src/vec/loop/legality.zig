@@ -103,8 +103,16 @@ pub fn cleanValue(value: *const Value) bool {
     return !value.secret and value.frame_state.len == 0 and value.trap_code == 0;
 }
 
+// NOTE: `nsw` and `nuw` may be dropped, and are on every emitted value: reassociated sums can wrap partway.
+pub fn withoutWrapFlags(flags: ir.Flags) ir.Flags {
+    var kept = flags;
+    kept.nsw = false;
+    kept.nuw = false;
+    return kept;
+}
+
 pub fn flagsEmpty(value: *const Value) bool {
-    return ir.flagsToBits(value.flags) == 0;
+    return ir.flagsToBits(withoutWrapFlags(value.flags)) == 0;
 }
 
 pub fn onlyReassoc(flags: ir.Flags) bool {
@@ -117,7 +125,7 @@ pub fn onlyReassoc(flags: ir.Flags) bool {
 
 pub fn reductionOpLegal(op: ir.Op, ty: *const Type, flags: ir.Flags) bool {
     if (ty.isInt()) {
-        if (ir.flagsToBits(flags) != 0) return false;
+        if (ir.flagsToBits(withoutWrapFlags(flags)) != 0) return false;
         return switch (op) {
             .add, .mul, .and_, .or_, .xor => true,
             else => false,

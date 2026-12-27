@@ -1,4 +1,5 @@
 const std = @import("std");
+const legality = @import("legality.zig");
 const ir = @import("../../ir/mod.zig");
 const edit = @import("../../ir/edit.zig");
 const loop_memory = @import("memory.zig");
@@ -645,7 +646,7 @@ fn emitValue(
     extra: ir.Extra,
     loc: ?ir.SourceLoc,
 ) std.mem.Allocator.Error!*Value {
-    const value = try st.func.newValue(op, ty, operands, flags, extra);
+    const value = try st.func.newValue(op, ty, operands, legality.withoutWrapFlags(flags), extra);
     value.source_loc = loc;
     try st.func.appendInst(block, value);
     return value;

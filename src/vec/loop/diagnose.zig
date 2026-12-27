@@ -3,6 +3,7 @@ const ir = @import("../../ir/mod.zig");
 const loops_mod = @import("../../analysis/loops.zig");
 const loop_memory = @import("memory.zig");
 const legality = @import("legality.zig");
+const flagsEmpty = legality.flagsEmpty;
 const vec_unit = @import("vec_unit");
 const vec_query = @import("../query.zig");
 
@@ -34,13 +35,6 @@ pub fn diagnose(
     blocks_by_id: []?*Block,
     unit: *const vec_unit.VecUnit,
 ) std.mem.Allocator.Error!Diagnosis {
-    if (loop.parent != null) {
-        return .{
-            .message = "legality: loop is nested inside another loop",
-            .hint = "vectorize the innermost loop or flatten the loop nest",
-        };
-    }
-
     if (countExits(loop, blocks_by_id) > 1) {
         return .{
             .message = "legality: loop has multiple exits",
@@ -599,12 +593,8 @@ fn clean(value: *const Value) bool {
     return !value.secret and value.frame_state.len == 0 and value.trap_code == 0;
 }
 
-fn flagsEmpty(value: *const Value) bool {
-    return ir.flagsToBits(value.flags) == 0;
-}
-
 fn flagsEmptyExceptReassoc(value: *const Value) bool {
-    var flags = value.flags;
+    var flags = legality.withoutWrapFlags(value.flags);
     flags.reassoc = false;
     return ir.flagsToBits(flags) == 0;
 }
