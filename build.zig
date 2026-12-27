@@ -575,7 +575,8 @@ pub fn build(b: *std.Build) void {
     });
     const bench_run = b.addRunArtifact(bench);
     bench_run.addArtifactArg2(cli, .{});
+    bench_run.addPassthruArgs();
     bench_run.stdio = .inherit;
-    const bench_step = b.step("bench", "Benchmark INGOT against gcc -O2");
+    const bench_step = b.step("bench", "Benchmark INGOT against gcc and clang, best with -Doptimize=ReleaseFast (-- --scaling for compile time)");
     bench_step.dependOn(&bench_run.step);
 }

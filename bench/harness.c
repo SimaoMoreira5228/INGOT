@@ -7,6 +7,11 @@
 
 extern uint64_t bench_kernel(uint64_t);
 
+static uint64_t elapsed(struct timespec start, struct timespec finish) {
+    return (uint64_t)(finish.tv_sec - start.tv_sec) * 1000000000ull
+        + (uint64_t)finish.tv_nsec - (uint64_t)start.tv_nsec;
+}
+
 int main(int argc, char **argv) {
     if (argc != 2) {
         return 2;
@@ -23,22 +28,20 @@ int main(int argc, char **argv) {
 
     struct timespec start;
     struct timespec finish;
-    if (clock_gettime(CLOCK_MONOTONIC, &start) != 0) {
+    if (clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &start) != 0) {
         return 3;
     }
 
     uint64_t result = bench_kernel(n);
-    if (clock_gettime(CLOCK_MONOTONIC, &finish) != 0) {
+    if (clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &finish) != 0) {
         return 3;
     }
 
-    uint64_t elapsed_ns = (uint64_t)(finish.tv_sec - start.tv_sec) * 1000000000ull
-        + (uint64_t)(finish.tv_nsec - start.tv_nsec);
     if (result != warmup) {
         return 4;
     }
 
-    int written = printf("%llu %llu\n", (unsigned long long)result, (unsigned long long)elapsed_ns);
+    int written = printf("%llu %llu\n", (unsigned long long)result, (unsigned long long)elapsed(start, finish));
     if (written < 0) {
         return 5;
     }
