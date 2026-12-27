@@ -250,7 +250,8 @@ const Builder = struct {
     alloc: std.mem.Allocator,
     debug: *const object_types.DebugInfo,
     source_files: []const []const u8,
-    text_len: u32,
+    // NOTE: null when the code is not one range.
+    text_len: ?u32,
     has_debug_line: bool,
     info: *std.ArrayList(u8),
     abbrev: AbbrevTable,
@@ -297,10 +298,12 @@ const Builder = struct {
         count += 1;
         attrs[count] = .{ .attr = dw_at_comp_dir, .form = dw_form_strp };
         count += 1;
-        attrs[count] = .{ .attr = dw_at_low_pc, .form = dw_form_addr };
-        count += 1;
-        attrs[count] = .{ .attr = dw_at_high_pc, .form = dw_form_data8 };
-        count += 1;
+        if (self.text_len != null) {
+            attrs[count] = .{ .attr = dw_at_low_pc, .form = dw_form_addr };
+            count += 1;
+            attrs[count] = .{ .attr = dw_at_high_pc, .form = dw_form_data8 };
+            count += 1;
+        }
         if (self.has_debug_line) {
             attrs[count] = .{ .attr = dw_at_stmt_list, .form = dw_form_sec_offset };
             count += 1;
@@ -313,8 +316,10 @@ const Builder = struct {
         const unit_name = if (self.source_files.len > 0) self.source_files[0] else ".";
         try self.writeStrp(unit_name);
         try self.writeStrp(".");
-        try self.writeAddr(0);
-        try appendU64(self.info, self.alloc, self.text_len);
+        if (self.text_len) |length| {
+            try self.writeAddr(0);
+            try appendU64(self.info, self.alloc, length);
+        }
         if (self.has_debug_line) {
             try self.addReloc(.debug_line, 0, false);
             try appendU32(self.info, self.alloc, 0);
@@ -544,7 +549,7 @@ pub fn build(
     alloc: std.mem.Allocator,
     debug: *const object_types.DebugInfo,
     source_files: []const []const u8,
-    text_len: u32,
+    text_len: ?u32,
     has_debug_line: bool,
     out_info: *std.ArrayList(u8),
     out_abbrev: *std.ArrayList(u8),

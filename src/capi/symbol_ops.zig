@@ -124,6 +124,14 @@ pub export fn ig_func_set_used(func: ?*ir.Function, used: c_int) Status {
     return .ok;
 }
 
+pub export fn ig_func_set_section(func: ?*ir.Function, name: ?[*:0]const u8) Status {
+    const target = func orelse return .invalid_argument;
+    const given = std.mem.span(name orelse return .invalid_argument);
+    if (!ir.Global.acceptsCodeSection(given)) return .invalid_argument;
+    target.section = target.module.ctx.alloc.dupe(u8, given) catch return .out_of_memory;
+    return .ok;
+}
+
 pub export fn ig_func_set_visibility(func: ?*ir.Function, visibility: Visibility) Status {
     const target = func orelse return .invalid_argument;
     target.visibility = visibility.toIr() orelse return .invalid_argument;

@@ -173,6 +173,9 @@ fn verifyGlobalRelocs(global: *const ir.Global) Error!void {
 
 pub fn verifyFunction(gpa: std.mem.Allocator, func: *Function) Error!void {
     if (func.linkage == .local and func.visibility != .default) return error.InvalidLinkage;
+    if (func.section) |section| {
+        if (!ir.Global.acceptsCodeSection(section)) return error.InvalidSection;
+    }
     try verifyStructArgs(func);
     try verifyCallingConvention(func.module, func.cc);
     try verifyWin64Function(func);

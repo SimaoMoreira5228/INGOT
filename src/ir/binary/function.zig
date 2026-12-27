@@ -27,6 +27,7 @@ pub const FunctionHeader = struct {
     variadic: bool = false,
     inlining: ir.Inlining,
     used: bool,
+    section: ?[]const u8 = null,
     entry: ?u32,
     next_value_id: u32,
     next_block_id: u32,
@@ -48,6 +49,7 @@ pub fn encodeFunctionSignature(
     try writer.writeBool(func.variadic);
     try writer.writeU8(@backingInt(func.inlining));
     try writer.writeBool(func.used);
+    try writer.writeOptionalString(func.section);
 }
 
 pub fn encodeFunction(
@@ -166,6 +168,7 @@ pub fn readFunctionHeader(reader: *format.Reader, module: *const ir.Module) !Fun
     const inlining_tag = try reader.readU8();
     if (inlining_tag > @backingInt(ir.Inlining.never)) return error.InvalidAttribute;
     const used = try reader.readBool();
+    const section = try reader.readOptionalString();
 
     const entry_tag = try reader.readU8();
     const entry: ?u32 = switch (entry_tag) {
@@ -187,6 +190,7 @@ pub fn readFunctionHeader(reader: *format.Reader, module: *const ir.Module) !Fun
         .variadic = variadic,
         .inlining = @fromBackingInt(@intCast(inlining_tag)),
         .used = used,
+        .section = if (section) |placed| try ctx.alloc.dupe(u8, placed) else null,
         .gc_strategy = if (gc_strategy) |strategy| try ctx.alloc.dupe(u8, strategy) else null,
         .entry = entry,
         .next_value_id = next_value_id,

@@ -1,5 +1,6 @@
 const std = @import("std");
 const data_sections = @import("data_sections.zig");
+const code_sections = @import("code_sections.zig");
 
 pub const section_header_size: usize = 64;
 
@@ -87,6 +88,7 @@ pub const Layout = struct {
     tdata_alignment: u32,
 
     named: []const data_sections.Named,
+    code: []const code_sections.Section,
 
     rela_data_section: u16,
     rela_data_name_off: u32,
@@ -174,6 +176,36 @@ pub fn write(out: []u8, layout: Layout) void {
             0,
             layout.tdata_alignment,
             0,
+        );
+    }
+
+    for (layout.code) |section| {
+        putSectionHeader(
+            out,
+            headerAt(layout, section.index),
+            section.name_off,
+            1,
+            shf_alloc | shf_execinstr,
+            section.offset,
+            section.size,
+            0,
+            0,
+            code_sections.alignment,
+            0,
+        );
+        if (section.reloc_count == 0) continue;
+        putSectionHeader(
+            out,
+            headerAt(layout, section.rela_index),
+            section.rela_name_off,
+            4,
+            shf_info_link,
+            section.rela_offset,
+            section.reloc_count * rela_size,
+            section_index.symtab,
+            section.index,
+            8,
+            rela_size,
         );
     }
 

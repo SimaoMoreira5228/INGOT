@@ -3,6 +3,7 @@ const ir = @import("../../ir/mod.zig");
 const object_types = @import("../types.zig");
 const elf_sections = @import("sections.zig");
 const data_sections = @import("data_sections.zig");
+const code_sections = @import("code_sections.zig");
 const SymbolAlias = ir.symbol_alias.SymbolAlias;
 const GlobalInfo = object_types.GlobalInfo;
 const FunctionInfo = object_types.FunctionInfo;
@@ -57,14 +58,14 @@ pub fn appendDefinedSymbols(
     symbols: *std.ArrayList(ElfSym),
     defined: *std.StringHashMap(u32),
     arena: std.mem.Allocator,
-    functions: []const FunctionInfo,
+    code: *const code_sections.Layout,
     split: *const data_sections.Split,
     tdata_section: u16,
     pass: SymbolPass,
 ) !void {
-    for (functions) |func| {
+    for (code.functions) |func| {
         if (func.linkage == .available or (func.linkage == .local) != (pass == .locals)) continue;
-        try appendDefinedSymbol(symbols, defined, arena, functionSymbol(func));
+        try appendDefinedSymbol(symbols, defined, arena, functionSymbol(code, func));
     }
     for (split.globals) |global| {
         if (global.is_extern) continue;
@@ -73,13 +74,14 @@ pub fn appendDefinedSymbols(
     }
 }
 
-fn functionSymbol(func: FunctionInfo) ElfSym {
+fn functionSymbol(code: *const code_sections.Layout, func: FunctionInfo) ElfSym {
+    const location = code.locate(func.offset);
     return .{
         .name = func.name,
         .info = symbolInfo(func.linkage, 2),
         .other = elfVisibility(func.visibility),
-        .shndx = section_index.text,
-        .value = func.offset,
+        .shndx = location.section.index,
+        .value = location.offset,
         .size = func.size,
     };
 }
@@ -104,7 +106,7 @@ fn globalSymbol(global: GlobalInfo, split: *const data_sections.Split, tdata_sec
 // NOTE: the symbol each alias repeats, found by following the chain to a definition.
 pub fn aliasTargets(
     arena: std.mem.Allocator,
-    functions: []const FunctionInfo,
+    code: *const code_sections.Layout,
     split: *const data_sections.Split,
     tdata_section: u16,
     aliases: []const SymbolAlias,
@@ -112,9 +114,9 @@ pub fn aliasTargets(
     if (aliases.len == 0) return &.{};
 
     var definitions: std.StringHashMapUnmanaged(ElfSym) = .empty;
-    for (functions) |func| {
+    for (code.functions) |func| {
         if (func.linkage == .available) continue;
-        try definitions.put(arena, func.name, functionSymbol(func));
+        try definitions.put(arena, func.name, functionSymbol(code, func));
     }
     for (split.globals) |global| {
         if (global.is_extern) continue;

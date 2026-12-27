@@ -500,6 +500,12 @@ pub const Parser = struct {
             self.pos += 1;
             used = true;
         }
+        var section: ?[]const u8 = null;
+        if (self.peek().kind == .ident and eq(self.peek().text, "section")) {
+            self.pos += 1;
+            const name = try self.expect(.string);
+            section = try self.ctx.alloc.dupe(u8, name.text);
+        }
         _ = try self.expect(.lbrace);
 
         const func = try self.module.createFunction(name_tok.text, cc, param_types.items, ret_ty);
@@ -508,6 +514,7 @@ pub const Parser = struct {
         func.variadic = variadic;
         func.inlining = inlining;
         func.used = used;
+        func.section = section;
         for (secret_params.items) |index| func.params.items[index].secret = true;
         for (func.params.items, param_abis.items) |param, abi| {
             if (abi.layout != null or abi.place != .assigned) param.extra = .{ .param_abi = abi };

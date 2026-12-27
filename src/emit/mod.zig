@@ -294,6 +294,19 @@ pub fn emitObjectBytesForArchFormatWithFunctionOptions(
     return emitCompiledObject(gpa, module, arch, format, effective, compiled);
 }
 
+// NOTE: empty when every function goes to `.text`.
+fn functionSections(arena: std.mem.Allocator, module: *const ir.Module) ![]const ?[]const u8 {
+    for (module.functions.items) |func| {
+        if (func.section != null) break;
+    } else return &.{};
+
+    const sections = try arena.alloc(?[]const u8, module.functions.items.len);
+    for (sections, module.functions.items) |*section, func| {
+        section.* = func.section;
+    }
+    return sections;
+}
+
 fn emitCompiledObject(
     gpa: std.mem.Allocator,
     module: *ir.Module,
@@ -314,6 +327,11 @@ fn emitCompiledObject(
 
     if (format != .elf and module.symbol_aliases.count() > 0) return error.Unsupported;
 
+    var sections_arena = std.heap.ArenaAllocator.init(gpa);
+    defer sections_arena.deinit();
+    const sections = try functionSections(sections_arena.allocator(), module);
+    if (format != .elf and sections.len != 0) return error.Unsupported;
+
     // NOTE: COFF and RDI outputs do not carry stack maps yet.
     return switch (format) {
         .elf => elf.emitElf64ForArchDebugStackmaps(
@@ -331,6 +349,7 @@ fn emitCompiledObject(
             compiled.debug,
             compiled.stackmaps,
             gnu_property.build(arch, options.hardening),
+            sections,
         ),
         .coff => coff.emitCoff64ForArch(
             gpa,

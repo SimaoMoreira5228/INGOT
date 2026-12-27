@@ -298,6 +298,8 @@ pub const Function = struct {
     inlining: Inlining = .automatic,
     // NOTE: keeps a local function that nothing refers to.
     used: bool = false,
+    // NOTE: the object section its code goes to, in place of `.text`. ELF only.
+    section: ?[]const u8 = null,
     ret_type: *const Type,
     ret_layout: ?*const StructLayout = null,
     variadic: bool = false,
@@ -531,6 +533,16 @@ pub const Global = struct {
     relocs: []const GlobalReloc = &.{},
 
     // NOTE: names the object writer lays out itself cannot hold data.
+    // NOTE: code may also go to `.text` and to sections named after it, and not to those of data.
+    pub fn acceptsCodeSection(name: []const u8) bool {
+        if (std.mem.eql(u8, name, ".text") or std.mem.startsWith(u8, name, ".text.")) return true;
+        const data = [_][]const u8{ ".data", ".bss", ".rodata" };
+        for (data) |reserved| {
+            if (std.mem.eql(u8, name, reserved)) return false;
+        }
+        return acceptsSection(name);
+    }
+
     pub fn acceptsSection(name: []const u8) bool {
         if (name.len == 0 or std.mem.findScalar(u8, name, 0) != null) return false;
         const reserved = [_][]const u8{

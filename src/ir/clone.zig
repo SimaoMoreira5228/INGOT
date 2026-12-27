@@ -11,6 +11,9 @@ pub fn cloneInto(dest: *Function, source: *const Function) !void {
     const alloc = dest.module.ctx.alloc;
     dest.inlining = source.inlining;
     dest.used = source.used;
+    if (source.section) |section| {
+        dest.section = try alloc.dupe(u8, section);
+    }
     if (source.gc_strategy) |strategy| {
         dest.gc_strategy = try alloc.dupe(u8, strategy);
     }

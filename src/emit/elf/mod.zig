@@ -8,6 +8,8 @@ const gnu_property = @import("gnu_property.zig");
 const elf_stackmaps = @import("stackmaps.zig");
 const elf_data_relocs = @import("data_relocs.zig");
 const elf_data_sections = @import("data_sections.zig");
+const code_sections = @import("code_sections.zig");
+const elf_relocations = @import("relocations.zig");
 const target = @import("target.zig");
 const symbols_mod = @import("symbols.zig");
 const ElfSym = symbols_mod.ElfSym;
@@ -25,6 +27,7 @@ const DebugLine = object_types.DebugLine;
 
 pub const Error = error{
     DuplicateSymbol,
+    InvalidCodeSection,
     InvalidStackMap,
     InvalidSymbolAlias,
     OutputTooLarge,
@@ -34,9 +37,8 @@ pub const Error = error{
 const elf_header_size: usize = 64;
 const section_header_size: usize = elf_sections.section_header_size;
 const symbol_size: usize = 24;
-const rela_size: usize = 24;
+const rela_size: usize = elf_relocations.entry_size;
 const trap_entry_size: usize = 24;
-const text_section_symbol: u32 = 1;
 const shn_loreserve: u16 = 0xff00;
 
 const section_index = elf_sections.section_index;
@@ -73,12 +75,6 @@ fn putU32(buf: []u8, offset: usize, value: u32) void {
 fn putU64(buf: []u8, offset: usize, value: u64) void {
     var bytes: [8]u8 = undefined;
     std.mem.writeInt(u64, &bytes, value, .little);
-    @memcpy(buf[offset..][0..8], &bytes);
-}
-
-fn putI64(buf: []u8, offset: usize, value: i64) void {
-    var bytes: [8]u8 = undefined;
-    std.mem.writeInt(i64, &bytes, value, .little);
     @memcpy(buf[offset..][0..8], &bytes);
 }
 
@@ -135,26 +131,29 @@ pub fn emitElf64ForArchDebug(
         debug,
         &.{},
         null,
+        &.{},
     );
 }
 
 pub fn emitElf64ForArchDebugStackmaps(
     gpa: std.mem.Allocator,
     arch: Arch,
-    text: []const u8,
-    functions: []const FunctionInfo,
-    relocs: []const Reloc,
+    compiled_text: []const u8,
+    compiled_functions: []const FunctionInfo,
+    compiled_relocs: []const Reloc,
     data: []const u8,
     globals: []const GlobalInfo,
     aliases: []const SymbolAlias,
-    traps: []const TrapInfo,
-    debug_lines: []const DebugLine,
+    compiled_traps: []const TrapInfo,
+    compiled_lines: []const DebugLine,
     source_files: []const []const u8,
-    debug: object_types.DebugInfo,
+    compiled_debug: object_types.DebugInfo,
     stackmaps: []const u8,
     property_note: ?gnu_property.Note,
+    // NOTE: the section of each function, or nothing when all of them are in `.text`.
+    function_sections: []const ?[]const u8,
 ) Error![]u8 {
-    for (relocs) |reloc| {
+    for (compiled_relocs) |reloc| {
         _ = try target.relocType(arch, reloc.kind);
     }
 
@@ -162,26 +161,44 @@ pub fn emitElf64ForArchDebugStackmaps(
     defer arena_state.deinit();
     const arena = arena_state.allocator();
 
+    var code = try code_sections.arrange(arena, .{
+        .text = compiled_text,
+        .functions = compiled_functions,
+        .relocs = compiled_relocs,
+        .traps = compiled_traps,
+        .debug_lines = compiled_lines,
+        .debug = compiled_debug,
+    }, function_sections, if (arch == .x86_64) 0xcc else 0);
+    const text = code.text[0..code.sections[0].size];
+    const functions = code.functions;
+    const relocs = code.relocs;
+    const traps = code.traps;
+
     var eh_frame_data: std.ArrayList(u8) = .empty;
     const eh_relocs = try eh_frame.build(arena, arch, functions, &eh_frame_data);
     var debug_line_data: std.ArrayList(u8) = .empty;
-    const debug_address_offset = try debug_line_builder.build(
+    const spans = try arena.alloc(debug_line_builder.Span, code.sections.len);
+    for (spans, code.sections) |*span, section| {
+        span.* = .{ .start = section.start, .end = section.start + section.size };
+    }
+    const line_addresses = try debug_line_builder.build(
         arena,
         source_files,
-        debug_lines,
-        @intCast(text.len),
+        code.debug_lines,
+        spans,
         &debug_line_data,
     );
-    const has_debug_line = debug_address_offset != null;
+    const has_debug_line = line_addresses != null;
 
     var debug_info_data: std.ArrayList(u8) = .empty;
     var debug_abbrev_data: std.ArrayList(u8) = .empty;
     var debug_str_data: std.ArrayList(u8) = .empty;
     const debug_relocs = try debug_info_builder.build(
         arena,
-        &debug,
+        &code.debug,
         source_files,
-        @intCast(text.len),
+        // NOTE: code in several sections has no one range, and the functions give theirs.
+        if (code.split()) null else @intCast(text.len),
         has_debug_line,
         &debug_info_data,
         &debug_abbrev_data,
@@ -240,6 +257,16 @@ pub fn emitElf64ForArchDebugStackmaps(
         debug_str_section = debug_info_section + 2;
         rela_debug_info_section = debug_info_section + 3;
     }
+    for (code.sections[1..]) |*section| {
+        if (next_section >= shn_loreserve - 16) return error.OutputTooLarge;
+        if (split.sectionOf(section.name) != null) return error.InvalidCodeSection;
+        section.index = next_section;
+        next_section += 1;
+        if (section.reloc_count > 0) {
+            section.rela_index = next_section;
+            next_section += 1;
+        }
+    }
     const section_count: usize = next_section;
 
     var symbols: std.ArrayList(ElfSym) = .empty;
@@ -250,25 +277,21 @@ pub fn emitElf64ForArchDebugStackmaps(
         .value = 0,
         .size = 0,
     });
-    const text_symbol: u32 = @intCast(symbols.items.len);
-    try symbols.append(arena, .{
-        .name = "",
-        .info = 0x03,
-        .shndx = section_index.text,
-        .value = 0,
-        .size = 0,
-    });
+    for (code.sections) |*section| {
+        section.symbol = try appendSectionSymbol(&symbols, arena, section.index);
+    }
 
     const reloc_symbol_indices = try arena.alloc(u32, relocs.len);
     for (relocs, 0..) |reloc, i| {
         if (reloc.anchor) |anchor| {
             if (symbols.items.len >= std.math.maxInt(u32)) return error.OutputTooLarge;
             const index: u32 = @intCast(symbols.items.len);
+            const location = code.locate(anchor);
             try symbols.append(arena, .{
                 .name = "",
                 .info = 0x00,
-                .shndx = section_index.text,
-                .value = anchor,
+                .shndx = location.section.index,
+                .value = location.offset,
                 .size = 0,
             });
             reloc_symbol_indices[i] = index;
@@ -285,11 +308,11 @@ pub fn emitElf64ForArchDebugStackmaps(
         }
     }
     var defined = std.StringHashMap(u32).init(arena);
-    try appendDefinedSymbols(&symbols, &defined, arena, functions, &split, tdata_section, .locals);
-    const targets = try symbols_mod.aliasTargets(arena, functions, &split, tdata_section, aliases);
+    try appendDefinedSymbols(&symbols, &defined, arena, &code, &split, tdata_section, .locals);
+    const targets = try symbols_mod.aliasTargets(arena, &code, &split, tdata_section, aliases);
     try symbols_mod.appendAliases(&symbols, &defined, arena, aliases, targets, .locals);
     const first_global_symbol: u32 = @intCast(symbols.items.len);
-    try appendDefinedSymbols(&symbols, &defined, arena, functions, &split, tdata_section, .non_locals);
+    try appendDefinedSymbols(&symbols, &defined, arena, &code, &split, tdata_section, .non_locals);
     try symbols_mod.appendAliases(&symbols, &defined, arena, aliases, targets, .non_locals);
 
     var undefined_symbols = std.StringHashMap(u32).init(arena);
@@ -400,6 +423,13 @@ pub fn emitElf64ForArchDebugStackmaps(
             section.rela_name_off = try appendName(&shstrtab, arena, rela_name);
         }
     }
+    for (code.sections[1..]) |*section| {
+        section.name_off = try appendName(&shstrtab, arena, section.name);
+        if (section.reloc_count > 0) {
+            const rela_name = try std.mem.concat(arena, u8, &.{ ".rela", section.name });
+            section.rela_name_off = try appendName(&shstrtab, arena, rela_name);
+        }
+    }
     const property_name_off = if (property_note != null)
         try appendName(&shstrtab, arena, gnu_property.section_name)
     else
@@ -431,7 +461,7 @@ pub fn emitElf64ForArchDebugStackmaps(
 
     const text_offset = try alignUp(elf_header_size, 16);
     const rela_text_offset = try alignUp(try addSize(text_offset, text.len), 8);
-    const rela_text_bytes = try mulSize(relocs.len, rela_size);
+    const rela_text_bytes = try mulSize(code.sections[0].reloc_count, rela_size);
     const data_offset = try alignUp(try addSize(rela_text_offset, rela_text_bytes), 16);
     var after_data = try addSize(data_offset, split.data.len);
     for (split.named) |*section| {
@@ -447,7 +477,7 @@ pub fn emitElf64ForArchDebugStackmaps(
     const rela_eh_frame_offset = try alignUp(try addSize(eh_frame_offset, eh_frame_bytes), 8);
     const rela_eh_frame_bytes = try mulSize(eh_relocs.len, rela_size);
     var after_debug = try addSize(rela_eh_frame_offset, rela_eh_frame_bytes);
-    const stackmap_section = try elf_stackmaps.relocate(arena, stackmaps, text_symbol, target.ehFrameRelocType(arch));
+    const stackmap_section = try elf_stackmaps.relocate(arena, stackmaps, &code, target.ehFrameRelocType(arch));
     var stackmaps_offset: usize = 0;
     var stackmaps_bytes: usize = 0;
     if (has_stackmaps) {
@@ -477,6 +507,13 @@ pub fn emitElf64ForArchDebugStackmaps(
         tdata_offset = try alignUp(after_debug, split.thread_alignment);
         after_debug = try addSize(tdata_offset, split.thread_data.len);
     }
+    for (code.sections[1..]) |*section| {
+        section.offset = try alignUp(after_debug, code_sections.alignment);
+        after_debug = try addSize(section.offset, section.size);
+        if (section.reloc_count == 0) continue;
+        section.rela_offset = try alignUp(after_debug, 8);
+        after_debug = try addSize(section.rela_offset, try mulSize(section.reloc_count, rela_size));
+    }
     var property_offset: usize = 0;
     var property_bytes: usize = 0;
     if (property_note != null) {
@@ -492,7 +529,7 @@ pub fn emitElf64ForArchDebugStackmaps(
         debug_line_offset = after_debug;
         debug_line_bytes = debug_line_data.items.len;
         rela_debug_line_offset = try alignUp(try addSize(debug_line_offset, debug_line_bytes), 8);
-        rela_debug_line_bytes = rela_size;
+        rela_debug_line_bytes = try mulSize(line_addresses.?.len, rela_size);
         after_debug = try addSize(rela_debug_line_offset, rela_debug_line_bytes);
     }
     var debug_info_offset: usize = 0;
@@ -598,56 +635,27 @@ pub fn emitElf64ForArchDebugStackmaps(
         putU32(out, base + 20, trap.file);
     }
 
-    for (relocs, 0..) |reloc, i| {
-        const base = rela_text_offset + i * rela_size;
-        putU64(out, base + 0, reloc.offset);
-        const rel_type = try target.relocType(arch, reloc.kind);
-        const info = (@as(u64, reloc_symbol_indices[i]) << 32) | @as(u64, rel_type);
-        putU64(out, base + 8, info);
-        putI64(out, base + 16, reloc.addend);
+    for (code.sections[1..]) |section| {
+        @memcpy(out[section.offset..][0..section.size], code.text[section.start..][0..section.size]);
     }
-
-    const trap_rel_type = target.trapRelocType(arch);
-    for (traps, 0..) |trap, i| {
-        const base = rela_traps_offset + i * rela_size;
-        putU64(out, base + 0, i * trap_entry_size);
-        const info = (@as(u64, text_section_symbol) << 32) | @as(u64, trap_rel_type);
-        putU64(out, base + 8, info);
-        putI64(out, base + 16, @intCast(trap.offset));
+    for (code.sections, 0..) |*section, position| {
+        const offset = if (position == 0) rela_text_offset else section.rela_offset;
+        const table = out[offset..][0 .. section.reloc_count * rela_size];
+        try elf_relocations.writeText(table, arch, &code, section, reloc_symbol_indices);
     }
-
-    const eh_rel_type = target.ehFrameRelocType(arch);
-    for (eh_relocs, 0..) |reloc, i| {
-        const base = rela_eh_frame_offset + i * rela_size;
-        putU64(out, base + 0, reloc.offset);
-        const info = (@as(u64, text_section_symbol) << 32) | @as(u64, eh_rel_type);
-        putU64(out, base + 8, info);
-        putI64(out, base + 16, reloc.addend);
-    }
-
+    elf_relocations.writeTraps(out[rela_traps_offset..][0..rela_traps_bytes], arch, &code, trap_entry_size);
+    elf_relocations.writeUnwind(out[rela_eh_frame_offset..][0..rela_eh_frame_bytes], arch, &code, eh_relocs);
     if (has_debug_line) {
-        const base = rela_debug_line_offset;
-        putU64(out, base + 0, debug_address_offset.?);
-        const info = (@as(u64, text_section_symbol) << 32) | @as(u64, trap_rel_type);
-        putU64(out, base + 8, info);
-        putI64(out, base + 16, 0);
+        const table = out[rela_debug_line_offset..][0..rela_debug_line_bytes];
+        elf_relocations.writeLines(table, arch, &code, line_addresses.?);
     }
-
     if (has_debug_info) {
-        for (debug_relocs.?, 0..) |reloc, index| {
-            const base = rela_debug_info_offset + index * rela_size;
-            const symbol_index: u32 = switch (reloc.target) {
-                .text => text_section_symbol,
-                .debug_abbrev => debug_abbrev_symbol,
-                .debug_str => debug_str_symbol,
-                .debug_line => debug_line_symbol,
-            };
-            const rel_type = if (reloc.address) trap_rel_type else target.abs32RelocType(arch);
-            putU64(out, base + 0, reloc.offset);
-            const info = (@as(u64, symbol_index) << 32) | @as(u64, rel_type);
-            putU64(out, base + 8, info);
-            putI64(out, base + 16, reloc.addend);
-        }
+        const table = out[rela_debug_info_offset..][0..rela_debug_info_bytes];
+        elf_relocations.writeDebugInfo(table, arch, &code, debug_relocs.?, .{
+            .abbrev = debug_abbrev_symbol,
+            .str = debug_str_symbol,
+            .line = debug_line_symbol,
+        });
     }
 
     for (symbols.items, 0..) |symbol, i| {
@@ -691,6 +699,7 @@ pub fn emitElf64ForArchDebugStackmaps(
         .tdata_bytes = split.thread_data.len,
         .tdata_alignment = split.thread_alignment,
         .named = split.named,
+        .code = code.sections[1..],
         .rela_data_section = rela_data_section,
         .rela_data_name_off = rela_data_name_off,
         .rela_data_offset = rela_data_offset,

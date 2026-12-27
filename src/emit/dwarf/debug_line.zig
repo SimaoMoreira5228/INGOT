@@ -69,13 +69,81 @@ fn lineLessThan(_: void, a: DebugLine, b: DebugLine) bool {
 const set_address_opcode: u8 = 2;
 const end_sequence_opcode: u8 = 1;
 
+// NOTE: a stretch of code that is loaded as one piece, and so needs a sequence of its own.
+pub const Span = struct {
+    start: u32,
+    end: u32,
+};
+
+// NOTE: where a sequence's start address is to be relocated to.
+pub const Address = struct {
+    offset: u32,
+    addend: u32,
+};
+
+fn appendSequence(
+    alloc: std.mem.Allocator,
+    file_count: usize,
+    entries: []const DebugLine,
+    span: Span,
+    out: *std.ArrayList(u8),
+    addresses: *std.ArrayList(Address),
+) !void {
+    try appendU8(out, alloc, 0);
+    try appendUleb(out, alloc, 9);
+    try appendU8(out, alloc, set_address_opcode);
+    if (out.items.len > std.math.maxInt(u32)) return error.OutputTooLarge;
+    try addresses.append(alloc, .{ .offset = @intCast(out.items.len), .addend = span.start });
+    try appendU64(out, alloc, 0);
+
+    var current_addr: u32 = span.start;
+    var current_file: u32 = std.math.maxInt(u32);
+    var current_line: u32 = 1;
+    var current_column: u32 = 0;
+
+    for (entries) |entry| {
+        if (entry.file >= file_count) continue;
+        if (entry.offset < current_addr) continue;
+        if (entry.offset > current_addr) {
+            try appendU8(out, alloc, 2);
+            try appendUleb(out, alloc, entry.offset - current_addr);
+            current_addr = entry.offset;
+        }
+        if (entry.file != current_file) {
+            try appendU8(out, alloc, 4);
+            try appendUleb(out, alloc, entry.file);
+            current_file = entry.file;
+        }
+        if (entry.line != current_line) {
+            try appendU8(out, alloc, 3);
+            const delta: i32 = @as(i32, @intCast(entry.line)) - @as(i32, @intCast(current_line));
+            try appendSleb(out, alloc, delta);
+            current_line = entry.line;
+        }
+        if (entry.column != current_column) {
+            try appendU8(out, alloc, 5);
+            try appendUleb(out, alloc, entry.column);
+            current_column = entry.column;
+        }
+        try appendU8(out, alloc, 1);
+    }
+
+    if (span.end > current_addr) {
+        try appendU8(out, alloc, 2);
+        try appendUleb(out, alloc, span.end - current_addr);
+    }
+    try appendU8(out, alloc, 0);
+    try appendUleb(out, alloc, 1);
+    try appendU8(out, alloc, end_sequence_opcode);
+}
+
 pub fn build(
     alloc: std.mem.Allocator,
     source_files: []const []const u8,
     debug_lines: []const DebugLine,
-    text_len: u32,
+    spans: []const Span,
     out: *std.ArrayList(u8),
-) !?u32 {
+) !?[]const Address {
     if (source_files.len == 0 or debug_lines.len == 0) return null;
 
     const entries = try alloc.dupe(DebugLine, debug_lines);
@@ -119,54 +187,18 @@ pub fn build(
     if (out.items.len - header_start > std.math.maxInt(u32)) return error.OutputTooLarge;
     patchU32(out, header_length_pos, @intCast(out.items.len - header_start));
 
-    try appendU8(out, alloc, 0);
-    try appendUleb(out, alloc, 9);
-    try appendU8(out, alloc, set_address_opcode);
-    if (out.items.len > std.math.maxInt(u32)) return error.OutputTooLarge;
-    const address_offset: u32 = @intCast(out.items.len);
-    try appendU64(out, alloc, 0);
-
-    var current_addr: u32 = 0;
-    var current_file: u32 = std.math.maxInt(u32);
-    var current_line: u32 = 1;
-    var current_column: u32 = 0;
-
-    for (entries) |entry| {
-        if (entry.file >= source_files.len) continue;
-        if (entry.offset < current_addr) continue;
-        if (entry.offset > current_addr) {
-            try appendU8(out, alloc, 2);
-            try appendUleb(out, alloc, entry.offset - current_addr);
-            current_addr = entry.offset;
-        }
-        if (entry.file != current_file) {
-            try appendU8(out, alloc, 4);
-            try appendUleb(out, alloc, entry.file);
-            current_file = entry.file;
-        }
-        if (entry.line != current_line) {
-            try appendU8(out, alloc, 3);
-            const delta: i32 = @as(i32, @intCast(entry.line)) - @as(i32, @intCast(current_line));
-            try appendSleb(out, alloc, delta);
-            current_line = entry.line;
-        }
-        if (entry.column != current_column) {
-            try appendU8(out, alloc, 5);
-            try appendUleb(out, alloc, entry.column);
-            current_column = entry.column;
-        }
-        try appendU8(out, alloc, 1);
+    var addresses: std.ArrayList(Address) = .empty;
+    var first: usize = 0;
+    for (spans) |span| {
+        while (first < entries.len and entries[first].offset < span.start) first += 1;
+        var last = first;
+        while (last < entries.len and entries[last].offset < span.end) last += 1;
+        if (span.end == span.start) continue;
+        try appendSequence(alloc, source_files.len, entries[first..last], span, out, &addresses);
+        first = last;
     }
-
-    if (text_len > current_addr) {
-        try appendU8(out, alloc, 2);
-        try appendUleb(out, alloc, text_len - current_addr);
-    }
-    try appendU8(out, alloc, 0);
-    try appendUleb(out, alloc, 1);
-    try appendU8(out, alloc, end_sequence_opcode);
 
     if (out.items.len - unit_start - 4 > std.math.maxInt(u32)) return error.OutputTooLarge;
     patchU32(out, unit_start, @intCast(out.items.len - unit_start - 4));
-    return address_offset;
+    return addresses.items;
 }
