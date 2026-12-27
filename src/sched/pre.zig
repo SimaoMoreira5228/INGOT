@@ -1,14 +1,14 @@
 const std = @import("std");
 const mir = @import("../mir/mod.zig");
 const sched_model = @import("model.zig");
+const sched_ready = @import("ready.zig");
+const sched_units = @import("units.zig");
 const sched_flow = @import("../mir/flow.zig");
 
 const no_unit: u32 = std.math.maxInt(u32);
 
-const UseEntry = struct {
-    vreg: mir.VReg,
-    count: u32,
-};
+const Unit = sched_units.Unit;
+const buildUnits = sched_units.buildUnits;
 
 const CountSink = struct {
     counts: []u32,
@@ -18,36 +18,6 @@ const CountSink = struct {
             self.counts[vreg] += 1;
         }
     }
-};
-
-const UseListSink = struct {
-    list: *std.ArrayList(UseEntry),
-    arena: std.mem.Allocator,
-    vcount: usize,
-
-    pub fn use(self: *UseListSink, vreg: mir.VReg) !void {
-        if (vreg >= self.vcount) {
-            return;
-        }
-        for (self.list.items) |*entry| {
-            if (entry.vreg == vreg) {
-                entry.count += 1;
-                return;
-            }
-        }
-        try self.list.append(self.arena, .{ .vreg = vreg, .count = 1 });
-    }
-};
-
-const Unit = struct {
-    start: u32,
-    count: u8,
-    effectful: bool,
-    terminator: bool,
-    forced_last: bool,
-    latency: u32,
-    uses: []const UseEntry,
-    dst: ?mir.VReg,
 };
 
 const Graph = struct {
@@ -115,40 +85,6 @@ const ApplySink = struct {
     }
 };
 
-fn isEffectful(op: mir.Op) bool {
-    return switch (op) {
-        .load,
-        .store,
-        .gc_load_ref,
-        .gc_store_ref,
-        .atomic_load,
-        .atomic_store,
-        .atomic_rmw,
-        .atomic_cmpxchg,
-        .fence,
-        .call,
-        .call_result,
-        .check_bounds,
-        .alloca,
-        .alloca_dynamic,
-        .stack_save,
-        .stack_restore,
-        .prefetch,
-        .asm_,
-        .asm_result,
-        .udiv,
-        .sdiv,
-        .urem,
-        .srem,
-        .br,
-        .brif,
-        .ret,
-        .unreachable_,
-        => true,
-        else => false,
-    };
-}
-
 fn collectUseCounts(arena: std.mem.Allocator, func: *const mir.Function) ![]u32 {
     const counts = try arena.alloc(u32, func.vregs.len);
     @memset(counts, 0);
@@ -197,110 +133,20 @@ fn collectIgnored(arena: std.mem.Allocator, func: *const mir.Function, use_count
     return ignored;
 }
 
-fn containsVreg(values: []const mir.VReg, vreg: mir.VReg) bool {
-    for (values) |value| {
-        if (value == vreg) {
-            return true;
-        }
-    }
-    return false;
-}
-
-fn isFusedCallProducer(producer: mir.Inst, next: mir.Inst, use_counts: []const u32) bool {
-    if (producer.op.isTerminator()) {
-        return false;
-    }
-    if (next.op != .call) {
-        return false;
-    }
-    const dst = producer.dst orelse return false;
-    if (dst >= use_counts.len or use_counts[dst] != 1) {
-        return false;
-    }
-    return containsVreg(next.operands, dst);
-}
-
-fn buildUnits(
-    arena: std.mem.Allocator,
-    func: *const mir.Function,
-    block: *const mir.Block,
-    model: *const sched_model.Model,
-    use_counts: []const u32,
-    forced_icmp: ?usize,
-) ![]Unit {
-    var list: std.ArrayList(Unit) = .empty;
-    var index: usize = 0;
-    while (index < block.insts.len) {
-        const inst = block.insts[index];
-        var count: u8 = 1;
-        var effectful = isEffectful(inst.op);
-        var dst = inst.dst;
-        if (index + 1 < block.insts.len and isFusedCallProducer(inst, block.insts[index + 1], use_counts)) {
-            count = 2;
-            effectful = true;
-            dst = block.insts[index + 1].dst;
-        }
-        // NOTE: nothing may come between `call_result`/`asm_result` and its `call`/`asm_`.
-        const results: ?mir.Op = switch (block.insts[index + count - 1].op) {
-            .call => .call_result,
-            .asm_ => .asm_result,
-            else => null,
-        };
-        if (results) |result| {
-            while (index + count < block.insts.len and block.insts[index + count].op == result) {
-                effectful = true;
-                count += 1;
-            }
-        }
-
-        var uses_list: std.ArrayList(UseEntry) = .empty;
-        var latency: u32 = 0;
-        var offset: usize = 0;
-        while (offset < count) : (offset += 1) {
-            const part = block.insts[index + offset];
-            var sink = UseListSink{
-                .list = &uses_list,
-                .arena = arena,
-                .vcount = func.vregs.len,
-            };
-            try sched_flow.visitUses(part, .{ .alloca_uses = true }, &sink);
-            const sched = model.schedule(&part);
-            latency += @max(@as(u32, sched.latency), 1);
-        }
-        const terminator = inst.op.isTerminator();
-        try list.append(arena, .{
-            .start = @intCast(index),
-            .count = count,
-            .effectful = effectful or terminator,
-            .terminator = terminator,
-            .forced_last = forced_icmp != null and forced_icmp.? == index,
-            .latency = latency,
-            .uses = try arena.dupe(UseEntry, uses_list.items),
-            .dst = dst,
-        });
-        index += count;
-    }
-    return try arena.dupe(Unit, list.items);
-}
-
-fn addEdge(graph: *Graph, arena: std.mem.Allocator, from: u32, to: u32) !void {
-    if (from == to) {
+fn addEdge(graph: *Graph, arena: std.mem.Allocator, linked: []u32, from: u32, to: u32) !void {
+    if (from == to or linked[from] == to) {
         return;
     }
-    for (graph.succs[from].items) |existing| {
-        if (existing == to) {
-            return;
-        }
-    }
+    linked[from] = to;
     try graph.succs[from].append(arena, to);
     graph.indeg[to] += 1;
 }
 
 fn buildGraph(
     arena: std.mem.Allocator,
-    func: *const mir.Function,
     block: *const mir.Block,
     units: []const Unit,
+    def_unit: []u32,
 ) !Graph {
     const succs = try arena.alloc(std.ArrayList(u32), units.len);
     for (succs) |*list| {
@@ -310,8 +156,6 @@ fn buildGraph(
     @memset(indeg, 0);
     var graph = Graph{ .succs = succs, .indeg = indeg };
 
-    const def_unit = try arena.alloc(u32, func.vregs.len);
-    @memset(def_unit, no_unit);
     for (units, 0..) |unit, unit_index| {
         var offset: usize = 0;
         while (offset < unit.count) : (offset += 1) {
@@ -324,40 +168,57 @@ fn buildGraph(
         }
     }
 
+    const linked = try arena.alloc(u32, units.len);
+    @memset(linked, no_unit);
+    var previous_effect: ?u32 = null;
     for (units, 0..) |unit, unit_index| {
+        const to: u32 = @intCast(unit_index);
         for (unit.uses) |entry| {
             if (entry.vreg >= def_unit.len) {
                 continue;
             }
             const def = def_unit[entry.vreg];
-            if (def != no_unit and def != @as(u32, @intCast(unit_index))) {
-                try addEdge(&graph, arena, def, @intCast(unit_index));
+            if (def != no_unit) {
+                try addEdge(&graph, arena, linked, def, to);
             }
         }
-    }
-
-    var previous_effect: ?u32 = null;
-    for (units, 0..) |unit, unit_index| {
         if (!unit.effectful) {
             continue;
         }
         if (previous_effect) |previous| {
-            try addEdge(&graph, arena, previous, @intCast(unit_index));
+            try addEdge(&graph, arena, linked, previous, to);
         }
-        previous_effect = @intCast(unit_index);
+        previous_effect = to;
     }
     return graph;
 }
+
+const User = struct {
+    unit: u32,
+    next: u32,
+};
 
 // NOTE: shared by the blocks, each of which must clear what it touched.
 const Scratch = struct {
     live_flag: []bool,
     rem_uses: []u32,
+    def_unit: []u32,
+    first_user: []u32,
+    user_count: []u32,
 
     fn init(arena: std.mem.Allocator, vcount: usize) !Scratch {
-        const scratch = Scratch{ .live_flag = try arena.alloc(bool, vcount), .rem_uses = try arena.alloc(u32, vcount) };
+        const scratch = Scratch{
+            .live_flag = try arena.alloc(bool, vcount),
+            .rem_uses = try arena.alloc(u32, vcount),
+            .def_unit = try arena.alloc(u32, vcount),
+            .first_user = try arena.alloc(u32, vcount),
+            .user_count = try arena.alloc(u32, vcount),
+        };
         @memset(scratch.live_flag, false);
         @memset(scratch.rem_uses, 0);
+        @memset(scratch.def_unit, no_unit);
+        @memset(scratch.first_user, no_unit);
+        @memset(scratch.user_count, 0);
         return scratch;
     }
 
@@ -369,6 +230,9 @@ const Scratch = struct {
         if (vreg >= self.live_flag.len) return;
         self.live_flag[vreg] = false;
         self.rem_uses[vreg] = 0;
+        self.def_unit[vreg] = no_unit;
+        self.first_user[vreg] = no_unit;
+        self.user_count[vreg] = 0;
     }
 
     fn clear(self: *const Scratch, block: *const mir.Block, live_in: []const mir.VReg) void {
@@ -382,6 +246,18 @@ const Scratch = struct {
         for (live_in) |vreg| {
             self.touch(vreg);
         }
+    }
+
+    fn collectUsers(self: *const Scratch, arena: std.mem.Allocator, units: []const Unit) ![]User {
+        var users: std.ArrayList(User) = .empty;
+        for (units, 0..) |unit, unit_index| {
+            for (unit.uses) |entry| {
+                try users.append(arena, .{ .unit = @intCast(unit_index), .next = self.first_user[entry.vreg] });
+                self.first_user[entry.vreg] = @intCast(users.items.len - 1);
+                self.user_count[entry.vreg] += 1;
+            }
+        }
+        return users.items;
     }
 };
 
@@ -510,6 +386,78 @@ fn candidateBetter(a: Candidate, b: Candidate, a_index: usize, b_index: usize) b
     return a_index < b_index;
 }
 
+const Picker = struct {
+    units: []const Unit,
+    terminator: usize,
+    height: []const u32,
+    caps: [3]?u32,
+    state: *PressureState,
+    scratch: Scratch,
+    users: []const User,
+    scheduled: []bool,
+    ready: sched_ready.Ready,
+
+    fn queue(self: *Picker, unit: u32) !void {
+        if (unit == self.terminator or self.units[unit].forced_last) return;
+        try self.ready.push(unit, unitDelta(self.state, self.units[unit]), self.height[unit]);
+    }
+
+    fn candidate(self: *const Picker, delta: sched_ready.Delta, unit: u32) Candidate {
+        var within = true;
+        var overflow: i32 = 0;
+        for (0..3) |cls| {
+            const limit = self.caps[cls] orelse continue;
+            const over = @max(self.state.counts[cls] + delta[cls], 0) - @as(i32, @intCast(limit));
+            if (over > 0) {
+                overflow += over;
+                within = false;
+            }
+        }
+        return .{
+            .within = within,
+            .overflow = overflow,
+            .delta = delta[0] + delta[1] + delta[2],
+            .height = self.height[unit],
+        };
+    }
+
+    fn pick(self: *Picker) ?u32 {
+        var best: ?u32 = null;
+        var best_candidate: Candidate = undefined;
+        for (self.ready.buckets.items) |*bucket| {
+            const unit = self.ready.top(bucket) orelse continue;
+            const offered = self.candidate(bucket.delta, unit);
+            if (best == null or candidateBetter(offered, best_candidate, unit, best.?)) {
+                best = unit;
+                best_candidate = offered;
+            }
+        }
+        return best;
+    }
+
+    // NOTE: a delta changes only when one unit is left to use a value, which that unit then kills.
+    fn retire(self: *Picker, chosen: u32) !void {
+        self.scheduled[chosen] = true;
+        self.ready.queued[chosen] = null;
+        for (self.units[chosen].uses) |entry| {
+            self.scratch.user_count[entry.vreg] -= 1;
+            if (self.scratch.user_count[entry.vreg] != 1) continue;
+
+            var node = self.scratch.first_user[entry.vreg];
+            while (node != no_unit and self.scheduled[self.users[node].unit]) {
+                node = self.users[node].next;
+            }
+            if (node == no_unit) continue;
+
+            const last = self.users[node].unit;
+            const queued = self.ready.queued[last] orelse continue;
+            const delta = unitDelta(self.state, self.units[last]);
+            if (std.mem.eql(i32, &queued, &delta)) continue;
+            try self.ready.push(last, delta, self.height[last]);
+        }
+    }
+};
+
 fn scheduleBlock(
     arena: std.mem.Allocator,
     func: *const mir.Function,
@@ -535,7 +483,8 @@ fn scheduleBlock(
         return false;
     }
 
-    const graph = try buildGraph(arena, func, block, units);
+    defer scratch.clear(block, flow.live_in);
+    const graph = try buildGraph(arena, block, units, scratch.def_unit);
     const height = try arena.alloc(u32, units.len);
     var height_index = units.len;
     while (height_index > 0) {
@@ -547,89 +496,59 @@ fn scheduleBlock(
         height[height_index] = value;
     }
 
-    const caps = [3]?u32{
-        effectiveCap(config.gpr_cap, config.pressure_slack),
-        effectiveCap(config.fpr_cap, config.pressure_slack),
-        effectiveCap(config.vector_cap, config.pressure_slack),
-    };
     var state = try initPressure(func, block, block_index, flow, ignored, scratch);
-    defer scratch.clear(block, flow.live_in);
     const scheduled = try arena.alloc(bool, units.len);
     @memset(scheduled, false);
+    var picker = Picker{
+        .units = units,
+        .terminator = terminator_unit,
+        .height = height,
+        .caps = .{
+            effectiveCap(config.gpr_cap, config.pressure_slack),
+            effectiveCap(config.fpr_cap, config.pressure_slack),
+            effectiveCap(config.vector_cap, config.pressure_slack),
+        },
+        .state = &state,
+        .scratch = scratch,
+        .users = try scratch.collectUsers(arena, units),
+        .scheduled = scheduled,
+        .ready = try sched_ready.Ready.init(arena, units.len),
+    };
     const order = try arena.alloc(u32, units.len);
     var order_len: usize = 0;
     var output: std.ArrayList(mir.Inst) = .empty;
     var remaining_regular: usize = 0;
-    for (units[0..terminator_unit]) |unit| {
-        if (!unit.forced_last) {
-            remaining_regular += 1;
+    var forced: ?u32 = null;
+    for (units[0..terminator_unit], 0..) |unit, unit_index| {
+        if (unit.forced_last) {
+            forced = @intCast(unit_index);
+            continue;
         }
+        remaining_regular += 1;
+        if (graph.indeg[unit_index] == 0) try picker.queue(@intCast(unit_index));
     }
 
     var scheduled_count: usize = 0;
     while (scheduled_count < terminator_unit) {
-        var best: ?usize = null;
-        var best_candidate = Candidate{
-            .within = false,
-            .overflow = 0,
-            .delta = 0,
-            .height = 0,
-        };
-        for (0..terminator_unit) |unit_index| {
-            if (scheduled[unit_index] or graph.indeg[unit_index] != 0) {
-                continue;
-            }
-            const unit = units[unit_index];
-            if (unit.forced_last and remaining_regular > 0) {
-                continue;
-            }
-            const delta = unitDelta(&state, unit);
-            var after = [3]i32{
-                state.counts[0] + delta[0],
-                state.counts[1] + delta[1],
-                state.counts[2] + delta[2],
-            };
-            var within = true;
-            var overflow: i32 = 0;
-            for (0..3) |cls| {
-                if (after[cls] < 0) {
-                    after[cls] = 0;
-                }
-                if (caps[cls]) |limit| {
-                    const over = after[cls] - @as(i32, @intCast(limit));
-                    if (over > 0) {
-                        overflow += over;
-                        within = false;
-                    }
-                }
-            }
-            const candidate = Candidate{
-                .within = within,
-                .overflow = overflow,
-                .delta = delta[0] + delta[1] + delta[2],
-                .height = height[unit_index],
-            };
-            if (best == null or candidateBetter(candidate, best_candidate, unit_index, best.?)) {
-                best = unit_index;
-                best_candidate = candidate;
-            }
-        }
-        const chosen = best orelse return error.InvalidBlock;
+        const waiting: ?u32 = if (remaining_regular > 0) picker.pick() else forced;
+        const chosen = waiting orelse return error.InvalidBlock;
+        if (graph.indeg[chosen] != 0) return error.InvalidBlock;
         const unit = units[chosen];
         var offset: usize = 0;
         while (offset < unit.count) : (offset += 1) {
             try output.append(arena, block.insts[unit.start + offset]);
         }
         try applyUnit(&state, block, unit);
-        scheduled[chosen] = true;
+        try picker.retire(chosen);
         scheduled_count += 1;
         if (!unit.forced_last) {
             remaining_regular -= 1;
         }
-        order[order_len] = @intCast(chosen);
+        order[order_len] = chosen;
         order_len += 1;
         for (graph.succs[chosen].items) |succ| {
             graph.indeg[succ] -= 1;
+            if (graph.indeg[succ] == 0) try picker.queue(succ);
         }
     }
 
