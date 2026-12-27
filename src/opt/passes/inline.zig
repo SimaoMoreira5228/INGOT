@@ -7,6 +7,7 @@ const inline_remarks = @import("inline_remarks.zig");
 
 const Allocator = std.mem.Allocator;
 const Value = ir.Value;
+pub const Forwards = std.AutoHashMapUnmanaged(*Value, *Value);
 const Block = ir.Block;
 const Function = ir.Function;
 const Module = ir.Module;
@@ -325,13 +326,25 @@ fn inlineFunctionCalls(
     var caller_limits = limits;
     caller_limits.caller_growth_limit = @max(limits.caller_growth_limit, caller_cost *| limits.caller_growth_factor);
     var changed = false;
+    var forwards: Forwards = .empty;
     for (sites.items) |call| {
         if (call.block == null) continue;
-        if (!try maybeInlineCall(temp, caller, call, caller_index, graph, caller_limits, &caller_cost, &reporter)) continue;
+        if (!try maybeInlineCall(
+            temp,
+            caller,
+            call,
+            caller_index,
+            graph,
+            caller_limits,
+            &caller_cost,
+            &reporter,
+            &forwards,
+        )) continue;
         changed = true;
     }
 
     if (!changed) return false;
+    if (forwards.count() != 0) caller.replaceAllUsesMapped(&forwards);
     try edit.rebuildPreds(caller);
     edit.compactValues(caller);
     return true;
@@ -346,6 +359,7 @@ fn maybeInlineCall(
     limits: InlineLimits,
     caller_cost: *u64,
     reporter: *const inline_remarks.Reporter,
+    forwards: *Forwards,
 ) !bool {
     if (call.block == null) return false;
     if (call.next == null) return false;
@@ -456,7 +470,7 @@ fn maybeInlineCall(
         return false;
     }
 
-    try performInline(temp, caller, call, callee);
+    try performInline(temp, caller, call, callee, forwards);
     try reporter.applied(label, stats.cost, stats.blocks, stats.values, loc);
     caller_cost.* = saturatingAdd(u64, caller_cost.*, stats.cost);
     return true;
@@ -510,11 +524,14 @@ fn calleeLabel(temp: Allocator, callee: ir.Callee) ![]const u8 {
     };
 }
 
+// NOTE: the uses of `call` are left for the caller to redirect through `forwards`, so that the function
+// is walked once however many calls are inlined into it.
 pub fn performInline(
     temp: Allocator,
     caller: *Function,
     call: *Value,
     callee: *Function,
+    forwards: *Forwards,
 ) !void {
     const module_alloc = caller.module.ctx.alloc;
     const call_block = call.block.?;
@@ -626,7 +643,7 @@ pub fn performInline(
     call.block = null;
 
     if (result_param) |param| {
-        caller.replaceAllUses(call, param);
+        try forwards.put(temp, call, param);
     }
 
     const branch = try caller.newValue(
