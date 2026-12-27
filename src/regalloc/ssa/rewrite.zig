@@ -19,24 +19,6 @@ fn appendVReg(
     return @intCast(vcount);
 }
 
-fn findDefIndexInBlock(func: *const mir.Function, block_index: u32, vreg: mir.VReg) ?usize {
-    if (block_index >= func.blocks.len) return null;
-    const insts = func.blocks[block_index].insts;
-    for (insts, 0..) |inst, index| {
-        if (inst.dst) |dst| {
-            if (dst == vreg) return index;
-        }
-    }
-    return null;
-}
-
-fn removeInstAt(func: *mir.Function, block_index: u32, index: usize) void {
-    const insts = func.blocks[block_index].insts;
-    if (index >= insts.len) return;
-    std.mem.copyForwards(mir.Inst, insts[index .. insts.len - 1], insts[index + 1 .. insts.len]);
-    func.blocks[block_index].insts = insts[0 .. insts.len - 1];
-}
-
 fn insertInstAtStart(
     arena: std.mem.Allocator,
     func: *mir.Function,
@@ -151,13 +133,6 @@ fn instHasUse(inst: mir.Inst, vreg: mir.VReg) bool {
     };
 }
 
-fn blockHasUse(block: *const mir.Block, vreg: mir.VReg) bool {
-    for (block.insts) |inst| {
-        if (instHasUse(inst, vreg)) return true;
-    }
-    return false;
-}
-
 fn rewriteUsesInBlock(
     arena: std.mem.Allocator,
     func: *mir.Function,
@@ -207,6 +182,72 @@ fn forcedAt(forced: ?[]const bool, index: usize) bool {
     return flags[index];
 }
 
+// NOTE: a constant that is put back before one instruction that reads it.
+const Remat = struct {
+    block: u32,
+    index: u32,
+    vreg: mir.VReg,
+    fresh: mir.VReg,
+
+    fn earlier(_: void, a: Remat, b: Remat) bool {
+        return if (a.block != b.block) a.block < b.block else a.index < b.index;
+    }
+};
+
+const Site = struct {
+    block: u32,
+    index: u32,
+};
+
+const SiteSink = struct {
+    arena: std.mem.Allocator,
+    originals: []const ?mir.Inst,
+    sites: []std.ArrayList(Site),
+    site: Site = .{ .block = 0, .index = 0 },
+
+    pub fn use(self: *SiteSink, vreg: mir.VReg) !void {
+        if (vreg >= self.originals.len or self.originals[vreg] == null) return;
+
+        const list = &self.sites[vreg];
+        if (list.getLastOrNull()) |last| {
+            if (last.block == self.site.block and last.index == self.site.index) return;
+        }
+        try list.append(self.arena, self.site);
+    }
+};
+
+// NOTE: for each spilled register that can be made again, the constant that defines it.
+fn rematOriginals(
+    arena: std.mem.Allocator,
+    func: *const mir.Function,
+    analysis: *const ssa_flow.Analysis,
+    spilled: []const bool,
+    forced: ?[]const bool,
+) ![]?mir.Inst {
+    const originals = try arena.alloc(?mir.Inst, analysis.vcount);
+    @memset(originals, null);
+    const seen = try arena.alloc(bool, analysis.vcount);
+    @memset(seen, false);
+
+    for (func.blocks, 0..) |block, block_index| {
+        for (block.insts) |inst| {
+            const dst = inst.dst orelse continue;
+            if (dst >= analysis.vcount or seen[dst]) continue;
+            if (!spilled[dst] or analysis.ignored[dst] or forcedAt(forced, dst)) continue;
+
+            const def_ref = analysis.defs[dst];
+            if (def_ref.kind != .inst or def_ref.block != block_index) continue;
+
+            seen[dst] = true;
+            if (!ssa_flow.isRematOp(inst.op)) continue;
+            if (inst.operands.len != 0 or inst.addr_index != null) continue;
+            originals[dst] = inst;
+        }
+    }
+    return originals;
+}
+
+// NOTE: each block is rebuilt once, however many of its registers are made again.
 pub fn rematerialize(
     arena: std.mem.Allocator,
     func: *mir.Function,
@@ -215,60 +256,59 @@ pub fn rematerialize(
     removed: []bool,
     forced: ?[]const bool,
 ) !void {
-    const limit = analysis.vcount;
+    const originals = try rematOriginals(arena, func, analysis, spilled, forced);
+
+    const sites = try arena.alloc(std.ArrayList(Site), originals.len);
+    @memset(sites, .empty);
+    var sink = SiteSink{ .arena = arena, .originals = originals, .sites = sites };
+    for (func.blocks, 0..) |block, block_index| {
+        for (block.insts, 0..) |inst, index| {
+            sink.site = .{ .block = @intCast(block_index), .index = @intCast(index) };
+            try mir_flow.visitUses(inst, .{}, &sink);
+        }
+    }
+
     var vregs: std.ArrayList(mir.VRegInfo) = .empty;
     try vregs.appendSlice(arena, func.vregs);
-    for (0..limit) |vi| {
+    var remats: std.ArrayList(Remat) = .empty;
+    for (originals, 0..) |original, vi| {
+        if (original == null) continue;
         const v: mir.VReg = @intCast(vi);
-        if (!spilled[vi] or analysis.ignored[vi] or forcedAt(forced, vi)) continue;
-        const def_ref = analysis.defs[vi];
-        if (def_ref.kind != .inst) continue;
-        const def_block = def_ref.block;
-        if (def_block >= func.blocks.len) continue;
-
-        var original_opt: ?mir.Inst = null;
-        for (func.blocks[def_block].insts) |inst| {
-            if (inst.dst) |dst| {
-                if (dst == v) {
-                    original_opt = inst;
-                    break;
-                }
-            }
+        for (sites[vi].items) |site| {
+            const fresh = try appendVReg(arena, &vregs, func, func.vregs[v].ty, site.block);
+            try remats.append(arena, .{ .block = site.block, .index = site.index, .vreg = v, .fresh = fresh });
         }
-        const original = original_opt orelse continue;
-        if (!ssa_flow.isRematOp(original.op)) continue;
-        if (original.operands.len != 0 or original.addr_index != null) continue;
+    }
+    // NOTE: the sort is stable, so constants before one instruction stay in the order of their registers.
+    std.mem.sort(Remat, remats.items, {}, Remat.earlier);
 
-        for (func.blocks, 0..) |block, block_index| {
-            if (!blockHasUse(&block, v)) continue;
-            var rebuilt: std.ArrayList(mir.Inst) = .empty;
-            for (block.insts) |inst| {
-                if (!instHasUse(inst, v)) {
-                    try rebuilt.append(arena, inst);
+    var next: usize = 0;
+    for (func.blocks, 0..) |block, block_index| {
+        var rebuilt: std.ArrayList(mir.Inst) = .empty;
+        try rebuilt.ensureTotalCapacity(arena, block.insts.len);
+        for (block.insts, 0..) |inst, index| {
+            var rewritten = inst;
+            while (next < remats.items.len) : (next += 1) {
+                const remat = remats.items[next];
+                if (remat.block != block_index or remat.index != index) break;
+
+                var clone = originals[remat.vreg].?;
+                clone.dst = remat.fresh;
+                try rewriteInstUse(arena, &rewritten, remat.vreg, remat.fresh);
+                try rebuilt.append(arena, clone);
+            }
+
+            if (inst.dst) |dst| {
+                const made_again = dst < originals.len and originals[dst] != null and !removed[dst];
+                if (made_again and analysis.defs[dst].block == block_index) {
+                    removed[dst] = true;
+                    spilled[dst] = false;
                     continue;
                 }
-                const fresh = try appendVReg(
-                    arena,
-                    &vregs,
-                    func,
-                    func.vregs[v].ty,
-                    @intCast(block_index),
-                );
-                var clone = original;
-                clone.dst = fresh;
-                var rewritten = inst;
-                try rewriteInstUse(arena, &rewritten, v, fresh);
-                try rebuilt.append(arena, clone);
-                try rebuilt.append(arena, rewritten);
             }
-            func.blocks[block_index].insts = try rebuilt.toOwnedSlice(arena);
+            try rebuilt.append(arena, rewritten);
         }
-
-        if (findDefIndexInBlock(func, def_block, v)) |def_index| {
-            removeInstAt(func, def_block, def_index);
-        }
-        removed[vi] = true;
-        spilled[vi] = false;
+        func.blocks[block_index].insts = try rebuilt.toOwnedSlice(arena);
     }
 }
 
