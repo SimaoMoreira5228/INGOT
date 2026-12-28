@@ -295,6 +295,16 @@ fn emitMove(ctx: anytype, inst: mir.Inst) !void {
     try ctx.storeRaw(dst, .rax);
 }
 
+pub fn emitConstKeepingFlags(ctx: anytype, inst: mir.Inst) !void {
+    if (inst.imm != 0) return emitConstInt(ctx, inst);
+
+    const dst = inst.dst orelse return error.MissingSlot;
+    const reg = (try ctx.gprLocation(dst)) orelse .rax;
+    _ = try mir_isel.requireOpName("const.i32", 1, &.{.MOV32ri});
+    try encode.encode_MOV32ri(ctx.enc, reg, 0);
+    if (try ctx.gprLocation(dst) == null) try ctx.storeRaw(dst, .rax);
+}
+
 fn emitConstInt(ctx: anytype, inst: mir.Inst) !void {
     const dst = inst.dst orelse return error.MissingSlot;
     if (inst.imm == 0) {

@@ -7,6 +7,7 @@ const inline_asm = @import("inline_asm.zig");
 const loop_align = @import("loop_align.zig");
 const mir_config = @import("config.zig");
 const mir_ops = @import("ops.zig");
+const compare_branch = @import("../../../mir/compare_branch.zig");
 const mir_isel = @import("isel.zig");
 const mir_lower = @import("../../../mir/lower/mod.zig");
 const mir_opt = @import("../../../mir/opt/mod.zig");
@@ -582,14 +583,16 @@ pub const Emitter = struct {
             }
             if (inst.op == .icmp) {
                 if (inst.dst) |dst| {
-                    if (dst < self.use_counts.len and self.use_counts[dst] == 1 and index + 1 < block.insts.len) {
-                        const next = block.insts[index + 1];
-                        if (next.op == .brif and next.operands.len > 0 and next.operands[0] == dst) {
-                            const info = switch (next.extra) {
+                    if (dst < self.use_counts.len and self.use_counts[dst] == 1) {
+                        if (compare_branch.find(block.insts, index)) |position| {
+                            const info = switch (block.insts[position].extra) {
                                 .brif => |b| b,
                                 else => return error.Unsupported,
                             };
                             const cond = try mir_ops.emitIcmpFlags(self, inst);
+                            for (block.insts[index + 1 .. position]) |constant| {
+                                try mir_ops.emitConstKeepingFlags(self, constant);
+                            }
                             try branch_emit.emitFusedBranch(self, cond, info);
                             terminated = true;
                             break;

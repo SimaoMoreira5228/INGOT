@@ -76,3 +76,31 @@ test "a comparison of a widened bool with zero keeps its negation" {
     try std.testing.expectEqual(@as(i32, 10), f(0));
     try std.testing.expectEqual(@as(i32, 20), f(5));
 }
+
+test "zero arguments made between a comparison and its branch keep the flags" {
+    var ctx = try ir.Context.init(alloc);
+    defer ctx.deinit();
+    const module = try text.parseModule(alloc, &ctx,
+        \\func @f(%x: i64, %limit: i64) -> i64 {
+        \\entry:
+        \\  %big = icmp.sgt.i64 %x, %limit
+        \\  %zero = const.i64 0
+        \\  %ten = const.i64 10
+        \\  brif %big, join(%zero, %ten), join(%ten, %zero)
+        \\join(%a: i64, %b: i64):
+        \\  %tens = mul.i64 %a, %ten
+        \\  %r = add.i64 %tens, %b
+        \\  ret %r
+        \\}
+        \\
+    );
+
+    var jit = Jit.init(alloc);
+    defer jit.deinit();
+    try jit.addModule(module, .{ .opt_level = 0 });
+    const F = *const fn (i64, i64) callconv(.c) i64;
+    const f: F = @ptrCast(@alignCast(jit.lookup("f") orelse return error.TestUnexpectedResult));
+
+    try std.testing.expectEqual(@as(i64, 10), f(5, 3));
+    try std.testing.expectEqual(@as(i64, 100), f(3, 5));
+}
