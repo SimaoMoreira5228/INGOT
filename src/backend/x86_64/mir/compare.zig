@@ -4,6 +4,12 @@ const mir_isel = @import("isel.zig");
 const ops = @import("ops.zig");
 const imm32Of = ops.imm32Of;
 
+// NOTE: `test` of a register with itself sets the flags a compare with zero would, and is shorter.
+fn compareImmediate(ctx: anytype, reg: encode.Reg, imm: i32) !void {
+    if (imm == 0) return encode.encode_TEST64rr(ctx.enc, reg, reg);
+    try encode.encode_CMP64ri32(ctx.enc, reg, imm);
+}
+
 pub fn emitIcmpFlags(ctx: anytype, inst: mir.Inst) !encode.Condition {
     const pred = switch (inst.extra) {
         .cmp => |p| p,
@@ -19,12 +25,12 @@ pub fn emitIcmpFlags(ctx: anytype, inst: mir.Inst) !encode.Condition {
         if (narrow_signed) {
             try ctx.loadRaw(lhs, .rax);
             try ctx.signExtend64(.rax, lhs_ty.bits);
-            try encode.encode_CMP64ri32(ctx.enc, .rax, imm32Of(inst.imm));
+            try compareImmediate(ctx, .rax, imm32Of(inst.imm));
         } else if (try ctx.gprLocation(lhs)) |lreg| {
-            try encode.encode_CMP64ri32(ctx.enc, lreg, imm32Of(inst.imm));
+            try compareImmediate(ctx, lreg, imm32Of(inst.imm));
         } else {
             try ctx.loadRaw(lhs, .rax);
-            try encode.encode_CMP64ri32(ctx.enc, .rax, imm32Of(inst.imm));
+            try compareImmediate(ctx, .rax, imm32Of(inst.imm));
         }
     } else {
         _ = try mir_isel.requirePattern(.icmp, 64, pred, &.{.CMP64rr});

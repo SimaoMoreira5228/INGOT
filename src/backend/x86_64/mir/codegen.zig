@@ -103,6 +103,7 @@ pub const Emitter = struct {
     return_type: *const ir.Type,
     current_block: u32 = 0,
     prologue_end: usize = 0,
+    shared_return: ?frame_emit.SharedReturn = null,
     marks: unwind_mod.PrologueMarks = .{},
     fallthrough_block: ?u32 = null,
     jump_targets: []const u32 = &.{},

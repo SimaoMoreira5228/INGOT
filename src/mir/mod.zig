@@ -262,6 +262,8 @@ pub const Inst = struct {
     trap_code: u16 = 0,
     tail: bool = false,
     nogc: bool = false,
+    // NOTE: a call to a function known to take no variable arguments.
+    fixed_callee: bool = false,
     call_cc: ir.CallingConvention = .c,
     source_loc: ?ir.SourceLoc = null,
     arg_places: []const ir.ArgPlace = &.{},

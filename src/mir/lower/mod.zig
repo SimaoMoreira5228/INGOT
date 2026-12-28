@@ -671,6 +671,7 @@ fn lowerInst(
                 .arg_places = try argPlaces(arena, info.args_abi),
                 .tail = info.tail,
                 .nogc = info.nogc,
+                .fixed_callee = info.callee == .function and !info.callee.function.variadic,
                 .call_cc = info.cc,
                 .source_loc = v.source_loc,
             };

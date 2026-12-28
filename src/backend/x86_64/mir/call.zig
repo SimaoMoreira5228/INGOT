@@ -104,12 +104,15 @@ pub fn emitCall(ctx: anytype, inst: mir.Inst) !void {
     try parallel.emit(ctx.enc, moves[0..move_count]);
     for (loads[0..load_count]) |load| try ctx.loadRaw(load.vreg, load.reg);
 
-    if (float_count == 0) {
-        _ = try mir_isel.requireInst(.XOR32rr);
-        try encode.encode_XOR32rr(ctx.enc, .rax, .rax);
-    } else {
-        _ = try mir_isel.requireInst(.MOV32ri);
-        try encode.encode_MOV32ri(ctx.enc, .rax, @intCast(float_count));
+    // NOTE: only a variadic callee reads the number of vector registers from `al`.
+    if (!inst.fixed_callee) {
+        if (float_count == 0) {
+            _ = try mir_isel.requireInst(.XOR32rr);
+            try encode.encode_XOR32rr(ctx.enc, .rax, .rax);
+        } else {
+            _ = try mir_isel.requireInst(.MOV32ri);
+            try encode.encode_MOV32ri(ctx.enc, .rax, @intCast(float_count));
+        }
     }
     if (inst.tail) {
         try ctx.leaveYmm(passesYmmInRegisters(ctx, inst));

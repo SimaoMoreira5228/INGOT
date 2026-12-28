@@ -1,3 +1,4 @@
+const std = @import("std");
 const mir = @import("../../../mir/mod.zig");
 const encode = @import("x86_64_gen");
 const mir_config = @import("config.zig");
@@ -219,7 +220,12 @@ pub fn emitRet(ctx: anytype, inst: mir.Inst) !void {
             else => return error.Unsupported,
         }
     }
-    if (!ctx.plan.isFast(ctx.current_block)) {
+    const framed = !ctx.plan.isFast(ctx.current_block);
+    if (framed) {
+        if (ctx.shared_return) |shared| return jumpBack(ctx, shared.start);
+    }
+    const start = ctx.enc.len();
+    if (framed) {
         try emitCanaryCheck(ctx);
         try conventions.restoreRegisters(ctx);
         try emitEpilogue(ctx);
@@ -227,4 +233,19 @@ pub fn emitRet(ctx: anytype, inst: mir.Inst) !void {
     try hardening.emitClearCallClobbered(ctx, keep_gprs, keep_fprs, ctx.conventions.saved);
     try ctx.leaveYmm(inst.operands.len == 1 and ctx.func.vregs[inst.operands[0]].ty.isYmm());
     try encode.encode_RET64(ctx.enc);
+    // NOTE: the return type is one, so every framed return ends alike, and a long end is worth a jump.
+    if (framed and ctx.enc.len() - start > jump_bytes) ctx.shared_return = .{ .start = start };
+}
+
+pub const SharedReturn = struct {
+    start: usize,
+};
+
+const jump_bytes = 5;
+
+fn jumpBack(ctx: anytype, target: usize) !void {
+    try encode.encode_JMPrel32(ctx.enc, 0);
+    const end = ctx.enc.len();
+    const back: i32 = -(std.math.cast(i32, end - target) orelse return error.OutputTooLarge);
+    encode.patchRel32(ctx.enc, end - 4, back);
 }
