@@ -45,9 +45,8 @@ pub const FunctionCompileOptions = struct {
     ledger: ?*opt.budget.Ledger = null,
 };
 
-fn targetVecUnit() ?*const vec_unit.VecUnit {
-    if (comptime encode.vecunits.len == 0) return null;
-    return &encode.vecunits[0];
+fn targetVecUnit(features: @FieldType(CompileOptions, "features")) ?*const vec_unit.VecUnit {
+    return encode.findVecUnit(if (features.avx2) "avx2" else "sse");
 }
 
 pub fn compileModule(gpa: std.mem.Allocator, module: *ir.Module, options: CompileOptions) Error!CompiledModule {
@@ -87,14 +86,14 @@ pub fn compileModuleWithFunctionOptions(
     try abi_args.lowerModule(module, .x86_64);
     if (function_options.budget) |active_budget| {
         try opt.optimizeModuleWithOptions(gpa, module, options.opt_level, .{
-            .unit = targetVecUnit(),
+            .unit = targetVecUnit(options.features),
             .unaligned_memory = true,
             .budget = active_budget,
             .ledger = function_options.ledger,
         });
     } else {
         try opt.optimizeModuleWithOptions(gpa, module, options.opt_level, .{
-            .unit = targetVecUnit(),
+            .unit = targetVecUnit(options.features),
             .unaligned_memory = true,
         });
     }

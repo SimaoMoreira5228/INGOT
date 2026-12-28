@@ -36,7 +36,7 @@ const Loops = loops_mod.Loops;
 const Dominators = dominators.Dominators;
 const CmpPred = ir.CmpPred;
 
-const max_lanes: u32 = 16;
+const max_lanes: u32 = 32;
 
 pub const ParamRole = union(enum) {
     iv,

@@ -75,6 +75,7 @@ const Stage = struct {
 pub const Toolchain = struct {
     ingot: []const u8,
     frontend: Frontend,
+    avx2: bool = false,
     gcc: []const u8,
     clang: ?[]const u8,
 
@@ -138,7 +139,8 @@ pub const Toolchain = struct {
             const syntax = try stage(io, dir, guarded, &.{ path, opt, "-fsyntax-only", source });
             if (syntax.status != .ok) return .{ .status = syntax.status };
 
-            const full = try stage(io, dir, guarded, &.{ path, opt, "-c", source, "-o", object });
+            const argv = [_][]const u8{ path, opt, "-c", source, "-o", object, "-mavx2" };
+            const full = try stage(io, dir, guarded, argv[0 .. argv.len - @intFromBool(!self.avx2)]);
             return .{
                 .status = full.status,
                 .frontend = syntax.cost,
@@ -163,7 +165,8 @@ pub const Toolchain = struct {
         }
 
         // NOTE: hardening is off because gcc and clang add none by default.
-        const backend = try stage(io, dir, guarded, &.{ self.ingot, "compile", opt, "--no-hardening", "unit.ig", "-o", object });
+        const argv = [_][]const u8{ self.ingot, "compile", opt, "--no-hardening", "unit.ig", "-o", object, "--features=avx2" };
+        const backend = try stage(io, dir, guarded, argv[0 .. argv.len - @intFromBool(!self.avx2)]);
         return .{
             .status = backend.status,
             .frontend = frontend,

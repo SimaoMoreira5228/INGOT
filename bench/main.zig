@@ -12,7 +12,7 @@ const Frontend = toolchain_module.Frontend;
 const harness_source = @embedFile("harness.c");
 
 const usage =
-    \\usage: bench <ingot> [--crucible <path> | --cproc <path>] [--scaling] [--only <row>] [--work <dir>]
+    \\usage: bench <ingot> [--crucible <path> | --cproc <path>] [--scaling] [--only <row>] [--work <dir>] [--avx2]
     \\
 ;
 
@@ -22,6 +22,7 @@ const Options = struct {
     work: []const u8 = ".zig-cache",
     only: ?[]const u8 = null,
     scaling: bool = false,
+    avx2: bool = false,
 };
 
 pub fn main(init: std.process.Init) !void {
@@ -44,6 +45,7 @@ fn run(init: std.process.Init) !void {
     const toolchain: Toolchain = .{
         .ingot = try absolutePath(arena, io, options.ingot),
         .frontend = frontend,
+        .avx2 = options.avx2,
         .gcc = try findTool(arena, io, search_path, "gcc") orelse return missing("gcc"),
         .clang = try findTool(arena, io, search_path, "clang"),
     };
@@ -86,6 +88,10 @@ fn parseOptions(args: []const []const u8) !Options {
         const argument = args[index];
         if (std.mem.eql(u8, argument, "--scaling")) {
             options.scaling = true;
+            continue;
+        }
+        if (std.mem.eql(u8, argument, "--avx2")) {
+            options.avx2 = true;
             continue;
         }
 

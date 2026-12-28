@@ -100,7 +100,7 @@ fn printUsage(io: Io) !void {
         \\    rdi output requires an x86_64 target
         \\    --pic builds ELF objects for shared libraries
         \\    hardening defaults: --no-hardening, --no-cet, --no-bti, --no-pac, --no-stack-protector, --no-stack-clash; enable: --init-locals=zero, --clear-call-clobbered
-        \\    target features, x86_64 only: --features=avx2 (also taken by run and diff)
+        \\    target features, x86_64 only: --features=avx2 (also taken by run, diff and explain)
         \\    plans: --plan=fixed|baseline|balanced|speed|size|interactive, --max-work-credits=N, --max-resident-bytes=N
         \\  check-ct <file.ig|.igb>
         \\  encode <file.ig> -o <out.igb>
@@ -298,6 +298,7 @@ fn cmdExplain(init: std.process.Init, args: []const []const u8) !void {
     var why_not: ?[]const u8 = null;
     var opt_level: u8 = 3;
     var target: []const u8 = "x86_64-linux";
+    var features: object.TargetFeatures = .{};
     var selector_tokens: std.ArrayList([]const u8) = .empty;
     defer selector_tokens.deinit(init.gpa);
 
@@ -314,7 +315,7 @@ fn cmdExplain(init: std.process.Init, args: []const []const u8) !void {
             target = args[i];
         } else if (parseOptFlag(arg)) |level| {
             opt_level = level;
-        } else if (std.mem.startsWith(u8, arg, "-")) {
+        } else if (features.applyFlag(arg)) {} else if (std.mem.startsWith(u8, arg, "-")) {
             return error.UnknownOption;
         } else if (input == null) {
             input = arg;
@@ -326,7 +327,7 @@ fn cmdExplain(init: std.process.Init, args: []const []const u8) !void {
     const kind = why_not orelse return error.MissingWhyNot;
     if (!ingot.remarks.isValidWhyNot(kind)) return error.InvalidWhyNot;
     const path = input orelse return error.MissingInput;
-    const unit = try explainVecUnit(target);
+    const unit = try explainVecUnit(target, features);
     const selector = if (selector_tokens.items.len == 0)
         null
     else
@@ -348,8 +349,8 @@ fn cmdExplain(init: std.process.Init, args: []const []const u8) !void {
     try writeStdout(init.io, output);
 }
 
-fn explainVecUnit(target: []const u8) !?*const ingot.encode.VecUnitDesc {
-    if (std.mem.startsWith(u8, target, "x86_64")) return ingot.encode.findVecUnit("sse");
+fn explainVecUnit(target: []const u8, features: object.TargetFeatures) !?*const ingot.encode.VecUnitDesc {
+    if (std.mem.startsWith(u8, target, "x86_64")) return ingot.encode.findVecUnit(if (features.avx2) "avx2" else "sse");
     if (std.mem.startsWith(u8, target, "aarch64") or std.mem.startsWith(u8, target, "riscv64")) return null;
     return error.UnsupportedTarget;
 }
