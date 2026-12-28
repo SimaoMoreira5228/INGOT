@@ -8,7 +8,8 @@ pub fn simplifyCfg(temp: std.mem.Allocator, func: *ir.Function) !bool {
     var changed = false;
 
     const folded = foldBranches(func);
-    changed = changed or folded;
+    const assumed = foldAssumptions(func);
+    changed = folded or assumed;
 
     const removed = try removeUnreachable(temp, func);
     changed = changed or removed;
@@ -57,6 +58,41 @@ fn foldBranches(func: *ir.Function) bool {
         changed = true;
     }
     return changed;
+}
+
+pub fn removeImpossibleArms(temp: std.mem.Allocator, func: *ir.Function) !bool {
+    if (!foldAssumptions(func)) return false;
+    _ = try removeUnreachable(temp, func);
+    try edit.rebuildPreds(func);
+    return true;
+}
+
+// NOTE: a branch is never taken toward code that only is `unreachable`, which is undefined to execute.
+fn foldAssumptions(func: *ir.Function) bool {
+    var changed = false;
+    for (func.blocks.items) |block| {
+        const term = block.last orelse continue;
+        if (term.op != .brif or term.secret or term.extra != .brif) continue;
+        const info = term.extra.brif;
+        const selected = if (isImpossible(info.then_edge.block))
+            info.else_edge
+        else if (isImpossible(info.else_edge.block))
+            info.then_edge
+        else
+            continue;
+        term.op = .br;
+        term.operands = &.{};
+        term.flags = .{};
+        term.trap_code = 0;
+        term.extra = .{ .br = selected };
+        changed = true;
+    }
+    return changed;
+}
+
+fn isImpossible(block: *const ir.Block) bool {
+    const first = block.first orelse return false;
+    return first.op == .unreachable_;
 }
 
 pub fn removeUnreachable(temp: std.mem.Allocator, func: *ir.Function) !bool {

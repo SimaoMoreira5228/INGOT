@@ -15,6 +15,8 @@ pub const RootKind = enum {
 pub const Root = struct {
     kind: RootKind,
     id: usize,
+    // NOTE: the pointer existed before this frame, so it reaches none of its `alloca`s.
+    from_caller: bool = false,
 };
 
 pub const PointerLocation = struct {
@@ -83,7 +85,11 @@ fn rootOf(value: *Value) Root {
             },
             else => .{ .kind = .unknown, .id = @intFromPtr(value) },
         },
-        else => .{ .kind = .unknown, .id = @intFromPtr(value) },
+        else => .{
+            .kind = .unknown,
+            .id = @intFromPtr(value),
+            .from_caller = value.op == .param and value.block == null,
+        },
     };
 }
 
@@ -178,6 +184,8 @@ pub fn accessMayAlias(module: *const ir.Module, a: Access, b: Access) bool {
         return rangesOverlap(a_offset, a_size, b_offset, b_size);
     }
     if (isKnownRoot(a.root) and isKnownRoot(b.root)) return false;
+    if (a.root.kind == .alloca and b.root.from_caller) return false;
+    if (b.root.kind == .alloca and a.root.from_caller) return false;
     return true;
 }
 

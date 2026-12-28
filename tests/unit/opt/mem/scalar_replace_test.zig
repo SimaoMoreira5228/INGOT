@@ -564,3 +564,56 @@ test "scalar replacement is gated to O2 and matches interpreter and jit" {
         try std.testing.expectEqual(call_bits, try evalJit1(&jit, "call_loop", n));
     }
 }
+
+test "a vector updated in a loop stays in a register despite an assumption inside it" {
+    var ctx = try ir.Context.init(std.testing.allocator);
+    defer ctx.deinit();
+    const module = try text.parseModule(std.testing.allocator, &ctx,
+        \\module @m {
+        \\func @f(%input: ptr, %n: i64, %ok: i1) -> void {
+        \\entry:
+        \\  %four = const.i64 4
+        \\  %acc = alloca.i64 %four, align 16
+        \\  %zero = const.i64 0
+        \\  %start = splat.v2xi64 %zero
+        \\  store.v2xi64 %acc, %start, align 16
+        \\  br head(%zero)
+        \\head(%i: i64):
+        \\  %more = icmp.ult.i64 %i, %n
+        \\  brif %more, body, done
+        \\body:
+        \\  brif %ok, work, never
+        \\never:
+        \\  unreachable
+        \\work:
+        \\  %held = load.v2xi64 %acc, align 16
+        \\  %next = load.v2xi64 %input, align 1
+        \\  %sum = add.v2xi64 %held, %next
+        \\  store.v2xi64 %acc, %sum, align 16
+        \\  %one = const.i64 1
+        \\  %j = add.i64 %i, %one
+        \\  br head(%j)
+        \\done:
+        \\  call.void @consume(%acc)
+        \\  ret
+        \\}
+        \\}
+    );
+    try verifier.verifyModule(std.testing.allocator, module);
+    try optimize.optimizeModule(std.testing.allocator, module, 2);
+    try verifier.verifyModule(std.testing.allocator, module);
+
+    const func = module.findFunction("f").?;
+    var loops = try loops_mod.Loops.compute(std.testing.allocator, func);
+    defer loops.deinit();
+    try std.testing.expect(loops.loops.len > 0);
+    for (func.blocks.items) |block| {
+        for (loops.loops) |*loop| {
+            if (!loops_mod.contains(loop, block.id)) continue;
+            var next = block.first;
+            while (next) |value| : (next = value.next) {
+                try std.testing.expect(value.op != .store);
+            }
+        }
+    }
+}

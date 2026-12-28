@@ -406,7 +406,8 @@ const alias_source =
     \\entry:
     \\  %slot = alloca.i64, align 8
     \\  store.i64 %slot, %x, align 8
-    \\  %other = load.i64 %p, align 8
+    \\  %q = load.ptr %p, align 8
+    \\  %other = load.i64 %q, align 8
     \\  store.i64 %slot, %y, align 8
     \\  %v = load.i64 %slot, align 8
     \\  ret %v
@@ -488,7 +489,7 @@ test "memory pass tracks pointer provenance and disjoint roots" {
     try std.testing.expectEqual(@as(usize, 1), countOp(unknown_exact, .store));
 
     const unknown_observes = opt.findFunction("unknown_load_observes").?;
-    try std.testing.expectEqual(@as(usize, 1), countOp(unknown_observes, .load));
+    try std.testing.expectEqual(@as(usize, 2), countOp(unknown_observes, .load));
     try std.testing.expectEqual(@as(usize, 2), countOp(unknown_observes, .store));
 
     const block_boundary = opt.findFunction("block_boundary").?;

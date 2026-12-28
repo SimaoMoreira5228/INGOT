@@ -190,7 +190,7 @@ fn matchLoop(
             if (value.op == .load) {
                 if (sites.items.len >= max_memory_sites) return null;
                 if (memory_ssa.isVolatile(value)) return null;
-                if (!isScalarType(value.ty)) return null;
+                if (!isRegisterType(value.ty)) return null;
                 const access = memory_ssa.accessOfLoad(value) orelse return null;
                 try sites.append(temp, .{
                     .value = value,
@@ -203,7 +203,7 @@ fn matchLoop(
                 if (memory_ssa.isVolatile(value)) return null;
                 if (value.operands.len != 2) return null;
                 const stored = value.operands[1];
-                if (!isScalarType(stored.ty)) return null;
+                if (!isRegisterType(stored.ty)) return null;
                 const access = memory_ssa.accessOfStore(value) orelse return null;
                 try sites.append(temp, .{
                     .value = value,
@@ -317,7 +317,8 @@ fn rejectOp(op: ir.Op) bool {
     };
 }
 
-fn isScalarType(ty: *const ir.Type) bool {
+fn isRegisterType(ty: *const ir.Type) bool {
+    if (ty.isVector()) return !ty.scalable and !(ty.elem.?.isInt() and ty.elem.?.bits == 1);
     return ty.isInt() or ty.isFloat() or ty.isPointer();
 }
 
@@ -328,7 +329,7 @@ fn candidateEligible(
     dom: *const Dominators,
 ) bool {
     const access = candidate.access;
-    if (!isScalarType(candidate.ty)) return false;
+    if (!isRegisterType(candidate.ty)) return false;
     if (access.mem.volatile_) return false;
     if (access.root_value == null) return false;
     if (access.root.kind == .unknown) return false;
