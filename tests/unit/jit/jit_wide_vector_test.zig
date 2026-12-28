@@ -103,12 +103,12 @@ fn checkIntegers(comptime T: type, options: object.CompileOptions) !void {
                 try std.fmt.bufPrint(&body, "  %r = {t}.{s} %a, %b\n", .{ op, name })
             else
                 try std.fmt.bufPrint(&body,
-                \\  %limit = const.i{d} {d}
-                \\  %low = splat.{s} %limit
-                \\  %amount = and.{s} %b, %low
-                \\  %r = {t}.{s} %a, %amount
-                \\
-            , .{ @bitSizeOf(info.child), @bitSizeOf(info.child) - 1, name, name, op, name }),
+                    \\  %limit = const.i{d} {d}
+                    \\  %low = splat.{s} %limit
+                    \\  %amount = and.{s} %b, %low
+                    \\  %r = {t}.{s} %a, %amount
+                    \\
+                , .{ @bitSizeOf(info.child), @bitSizeOf(info.child) - 1, name, name, op, name }),
             else => try std.fmt.bufPrint(&body, "  %r = {t}.{s} %a, %b\n", .{ op, name }),
         };
         try writeFunction(&source.writer, @tagName(op), name, lines);
