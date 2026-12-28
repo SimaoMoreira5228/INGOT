@@ -7,6 +7,8 @@ const load_pre = @import("load_pre.zig");
 
 const Dominators = dominators_mod.Dominators;
 const max_carried_loads: usize = 64;
+// NOTE: every store is checked against each known location, so their number is bounded.
+const max_tracked_locations: usize = 256;
 
 const Value = ir.Value;
 const Type = ir.Type;
@@ -162,6 +164,11 @@ const Optimizer = struct {
         }
     }
 
+    fn remember(self: *Optimizer, key: LocationKey, entry: Entry) !void {
+        if (self.table.count() >= max_tracked_locations) self.table.clearRetainingCapacity();
+        try self.table.put(key, entry);
+    }
+
     fn processLoad(self: *Optimizer, load: *Value) !void {
         if (memory_ssa.isVolatile(load)) {
             self.table.clearRetainingCapacity();
@@ -210,7 +217,7 @@ const Optimizer = struct {
 
         self.markObserved(key);
         if (try self.splatFromLanes(load)) return;
-        try self.table.put(key, .{
+        try self.remember(key, .{
             .kind = .load,
             .value = load,
             .store = null,
@@ -324,7 +331,7 @@ const Optimizer = struct {
             _ = self.table.remove(key);
         }
 
-        try self.table.put(store_key, .{
+        try self.remember(store_key, .{
             .kind = .store,
             .value = stored,
             .store = store_inst,
