@@ -513,7 +513,7 @@ fn constantCount(v: *const Value) ?u64 {
 }
 
 pub fn isRegisterType(ty: *const Type) bool {
-    if (ty.isVector()) return !ty.scalable and ty.elem.?.sizeBytes() > 0 and ty.sizeBytes() == 16 and !(ty.elem.?.isInt() and ty.elem.?.bits == 1);
+    if (ty.isVector()) return !ty.scalable and ty.elem.?.sizeBytes() > 0 and (ty.sizeBytes() == 16 or ty.sizeBytes() == 32) and !(ty.elem.?.isInt() and ty.elem.?.bits == 1);
     return ty.isInt() or ty.isFloat() or ty.isPointer();
 }
 

@@ -175,10 +175,35 @@ pub fn emitInsert(ctx: anytype, inst: mir.Inst) !void {
     const elem_bytes: i32 = inst.ty.bits / 8;
     const lane_offset = std.math.mul(i32, @intCast(inst.imm), elem_bytes) catch return error.OutputTooLarge;
 
+    if (ctx.enc.vex) return insertInRegister(ctx, inst);
+
     try storeVectorToScratch(ctx, vec, 0);
     try ctx.loadRaw(scalar, .rax);
     try memStoreScalar(ctx, inst.ty.bits, try scratchAddr(ctx, lane_offset));
     try loadVectorFromScratch(ctx, dst, 0);
+}
+
+// NOTE: a 128-bit VEX insert clears the upper half, so a 256-bit vector takes the lane through `xmm1`.
+fn insertInRegister(ctx: anytype, inst: mir.Inst) !void {
+    const dst = inst.dst orelse return error.MissingSlot;
+    const ymm = isYmm(ctx, dst);
+    const per: u32 = 128 / inst.ty.bits;
+    const half: u8 = @intCast(inst.imm / per);
+    const lane: u8 = @intCast(inst.imm % per);
+    const target: u4 = if (ymm) 1 else 0;
+
+    try ctx.loadRaw(inst.operands[1], .rax);
+    try ctx.loadVector(inst.operands[0], 0);
+    if (ymm) try encode.encode_VEXTRACTI128_256(ctx.enc, 0, 1, half);
+    switch (inst.ty.bits) {
+        8 => try encode.encode_VPINSRB(ctx.enc, target, target, .rax, lane),
+        16 => try encode.encode_VPINSRW(ctx.enc, target, target, .rax, lane),
+        32 => try encode.encode_VPINSRD(ctx.enc, target, target, .rax, lane),
+        64 => try encode.encode_VPINSRQ(ctx.enc, target, target, .rax, lane),
+        else => return error.Unsupported,
+    }
+    if (ymm) try encode.encode_VINSERTI128_256(ctx.enc, 0, 0, 1, half);
+    try ctx.storeVector(dst, 0);
 }
 
 pub fn emitShuffle(ctx: anytype, inst: mir.Inst) !void {
@@ -240,9 +265,10 @@ fn emitShuffleBytes(ctx: anytype, inst: mir.Inst) !void {
             }
             if (!used) continue;
 
+            if (!whole) try storeTable(ctx, picks[0..size]);
             try ctx.loadVector(operand, 1);
             if (crossed) try encode.encode_VPERMQ_256(ctx.enc, 1, 1, 0x4e);
-            if (!whole) try shuffleByTable(ctx, ymm, picks[0..size]);
+            if (!whole) try shuffleByTable(ctx, ymm);
             if (filled) {
                 try sized("POR", ymm, .{ ctx.enc, 0, 1 });
             } else {
@@ -255,13 +281,27 @@ fn emitShuffleBytes(ctx: anytype, inst: mir.Inst) !void {
     try ctx.storeVector(dst, 0);
 }
 
-fn shuffleByTable(ctx: anytype, ymm: bool, picks: []const u8) !void {
+// NOTE: the table is stored whole where it can be, since a wide load stalls behind narrower stores.
+fn storeTable(ctx: anytype, picks: []const u8) !void {
+    const table = try scratchAddr(ctx, 0);
+    if (picks.len == 16 or std.mem.eql(u8, picks[0..16], picks[16..32])) {
+        try encode.encode_MOV64ri(ctx.enc, .rax, std.mem.readInt(u64, picks[0..8], .little));
+        try encode.encode_MOVQGprXmm64(ctx.enc, 1, .rax);
+        try encode.encode_MOV64ri(ctx.enc, .rax, std.mem.readInt(u64, picks[8..16], .little));
+        try encode.encode_VPINSRQ(ctx.enc, 1, 1, .rax, 1);
+        if (picks.len == 32) try encode.encode_VINSERTI128_256(ctx.enc, 1, 1, 1, 1);
+        return vector_move.store(ctx, picks.len == 32, table, 1);
+    }
+
     var offset: usize = 0;
     while (offset < picks.len) : (offset += 8) {
         const word = std.mem.readInt(u64, picks[offset..][0..8], .little);
         try encode.encode_MOV64ri(ctx.enc, .rax, word);
         try encode.encode_MOV64mr(ctx.enc, .rax, try scratchAddr(ctx, @intCast(offset)));
     }
+}
+
+fn shuffleByTable(ctx: anytype, ymm: bool) !void {
     const table = try scratchAddr(ctx, 0);
     if (ymm) return encode.encode_VPSHUFBrm_256(ctx.enc, 1, 1, table);
     try encode.encode_VPSHUFBrm(ctx.enc, 1, 1, table);

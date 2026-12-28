@@ -430,6 +430,58 @@ test "constant shuffles through vpshufb pick the named lanes" {
     try checkShuffles(@Vector(2, u64), 4, 12);
 }
 
+fn checkInserts(comptime T: type) !void {
+    const info = @typeInfo(T).vector;
+    const bits = @bitSizeOf(info.child);
+    const Raw = @Int(.unsigned, bits);
+    const Vector = @Vector(info.len, Raw);
+    const name = std.fmt.comptimePrint("v{d}x{s}{d}", .{ info.len, if (@typeInfo(T).vector.child == f32 or info.child == f64) "f" else "i", bits });
+    const scalar = std.fmt.comptimePrint("{s}{d}", .{ if (info.child == f32 or info.child == f64) "f" else "i", bits });
+
+    var source: std.Io.Writer.Allocating = .init(gpa);
+    defer source.deinit();
+    for (0..info.len) |lane| {
+        try source.writer.print("func @i{d}(%pa: ptr, %px: ptr, %out: ptr) -> void {{\nentry:\n", .{lane});
+        try source.writer.print("  %a = load.{s} %pa, align 1\n  %x = load.{s} %px, align 1\n", .{ name, scalar });
+        try source.writer.print("  %r = insert.{d}.{s} %a, %x\n", .{ lane, name });
+        try source.writer.print("  store.{s} %out, %r, align 1\n  ret\n}}\n", .{name});
+    }
+
+    var ctx = try ir.Context.init(gpa);
+    defer ctx.deinit();
+    for ([_]u8{ 0, 2 }) |level| {
+        var jit = Jit.init(gpa);
+        defer jit.deinit();
+        const module = try text.parseModule(gpa, &ctx, source.written());
+        try jit.addModule(module, .{ .opt_level = level, .features = .{ .avx2 = true } });
+        for (0..info.len) |lane| {
+            var label: [8]u8 = undefined;
+            const found = jit.lookup(try std.fmt.bufPrint(&label, "i{d}", .{lane})).?;
+            const kernel: *const fn (*const Vector, *const Raw, *Vector) callconv(.c) void = @ptrCast(@alignCast(found));
+            var a: [info.len]Raw = undefined;
+            for (&a, 0..) |*element, index| element.* = @truncate(index *% 0x9e3779b97f4a7c15);
+            const before: Vector = a;
+            const given: Raw = @truncate(@as(u64, 0xfedcba9876543210));
+            var out: Vector = undefined;
+            kernel(&before, &given, &out);
+            a[lane] = given;
+            try std.testing.expectEqual(@as(Vector, a), out);
+        }
+    }
+}
+
+test "inserting a lane keeps the others" {
+    if (@import("builtin").cpu.arch != .x86_64 or !host_cpu.hasAvx2()) return error.SkipZigTest;
+    try checkInserts(@Vector(32, u8));
+    try checkInserts(@Vector(16, u16));
+    try checkInserts(@Vector(8, u32));
+    try checkInserts(@Vector(4, u64));
+    try checkInserts(@Vector(8, f32));
+    try checkInserts(@Vector(4, f64));
+    try checkInserts(@Vector(16, u8));
+    try checkInserts(@Vector(4, f32));
+}
+
 test "vector operations compile for targets without vector instructions" {
     var ctx = try ir.Context.init(gpa);
     defer ctx.deinit();

@@ -765,3 +765,28 @@ test "mem2reg promotes a vector local across a branch" {
     try std.testing.expectEqual(@as(usize, 0), countOp(func, .alloca));
     try std.testing.expectEqual(@as(usize, 1), countOp(func, .splat));
 }
+
+test "mem2reg promotes a 256-bit vector local" {
+    var ctx = try ir.Context.init(alloc);
+    defer ctx.deinit();
+    const module = try parseModule(&ctx,
+        \\func @double(%v: v8xi32) -> v8xi32 {
+        \\entry:
+        \\  %one = const.i64 1
+        \\  %slot = alloca.v8xi32 %one, align 32
+        \\  store.v8xi32 %slot, %v, align 32
+        \\  %x = load.v8xi32 %slot, align 32
+        \\  %y = add.v8xi32 %x, %x
+        \\  ret %y
+        \\}
+        \\
+    );
+    const func = module.findFunction("double").?;
+
+    var arena_state = std.heap.ArenaAllocator.init(alloc);
+    defer arena_state.deinit();
+
+    try std.testing.expect(try mem2reg.promoteScalarAllocas(arena_state.allocator(), func));
+    try verifier.verifyModule(alloc, module);
+    try expectNoMemoryOps(func);
+}

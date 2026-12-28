@@ -1676,6 +1676,31 @@ target x86_64 {
     sched: alu, lat 3
     asm: "vpermq {imm}, {src}, {dst}"
   }
+  inst VPINSRB(dst: xmm, src1: xmm, src2: gpr32, imm: u8) {
+    encode: prefix 66 REX 0F 3A 20 /r(dst, src2) imm8(imm) vex(src1) avx
+    sched: fp, lat 3
+    asm: "vpinsrb {imm}, {src2}, {src1}, {dst}"
+  }
+  inst VPINSRW(dst: xmm, src1: xmm, src2: gpr32, imm: u8) {
+    encode: prefix 66 REX 0F C4 /r(dst, src2) imm8(imm) vex(src1) avx
+    sched: fp, lat 3
+    asm: "vpinsrw {imm}, {src2}, {src1}, {dst}"
+  }
+  inst VPINSRD(dst: xmm, src1: xmm, src2: gpr32, imm: u8) {
+    encode: prefix 66 REX 0F 3A 22 /r(dst, src2) imm8(imm) vex(src1) avx
+    sched: fp, lat 3
+    asm: "vpinsrd {imm}, {src2}, {src1}, {dst}"
+  }
+  inst VPINSRQ(dst: xmm, src1: xmm, src2: gpr64, imm: u8) {
+    encode: prefix 66 REX.W 0F 3A 22 /r(dst, src2) imm8(imm) vex(src1) avx
+    sched: fp, lat 3
+    asm: "vpinsrq {imm}, {src2}, {src1}, {dst}"
+  }
+  inst VINSERTI128(dst: xmm, src1: xmm, src2: xmm, imm: u8) {
+    encode: prefix 66 REX 0F 3A 38 /r(dst, src2) imm8(imm) vex(src1) l1 avx
+    sched: fp, lat 3
+    asm: "vinserti128 {imm}, {src2}, {src1}, {dst}"
+  }
   inst VZEROUPPER() {
     encode: 0F 77 vex avx
     sched: fp, lat 3
