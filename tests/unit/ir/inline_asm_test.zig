@@ -13,7 +13,7 @@ const source =
     \\module @m {
     \\func @add(%x: i32, %y: i32) -> i32 {
     \\entry:
-    \\  %r = asm "movl %1, %0\n\tnop" out("=r" i32) in("r" %y)
+    \\  %r = asm "# copy; hlt\n\tmovl %1, %0 # not a statement; hlt\n\tnop" out("=r" i32) in("r" %y)
     \\  %s = add.i32 %r, %x
     \\  ret %s
     \\}
@@ -42,7 +42,7 @@ const source =
     \\func @enabled_states() -> i32 {
     \\entry:
     \\  %zero = const.i32 0
-    \\  %r = asm "xgetbv" out("=a" i32, "=d" i32) in("c" %zero)
+    \\  %r = asm ".byte 0x0f, 0x01, 208" out("=a" i32, "=d" i32) in("c" %zero)
     \\  %low = extract.0 %r
     \\  ret %low
     \\}

@@ -200,14 +200,29 @@ fn storeOutput(ctx: anytype, dst: mir.VReg, ty: mir.MirType, register: encode.Re
     try ctx.storeRaw(dst, register);
 }
 
+// NOTE: a comment runs to the end of its line, so the separators in it do not count.
+const Statements = struct {
+    lines: std.mem.TokenIterator(u8, .scalar),
+    rest: std.mem.TokenIterator(u8, .scalar) = .{ .buffer = "", .delimiter = ';', .index = 0 },
+
+    fn next(self: *Statements) ?[]const u8 {
+        while (true) {
+            if (self.rest.next()) |statement| return statement;
+            const line = self.lines.next() orelse return null;
+            const code = line[0 .. std.mem.findScalar(u8, line, '#') orelse line.len];
+            self.rest = std.mem.tokenizeScalar(u8, code, ';');
+        }
+    }
+};
+
 fn assemble(
     enc: *encode.Encoder,
     info: *const ir.AsmInfo,
     assignment: *const Assignment,
     rejection: *Rejection,
 ) !void {
-    var lines = std.mem.tokenizeAny(u8, info.template, "\n;");
-    while (lines.next()) |line| {
+    var statements = Statements{ .lines = std.mem.tokenizeScalar(u8, info.template, '\n') };
+    while (statements.next()) |line| {
         var words = std.mem.tokenizeAny(u8, line, " \t\r,");
         const mnemonic = words.next() orelse continue;
         rejection.* = .{ .what = "instruction", .text = std.mem.trim(u8, line, " \t\r") };
@@ -216,6 +231,16 @@ fn assemble(
             const power = std.fmt.parseInt(u4, words.next() orelse return error.Unsupported, 10) catch
                 return error.Unsupported;
             try loop_align.padTo(enc, @as(usize, 1) << power);
+            continue;
+        }
+
+        if (std.mem.eql(u8, mnemonic, ".byte")) {
+            var count: usize = 0;
+            while (words.next()) |word| : (count += 1) {
+                const byte = std.fmt.parseInt(u8, word, 0) catch return error.Unsupported;
+                try enc.code.append(enc.gpa, byte);
+            }
+            if (count == 0) return error.Unsupported;
             continue;
         }
 
