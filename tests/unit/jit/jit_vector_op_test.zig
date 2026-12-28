@@ -6,7 +6,7 @@ const interp = @import("../../../src/interp/mod.zig");
 const value = @import("../../../src/interp/value.zig");
 const object = @import("../../../src/emit/mod.zig");
 const Jit = @import("../../../src/jit/mod.zig").Jit;
-const host_cpu = @import("../../../src/jit/host_cpu.zig");
+const host_cpu = @import("../../../src/ir/host_cpu.zig");
 
 const gpa = std.testing.allocator;
 

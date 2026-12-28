@@ -1,4 +1,5 @@
 const std = @import("std");
+const host_cpu = @import("host_cpu.zig");
 const types = @import("types.zig");
 const callconv_mod = @import("callconv.zig");
 
@@ -493,7 +494,15 @@ pub const TargetFeatures = packed struct(u32) {
         return @bitCast(self);
     }
 
+    pub fn host() TargetFeatures {
+        return .{ .avx2 = host_cpu.hasAvx2() };
+    }
+
     pub fn applyFlag(self: *TargetFeatures, arg: []const u8) bool {
+        if (std.mem.eql(u8, arg, "--features=native")) {
+            self.* = host();
+            return true;
+        }
         if (std.mem.eql(u8, arg, "--features=avx2")) {
             self.avx2 = true;
             return true;

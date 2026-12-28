@@ -4,7 +4,7 @@ const ir = @import("../ir/mod.zig");
 const codegen = @import("../backend/x86_64/mod.zig");
 const debug_info = @import("../emit/dwarf/debug_info.zig");
 const lazy = @import("../ir/lazy.zig");
-const host_cpu = @import("host_cpu.zig");
+const host_cpu = @import("../ir/host_cpu.zig");
 
 pub const CompileOptions = codegen.CompileOptions;
 

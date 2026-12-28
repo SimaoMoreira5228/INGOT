@@ -3,7 +3,7 @@ const builtin = @import("builtin");
 const ir = @import("../../../src/ir/mod.zig");
 const text = @import("../../../src/ir/text/mod.zig");
 const object = @import("../../../src/emit/mod.zig");
-const host_cpu = @import("../../../src/jit/host_cpu.zig");
+const host_cpu = @import("../../../src/ir/host_cpu.zig");
 const Jit = @import("../../../src/jit/mod.zig").Jit;
 
 const gpa = std.testing.allocator;

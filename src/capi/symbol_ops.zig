@@ -117,6 +117,10 @@ pub export fn ig_func_set_inlining(func: ?*ir.Function, inlining: c_int) Status 
     return .ok;
 }
 
+pub export fn ig_host_features() u32 {
+    return ir.TargetFeatures.host().bits();
+}
+
 pub export fn ig_func_set_features(func: ?*ir.Function, features: u32) Status {
     const target = func orelse return .invalid_argument;
     const wanted: ir.TargetFeatures = @bitCast(features);
