@@ -40,6 +40,7 @@ fn parseModuleInternal(
         .default_source_path = default_source_path,
     };
     defer p.pending_globals.deinit(gpa);
+    defer p.pending_storage.deinit(gpa);
     defer p.signatures.deinit();
     const module = try p.parse();
     try verifier.verifyModule(gpa, module);

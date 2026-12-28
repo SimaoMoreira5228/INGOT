@@ -42,6 +42,13 @@ pub fn lowerOveraligned(func: *ir.Function) !bool {
             const aligned = try cursor.emit(.bitcast, value.ty, &.{rounded}, .none);
 
             func.replaceAllUses(value, aligned);
+            if (func.debug) |described| {
+                for (described.variables.items) |*variable| {
+                    if (variable.storage != .address or variable.storage.address != value) continue;
+                    variable.storage = .{ .address = storage };
+                    variable.realign = info.alignment;
+                }
+            }
             edit.removeInstruction(block, value);
             edit.removeValue(func, value);
             changed = true;

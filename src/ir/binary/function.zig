@@ -3,6 +3,7 @@ const ir = @import("../mod.zig");
 const types = @import("../types.zig");
 const format = @import("format.zig");
 const struct_codec = @import("structs.zig");
+const debug_codec = @import("debug.zig");
 const extra_mod = @import("extra.zig");
 const encodeExtra = extra_mod.encodeExtra;
 const readExtra = extra_mod.readExtra;
@@ -84,6 +85,7 @@ pub fn encodeFunction(
     for (func.values.items) |value| {
         try encodeValue(writer, func, value, tables);
     }
+    try debug_codec.encodeFunction(writer, func);
 }
 
 fn encodeBlock(writer: *format.Writer, block: *ir.Block) !void {
@@ -124,9 +126,7 @@ fn encodeValue(
     try writer.writeBool(value.secret);
     if (value.source_loc) |loc| {
         try writer.writeU8(1);
-        try writer.writeU32(loc.file);
-        try writer.writeU32(loc.line);
-        try writer.writeU32(loc.column);
+        try debug_codec.encodeLoc(writer, loc);
     } else {
         try writer.writeU8(0);
     }
@@ -310,11 +310,9 @@ pub fn decodeFunctionBody(
         const source_loc: ?ir.SourceLoc = switch (loc_tag) {
             0 => null,
             1 => blk: {
-                const file = try reader.readU32();
-                const line = try reader.readU32();
-                const column = try reader.readU32();
-                if (file >= module.source_files.items.len) return error.InvalidSourceLoc;
-                break :blk .{ .file = file, .line = line, .column = column };
+                const loc = try debug_codec.decodeLoc(reader);
+                if (loc.file >= module.source_files.items.len) return error.InvalidSourceLoc;
+                break :blk loc;
             },
             else => return error.InvalidSourceLocTag,
         };
@@ -366,6 +364,7 @@ pub fn decodeFunctionBody(
         };
     }
 
+    try debug_codec.decodeFunction(reader, func, &value_map);
     try reader.expectEnd();
     try resolveValues(pending_values, &value_map, alloc);
     try linkParamsAndBlocks(func, param_ids, pending_blocks, &value_map, alloc, tmp);

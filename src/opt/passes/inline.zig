@@ -608,6 +608,18 @@ pub fn performInline(
         }
     }
 
+    // NOTE: the callee's scopes are not the caller's, so its code takes the scope of the call.
+    const scope = if (call.source_loc) |loc| loc.scope else 0;
+    for (callee.blocks.items) |old_block| {
+        var cur = block_map.get(old_block).?.first;
+        while (cur) |v| : (cur = v.next) {
+            if (v.source_loc) |*loc| {
+                loc.scope = scope;
+                loc.prologue = false;
+            }
+        }
+    }
+
     const cloned_entry = block_map.get(callee_entry).?;
     try hoistAllocas(caller, cloned_entry);
     const previous = call.prev;

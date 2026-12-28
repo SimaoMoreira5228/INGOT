@@ -6,6 +6,7 @@ const struct_text = @import("struct_text.zig");
 const types = @import("../types.zig");
 const bigint = @import("../bigint.zig");
 const asm_text = @import("asm_text.zig");
+const debug_text = @import("debug.zig");
 const call_printer_mod = @import("call_printer.zig");
 
 const Type = types.Type;
@@ -117,6 +118,7 @@ pub const Printer = struct {
             try self.writeSpaces(indent);
             try self.print("file @{d} \"{s}\"\n", .{ i, path });
         }
+        try debug_text.writeModule(self, indent);
         for (self.module.alias_names.items[1..], 1..) |name, id| {
             if (id >= self.module.alias_parents.items.len) continue;
             const parent = self.module.alias_parents.items[id];
@@ -232,6 +234,7 @@ pub const Printer = struct {
         if (func.section) |section| try self.print(" section \"{s}\"", .{section});
         try self.write(" {\n");
 
+        try debug_text.writeFunction(self, func, indent + 2);
         const order = try block_order.definitionsFirst(self.gpa, func);
         defer self.gpa.free(order);
         for (order) |block| {
@@ -631,7 +634,8 @@ pub const Printer = struct {
             try self.write(")");
         }
         if (value.source_loc) |loc| {
-            try self.print(", loc {d}:{d}:{d}", .{ loc.file, loc.line, loc.column });
+            try self.write(", ");
+            try debug_text.writeLoc(self, loc);
         }
 
         try self.write("\n");

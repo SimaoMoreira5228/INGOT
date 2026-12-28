@@ -62,6 +62,7 @@ test {
     _ = @import("tests/unit/ir/binary/binary_test.zig");
     _ = @import("tests/unit/ir/binary/binary_reject_test.zig");
     _ = @import("tests/unit/ir/callconv_test.zig");
+    _ = @import("tests/unit/ir/debug_test.zig");
     _ = @import("tests/unit/ir/features_test.zig");
     _ = @import("tests/unit/ir/gc_test.zig");
     _ = @import("tests/unit/ir/record_layout_test.zig");

@@ -315,6 +315,7 @@ fn optimizeFunctionWithPlan(
     options: Options,
 ) !u32 {
     if (plan.opt_level == 0) return 0;
+    if (func.debug) |described| described.dropAddresses();
 
     var arena_state = std.heap.ArenaAllocator.init(gpa);
     defer arena_state.deinit();

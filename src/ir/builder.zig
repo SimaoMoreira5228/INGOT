@@ -60,6 +60,9 @@ pub const FunctionBuilder = struct {
     phis: std.ArrayList(*Value) = .empty,
     next_var_id: u32 = 0,
     source_loc: ?SourceLoc = null,
+    debug_scope: u32 = 0,
+    // NOTE: while set, instructions count as entry code on the line of the function.
+    prologue: bool = false,
     uninitialized_policy: UninitializedPolicy = .reject,
 
     pub fn init(func: *Function) !FunctionBuilder {
@@ -85,6 +88,23 @@ pub const FunctionBuilder = struct {
 
     pub fn setSourceLoc(self: *FunctionBuilder, loc: ?SourceLoc) void {
         self.source_loc = loc;
+    }
+
+    pub fn setDebugScope(self: *FunctionBuilder, scope: u32) void {
+        self.debug_scope = scope;
+    }
+
+    fn currentLoc(self: *const FunctionBuilder) ?SourceLoc {
+        if (self.prologue) {
+            if (self.func.debug) |described| {
+                var loc = described.loc;
+                loc.prologue = true;
+                return loc;
+            }
+        }
+        var loc = self.source_loc orelse return null;
+        loc.scope = self.debug_scope;
+        return loc;
     }
 
     pub fn setUninitializedPolicy(self: *FunctionBuilder, policy: UninitializedPolicy) void {
@@ -262,7 +282,7 @@ pub const FunctionBuilder = struct {
             if (last.isTerminator()) return error.BlockTerminated;
         }
         const v = try self.func.newValue(op, ty, operands, flags, extra);
-        v.source_loc = self.source_loc;
+        v.source_loc = self.currentLoc();
         try self.func.appendInst(self.current, v);
         return v;
     }
@@ -577,7 +597,7 @@ pub const FunctionBuilder = struct {
         const void_ty = try self.func.module.ctx.typeVoid();
         const term = try self.func.newValue(.trap, void_ty, &.{}, .{}, .none);
         term.trap_code = trap_code;
-        term.source_loc = self.source_loc;
+        term.source_loc = self.currentLoc();
         try self.func.appendInst(self.current, term);
         return term;
     }
@@ -667,7 +687,7 @@ pub const FunctionBuilder = struct {
         for (args, 0..) |arg, i| edge_args[i] = arg;
 
         const v = try self.func.newValue(.br, try self.func.module.ctx.typeVoid(), &.{}, .{}, .{ .br = .{ .block = target, .args = edge_args } });
-        v.source_loc = self.source_loc;
+        v.source_loc = self.currentLoc();
         try self.func.appendInst(self.current, v);
         try self.func.addPred(target, self.current, .br);
         return v;
@@ -707,7 +727,7 @@ pub const FunctionBuilder = struct {
                 .else_edge = .{ .block = else_block, .args = else_edge_args },
             } },
         );
-        v.source_loc = self.source_loc;
+        v.source_loc = self.currentLoc();
         try self.func.appendInst(self.current, v);
         try self.func.addPred(then_block, self.current, .then_);
         try self.func.addPred(else_block, self.current, .else_);
@@ -736,7 +756,7 @@ pub const FunctionBuilder = struct {
         const v = try self.func.newValue(.switch_, try self.func.module.ctx.typeVoid(), &.{selector}, .{}, .{
             .switch_ = .{ .default_edge = .{ .block = default_block, .args = default_args }, .cases = cases },
         });
-        v.source_loc = self.source_loc;
+        v.source_loc = self.currentLoc();
         try self.func.appendInst(self.current, v);
 
         var edges = v.edges();
@@ -758,7 +778,7 @@ pub const FunctionBuilder = struct {
             count = 1;
         }
         const term = try self.func.newValue(.ret, void_ty, ops[0..count], .{}, .none);
-        term.source_loc = self.source_loc;
+        term.source_loc = self.currentLoc();
         try self.func.appendInst(self.current, term);
         return term;
     }
@@ -769,7 +789,7 @@ pub const FunctionBuilder = struct {
         }
         const void_ty = try self.func.module.ctx.typeVoid();
         const term = try self.func.newValue(.ret, void_ty, values, .{}, .none);
-        term.source_loc = self.source_loc;
+        term.source_loc = self.currentLoc();
         try self.func.appendInst(self.current, term);
         return term;
     }
@@ -780,7 +800,7 @@ pub const FunctionBuilder = struct {
         }
         const void_ty = try self.func.module.ctx.typeVoid();
         const term = try self.func.newValue(.unreachable_, void_ty, &.{}, .{}, .none);
-        term.source_loc = self.source_loc;
+        term.source_loc = self.currentLoc();
         try self.func.appendInst(self.current, term);
         return term;
     }

@@ -12,6 +12,7 @@ pub const ArgAbi = struct_abi.ArgAbi;
 pub const ArgPlace = struct_abi.ArgPlace;
 pub const CallingConvention = callconv_mod.CallingConvention;
 pub const CallConvDesc = callconv_mod.CallConvDesc;
+pub const debug = @import("debug.zig");
 pub const gc = @import("gc.zig");
 pub const Forwarding = @import("forwarding.zig").Forwarding;
 pub const UseIndex = @import("use_index.zig").UseIndex;
@@ -295,6 +296,7 @@ pub const Function = struct {
     ret_type: *const Type,
     ret_layout: ?*const StructLayout = null,
     variadic: bool = false,
+    debug: ?*debug.Function = null,
     params: std.ArrayList(*Value) = .empty,
     blocks: std.ArrayList(*Block) = .empty,
     values: std.ArrayList(*Value) = .empty,
@@ -323,6 +325,15 @@ pub const Function = struct {
         self.next_value_id += 1;
         try self.values.append(alloc, v);
         return v;
+    }
+
+    // NOTE: the source level description, made on the first use.
+    pub fn describe(self: *Function, loc: SourceLoc, result: debug.TypeRef) !*debug.Function {
+        if (self.debug) |found| return found;
+        const described = try self.module.ctx.alloc.create(debug.Function);
+        described.* = .{ .loc = loc, .result = result };
+        self.debug = described;
+        return described;
     }
 
     pub fn createBlock(self: *Function, name: ?[]const u8) !*Block {
@@ -564,6 +575,7 @@ pub const Module = struct {
     alias_parents: std.ArrayList(u32) = .empty,
     alias_map: std.StringHashMap(u32),
     source_files: std.ArrayList([]const u8) = .empty,
+    debug: debug.Info = .{},
     source_file_map: std.StringHashMap(u32),
 
     pub fn createFunction(

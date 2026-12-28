@@ -5,6 +5,7 @@ const types = @import("types.zig");
 const vector_verify = @import("vector_verify.zig");
 const dominance_verify_mod = @import("dominance_verify.zig");
 const call_verify_mod = @import("call_verify.zig");
+const debug_verify = @import("debug_verify.zig");
 const verifyStructArgs = call_verify_mod.verifyStructArgs;
 const verifyWin64Function = call_verify_mod.verifyWin64Function;
 const verifyWin64Call = call_verify_mod.verifyWin64Call;
@@ -57,6 +58,7 @@ pub const Error = error{
     InvalidLazy,
     InvalidBarrier,
     InvalidAliasClass,
+    InvalidDebugInfo,
     OutOfMemory,
 };
 
@@ -114,6 +116,7 @@ pub fn verifyModule(gpa: std.mem.Allocator, module: *Module) Error!void {
     for (module.functions.items) |f| {
         try verifyFunction(gpa, f);
     }
+    try debug_verify.verifyModule(gpa, module);
 }
 
 fn verifyAsm(v: *Value) Error!void {

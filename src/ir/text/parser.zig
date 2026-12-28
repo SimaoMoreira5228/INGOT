@@ -7,6 +7,7 @@ const lexer = @import("lexer.zig");
 const syntax = @import("syntax.zig");
 const gc_text = @import("gc.zig");
 const global_parser_mod = @import("global_parser.zig");
+const debug_text = @import("debug.zig");
 const struct_parser_mod = @import("struct_parser.zig");
 
 const Token = lexer.Token;
@@ -50,6 +51,7 @@ pub const Error = error{
     InvalidGlobal,
     InvalidSourceFile,
     InvalidAliasClass,
+    InvalidDebugInfo,
     InstructionOutsideBlock,
     OutOfMemory,
 };
@@ -69,6 +71,7 @@ pub const Parser = struct {
     block_map: std.StringHashMap(*ir.Block) = undefined,
     signatures: std.StringHashMap(*const Type) = undefined,
     pending_globals: std.ArrayList(PendingGlobal) = .empty,
+    pending_storage: std.ArrayList(debug_text.PendingStorage) = .empty,
     allow_unassigned: bool = false,
     assign_locations: bool = false,
     default_source_path: ?[]const u8 = null,
@@ -224,6 +227,8 @@ pub const Parser = struct {
         if (eq(tok.text, "callconv")) return self.parseCallConv();
         if (eq(tok.text, "gcstrategy")) return gc_text.parseStrategy(self);
         if (eq(tok.text, "file")) return self.parseSourceFile();
+        if (eq(tok.text, "debug_type")) return debug_text.parseType(self);
+        if (eq(tok.text, "debug_global")) return debug_text.parseGlobal(self);
         if (eq(tok.text, "global")) {
             self.pos += 1;
             return global_parser_mod.parseGlobal(self, false, false);
@@ -549,6 +554,7 @@ pub const Parser = struct {
                 try self.skipBlockHeader();
                 continue;
             }
+            if (current_block == null and try debug_text.parseFunctionLine(self, func)) continue;
             const block = current_block orelse return error.InstructionOutsideBlock;
             const tok = self.peek();
             self.current_loc = if (self.assign_locations)
@@ -559,6 +565,7 @@ pub const Parser = struct {
         }
         self.current_loc = null;
         _ = try self.expect(.rbrace);
+        try debug_text.resolveStorage(self, func);
     }
 
     fn isBlockHeader(self: *Parser, index: usize) bool {
@@ -760,17 +767,7 @@ pub const Parser = struct {
     }
     pub fn parseLocClause(self: *Parser) Error!?ir.SourceLoc {
         if (!self.commaStartsKeyword("loc")) return null;
-        self.pos += 1;
-        self.pos += 1;
-        const file_tok = try self.expect(.int);
-        const file = parseUnsigned(u32, file_tok.text) catch return error.InvalidSourceFile;
-        _ = try self.expect(.colon);
-        const line_tok = try self.expect(.int);
-        const line = parseUnsigned(u32, line_tok.text) catch return error.InvalidNumber;
-        _ = try self.expect(.colon);
-        const column_tok = try self.expect(.int);
-        const column = parseUnsigned(u32, column_tok.text) catch return error.InvalidNumber;
-        if (file >= self.module.source_files.items.len) return error.InvalidSourceFile;
-        return .{ .file = file, .line = line, .column = column };
+        self.pos += 2;
+        return try debug_text.parseLoc(self);
     }
 };

@@ -89,6 +89,21 @@ pub fn cloneInto(dest: *Function, source: *const Function) !void {
         }
     }
     try edit.rebuildPreds(dest);
+    try cloneDebug(dest, source, &value_map);
+}
+
+fn cloneDebug(dest: *Function, source: *const Function, value_map: *std.AutoHashMap(*Value, *Value)) !void {
+    const described = source.debug orelse return;
+    const alloc = dest.module.ctx.alloc;
+    const copy = try dest.describe(described.loc, described.result);
+    copy.variadic = described.variadic;
+    copy.prototyped = described.prototyped;
+    try copy.scopes.appendSlice(alloc, described.scopes.items);
+    try copy.variables.appendSlice(alloc, described.variables.items);
+    for (copy.variables.items) |*variable| {
+        if (variable.storage != .address) continue;
+        variable.storage = if (value_map.get(variable.storage.address)) |value| .{ .address = value } else .none;
+    }
 }
 
 pub fn remapExtra(

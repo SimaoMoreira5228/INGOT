@@ -5,6 +5,7 @@ const format = @import("format.zig");
 const gc_binary = @import("gc.zig");
 const fn_codec = @import("function.zig");
 const struct_codec = @import("structs.zig");
+const debug_codec = @import("debug.zig");
 
 pub const KeyEncoder = struct {
     gpa: std.mem.Allocator,
@@ -39,6 +40,7 @@ pub const KeyEncoder = struct {
         try writer.writeString(module.name);
         try encodeContractSection(&writer, module.target_contract);
         try encodeSourceFiles(&writer, module);
+        try debug_codec.encodeModule(&writer, module);
         try encodeCallConvs(&writer, module);
         try gc_binary.encodeStrategies(&writer, module);
         try encodeAliases(&writer, module);
@@ -111,6 +113,7 @@ pub fn encodeModuleWithContract(
     const body_pos = try writer.beginSection();
     try writer.writeString(module.name);
     try encodeSourceFiles(&writer, module);
+    try debug_codec.encodeModule(&writer, module);
     try encodeCallConvs(&writer, module);
     try gc_binary.encodeStrategies(&writer, module);
     try encodeAliases(&writer, module);
@@ -364,6 +367,8 @@ pub fn decodeModule(
     var files_reader = try body_reader.readSection();
     try decodeSourceFiles(&files_reader, module);
     try files_reader.expectEnd();
+
+    try debug_codec.decodeModule(&body_reader, module, tmp);
 
     var cc_reader = try body_reader.readSection();
     try decodeCallConvs(&cc_reader, module, tmp);
