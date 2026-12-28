@@ -210,8 +210,7 @@ fn validateStore(ty: mir.MirType, bits: u16) !void {
 
 pub fn emitVaArea(ctx: anytype, inst: mir.Inst) !void {
     const dst = inst.dst orelse return error.MissingSlot;
-    const disp: i32 = @intCast(ctx.frame.frame_size + try frame_emit.savedBytes(ctx) + 8);
-    try encode.encode_LEA64rm(ctx.enc, .rax, .{ .base = ctx.base, .disp = disp });
+    try encode.encode_LEA64rm(ctx.enc, .rax, try frame_emit.incomingAddress(ctx, 0));
     try ctx.storeRaw(dst, .rax);
 }
 

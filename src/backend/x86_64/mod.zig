@@ -73,8 +73,10 @@ pub fn compileModuleWithFunctionOptions(
     const fragment_cache = function_options.fragments;
     try verifier.verifyModule(gpa, module);
     try constant_time.enforce(gpa, module);
-    try vector_abi.lowerModule(module, .x86_64, .baseline);
     const windows = options.hardening.runtime == .windows;
+    const width: vector_width.Width = if (options.features.avx2) .avx2 else .baseline;
+    // NOTE: Windows x64 passes a 256-bit vector in memory, as a build without the registers does.
+    try vector_abi.lowerModule(module, .x86_64, if (windows) .baseline else width);
     // TODO: Windows passes `long double` by reference, which is not lowered.
     if (windows and x87.isUsed(module)) return error.LongDoubleUnsupported;
     if (module.lowered_for_windows) |previous| {
@@ -97,7 +99,6 @@ pub fn compileModuleWithFunctionOptions(
         });
     }
     try x87.lowerCasts(gpa, module);
-    const width: vector_width.Width = if (options.features.avx2) .avx2 else .baseline;
     try vector_split.run(gpa, module, width);
     _ = try vector_scalarize.run(gpa, module, .{ .max_bits = width.bits });
     _ = try legalize.legalizeModule(gpa, module, .{

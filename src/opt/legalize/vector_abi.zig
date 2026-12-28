@@ -25,8 +25,10 @@ const Lowering = struct {
     arch: ir.TargetArch,
     width: registers.Width,
 
-    fn isWide(self: *const Lowering, ty: *const Type) bool {
-        return ty.isVector() and !ty.scalable and ty.totalBits() > @max(self.width.bits, registers.baseline_bits) and
+    fn isWide(self: *const Lowering, cc: ir.CallingConvention, ty: *const Type) bool {
+        // NOTE: only the C convention has registers for more than 128 bits.
+        const bits = if (cc == .c) @max(self.width.bits, registers.baseline_bits) else registers.baseline_bits;
+        return ty.isVector() and !ty.scalable and ty.totalBits() > bits and
             ty.totalBits() % registers.baseline_bits == 0;
     }
 
@@ -72,7 +74,7 @@ const Lowering = struct {
     fn parameters(self: *Lowering) Error!void {
         const entry = self.func.entry orelse return;
         for (self.func.params.items) |param| {
-            if (!self.isWide(param.ty)) continue;
+            if (!self.isWide(self.func.cc, param.ty)) continue;
             const layout = try self.layoutOf(param.ty);
             const load = try self.loadFrom(param, param.ty, layout);
             self.func.replaceAllUses(param, load);
@@ -84,7 +86,7 @@ const Lowering = struct {
     }
 
     fn body(self: *Lowering) Error!void {
-        const returns_wide = self.isWide(self.func.ret_type);
+        const returns_wide = self.isWide(self.func.cc, self.func.ret_type);
         if (returns_wide) {
             self.func.ret_layout = try self.layoutOf(self.func.ret_type);
             self.func.ret_type = try self.pointerType();
@@ -107,17 +109,17 @@ const Lowering = struct {
         var info = value.extra.call;
         const first: usize = if (info.callee == .indirect) 1 else 0;
         const arguments = value.operands[first..];
-        const wide_result = self.isWide(value.ty);
+        const wide_result = self.isWide(info.cc, value.ty);
 
         var wide_argument = false;
-        for (arguments) |argument| wide_argument = wide_argument or self.isWide(argument.ty);
+        for (arguments) |argument| wide_argument = wide_argument or self.isWide(info.cc, argument.ty);
         if (!wide_result and !wide_argument) return;
 
         if (wide_argument) {
             const marks = try ctx.alloc.alloc(ir.ArgAbi, arguments.len);
             for (marks, 0..) |*mark, index| mark.* = if (index < info.args_abi.len) info.args_abi[index] else .{};
             for (arguments, marks) |*argument, *mark| {
-                if (!self.isWide(argument.*.ty)) continue;
+                if (!self.isWide(info.cc, argument.*.ty)) continue;
                 mark.layout = try self.layoutOf(argument.*.ty);
                 argument.* = try self.spill(argument.*, mark.layout.?, value);
             }

@@ -168,6 +168,15 @@ pub const Registers = struct {
             self.stack = std.mem.alignForward(usize, self.stack, 2) + 2;
             return .stack;
         }
+        if (ty.isVector()) {
+            if (self.floats < float_registers) {
+                self.floats += 1;
+                return .assigned;
+            }
+            const words: usize = if (ty.totalBits() > 128) 4 else 2;
+            self.stack = std.mem.alignForward(usize, self.stack, words) + words;
+            return .stack;
+        }
         if (ty.isFloat() and self.floats < float_registers) {
             self.floats += 1;
             return .assigned;

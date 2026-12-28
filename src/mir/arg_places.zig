@@ -49,13 +49,13 @@ pub const Assigner = struct {
         return .{ .stack = self.stack_used - 1 };
     }
 
-    pub fn nextVector(self: *Assigner) Place {
+    pub fn nextVector(self: *Assigner, slots: usize) Place {
         if (self.float_used < self.float_registers) {
             self.float_used += 1;
             return .{ .fpr = self.float_used - 1 };
         }
-        self.stack_used = std.mem.alignForward(usize, self.stack_used, 2) + 2;
-        return .{ .stack = self.stack_used - 2 };
+        self.stack_used = std.mem.alignForward(usize, self.stack_used, slots) + slots;
+        return .{ .stack = self.stack_used - slots };
     }
 
     // NOTE: System V passes `x87` values in memory, in two slots aligned to 16 bytes.
@@ -64,10 +64,10 @@ pub const Assigner = struct {
         return .{ .stack = self.stack_used - 2 };
     }
 
-    pub fn nextFor(self: *Assigner, kind: mir.TypeKind, mark: ir.ArgPlace) Place {
-        if (kind == .vector) return self.nextVector();
-        if (kind == .x87) return self.nextX87();
-        return self.next(kind == .float, mark);
+    pub fn nextFor(self: *Assigner, ty: mir.MirType, mark: ir.ArgPlace) Place {
+        if (ty.isVector()) return self.nextVector(if (ty.isYmm()) 4 else 2);
+        if (ty.kind == .x87) return self.nextX87();
+        return self.next(ty.isFloat(), mark);
     }
 };
 
@@ -78,13 +78,24 @@ pub fn markOf(marks: []const ir.ArgPlace, index: usize) ir.ArgPlace {
 fn stackCount(func: *const mir.Function, vregs: []const mir.VReg, marks: []const ir.ArgPlace, config: *const target.Config) usize {
     var assigner = Assigner.init(config);
     for (vregs, 0..) |vreg, i| {
-        _ = assigner.nextFor(func.vregs[vreg].ty.kind, markOf(marks, i));
+        _ = assigner.nextFor(func.vregs[vreg].ty, markOf(marks, i));
     }
     return assigner.stack_used;
 }
 
 pub fn hasStackParams(func: *const mir.Function, config: *const target.Config) bool {
     return stackCount(func, func.params, func.param_places, config) > 0;
+}
+
+// NOTE: System V aligns the stack to 32 bytes at a call that passes a 256-bit vector on it.
+pub fn passesYmmOnStack(func: *const mir.Function, inst: mir.Inst, config: *const target.Config) bool {
+    if (inst.op != .call or inst.call_cc != .c) return false;
+    var assigner = Assigner.init(config);
+    for (inst.operands, 0..) |operand, i| {
+        const ty = func.vregs[operand].ty;
+        if (assigner.nextFor(ty, markOf(inst.arg_places, i)) == .stack and ty.isYmm()) return true;
+    }
+    return false;
 }
 
 pub fn outgoingBytes(func: *const mir.Function, config: *const target.Config) u64 {

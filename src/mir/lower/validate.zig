@@ -129,7 +129,7 @@ fn cVector(ty: *const Type, cc: ir.CallingConvention, config: *const LowerConfig
     const mt = mirTypeOf(ty, config) orelse return false;
     if (mt.kind != .vector) return false;
     const bits = ty.totalBits();
-    return bits == 64 or bits == 128;
+    return bits == 64 or bits == 128 or bits == config.vector_bits;
 }
 
 pub fn foldedCompare(v: *const ir.Value, config: *const LowerConfig) bool {

@@ -19,15 +19,17 @@ const max_realignment = 4096;
 pub const Conventions = struct {
     module: *const ir.Module,
     own: ?abi.Convention = null,
+    // NOTE: set when a call passes a 256-bit vector on the stack, which frames are not aligned for.
+    ymm_stack: bool = false,
     saved: []const abi.Preserved = &.{},
 
     pub fn realignment(self: Conventions) ?u32 {
-        const own = self.own orelse return null;
+        const own = self.own orelse return if (self.ymm_stack) 32 else null;
         return if (own.stack_align > 16) own.stack_align else null;
     }
 
     pub fn needsFullFrame(self: Conventions) bool {
-        return self.own != null or self.saved.len > 0;
+        return self.own != null or self.saved.len > 0 or self.ymm_stack;
     }
 };
 
@@ -263,10 +265,8 @@ pub fn restoreSaved(ctx: anytype) !void {
 // NOTE: register parameters are stored first, since copying a stack one goes through `rax`.
 fn storeStackParams(ctx: anytype, first: usize) !void {
     if (ctx.func.params.len <= first) return;
-    const saved_bytes = try frame_emit.savedBytes(ctx);
     for (ctx.func.params[first..], first..) |vreg, index| {
-        const above_frame = saved_bytes + (1 + index) * arg_places.stack_slot_size;
-        const incoming = encode.AddrMode{ .base = ctx.base, .disp = @intCast(ctx.frame.frame_size + above_frame) };
+        const incoming = try frame_emit.incomingAddress(ctx, index);
         try encode.encode_MOV64rm(ctx.enc, .rax, incoming);
         try encode.encode_MOV64mr(ctx.enc, .rax, .{ .base = ctx.base, .disp = try ctx.valueDisp(vreg) });
     }
@@ -405,7 +405,7 @@ pub fn emitCustomCall(ctx: anytype, inst: mir.Inst) !void {
         if (!ctx.plan.isFast(ctx.current_block)) {
             try frame_emit.emitEpilogue(ctx);
         }
-        try ctx.leaveYmm();
+        try ctx.leaveYmm(false);
         switch (callee) {
             .symbol => |symbol| try custom_calls.emitJumpSymbol(ctx, symbol),
             .indirect => try encode.encode_JMP64r(ctx.enc, indirect.?),
@@ -417,7 +417,7 @@ pub fn emitCustomCall(ctx: anytype, inst: mir.Inst) !void {
     const spills_base = ctx.base != .rsp and !custom_calls.preservedHasGpr(target.preserved, ctx.base);
     if (spills_base) try spillBase(ctx);
 
-    try ctx.leaveYmm();
+    try ctx.leaveYmm(false);
     switch (callee) {
         .symbol => |symbol| {
             _ = try mir_isel.requireOpName("call", 1, &.{.CALLrel32});
@@ -488,6 +488,6 @@ pub fn emitCustomReturn(ctx: anytype, inst: mir.Inst, own: abi.Convention) !void
 
     try frame_emit.emitEpilogue(ctx);
     try frame_emit.emitClearCallClobbered(ctx, preserve_gpr, preserve_xmm);
-    try ctx.leaveYmm();
+    try ctx.leaveYmm(false);
     try encode.encode_RET64(ctx.enc);
 }

@@ -286,8 +286,8 @@ pub const Emitter = struct {
     }
 
     // NOTE: dirty upper halves slow down legacy SSE code that callers and callees may run.
-    pub fn leaveYmm(self: *Emitter) Error!void {
-        if (self.uses_ymm) try encode.encode_VZEROUPPER(self.enc);
+    pub fn leaveYmm(self: *Emitter, passes_ymm: bool) Error!void {
+        if (self.uses_ymm and !passes_ymm) try encode.encode_VZEROUPPER(self.enc);
     }
 
     pub fn canonicalizeReg(self: *Emitter, reg: encode.Reg, bits: u16) Error!void {
@@ -653,6 +653,15 @@ pub const Emitter = struct {
     }
 };
 
+fn passesYmmOnStack(func: *const mir.Function) bool {
+    for (func.blocks) |block| {
+        for (block.insts) |inst| {
+            if (arg_places.passesYmmOnStack(func, inst, &mir_config.target_config)) return true;
+        }
+    }
+    return false;
+}
+
 fn hasYmm(func: *const mir.Function) bool {
     for (func.vregs) |info| {
         if (info.ty.isYmm()) return true;
@@ -683,6 +692,7 @@ pub fn compileFunction(
     var lower_config = mir_config.lowerConfig(enc.vex);
     lower_config.pic = pic;
     const mir_func = try mir_lower.lower(arena, func, &lower_config);
+    conventions.ymm_stack = passesYmmOnStack(mir_func);
     try mir_opt.optimize(arena, mir_func, &mir_config.opt_config);
     if (opt_level >= 1) {
         if (target_config.sched_model) |model| {

@@ -1,6 +1,7 @@
 const mir = @import("../../../mir/mod.zig");
 const encode = @import("x86_64_gen");
 const mir_config = @import("config.zig");
+const arg_places = @import("../../../mir/arg_places.zig");
 const mir_call = @import("call.zig");
 const mir_x87 = @import("x87.zig");
 const mir_isel = @import("isel.zig");
@@ -52,6 +53,16 @@ pub fn pushedBytes(ctx: anytype) !u32 {
 pub fn savedBytes(ctx: anytype) !u32 {
     const link_bytes: u32 = if (linksFrame(ctx)) 8 else 0;
     return link_bytes + try pushedBytes(ctx);
+}
+
+// NOTE: realigning moves `rsp` an unknown distance, so only `rbp` still finds the caller's arguments.
+pub fn incomingAddress(ctx: anytype, index: usize) !encode.AddrMode {
+    const slot = arg_places.stack_slot_size;
+    if (ctx.conventions.realignment() != null) {
+        return .{ .base = .rbp, .disp = @intCast((2 + index) * slot) };
+    }
+    const above_frame = try savedBytes(ctx) + (1 + index) * slot;
+    return .{ .base = ctx.base, .disp = @intCast(ctx.frame.frame_size + above_frame) };
 }
 
 pub fn emitFramePrologue(ctx: anytype) !void {
@@ -214,6 +225,6 @@ pub fn emitRet(ctx: anytype, inst: mir.Inst) !void {
         try emitEpilogue(ctx);
     }
     try hardening.emitClearCallClobbered(ctx, keep_gprs, keep_fprs, ctx.conventions.saved);
-    try ctx.leaveYmm();
+    try ctx.leaveYmm(inst.operands.len == 1 and ctx.func.vregs[inst.operands[0]].ty.isYmm());
     try encode.encode_RET64(ctx.enc);
 }
