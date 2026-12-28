@@ -7,9 +7,15 @@ pub fn sameType(a: mir.MirType, b: mir.MirType) bool {
 
 pub fn shareable(inst: *const mir.Inst, dst: mir.MirType, operand: mir.MirType) bool {
     return switch (inst.op) {
-        .sext, .zext, .trunc, .bitcast => !isFpr(dst) and !isFpr(operand),
+        .sext, .zext, .trunc => !isFpr(dst) and !isFpr(operand),
+        .bitcast => (!isFpr(dst) and !isFpr(operand)) or sameVectorBytes(dst, operand),
         else => sameType(dst, operand),
     };
+}
+
+// NOTE: such a cast only renames the lanes, so the register already holds the result.
+fn sameVectorBytes(a: mir.MirType, b: mir.MirType) bool {
+    return a.isVector() and b.isVector() and @as(u32, a.bits) * a.lanes == @as(u32, b.bits) * b.lanes;
 }
 
 fn isFpr(ty: mir.MirType) bool {
@@ -21,12 +27,12 @@ pub fn isCopyOp(op: mir.Op) bool {
 }
 
 pub fn copiedSource(vregs: []const mir.VRegInfo, inst: *const mir.Inst) ?mir.VReg {
-    if (!isCopyOp(inst.op) or inst.operands.len != 1) return null;
+    if (inst.operands.len != 1) return null;
     const dst = inst.dst orelse return null;
     const src = inst.operands[0];
     if (dst >= vregs.len or src >= vregs.len) return null;
-    if (!sameType(vregs[dst].ty, vregs[src].ty)) return null;
-    return src;
+    if (isCopyOp(inst.op)) return if (sameType(vregs[dst].ty, vregs[src].ty)) src else null;
+    return if (inst.op == .bitcast and sameVectorBytes(vregs[dst].ty, vregs[src].ty)) src else null;
 }
 
 fn instUsesVreg(inst: *const mir.Inst, vreg: mir.VReg) bool {
@@ -53,6 +59,8 @@ pub fn aliasSafe(inst: *const mir.Inst, vreg: mir.VReg) bool {
     if (inst.ty.isWide()) {
         return switch (inst.op) {
             .mov, .freeze => inst.operands.len == 1 and inst.operands[0] == vreg,
+            // NOTE: only lowerings that read every input before the result can overwrite it are listed.
+            .bitcast, .add, .sub, .and_, .or_, .xor, .fadd, .fsub, .fmul, .fdiv, .vector_op => inst.ty.isVector(),
             else => false,
         };
     }
