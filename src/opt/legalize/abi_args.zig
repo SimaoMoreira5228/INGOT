@@ -92,7 +92,7 @@ fn lowerParams(func: *ir.Function, arch: ir.TargetArch, hidden: *?*Value) Error!
                 }
             },
             .memory => {
-                if (struct_layout.alignment >= 16 and registers.stack % 2 != 0) {
+                while (registers.stack % stackWords(struct_layout) != 0) {
                     _ = try params.add(func, try cursor.intType(8), .stack);
                     registers.stack += 1;
                 }
@@ -109,6 +109,10 @@ fn lowerParams(func: *ir.Function, arch: ir.TargetArch, hidden: *?*Value) Error!
     }
     func.params = params.list;
     return registers;
+}
+
+fn stackWords(layout: *const Layout) usize {
+    return if (layout.alignment >= 16) layout.alignment / 8 else 1;
 }
 
 fn lowerReturns(func: *ir.Function, arch: ir.TargetArch, hidden: ?*Value) Error!void {
@@ -217,7 +221,7 @@ fn lowerArgument(
             }
         },
         .memory => {
-            if (layout.alignment >= 16 and registers.stack % 2 != 0) {
+            while (registers.stack % stackWords(layout) != 0) {
                 try arguments.add(try cursor.constant(try cursor.intType(8), 0), .stack);
                 registers.stack += 1;
             }

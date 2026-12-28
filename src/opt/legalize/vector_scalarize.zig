@@ -10,12 +10,17 @@ const Value = ir.Value;
 pub const Error = error{Unsupported} || std.mem.Allocator.Error;
 
 // NOTE: a vector integer compare may stay a vector only if used by mask `sext`s or sign-gathering `bitcast`s.
-pub fn run(gpa: std.mem.Allocator, module: *ir.Module) Error!bool {
+// NOTE: without `sse` every compare goes lane by lane, and only the operations NEON lacks are split.
+pub const Options = struct {
+    sse: bool = true,
+};
+
+pub fn run(gpa: std.mem.Allocator, module: *ir.Module, options: Options) Error!bool {
     var changed = false;
     for (module.functions.items) |func| {
         var arena_state = std.heap.ArenaAllocator.init(gpa);
         defer arena_state.deinit();
-        var pass = Pass{ .arena = arena_state.allocator(), .func = func };
+        var pass = Pass{ .arena = arena_state.allocator(), .func = func, .options = options };
         if (try pass.rewrite()) changed = true;
     }
     return changed;
@@ -24,6 +29,7 @@ pub fn run(gpa: std.mem.Allocator, module: *ir.Module) Error!bool {
 const Pass = struct {
     arena: std.mem.Allocator,
     func: *ir.Function,
+    options: Options,
     masks: std.AutoHashMapUnmanaged(*Value, []*Value) = .empty,
     wides: std.AutoHashMapUnmanaged(*Value, ?*Value) = .empty,
     forwards: ir.Forwarding = .{},
@@ -34,7 +40,7 @@ const Pass = struct {
         for (self.func.blocks.items) |block| {
             var next = block.first;
             while (next) |value| : (next = value.next) {
-                if (needsLanes(value)) try work.append(self.arena, value);
+                if (needsLanes(value, self.options)) try work.append(self.arena, value);
             }
         }
         if (work.items.len == 0) return false;
@@ -105,7 +111,7 @@ const Pass = struct {
         const operand_ty = value.operands[0].ty;
         const elem = operand_ty.elem.?;
         if (!elem.isInt() or (elem.bits != 8 and elem.bits != 16 and elem.bits != 32)) return null;
-        if (operand_ty.totalBits() != 128) return null;
+        if (!self.options.sse or operand_ty.totalBits() != 128) return null;
         const pred = switch (value.extra) {
             .cmp => |p| p,
             else => return null,
@@ -146,7 +152,7 @@ const Pass = struct {
             else => return null,
         };
         if (!isMask(source.ty)) return null;
-        if (value.op == .bitcast) {
+        if (value.op == .bitcast and self.options.sse) {
             if (signSource(source)) |lanes| {
                 var cursor = self.cursorBefore(value);
                 return try gatherSigns(&cursor, source.ty, self.current(lanes), value.ty);
@@ -306,7 +312,7 @@ fn isMask(ty: *const Type) bool {
     return ty.isVector() and ty.elem.?.isInt() and ty.elem.?.bits == 1;
 }
 
-fn needsLanes(value: *const Value) bool {
+fn needsLanes(value: *const Value, options: Options) bool {
     if (value.op == .extract) return value.operands.len == 1 and isMask(value.operands[0].ty);
     if (value.op == .bitcast) return isMask(value.operands[0].ty) and !value.ty.isVector();
     if (!value.ty.isVector()) return false;
@@ -314,8 +320,8 @@ fn needsLanes(value: *const Value) bool {
     const bits = value.ty.elem.?.bits;
     return switch (value.op) {
         .udiv, .sdiv, .urem, .srem, .udiv_safe, .sdiv_safe, .select => true,
-        .mul => bits == 8,
-        .shl, .lshr, .ashr => bits < 32,
+        .mul => options.sse and bits == 8,
+        .shl, .lshr, .ashr => options.sse and bits < 32,
         .sext, .zext => isMask(value.operands[0].ty),
         else => false,
     };

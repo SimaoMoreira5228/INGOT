@@ -6,6 +6,9 @@ const verifier = @import("../../ir/verifier.zig");
 const x87 = @import("../../opt/legalize/x87.zig");
 const opt = @import("../../opt/mod.zig");
 const legalize = @import("../../opt/legalize/mod.zig");
+const vector_abi = @import("../../opt/legalize/vector_abi.zig");
+const vector_split = @import("../../opt/legalize/vector_split.zig");
+const vector_width = @import("../../opt/legalize/vector_width.zig");
 const encode = @import("riscv64_gen");
 const ct = @import("types.zig");
 const mir = @import("mir/mod.zig");
@@ -38,8 +41,10 @@ pub fn compileModule(gpa: std.mem.Allocator, module: *ir.Module, options: Compil
     try verifier.verifyModule(gpa, module);
     if (x87.isUsed(module)) return error.LongDoubleUnsupported;
     try constant_time.enforce(gpa, module);
+    try vector_abi.lowerModule(module, .riscv64, .scalar);
     try abi_args.lowerModule(module, .riscv64);
     try opt.optimizeModuleWithVecUnit(gpa, module, options.opt_level, targetVecUnit());
+    try vector_split.run(gpa, module, .scalar);
     _ = try legalize.legalizeModule(gpa, module, .{
         .legal_widths = mir_config.lower_config.int_widths,
         .arch = .riscv64,

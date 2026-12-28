@@ -2,6 +2,7 @@ const std = @import("std");
 const floats = @import("floats.zig");
 const conventions = @import("conventions.zig");
 const switches = @import("switches.zig");
+const wide_vectors = @import("wide_vectors.zig");
 
 const Allocator = std.mem.Allocator;
 
@@ -585,6 +586,7 @@ fn generateMain(
         try f.emitVectorV4I32(&values);
         try f.emitVectorV2I64(&values);
         try floats.emitVector(&f, &values);
+        try wide_vectors.emit(&f, &values);
     }
 
     const condition = try f.emitCompareValue(&values);
@@ -688,6 +690,7 @@ fn generateText(alloc: Allocator, seed: u64, features: Features) ![]u8 {
     var float_helper = Fn{ .alloc = alloc, .out = &out, .rng = &rng };
     const float_clause = if (features.win64 and rng.chance(1, 2)) "win64 " else "";
     try floats.writeHelper(&float_helper, float_clause);
+    if (features.vectors) try wide_vectors.writeHelper(&float_helper);
     const helper_count = 1 + rng.below(3);
     for (0..helper_count) |index| {
         const helper = try generateHelper(alloc, &out, &rng, index, features);

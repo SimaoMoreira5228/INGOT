@@ -278,7 +278,6 @@ fn run(init: std.process.Init) !void {
     while (iteration < options.iterations) : (iteration += 1) {
         const seed = options.seed +% @as(u64, iteration);
         const text = try generator.generate(arena, seed, .{
-            .vectors = options.target == null or options.target.? == .aarch64,
             .win64 = options.target == null,
         });
         for (levels[0..level_count]) |level| {

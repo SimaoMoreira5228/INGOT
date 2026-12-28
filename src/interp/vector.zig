@@ -37,16 +37,21 @@ pub fn bitcast(alloc: std.mem.Allocator, results: []?Result, v: *ir.Value) Error
     const from_bits: u32 = source.ty.elem.?.sizeBytes() * 8;
     const to_bits: u32 = elem_ty.sizeBytes() * 8;
     const total: u32 = from_bits * source.ty.lanes;
-    if (total != to_bits * v.ty.lanes or total > 128 or from_bits == 0) return error.UnsupportedType;
+    if (total != to_bits * v.ty.lanes or from_bits == 0 or from_bits > 128 or to_bits > 128) return error.UnsupportedType;
 
-    var whole: u128 = 0;
-    for (source.elements, 0..) |lane, i| {
-        if (lane.poison) return value.poisonResult(v.ty);
-        whole |= value.maskToBits(lane.bits, from_bits) << @intCast(i * from_bits);
-    }
     const out = try alloc.alloc(Result, v.ty.lanes);
     for (out, 0..) |*lane, i| {
-        lane.* = value.makeResult(elem_ty, whole >> @intCast(i * to_bits), false);
+        const start = @as(u32, @intCast(i)) * to_bits;
+        var whole: u128 = 0;
+        var done: u32 = 0;
+        while (done < to_bits) {
+            const from = source.elements[(start + done) / from_bits];
+            if (from.poison) return value.poisonResult(v.ty);
+            const skip = (start + done) % from_bits;
+            whole |= (value.maskToBits(from.bits, from_bits) >> @intCast(skip)) << @intCast(done);
+            done += from_bits - skip;
+        }
+        lane.* = value.makeResult(elem_ty, whole, false);
     }
     return Result.fromVector(v.ty, out);
 }

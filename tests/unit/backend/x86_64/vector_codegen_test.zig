@@ -148,7 +148,7 @@ test "x86 mir supports local fixed vectors and rejects unsupported vector forms"
 
 test "x86 vector signatures and unsupported ops fail compilation cleanly" {
     try expectCompileUnsupported(
-        \\func @f(%a: v8xi32) -> i32 {
+        \\func @f(%a: v3xi32) -> i32 {
         \\  entry:
         \\    %x = extract.0 %a
         \\    ret %x
@@ -160,14 +160,6 @@ test "x86 vector signatures and unsupported ops fail compilation cleanly" {
         \\    %c = icmp.eq.v4xi32 %a, %a
         \\    store.v4xi1 %p, %c
         \\    ret
-        \\}
-    );
-    try expectCompileUnsupported(
-        \\func @f(%x: i32) -> i32 {
-        \\  entry:
-        \\    %a = splat.v8xi32 %x
-        \\    %lane = extract.0 %a
-        \\    ret %lane
         \\}
     );
 }

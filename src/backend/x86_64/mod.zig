@@ -10,6 +10,9 @@ const verifier = @import("../../ir/verifier.zig");
 const opt = @import("../../opt/mod.zig");
 const vector_scalarize = @import("../../opt/legalize/vector_scalarize.zig");
 const legalize = @import("../../opt/legalize/mod.zig");
+const vector_abi = @import("../../opt/legalize/vector_abi.zig");
+const vector_split = @import("../../opt/legalize/vector_split.zig");
+const vector_width = @import("../../opt/legalize/vector_width.zig");
 const encode = @import("x86_64_gen");
 const ct = @import("types.zig");
 const mir = @import("mir/mod.zig");
@@ -69,6 +72,7 @@ pub fn compileModuleWithFunctionOptions(
     const fragment_cache = function_options.fragments;
     try verifier.verifyModule(gpa, module);
     try constant_time.enforce(gpa, module);
+    try vector_abi.lowerModule(module, .x86_64, .baseline);
     const windows = options.hardening.runtime == .windows;
     // TODO: Windows passes `long double` by reference, which is not lowered.
     if (windows and x87.isUsed(module)) return error.LongDoubleUnsupported;
@@ -92,7 +96,8 @@ pub fn compileModuleWithFunctionOptions(
         });
     }
     try x87.lowerCasts(gpa, module);
-    _ = try vector_scalarize.run(gpa, module);
+    try vector_split.run(gpa, module, .baseline);
+    _ = try vector_scalarize.run(gpa, module, .{});
     _ = try legalize.legalizeModule(gpa, module, .{
         .legal_widths = mir_config.lower_config.int_widths,
         .arch = .x86_64,

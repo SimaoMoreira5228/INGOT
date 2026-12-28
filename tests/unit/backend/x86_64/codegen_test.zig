@@ -287,8 +287,8 @@ test "jit unsupported constructs return errors" {
 
     {
         const mod = try ctx.createModule("vector_op");
-        const i32_ty = try ctx.typeInt(32);
-        const vec_ty = try ctx.typeVector(8, i32_ty, false);
+        const f16_ty = try ctx.typeFloat(16);
+        const vec_ty = try ctx.typeVector(8, f16_ty, false);
         const func = try mod.createFunction("f", .c, &.{}, vec_ty);
         var fb = try FunctionBuilder.init(func);
         _ = try fb.unreachable_();
