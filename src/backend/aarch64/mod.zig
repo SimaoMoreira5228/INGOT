@@ -1,6 +1,7 @@
 const std = @import("std");
 const constant_time = @import("../../analysis/constant_time.zig");
 const abi_args = @import("../../opt/legalize/abi_args.zig");
+const branch_split = @import("../../opt/passes/branch_split.zig");
 const ir = @import("../../ir/mod.zig");
 const types = @import("../../ir/types.zig");
 const verifier = @import("../../ir/verifier.zig");
@@ -51,6 +52,7 @@ pub fn compileModule(gpa: std.mem.Allocator, module: *ir.Module, options: Compil
     });
     try vector_split.run(gpa, module, .baseline);
     _ = try vector_scalarize.run(gpa, module, .{ .sse = false });
+    if (options.opt_level >= 2) try branch_split.run(gpa, module);
     _ = try legalize.legalizeModule(gpa, module, .{
         .legal_widths = mir_config.lower_config.int_widths,
         .arch = .aarch64,

@@ -2,6 +2,7 @@ const std = @import("std");
 pub const inline_asm = @import("mir/inline_asm.zig");
 const constant_time = @import("../../analysis/constant_time.zig");
 const abi_args = @import("../../opt/legalize/abi_args.zig");
+const branch_split = @import("../../opt/passes/branch_split.zig");
 const windows_convention = @import("../../opt/legalize/windows_convention.zig");
 const x87 = @import("../../opt/legalize/x87.zig");
 const ir = @import("../../ir/mod.zig");
@@ -100,6 +101,7 @@ pub fn compileModuleWithFunctionOptions(
     try x87.lowerCasts(gpa, module);
     try vector_split.run(gpa, module, width);
     _ = try vector_scalarize.run(gpa, module, .{ .max_bits = width.bits });
+    if (options.opt_level >= 2) try branch_split.run(gpa, module);
     _ = try legalize.legalizeModule(gpa, module, .{
         .legal_widths = mir_config.lower_config.int_widths,
         .arch = .x86_64,

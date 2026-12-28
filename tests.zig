@@ -94,6 +94,7 @@ test {
     _ = @import("tests/unit/mir/shared_test.zig");
     _ = @import("tests/unit/mir/stackmap_test.zig");
     _ = @import("tests/unit/opt/switch_table_test.zig");
+    _ = @import("tests/unit/opt/passes/branch_split_test.zig");
     _ = @import("tests/unit/opt/passes/checks_test.zig");
     _ = @import("tests/unit/opt/passes/cse_test.zig");
     _ = @import("tests/unit/opt/passes/gcm_test.zig");

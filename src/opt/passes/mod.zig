@@ -1,4 +1,5 @@
 pub const cfg = @import("cfg.zig");
+pub const branch_split = @import("branch_split.zig");
 pub const checks = @import("checks.zig");
 pub const const_fold = @import("const_fold.zig");
 pub const cse = @import("cse.zig");
