@@ -202,6 +202,7 @@ pub const Registers = struct {
     }
 
     pub fn take(self: *Registers, layout: *const Layout, named: bool) Passing {
+        if (layout.size == 0) return .{ .parts = .{} };
         return switch (self.arch) {
             .x86_64 => self.takeSystemV(layout),
             .aarch64 => self.takeAapcs64(layout),

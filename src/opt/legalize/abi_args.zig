@@ -26,6 +26,34 @@ pub fn newTemporary(func: *ir.Function, layout: *const Layout) Error!*Value {
     return cursor.emit(.alloca, ptr_ty, &.{count}, .{ .alloca = .{ .elem_ty = word, .alignment = @max(8, layout.alignment) } });
 }
 
+// NOTE: the psABIs pass `__int128` as they pass a struct of two words aligned to 16 bytes.
+pub const Int128 = struct {
+    fields: [2]ir.StructField,
+
+    pub fn init(word: *const Type) Int128 {
+        return .{ .fields = .{ .{ .ty = word, .offset = 0 }, .{ .ty = word, .offset = 8 } } };
+    }
+
+    pub fn layout(self: *const Int128) Layout {
+        return .{ .name = "", .size = 16, .alignment = 16, .fields = &self.fields };
+    }
+};
+
+// NOTE: claims both registers when the value can be left whole, and nothing otherwise.
+fn takesWholeInt128(registers: *Registers, layout: *const Layout, named: bool) bool {
+    var probe = registers.*;
+    const parts = switch (probe.take(layout, named)) {
+        .parts => |parts| parts,
+        .memory, .reference => return false,
+    };
+    if (parts.skips_register) return false;
+    for (parts.slice()) |part| {
+        if (part.place == .stack) return false;
+    }
+    registers.* = probe;
+    return true;
+}
+
 const Params = struct {
     list: std.ArrayList(*Value) = .empty,
 
@@ -68,7 +96,15 @@ fn lowerParams(func: *ir.Function, arch: ir.TargetArch, hidden: *?*Value) Error!
     // NOTE: copies go before the first original instruction, after any temporaries they write to.
     const first = entry.first;
     for (func.params.items) |param| {
-        const layout = if (param.extra == .param_abi) param.extra.param_abi.layout else null;
+        var cursor = Cursor{ .func = func, .block = entry, .before = first };
+        const wide = win64_args.isInt128(param.ty);
+        const pair = Int128.init(try cursor.intType(8));
+        const pair_layout = pair.layout();
+        if (wide and takesWholeInt128(&registers, &pair_layout, true)) {
+            try params.keep(func, param, .assigned);
+            continue;
+        }
+        const layout = if (wide) &pair_layout else if (param.extra == .param_abi) param.extra.param_abi.layout else null;
         const struct_layout = layout orelse {
             try params.keep(func, param, registers.scalar(param.ty));
             continue;
@@ -81,8 +117,14 @@ fn lowerParams(func: *ir.Function, arch: ir.TargetArch, hidden: *?*Value) Error!
         }
 
         const temporary = try newTemporary(func, struct_layout);
-        var cursor = Cursor{ .func = func, .block = entry, .before = first };
-        func.replaceAllUses(param, temporary);
+        cursor.before = first;
+        if (wide) {
+            const whole = try cursor.emit(.load, param.ty, &.{temporary}, .{ .memory = .{} });
+            func.replaceAllUses(param, whole);
+            cursor.before = whole;
+        } else {
+            func.replaceAllUses(param, temporary);
+        }
         switch (passing) {
             .parts => |parts| {
                 if (parts.skips_register) _ = try params.add(func, try cursor.intType(8), .assigned);
@@ -158,6 +200,7 @@ fn lowerReturns(func: *ir.Function, arch: ir.TargetArch, hidden: ?*Value) Error!
 }
 
 fn returnType(ctx: *ir.Context, parts: Parts) Error!*const Type {
+    if (parts.len == 0) return ctx.typeVoid() catch return error.OutOfMemory;
     var elems: [classify.max_parts]*const Type = undefined;
     for (parts.slice(), 0..) |part, i| {
         const bits: u16 = @intCast(if (std.math.isPowerOfTwo(part.bytes)) part.bytes * 8 else 64);
@@ -186,6 +229,7 @@ fn passesInt128(call: *const Value) bool {
 fn needsLowering(call: *const Value, arch: ir.TargetArch) bool {
     const info = call.extra.call;
     if (info.cc == .win64 and (call.ty.isTuple() or passesInt128(call))) return true;
+    if (info.cc == .c and !info.tail and passesInt128(call)) return true;
     if (arch == .riscv64 and info.named_args != null) return true;
     if (info.result_layout != null) return true;
     for (info.args_abi) |abi| {
@@ -276,6 +320,17 @@ fn lowerCall(func: *ir.Function, arch: ir.TargetArch, call: *Value) Error!void {
         const named = if (info.named_args) |count| i < count else true;
         if (layout) |struct_layout| {
             try lowerArgument(&cursor, &arguments, &registers, argument, struct_layout, named);
+        } else if (win64_args.isInt128(argument.ty)) {
+            const pair = Int128.init(try cursor.intType(8));
+            const pair_layout = pair.layout();
+            if (takesWholeInt128(&registers, &pair_layout, named)) {
+                try arguments.add(argument, .assigned);
+                continue;
+            }
+            const temporary = try newTemporary(func, &pair_layout);
+            const void_ty = func.module.ctx.typeVoid() catch return error.OutOfMemory;
+            _ = try cursor.emit(.store, void_ty, &.{ temporary, argument }, .{ .memory = .{} });
+            try lowerArgument(&cursor, &arguments, &registers, temporary, &pair_layout, named);
         } else {
             const place = if (named) registers.scalar(argument.ty) else registers.unnamed(argument.ty);
             try arguments.add(argument, place);
@@ -339,7 +394,7 @@ pub fn lowerModule(module: *ir.Module, arch: ir.TargetArch) Error!void {
             if (arch != .x86_64) return error.Unsupported;
             windows_named = try win64_args.lowerSignature(func);
         }
-        const own = !windows and (functionUsesStructs(func) or func.variadic);
+        const own = !windows and (functionUsesStructs(func) or func.variadic or (func.cc == .c and usesInt128(func)));
         const reads = try varargs.accesses(gpa, func);
         if (!own and !windows and calls.items.len == 0 and reads.len == 0) continue;
         if (own and func.cc != .c) return error.Unsupported;

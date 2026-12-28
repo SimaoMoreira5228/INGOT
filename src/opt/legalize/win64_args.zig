@@ -301,7 +301,10 @@ pub fn lowerAccesses(func: *ir.Function, named: usize, found: []const *Value) Er
             try cursor.copy(copy, source, layout.size);
             func.replaceAllUses(value, copy);
         } else {
-            const address = try nextSlot(&cursor, list);
+            var address = try nextSlot(&cursor, list);
+            if (isInt128(value.ty)) {
+                address = try cursor.emit(.load, address.ty, &.{address}, .{ .memory = .{} });
+            }
             const loaded = try cursor.emit(.load, value.ty, &.{address}, .{ .memory = .{} });
             func.replaceAllUses(value, loaded);
         }

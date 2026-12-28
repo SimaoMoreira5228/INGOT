@@ -5,6 +5,7 @@ const edit = @import("../../ir/edit.zig");
 const classify = @import("struct_classify.zig");
 const cursor_mod = @import("cursor.zig");
 const struct_varargs = @import("struct_varargs.zig");
+const abi_args = @import("abi_args.zig");
 
 const Value = ir.Value;
 const Cursor = cursor_mod.Cursor;
@@ -136,6 +137,13 @@ fn advance(cursor: *Cursor, base: *Value, offset: *Value) Error!*Value {
     return cursor.emit(.ptradd, base.ty, &.{ base, wide }, .none);
 }
 
+fn nextInt128(cursor: *Cursor, arch: ir.TargetArch, list: *Value, ty: *const types.Type) Error!*Value {
+    const pair = abi_args.Int128.init(try cursor.intType(8));
+    const layout = pair.layout();
+    const copy = try struct_varargs.lower(cursor, arch, list, &layout, nextPointerSlot);
+    return cursor.emit(.load, ty, &.{copy}, .{ .memory = .{} });
+}
+
 fn nextAddress(cursor: *Cursor, arch: ir.TargetArch, list: *Value, is_float: bool) Error!*Value {
     const ptr_ty = cursor.ctx().typePtr(0) catch return error.OutOfMemory;
     const i32_ty = try cursor.intType(4);
@@ -192,6 +200,8 @@ pub fn lower(func: *ir.Function, arch: ir.TargetArch, named: Registers, found: [
             const layout = value.extra.param_abi.layout orelse return error.Unsupported;
             const copy = try struct_varargs.lower(&cursor, arch, list, layout, nextPointerSlot);
             func.replaceAllUses(value, copy);
+        } else if (value.ty.isInt() and value.ty.bits == 128) {
+            func.replaceAllUses(value, try nextInt128(&cursor, arch, list, value.ty));
         } else {
             const address = if (value.ty.isX87())
                 try nextX87Address(&cursor, list)

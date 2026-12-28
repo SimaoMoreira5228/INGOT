@@ -72,7 +72,7 @@ pub fn rewriteCall(self: *Legalizer, v: *Value) !void {
     const orig_ty = v.ty;
     const loc = v.source_loc;
     const secret = v.secret;
-    const info = switch (v.extra) {
+    var info = switch (v.extra) {
         .call => |c| c,
         else => return error.Unsupported,
     };
@@ -86,19 +86,34 @@ pub fn rewriteCall(self: *Legalizer, v: *Value) !void {
         try self.defaultValue(v, orig_ty, loc, secret);
         return;
     }
-    // NOTE: splitting an argument here would shift the stack marks off the arguments they describe.
-    if (info.args_abi.len != 0) return error.Unsupported;
-
+    // NOTE: a split argument shifts the marks and the count of named arguments behind it.
     var flat: std.ArrayList(*Value) = .empty;
     defer flat.deinit(self.alloc);
-    for (v.operands) |operand| {
+    var marks: std.ArrayList(ir.ArgAbi) = .empty;
+    defer marks.deinit(self.alloc);
+    const first_arg: usize = if (info.callee == .indirect) 1 else 0;
+    var named: ?u32 = info.named_args;
+    for (v.operands, 0..) |operand, index| {
+        const before = flat.items.len;
         if (operand.ty.isTuple()) {
             try flat.append(self.alloc, operand);
-            continue;
+        } else {
+            const rep = try self.repOf(operand);
+            for (rep.vals) |value| try flat.append(self.alloc, value);
         }
-        const rep = try self.repOf(operand);
-        for (rep.vals) |value| try flat.append(self.alloc, value);
+        if (index < first_arg) continue;
+        const argument = index - first_arg;
+        const parts = flat.items.len - before;
+        if (info.named_args) |count| {
+            if (argument < count) named = named.? + @as(u32, @intCast(parts)) - 1;
+        }
+        if (info.args_abi.len == 0) continue;
+        const mark = info.args_abi[argument];
+        if (parts != 1 and (mark.layout != null or mark.place != .assigned)) return error.Unsupported;
+        try marks.appendNTimes(self.alloc, mark, parts);
     }
+    info.named_args = named;
+    if (info.args_abi.len != 0) info.args_abi = try self.ctx().alloc.dupe(ir.ArgAbi, marks.items);
     const flat_ops = try self.ctx().alloc.dupe(*Value, flat.items);
 
     if (returnUsesHiddenBuffer(orig_ty, self.config)) {

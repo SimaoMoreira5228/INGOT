@@ -195,6 +195,7 @@ pub fn lower(
     nextPointerSlot: *const fn (*Cursor, ir.TargetArch, *Value) Error!*Value,
 ) Error!*Value {
     const temporary = try abi_args.newTemporary(cursor.func, layout);
+    if (layout.size == 0) return temporary;
     const builder = Builder{ .cursor = cursor, .list = list };
     if (try takeInline(builder, arch, temporary, layout)) return temporary;
 

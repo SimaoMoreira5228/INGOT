@@ -678,7 +678,8 @@ pub const Module = struct {
 
     pub fn addLayout(self: *Module, layout: StructLayout) !*const StructLayout {
         if (self.findLayout(layout.name) != null) return error.DuplicateLayout;
-        if (layout.size == 0 or !std.math.isPowerOfTwo(layout.alignment) or layout.fields.len == 0) {
+        // NOTE: an empty struct of C has neither size nor fields, and nothing is passed for it.
+        if (!std.math.isPowerOfTwo(layout.alignment) or (layout.fields.len == 0) != (layout.size == 0)) {
             return error.InvalidLayout;
         }
         for (layout.fields) |field| {

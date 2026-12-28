@@ -693,7 +693,7 @@ fn verifyValue(func: *Function, v: *Value) Error!void {
         },
         .va_arg => {
             try expectOperands(v, 1);
-            const scalar = (v.ty.isInt() and (v.ty.bits == 32 or v.ty.bits == 64)) or
+            const scalar = (v.ty.isInt() and (v.ty.bits == 32 or v.ty.bits == 64 or v.ty.bits == 128)) or
                 (v.ty.isFloat() and v.ty.bits == 64) or v.ty.isPtr() or v.ty.isX87();
             if (!v.operands[0].ty.isPtr() or !scalar) return error.TypeMismatch;
             if (v.extra == .param_abi and !v.ty.isPtr()) return error.TypeMismatch;
