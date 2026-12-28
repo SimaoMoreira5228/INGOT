@@ -5,27 +5,56 @@ const object = @import("../../../../src/emit/mod.zig");
 const object_types = @import("../../../../src/emit/types.zig");
 const codegen = @import("../../../../src/backend/x86_64/mod.zig");
 const debug_info = @import("../../../../src/emit/dwarf/debug_info.zig");
+const reader = @import("dwarf_reader.zig");
 
 const debug_source =
     \\file @0 "src/foo.c"
+    \\debug_type 1 base "long" 8 signed
+    \\debug_type 2 pointer 1
+    \\debug_global "total" 1 @total loc 0:5:6
+    \\global @total: i64 = 0
     \\func @work(%a: i64, %b: i64) -> i64 {
+    \\debug_function 1 loc 0:10:3 prototyped
+    \\debug_scope 1 in 0 loc 0:13:3
+    \\debug_variable "a" 1 loc 0:10:13 parameter 1 %pa
+    \\debug_variable "b" 1 loc 0:10:21 parameter 2 %pb
+    \\debug_variable "slot" 1 loc 0:11:8 %slot
+    \\debug_variable "sum" 1 loc 0:13:10 in 1 %sum
     \\entry:
+    \\  %pa = alloca.i64, align 8, loc 0:10:3
+    \\  %pb = alloca.i64, align 8, loc 0:10:3
     \\  %slot = alloca.i64, align 8, loc 0:10:3
+    \\  %sum = alloca.i64, align 8, loc 0:10:3
+    \\  store.i64 %pa, %a, align 8, loc 0:10:13
+    \\  store.i64 %pb, %b, align 8, loc 0:10:21
     \\  store.i64 %slot, %a, align 8, loc 0:11:3
     \\  %v = load.i64 %slot, align 8, volatile, loc 0:12:3
-    \\  %s = add.i64 %v, %b, loc 0:13:5
+    \\  %s = add.i64 %v, %b, loc 0:13:5 scope 1
+    \\  store.i64 %sum, %s, align 8, loc 0:13:10 scope 1
     \\  ret %s, loc 0:14:3
     \\}
     \\func @leaf(%x: i64) -> i64 {
+    \\debug_function 1 loc 0:20:3 prototyped
+    \\debug_variable "x" 1 loc 0:20:13 parameter 1 %px
+    \\debug_variable "one" 1 loc 0:20:8 %slot
     \\entry:
+    \\  %px = alloca.i64, align 8, loc 0:20:3
+    \\  %slot = alloca.i64, align 8, loc 0:20:3
+    \\  store.i64 %px, %x, align 8, loc 0:20:13
     \\  %one = const.i64 1, loc 0:20:3
+    \\  store.i64 %slot, %one, align 8, loc 0:20:8
     \\  %r = add.i64 %x, %one, loc 0:21:3
     \\  ret %r, loc 0:22:3
     \\}
     \\func @caller(%x: i64) -> i64 {
+    \\debug_function 1 loc 0:30:3 prototyped
+    \\debug_variable "x" 1 loc 0:30:15 parameter 1 %slot
+    \\debug_variable "where" 2 loc 0:32:9 %where
     \\entry:
     \\  %slot = alloca.i64, align 8, loc 0:30:3
+    \\  %where = alloca.ptr, align 8, loc 0:30:3
     \\  store.i64 %slot, %x, align 8, loc 0:31:3
+    \\  store.ptr %where, %slot, align 8, loc 0:32:9
     \\  %v = load.i64 %slot, align 8, loc 0:32:3
     \\  %r = call.i64 @leaf(%v), loc 0:33:3
     \\  ret %r, loc 0:34:3
@@ -33,107 +62,18 @@ const debug_source =
     \\
 ;
 
-fn toolAvailable(io: std.Io, argv: []const []const u8) !bool {
-    const result = std.process.run(std.testing.allocator, io, .{ .argv = argv }) catch |err| switch (err) {
-        error.FileNotFound => return false,
-        else => return err,
-    };
-    defer std.testing.allocator.free(result.stdout);
-    defer std.testing.allocator.free(result.stderr);
-    return result.term.success();
-}
-
-fn runTool(alloc: std.mem.Allocator, io: std.Io, argv: []const []const u8) ![]u8 {
-    const result = try std.process.run(alloc, io, .{ .argv = argv });
-    defer alloc.free(result.stderr);
-    if (!result.term.success()) {
-        alloc.free(result.stdout);
-        return error.TestUnexpectedResult;
-    }
-    return result.stdout;
-}
-
-fn sectionName(bytes: []const u8, index: usize) []const u8 {
-    const shoff: usize = @intCast(std.mem.readInt(u64, bytes[40..][0..8], .little));
-    const shstrndx: usize = std.mem.readInt(u16, bytes[62..][0..2], .little);
-    const name_off = std.mem.readInt(u32, bytes[shoff + index * 64 ..][0..4], .little);
-    const strings_off: usize = @intCast(std.mem.readInt(u64, bytes[shoff + shstrndx * 64 + 24 ..][0..8], .little));
-    const start = strings_off + name_off;
-    const end = std.mem.indexOfScalarPos(u8, bytes, start, 0).?;
-    return bytes[start..end];
-}
-
-fn findSection(bytes: []const u8, name: []const u8) ?usize {
-    const count = std.mem.readInt(u16, bytes[60..][0..2], .little);
-    for (0..count) |index| {
-        if (std.mem.eql(u8, sectionName(bytes, index), name)) return index;
-    }
-    return null;
-}
+const toolAvailable = reader.toolAvailable;
+const runTool = reader.runTool;
+const findSection = reader.findSection;
+const sectionBytes = reader.sectionBytes;
+const sectionHeader = reader.sectionHeader;
 
 fn readU16(bytes: []const u8, offset: usize) u16 {
-    return std.mem.readInt(u16, bytes[offset..][0..2], .little);
+    return reader.readInt(u16, bytes, offset);
 }
 
 fn readU32(bytes: []const u8, offset: usize) u32 {
-    return std.mem.readInt(u32, bytes[offset..][0..4], .little);
-}
-
-fn readU64(bytes: []const u8, offset: usize) u64 {
-    return std.mem.readInt(u64, bytes[offset..][0..8], .little);
-}
-
-fn readI64(bytes: []const u8, offset: usize) i64 {
-    return std.mem.readInt(i64, bytes[offset..][0..8], .little);
-}
-
-const SectionHeader = struct {
-    section_type: u32,
-    flags: u64,
-    offset: usize,
-    size: usize,
-    link: u32,
-    info: u32,
-    entsize: u64,
-};
-
-fn sectionHeader(bytes: []const u8, index: usize) SectionHeader {
-    const shoff: usize = @intCast(readU64(bytes, 40));
-    const base = shoff + index * 64;
-    return .{
-        .section_type = readU32(bytes, base + 4),
-        .flags = readU64(bytes, base + 8),
-        .offset = @intCast(readU64(bytes, base + 24)),
-        .size = @intCast(readU64(bytes, base + 32)),
-        .link = readU32(bytes, base + 40),
-        .info = readU32(bytes, base + 44),
-        .entsize = readU64(bytes, base + 56),
-    };
-}
-
-fn sectionBytes(bytes: []const u8, name: []const u8) ?[]const u8 {
-    const index = findSection(bytes, name) orelse return null;
-    const header = sectionHeader(bytes, index);
-    return bytes[header.offset..][0..header.size];
-}
-
-const RelaEntry = struct {
-    offset: u64,
-    symbol: u32,
-    rel_type: u32,
-    addend: i64,
-};
-
-fn relaEntry(bytes: []const u8, section_index: usize, entry: usize) RelaEntry {
-    const header = sectionHeader(bytes, section_index);
-    const base = header.offset + entry * 24;
-    const info = readU64(bytes, base + 8);
-    return .{
-        .offset = readU64(bytes, base),
-        .symbol = @intCast(info >> 32),
-        .rel_type = @truncate(info & 0xffffffff),
-        .addend = readI64(bytes, base + 16),
-    };
+    return reader.readInt(u32, bytes, offset);
 }
 
 fn debugStringOffset(str_bytes: []const u8, needle: []const u8) ?u32 {
@@ -241,44 +181,52 @@ test "x86-64 debug info describes units, functions, parameters, and types" {
         name: []const u8,
         line: u32,
         params: usize,
+        locals: usize,
     }{
-        .{ .name = "work", .line = 10, .params = 2 },
-        .{ .name = "leaf", .line = 20, .params = 1 },
-        .{ .name = "caller", .line = 30, .params = 1 },
+        .{ .name = "work", .line = 10, .params = 2, .locals = 2 },
+        .{ .name = "leaf", .line = 20, .params = 1, .locals = 1 },
+        .{ .name = "caller", .line = 30, .params = 1, .locals = 1 },
     };
-    for (expected_functions) |expected| {
-        var found = false;
-        for (compiled.debug.functions) |func| {
-            if (!std.mem.eql(u8, func.name, expected.name)) continue;
-            found = true;
-            try std.testing.expect(func.has_decl);
-            try std.testing.expectEqual(@as(u32, 0), func.decl_file);
-            try std.testing.expectEqual(expected.line, func.decl_line);
-            try std.testing.expectEqual(@as(u32, 3), func.decl_column);
-            try std.testing.expectEqual(expected.params, func.params.len);
-            try std.testing.expect(func.ret_type_index != null);
-            try std.testing.expect(func.params[0].name != null);
-            try std.testing.expect(func.params[0].type_index != null);
-            try std.testing.expect(func.locals.len > 0);
+    try std.testing.expectEqual(expected_functions.len, compiled.debug.functions.len);
+    for (expected_functions, compiled.debug.functions) |expected, func| {
+        try std.testing.expectEqualStrings(expected.name, func.name);
+        const decl = func.decl orelse return error.TestUnexpectedResult;
+        try std.testing.expectEqual(@as(u32, 0), decl.file);
+        try std.testing.expectEqual(expected.line, decl.line);
+        try std.testing.expectEqual(@as(u32, 3), decl.column);
+        try std.testing.expectEqual(@as(ir.debug.TypeRef, 1), func.result);
+        try std.testing.expect(func.prototyped);
+
+        var params: usize = 0;
+        var locals: usize = 0;
+        for (func.variables) |variable| {
+            try std.testing.expect(variable.name.len != 0);
+            try std.testing.expect(variable.type != ir.debug.void_type);
+            try std.testing.expect(variable.location == .frame_offset);
+            if (variable.parameter == 0) {
+                locals += 1;
+                continue;
+            }
+            params += 1;
         }
-        try std.testing.expect(found);
+        try std.testing.expectEqual(expected.params, params);
+        try std.testing.expectEqual(expected.locals, locals);
     }
-    var found_i64 = false;
-    var found_ptr = false;
-    for (compiled.debug.types) |ty| {
-        if (std.mem.eql(u8, ty.name, "i64")) {
-            found_i64 = true;
-            try std.testing.expectEqual(object_types.DebugTypeKind.signed_int, ty.kind);
-            try std.testing.expectEqual(@as(u32, 8), ty.byte_size);
-        }
-        if (std.mem.eql(u8, ty.name, "ptr")) {
-            found_ptr = true;
-            try std.testing.expectEqual(object_types.DebugTypeKind.pointer, ty.kind);
-            try std.testing.expectEqual(@as(u32, 8), ty.byte_size);
-        }
-    }
-    try std.testing.expect(found_i64);
-    try std.testing.expect(found_ptr);
+
+    const work = compiled.debug.functions[0];
+    try std.testing.expectEqual(@as(usize, 1), work.scopes.len);
+    try std.testing.expectEqual(@as(usize, 1), work.scopes[0].ranges.len);
+    try std.testing.expect(work.scopes[0].ranges[0].start < work.scopes[0].ranges[0].end);
+    try std.testing.expect(work.scopes[0].ranges[0].end <= work.size);
+
+    try std.testing.expectEqual(@as(usize, 2), compiled.debug.types.len);
+    try std.testing.expectEqualStrings("long", compiled.debug.types[0].base.name);
+    try std.testing.expectEqual(@as(u32, 8), compiled.debug.types[0].base.size);
+    try std.testing.expectEqual(ir.debug.Encoding.signed, compiled.debug.types[0].base.encoding);
+    try std.testing.expectEqual(@as(ir.debug.TypeRef, 1), compiled.debug.types[1].pointer);
+    try std.testing.expectEqual(@as(usize, 1), compiled.debug.globals.len);
+    try std.testing.expect(compiled.debug.globals[0].located);
+    try std.testing.expectEqualStrings("total", compiled.debug.globals[0].symbol);
 
     const plain_obj = try object.emitObjectBytes(alloc, module, .{});
     defer alloc.free(plain_obj);
@@ -306,7 +254,7 @@ test "x86-64 debug info describes units, functions, parameters, and types" {
     const producer_off = debugStringOffset(str_bytes, "INGOT 0.1.0").?;
     const file_off = debugStringOffset(str_bytes, "src/foo.c").?;
     const work_off = debugStringOffset(str_bytes, "work").?;
-    const i64_off = debugStringOffset(str_bytes, "i64").?;
+    const long_off = debugStringOffset(str_bytes, "long").?;
 
     const rela_index = findSection(debug_obj, ".rela.debug_info").?;
     const rela_header = sectionHeader(debug_obj, rela_index);
@@ -318,17 +266,24 @@ test "x86-64 debug info describes units, functions, parameters, and types" {
     try std.testing.expectEqual(@as(usize, 0), rela_header.size % 24);
 
     var address_count: usize = 0;
+    var global_count: usize = 0;
     var function_mask: u32 = 0;
     var saw_zero_addr = false;
     var saw_zero32 = false;
     var saw_producer = false;
     var saw_file = false;
     var saw_work = false;
-    var saw_i64 = false;
+    var saw_long = false;
     for (0..rela_header.size / 24) |entry_index| {
-        const rela = relaEntry(debug_obj, rela_index, entry_index);
+        const rela = reader.relocation(debug_obj, rela_index, entry_index);
         try std.testing.expect(rela.offset < info_bytes.len);
         if (rela.rel_type == 1) {
+            const symbol = reader.symbolName(debug_obj, rela.symbol);
+            if (symbol.len != 0) {
+                try std.testing.expectEqualStrings("total", symbol);
+                global_count += 1;
+                continue;
+            }
             address_count += 1;
             if (rela.addend == 0) saw_zero_addr = true;
             for (compiled.functions, 0..) |func, func_index| {
@@ -343,16 +298,18 @@ test "x86-64 debug info describes units, functions, parameters, and types" {
         if (rela.addend == @as(i64, producer_off)) saw_producer = true;
         if (rela.addend == @as(i64, file_off)) saw_file = true;
         if (rela.addend == @as(i64, work_off)) saw_work = true;
-        if (rela.addend == @as(i64, i64_off)) saw_i64 = true;
+        if (rela.addend == @as(i64, long_off)) saw_long = true;
     }
-    try std.testing.expectEqual(compiled.functions.len + 1, address_count);
+    // NOTE: the unit, each function and the one lexical block begin somewhere in the text.
+    try std.testing.expectEqual(compiled.functions.len + 2, address_count);
+    try std.testing.expectEqual(@as(usize, 1), global_count);
     try std.testing.expectEqual((@as(u32, 1) << @intCast(compiled.functions.len)) - 1, function_mask);
     try std.testing.expect(saw_zero_addr);
     try std.testing.expect(saw_zero32);
     try std.testing.expect(saw_producer);
     try std.testing.expect(saw_file);
     try std.testing.expect(saw_work);
-    try std.testing.expect(saw_i64);
+    try std.testing.expect(saw_long);
     try std.testing.expect(info_index != rela_index);
 
     const io = std.testing.io;
@@ -374,12 +331,14 @@ test "x86-64 debug info describes units, functions, parameters, and types" {
         try std.testing.expect(std.mem.indexOf(u8, info, "leaf") != null);
         try std.testing.expect(std.mem.indexOf(u8, info, "caller") != null);
         try std.testing.expect(std.mem.indexOf(u8, info, "DW_TAG_base_type") != null);
-        try std.testing.expect(std.mem.indexOf(u8, info, "i64") != null);
+        try std.testing.expect(std.mem.indexOf(u8, info, "long") != null);
         try std.testing.expect(std.mem.indexOf(u8, info, "DW_TAG_formal_parameter") != null);
         try std.testing.expect(std.mem.indexOf(u8, info, "DW_TAG_variable") != null);
         try std.testing.expect(std.mem.indexOf(u8, info, "DW_AT_location") != null);
         try std.testing.expect(std.mem.indexOf(u8, info, "DW_AT_decl_file") != null);
         try std.testing.expect(std.mem.indexOf(u8, info, "DW_AT_decl_line") != null);
+        try std.testing.expect(std.mem.indexOf(u8, info, "DW_TAG_pointer_type") != null);
+        try std.testing.expect(std.mem.indexOf(u8, info, "DW_TAG_lexical_block") != null);
 
         const relocs = try runTool(alloc, io, &.{ "readelf", "-r", object_path });
         defer alloc.free(relocs);
@@ -412,6 +371,10 @@ test "x86-64 debug info describes units, functions, parameters, and types" {
         try std.testing.expect(std.mem.indexOf(u8, info, "DW_AT_location") != null);
         try std.testing.expect(std.mem.indexOf(u8, info, "DW_AT_decl_file") != null);
         try std.testing.expect(std.mem.indexOf(u8, info, "DW_AT_decl_line") != null);
+        try std.testing.expect(std.mem.indexOf(u8, info, "DW_TAG_pointer_type") != null);
+        try std.testing.expect(std.mem.indexOf(u8, info, "DW_TAG_lexical_block") != null);
+        try std.testing.expect(std.mem.indexOf(u8, info, "DW_OP_fbreg") != null);
+        try std.testing.expect(std.mem.indexOf(u8, info, "DW_OP_addr") != null);
 
         const verify = try runTool(alloc, io, &.{ "llvm-dwarfdump", "--verify", object_path });
         defer alloc.free(verify);
@@ -455,7 +418,7 @@ test "debug info emits without source files or line table" {
     var saw_address = false;
     var saw_abs32 = false;
     for (0..rela_header.size / 24) |entry_index| {
-        const rela = relaEntry(obj, rela_index, entry_index);
+        const rela = reader.relocation(obj, rela_index, entry_index);
         if (rela.rel_type == 1) saw_address = true;
         if (rela.rel_type == 10) saw_abs32 = true;
     }
@@ -477,6 +440,9 @@ test "debug info emits without source files or line table" {
         try std.testing.expect(std.mem.indexOf(u8, info, "DW_TAG_subprogram") != null);
         try std.testing.expect(std.mem.indexOf(u8, info, "ping") != null);
         try std.testing.expect(std.mem.indexOf(u8, info, "DW_AT_stmt_list") == null);
+        try std.testing.expect(std.mem.indexOf(u8, info, "DW_TAG_formal_parameter") == null);
+        try std.testing.expect(std.mem.indexOf(u8, info, "DW_TAG_base_type") == null);
+        try std.testing.expect(std.mem.indexOf(u8, info, "DW_AT_location") == null);
     }
 }
 
@@ -590,7 +556,7 @@ test "aarch64 and riscv64 unwind and line sections parse with external tools" {
         var saw_address = false;
         var saw_abs32 = false;
         for (0..rela_header.size / 24) |entry_index| {
-            const rela = relaEntry(obj, rela_index, entry_index);
+            const rela = reader.relocation(obj, rela_index, entry_index);
             try std.testing.expect(rela.rel_type == case.address_type or rela.rel_type == case.abs32_type);
             if (rela.rel_type == case.address_type) saw_address = true;
             if (rela.rel_type == case.abs32_type) saw_abs32 = true;
@@ -628,7 +594,7 @@ test "aarch64 and riscv64 unwind and line sections parse with external tools" {
         try std.testing.expect(std.mem.indexOf(u8, info, "DW_TAG_subprogram") != null);
         try std.testing.expect(std.mem.indexOf(u8, info, "work") != null);
         try std.testing.expect(std.mem.indexOf(u8, info, "DW_TAG_base_type") != null);
-        try std.testing.expect(std.mem.indexOf(u8, info, "i64") != null);
+        try std.testing.expect(std.mem.indexOf(u8, info, "long") != null);
         try std.testing.expect(std.mem.indexOf(u8, info, "DW_TAG_formal_parameter") != null);
 
         if (try toolAvailable(io, &.{ "llvm-dwarfdump", "--version" })) {

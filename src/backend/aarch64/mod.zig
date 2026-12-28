@@ -141,7 +141,7 @@ pub fn compileModule(gpa: std.mem.Allocator, module: *ir.Module, options: Compil
         &.{};
     errdefer debug_info.freeSourceFiles(gpa, source_files);
     const debug_data: debug_info.DebugInfo = if (options.debug_info)
-        try debug_info.collect(gpa, module, func_slice, debug_locations)
+        try debug_info.collect(gpa, module, func_slice, line_slice, debug_locations)
     else
         .{};
     errdefer debug_info.freeDebug(gpa, &debug_data);

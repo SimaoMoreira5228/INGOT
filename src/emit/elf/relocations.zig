@@ -71,6 +71,7 @@ pub const DebugSymbols = struct {
     abbrev: u32,
     str: u32,
     line: u32,
+    defined: *const std.StringHashMap(u32),
 };
 
 pub fn writeDebugInfo(
@@ -91,6 +92,7 @@ pub fn writeDebugInfo(
             .debug_abbrev => symbols.abbrev,
             .debug_str => symbols.str,
             .debug_line => symbols.line,
+            .symbol => |name| symbols.defined.get(name) orelse 0,
         };
         const kind = if (reloc.address) target.addressRelocType(arch) else target.abs32RelocType(arch);
         writeEntry(table, index, reloc.offset, symbol, kind, addend);

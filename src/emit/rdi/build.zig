@@ -1,12 +1,13 @@
 const std = @import("std");
+const ir_debug = @import("../../ir/debug.zig");
 const object_types = @import("../types.zig");
 const rdi_format = @import("format.zig");
 const rdi_names = @import("names.zig");
+const rdi_types = @import("types.zig");
 
 const CompiledModule = object_types.CompiledModule;
 const DebugLine = object_types.DebugLine;
 const DebugLocation = object_types.DebugLocation;
-const DebugType = object_types.DebugType;
 const SectionKind = rdi_format.SectionKind;
 const Writer = rdi_format.Writer;
 const IndexedName = rdi_names.IndexedName;
@@ -61,7 +62,6 @@ const Builder = struct {
     source_nodes: []u32 = &.{},
     normalized_paths: [][]const u8 = &.{},
     source_line_map_idx: []u32 = &.{},
-    type_nodes_written: u32 = 0,
     index_runs: std.ArrayList(u32) = .empty,
     type_entries: std.ArrayList(IndexedName) = .empty,
     procedure_entries: std.ArrayList(IndexedName) = .empty,
@@ -105,12 +105,6 @@ const Builder = struct {
             return self.compiled.source_files[0];
         }
         return self.exeName();
-    }
-
-    fn debugTypeIndex(self: *const Builder, index: ?u32) ?u32 {
-        const value = index orelse return null;
-        if (value >= self.compiled.debug.types.len) return null;
-        return value + 2;
     }
 
     fn run(self: *Builder) !void {
@@ -308,110 +302,24 @@ const Builder = struct {
         }
     }
 
-    fn nextTypeIndex(self: *Builder) !u32 {
-        if (self.type_nodes_written == std.math.maxInt(u32)) return error.OutputTooLarge;
-        const index = self.type_nodes_written;
-        self.type_nodes_written += 1;
-        return index;
-    }
-
-    fn writeBuiltinType(
-        self: *Builder,
-        kind: rdi_format.TypeKind,
-        byte_size: u32,
-    ) !void {
-        const index = try self.nextTypeIndex();
-        const name = rdi_format.typeKindName(kind);
-        var writer = self.sectionWriter(.type_nodes);
-        try writer.writeU16(@backingInt(kind));
-        try writer.writeU16(0);
-        try writer.writeU32(byte_size);
-        try writer.writeU32(try self.strings.intern(name));
-        try writer.writeU32(0);
-        try writer.writeU32(0);
-        try self.type_entries.append(self.arena, .{ .name = name, .idx = index });
-    }
-
-    fn writeAliasType(self: *Builder, ty: DebugType) !void {
-        const index = try self.nextTypeIndex();
-        var writer = self.sectionWriter(.type_nodes);
-        try writer.writeU16(@backingInt(rdi_format.TypeKind.alias));
-        try writer.writeU16(0);
-        try writer.writeU32(ty.byte_size);
-        try writer.writeU32(try self.strings.intern(ty.name));
-        try writer.writeU32(1);
-        try writer.writeU32(0);
-        if (ty.name.len != 0) {
-            try self.type_entries.append(self.arena, .{ .name = ty.name, .idx = index });
-        }
-    }
-
-    fn writePointerType(self: *Builder, byte_size: u32) !void {
-        _ = try self.nextTypeIndex();
-        var writer = self.sectionWriter(.type_nodes);
-        try writer.writeU16(@backingInt(rdi_format.TypeKind.ptr));
-        try writer.writeU16(0);
-        try writer.writeU32(byte_size);
-        try writer.writeU32(1);
-        try writer.writeU32(0);
-        try writer.writeU32(0);
-    }
-
     fn buildTypes(self: *Builder) !void {
-        const type_count = self.compiled.debug.types.len;
-        const function_count = self.compiled.debug.functions.len;
-        if (type_count > std.math.maxInt(u32) - 2) return error.OutputTooLarge;
-        if (function_count > std.math.maxInt(u32) - type_count - 2) return error.OutputTooLarge;
-
-        var writer = self.sectionWriter(.type_nodes);
-        try writer.zeros(rdi_format.sizes.type_node);
-        self.type_nodes_written = 1;
-
-        try self.writeBuiltinType(.void, 0);
-        for (self.compiled.debug.types) |ty| {
-            switch (ty.kind) {
-                .signed_int => {
-                    if (rdi_format.signedTypeKind(ty.byte_size)) |kind| {
-                        try self.writeBuiltinType(kind, ty.byte_size);
-                    } else {
-                        try self.writeAliasType(ty);
-                    }
-                },
-                .float => {
-                    if (rdi_format.floatTypeKind(ty.byte_size, ty.name)) |kind| {
-                        try self.writeBuiltinType(kind, ty.byte_size);
-                    } else {
-                        try self.writeAliasType(ty);
-                    }
-                },
-                .pointer => try self.writePointerType(ty.byte_size),
-            }
+        const signatures = try self.arena.alloc(ir_debug.Signature, self.compiled.debug.functions.len);
+        for (signatures, self.compiled.debug.functions) |*signature, *func| {
+            signature.* = try rdi_types.signatureOf(self.arena, func);
         }
 
-        for (self.compiled.debug.functions) |func| {
-            if (func.params.len > std.math.maxInt(u32)) return error.OutputTooLarge;
-            const param_count: u32 = @intCast(func.params.len);
-            var param_run_first: u32 = 0;
-            if (param_count != 0) {
-                if (self.index_runs.items.len > std.math.maxInt(u32) - func.params.len) {
-                    return error.OutputTooLarge;
-                }
-                param_run_first = @intCast(self.index_runs.items.len);
-                for (func.params) |param| {
-                    const param_type = self.debugTypeIndex(param.type_index) orelse 1;
-                    try self.index_runs.append(self.arena, param_type);
-                }
-            }
-            const return_type = self.debugTypeIndex(func.ret_type_index) orelse 1;
-            _ = try self.nextTypeIndex();
-            var func_writer = self.sectionWriter(.type_nodes);
-            try func_writer.writeU16(@backingInt(rdi_format.TypeKind.function));
-            try func_writer.writeU16(0);
-            try func_writer.writeU32(8);
-            try func_writer.writeU32(return_type);
-            try func_writer.writeU32(param_count);
-            try func_writer.writeU32(param_run_first);
-        }
+        var table = rdi_types.Table{
+            .arena = self.arena,
+            .types = self.compiled.debug.types,
+            .strings = &self.strings,
+            .index_runs = &self.index_runs,
+            .names = &self.type_entries,
+            .nodes = &self.sections.bufs[@backingInt(SectionKind.type_nodes)],
+            .udts = &self.sections.bufs[@backingInt(SectionKind.udts)],
+            .members = &self.sections.bufs[@backingInt(SectionKind.members)],
+            .enum_members = &self.sections.bufs[@backingInt(SectionKind.enum_members)],
+        };
+        try table.write(signatures);
     }
 
     fn writeSignedConst(writer: *Writer, value: i64) !void {
@@ -438,11 +346,9 @@ const Builder = struct {
 
     fn encodeLocation(self: *Builder, location: DebugLocation) !u64 {
         return switch (location) {
-            .none => 0,
-            .reg => |reg| blk: {
-                const code = rdi_format.x64RegCodeFromDwarf(reg) orelse break :blk 0;
-                break :blk rdi_format.locationValReg(code);
-            },
+            // NOTE: variables with static storage are not written.
+            .none, .symbol => 0,
+            .realigned => 0,
             .frame_offset => |offset| blk: {
                 const byte_offset = self.sections.slice(.locations_bytecode_data).len;
                 if (byte_offset > rdi_format.location_off_mask) return error.OutputTooLarge;
@@ -496,19 +402,10 @@ const Builder = struct {
             const proc_idx: u32 = @intCast(index + 1);
             const local_first = std.math.add(u32, locals_written, 1) catch return error.OutputTooLarge;
 
-            for (func.params) |param| {
-                const name = param.name orelse continue;
-                if (name.len == 0) continue;
-                const type_idx = self.debugTypeIndex(param.type_index) orelse 0;
-                const location = try self.encodeLocation(param.location);
-                try self.writeLocalSymbol(name, type_idx, true, location, proc_idx);
-                locals_written = std.math.add(u32, locals_written, 1) catch return error.OutputTooLarge;
-            }
-            for (func.locals) |local| {
-                if (local.name.len == 0) continue;
-                const type_idx = self.debugTypeIndex(local.type_index) orelse 0;
-                const location = try self.encodeLocation(local.location);
-                try self.writeLocalSymbol(local.name, type_idx, false, location, proc_idx);
+            for (func.variables) |variable| {
+                const type_idx = rdi_types.nodeIndex(variable.type);
+                const location = try self.encodeLocation(variable.location);
+                try self.writeLocalSymbol(variable.name, type_idx, variable.parameter != 0, location, proc_idx);
                 locals_written = std.math.add(u32, locals_written, 1) catch return error.OutputTooLarge;
             }
             const local_count = locals_written - (local_first - 1);
@@ -698,13 +595,7 @@ const Builder = struct {
     }
 
     fn writeEmptyTables(self: *Builder) !void {
-        var writer = self.sectionWriter(.udts);
-        try writer.zeros(rdi_format.sizes.udt);
-        writer = self.sectionWriter(.members);
-        try writer.zeros(rdi_format.sizes.member);
-        writer = self.sectionWriter(.enum_members);
-        try writer.zeros(rdi_format.sizes.enum_member);
-        writer = self.sectionWriter(.inline_sites);
+        var writer = self.sectionWriter(.inline_sites);
         try writer.zeros(rdi_format.sizes.inline_site);
         writer = self.sectionWriter(.global_variables);
         try writer.zeros(rdi_format.sizes.symbol);

@@ -44,14 +44,17 @@ test {
     _ = @import("tests/unit/emit/cache_test.zig");
     _ = @import("tests/unit/emit/coff/coff_test.zig");
     _ = @import("tests/unit/emit/coff/coff_toolchain_test.zig");
+    _ = @import("tests/unit/emit/debug_optimization_test.zig");
     _ = @import("tests/unit/emit/determinism_test.zig");
     _ = @import("tests/unit/emit/dwarf/dwarf_test.zig");
+    _ = @import("tests/unit/emit/dwarf/dwarf_types_test.zig");
     _ = @import("tests/unit/emit/dwarf/dwarf_variables_test.zig");
     _ = @import("tests/unit/emit/elf_test.zig");
     _ = @import("tests/unit/emit/fragments_test.zig");
     _ = @import("tests/unit/emit/fragment_store_test.zig");
     _ = @import("tests/unit/emit/rdi/rdi_locations_test.zig");
     _ = @import("tests/unit/emit/rdi/rdi_test.zig");
+    _ = @import("tests/unit/emit/rdi/rdi_types_test.zig");
     _ = @import("tests/unit/emit/riscv64_test.zig");
     _ = @import("tests/unit/emit/stackmap_test.zig");
     _ = @import("tests/unit/interp/feature_test.zig");

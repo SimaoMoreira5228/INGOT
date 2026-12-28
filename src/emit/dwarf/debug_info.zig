@@ -20,28 +20,29 @@ pub const Recorder = struct {
         if (list.items.len > 0) {
             const last = &list.items[list.items.len - 1];
             if (last.offset == line_offset) {
-                last.* = .{
-                    .offset = line_offset,
-                    .file = source.file,
-                    .line = source.line,
-                    .column = source.column,
-                };
+                last.* = lineAt(line_offset, source);
                 return;
             }
         }
-        try list.append(self.gpa, .{
-            .offset = line_offset,
-            .file = source.file,
-            .line = source.line,
-            .column = source.column,
-        });
+        try list.append(self.gpa, lineAt(line_offset, source));
     }
 };
+
+fn lineAt(offset: u32, source: ir.SourceLoc) DebugLine {
+    return .{
+        .offset = offset,
+        .file = source.file,
+        .line = source.line,
+        .column = source.column,
+        .scope = source.scope,
+        .prologue = source.prologue,
+    };
+}
 
 pub fn ownFunctionLocations(gpa: std.mem.Allocator, locations: *DebugFunctionLocations) !void {
     const values = locations.values;
     locations.values = &.{};
-    if (values.len > 0) locations.values = try gpa.dupe(object_types.DebugValueLocation, values);
+    if (values.len > 0) locations.values = try gpa.dupe(DebugLocation, values);
 }
 
 pub fn freeFunctionLocations(gpa: std.mem.Allocator, locations: []DebugFunctionLocations) void {
@@ -56,15 +57,12 @@ test "function locations outlive their scratch arena" {
     defer scratch.deinit();
     const locations = try std.testing.allocator.alloc(DebugFunctionLocations, 1);
     defer freeFunctionLocations(std.testing.allocator, locations);
-    locations[0] = .{ .values = try scratch.allocator().dupe(object_types.DebugValueLocation, &.{
-        .{ .value_id = 7, .location = .{ .reg = 3 } },
-    }) };
+    locations[0] = .{ .values = try scratch.allocator().dupe(DebugLocation, &.{.{ .frame_offset = -16 }}) };
 
     try ownFunctionLocations(std.testing.allocator, &locations[0]);
     _ = scratch.reset(.free_all);
     try std.testing.expectEqual(@as(usize, 1), locations[0].values.len);
-    try std.testing.expectEqual(@as(u32, 7), locations[0].values[0].value_id);
-    try std.testing.expectEqual(@as(u16, 3), locations[0].values[0].location.reg);
+    try std.testing.expectEqual(@as(i64, -16), locations[0].values[0].frame_offset);
 }
 
 pub fn copySourceFiles(gpa: std.mem.Allocator, module: *ir.Module) ![]const []const u8 {
@@ -94,192 +92,181 @@ pub fn freeDebug(gpa: std.mem.Allocator, debug: *const object_types.DebugInfo) v
     gpa.destroy(arena);
 }
 
-const TypeIndexBuilder = struct {
-    arena: std.mem.Allocator,
-    types: std.ArrayList(object_types.DebugType) = .empty,
-    map: std.AutoHashMap(*const ir.Type, u32),
-
-    fn indexFor(self: *TypeIndexBuilder, ty: *const ir.Type) !?u32 {
-        if (ty.isVoid()) return null;
-        if (self.map.get(ty)) |index| return index;
-        if (ty.bits == 0 and (ty.kind == .int or ty.kind == .float)) return null;
-
-        const kind: object_types.DebugTypeKind = switch (ty.kind) {
-            .int => .signed_int,
-            .float, .bf16, .x87 => .float,
-            .ptr, .ref => .pointer,
-            else => return null,
-        };
-        const byte_size: u32 = switch (ty.kind) {
-            .int, .float, .bf16 => (@as(u32, ty.bits) + 7) / 8,
-            .x87 => 16,
-            .ptr, .ref => 8,
-            else => return null,
-        };
-        if (byte_size == 0) return null;
-
-        const name = switch (ty.kind) {
-            .int => try std.fmt.allocPrint(self.arena, "i{d}", .{ty.bits}),
-            .float, .bf16 => try std.fmt.allocPrint(self.arena, "f{d}", .{ty.bits}),
-            .ptr => try self.arena.dupe(u8, "ptr"),
-            .ref => try self.arena.dupe(u8, "ref"),
-            .x87 => try self.arena.dupe(u8, "long double"),
-            else => return null,
-        };
-        if (self.types.items.len > std.math.maxInt(u32)) return error.OutputTooLarge;
-        const index: u32 = @intCast(self.types.items.len);
-        try self.types.append(self.arena, .{
-            .name = name,
-            .byte_size = byte_size,
-            .kind = kind,
-        });
-        try self.map.put(ty, index);
-        return index;
-    }
-};
-
-fn validLoc(loc: ?ir.SourceLoc, file_count: usize) ?ir.SourceLoc {
-    const source = loc orelse return null;
-    if (source.file >= file_count) return null;
-    if (source.line == 0) return null;
-    return source;
-}
-
-fn firstBlockLoc(block: *const ir.Block) ?ir.SourceLoc {
-    var current = block.first;
-    while (current) |value| : (current = value.next) {
-        if (value.source_loc) |loc| return loc;
-    }
-    return null;
-}
-
-fn findFunctionLoc(func: *const ir.Function) ?ir.SourceLoc {
-    if (func.entry) |entry| {
-        if (firstBlockLoc(entry)) |loc| return loc;
-    }
-    for (func.blocks.items) |block| {
-        if (func.entry) |entry| {
-            if (block == entry) continue;
-        }
-        if (firstBlockLoc(block)) |loc| return loc;
-    }
-    return null;
-}
-
-fn findLocation(
-    entries: []const object_types.DebugValueLocation,
-    value_id: u32,
-) object_types.DebugLocation {
+fn firstLine(lines: []const DebugLine, offset: u32) usize {
     var low: usize = 0;
-    var high: usize = entries.len;
+    var high: usize = lines.len;
     while (low < high) {
         const mid = low + (high - low) / 2;
-        const entry = entries[mid];
-        if (entry.value_id == value_id) return entry.location;
-        if (entry.value_id < value_id) {
+        if (lines[mid].offset < offset) {
             low = mid + 1;
         } else {
             high = mid;
         }
     }
-    return .none;
+    return low;
 }
 
-fn appendLocal(
-    locals: *std.ArrayList(object_types.DebugLocal),
+fn collectScopes(
     arena: std.mem.Allocator,
-    type_builder: *TypeIndexBuilder,
-    value: *const ir.Value,
-    fallback: ?ir.SourceLoc,
-    file_count: usize,
-    locations: []const object_types.DebugValueLocation,
-) !void {
-    const name = value.name orelse return;
-    const loc = validLoc(value.source_loc, file_count) orelse fallback;
-    try locals.append(arena, .{
-        .name = try arena.dupe(u8, name),
-        .type_index = try type_builder.indexFor(value.ty),
-        .has_loc = loc != null,
-        .decl_file = if (loc) |source| source.file else 0,
-        .decl_line = if (loc) |source| source.line else 0,
-        .decl_column = if (loc) |source| source.column else 0,
-        .location = findLocation(locations, value.id),
-    });
+    described: *const ir.debug.Function,
+    lines: []const DebugLine,
+    info: object_types.FunctionInfo,
+) ![]const object_types.DebugScope {
+    const count = described.scopes.items.len;
+    if (count == 0) return &.{};
+    const ranges = try arena.alloc(std.ArrayList(object_types.DebugRange), count);
+    @memset(ranges, .empty);
+
+    const limit = info.offset + info.size;
+    var index = firstLine(lines, info.offset);
+    while (index < lines.len and lines[index].offset < limit) : (index += 1) {
+        const next = if (index + 1 < lines.len) @min(lines[index + 1].offset, limit) else limit;
+        const start = lines[index].offset - info.offset;
+        const end = next - info.offset;
+        var scope = lines[index].scope;
+        while (scope != 0 and scope <= count and end > start) {
+            const list = &ranges[scope - 1];
+            if (list.items.len > 0 and list.items[list.items.len - 1].end == start) {
+                list.items[list.items.len - 1].end = end;
+            } else {
+                try list.append(arena, .{ .start = start, .end = end });
+            }
+            scope = described.scopes.items[scope - 1].parent;
+        }
+    }
+
+    const scopes = try arena.alloc(object_types.DebugScope, count);
+    for (scopes, described.scopes.items, ranges) |*scope, source, list| {
+        scope.* = .{ .parent = source.parent, .ranges = list.items };
+    }
+    return scopes;
+}
+
+fn collectFunction(
+    arena: std.mem.Allocator,
+    func: *const ir.Function,
+    info: object_types.FunctionInfo,
+    lines: []const DebugLine,
+    locations: []const DebugLocation,
+) !object_types.DebugFunction {
+    var out = object_types.DebugFunction{
+        .name = try arena.dupe(u8, func.name),
+        .offset = info.offset,
+        .size = info.size,
+        .external = info.linkage != .local,
+    };
+    const described = func.debug orelse return out;
+    out.decl = .{ .file = described.loc.file, .line = described.loc.line, .column = described.loc.column };
+    out.result = described.result;
+    out.variadic = described.variadic;
+    out.prototyped = described.prototyped;
+    out.scopes = try collectScopes(arena, described, lines, info);
+
+    const variables = try arena.alloc(object_types.DebugVariable, described.variables.items.len);
+    for (variables, described.variables.items, 0..) |*variable, source, index| {
+        var location: DebugLocation = if (index < locations.len) locations[index] else .none;
+        if (source.storage == .symbol) location = .{ .symbol = try arena.dupe(u8, source.storage.symbol) };
+        variable.* = .{
+            .name = try arena.dupe(u8, source.name),
+            .type = source.type,
+            .file = source.loc.file,
+            .line = source.loc.line,
+            .column = source.loc.column,
+            .scope = source.scope,
+            .parameter = source.parameter,
+            .location = location,
+        };
+    }
+    out.variables = variables;
+    return out;
+}
+
+const Symbol = struct {
+    external: bool,
+    declaration: bool,
+    located: bool,
+};
+
+fn globalSymbols(arena: std.mem.Allocator, module: *const ir.Module) !std.StringHashMapUnmanaged(Symbol) {
+    var symbols: std.StringHashMapUnmanaged(Symbol) = .empty;
+    for (module.globals.items) |global| {
+        const elsewhere = global.is_extern or global.linkage == .available;
+        try symbols.put(arena, global.name, .{
+            .external = global.linkage != .local,
+            .declaration = elsewhere,
+            // NOTE: a thread local variable needs a relocation that is not emitted here.
+            .located = !elsewhere and !global.thread_local,
+        });
+    }
+    return symbols;
+}
+
+fn collectGlobals(
+    arena: std.mem.Allocator,
+    module: *const ir.Module,
+    symbols: *const std.StringHashMapUnmanaged(Symbol),
+) ![]const object_types.DebugGlobal {
+    const globals = try arena.alloc(object_types.DebugGlobal, module.debug.globals.items.len);
+    for (globals, module.debug.globals.items) |*global, source| {
+        // NOTE: a symbol that was removed is neither here nor elsewhere.
+        const symbol = symbols.get(source.symbol) orelse
+            Symbol{ .external = false, .declaration = false, .located = false };
+        global.* = .{
+            .name = try arena.dupe(u8, source.name),
+            .type = source.type,
+            .file = source.loc.file,
+            .line = source.loc.line,
+            .column = source.loc.column,
+            .symbol = try arena.dupe(u8, source.symbol),
+            .external = symbol.external,
+            .declaration = symbol.declaration,
+            .located = symbol.located,
+        };
+    }
+    return globals;
 }
 
 pub fn collect(
     gpa: std.mem.Allocator,
     module: *ir.Module,
     functions: []const object_types.FunctionInfo,
+    lines: []const DebugLine,
     function_locations: []const object_types.DebugFunctionLocations,
 ) !object_types.DebugInfo {
     const arena_holder = try gpa.create(std.heap.ArenaAllocator);
-    arena_holder.* = std.heap.ArenaAllocator.init(gpa);
-    errdefer {
-        arena_holder.deinit();
-        gpa.destroy(arena_holder);
-    }
+    errdefer gpa.destroy(arena_holder);
+    arena_holder.* = .init(gpa);
+    errdefer arena_holder.deinit();
     const arena = arena_holder.allocator();
 
-    var type_builder = TypeIndexBuilder{
-        .arena = arena,
-        .map = std.AutoHashMap(*const ir.Type, u32).init(arena),
-    };
-    var out_functions: std.ArrayList(object_types.DebugFunction) = .empty;
-    const file_count = module.source_files.items.len;
+    const types = try arena.alloc(ir.debug.Type, module.debug.types.items.len);
+    for (types, module.debug.types.items) |*ty, source| {
+        ty.* = try source.dupe(arena);
+    }
 
+    const symbols = try globalSymbols(arena, module);
+    var out_functions: std.ArrayList(object_types.DebugFunction) = .empty;
     for (module.functions.items, 0..) |func, index| {
         const info = functions[index];
         if (info.linkage == .available) continue;
-        const decl = validLoc(findFunctionLoc(func), file_count);
-        const ret_type_index = try type_builder.indexFor(func.ret_type);
-        const locations: []const object_types.DebugValueLocation = if (index < function_locations.len)
+        const locations: []const DebugLocation = if (index < function_locations.len)
             function_locations[index].values
         else
             &.{};
-
-        const params = try arena.alloc(object_types.DebugParam, func.params.items.len);
-        for (func.params.items, 0..) |param, param_index| {
-            const name = if (param.name) |text| try arena.dupe(u8, text) else null;
-            params[param_index] = .{
-                .name = name,
-                .type_index = try type_builder.indexFor(param.ty),
-                .has_loc = decl != null,
-                .decl_file = if (decl) |loc| loc.file else 0,
-                .decl_line = if (decl) |loc| loc.line else 0,
-                .decl_column = if (decl) |loc| loc.column else 0,
-                .location = if (name != null) findLocation(locations, param.id) else .none,
-            };
+        const function = try collectFunction(arena, func, info, lines, locations);
+        // NOTE: a symbol that was removed or that lives elsewhere has no address here.
+        for (@constCast(function.variables)) |*variable| {
+            if (variable.location != .symbol) continue;
+            const symbol = symbols.get(variable.location.symbol);
+            if (symbol == null or !symbol.?.located) variable.location = .none;
         }
-
-        var locals: std.ArrayList(object_types.DebugLocal) = .empty;
-        for (func.blocks.items) |block| {
-            for (block.params.items) |value| {
-                try appendLocal(&locals, arena, &type_builder, value, decl, file_count, locations);
-            }
-            var current = block.first;
-            while (current) |value| : (current = value.next) {
-                try appendLocal(&locals, arena, &type_builder, value, decl, file_count, locations);
-            }
-        }
-
-        try out_functions.append(arena, .{
-            .name = try arena.dupe(u8, func.name),
-            .offset = info.offset,
-            .size = info.size,
-            .ret_type_index = ret_type_index,
-            .has_decl = decl != null,
-            .decl_file = if (decl) |loc| loc.file else 0,
-            .decl_line = if (decl) |loc| loc.line else 0,
-            .decl_column = if (decl) |loc| loc.column else 0,
-            .params = params,
-            .locals = try locals.toOwnedSlice(arena),
-        });
+        try out_functions.append(arena, function);
     }
 
     return .{
         .arena = arena_holder,
-        .types = try type_builder.types.toOwnedSlice(arena),
+        .types = types,
         .functions = out_functions.items,
+        .globals = try collectGlobals(arena, module, &symbols),
     };
 }

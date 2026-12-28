@@ -822,6 +822,12 @@ pub fn compileFunction(
         try self.labels.append(arena, ct.no_label);
     }
 
+    // NOTE: a debugger goes past the frame setup only when the function starts with a line of its own.
+    if (func.debug) |described| {
+        var declared = described.loc;
+        declared.prologue = true;
+        try self.recorder.record(enc.len(), declared);
+    }
     try frame_emit.emitPrologue(&self);
     self.prologue_end = enc.len() - start;
     try self.emitBlocks();
@@ -850,10 +856,8 @@ pub fn compileFunction(
                 arena,
                 func,
                 mir_func,
-                &alloc,
                 &frame,
                 @intCast(unwind.cfa_offset),
-                mir_config,
             ),
         };
     };

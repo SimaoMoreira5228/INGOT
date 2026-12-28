@@ -68,6 +68,7 @@ fn lineLessThan(_: void, a: DebugLine, b: DebugLine) bool {
 
 const set_address_opcode: u8 = 2;
 const end_sequence_opcode: u8 = 1;
+const set_prologue_end_opcode: u8 = 10;
 
 pub const Span = struct {
     start: u32,
@@ -98,6 +99,7 @@ fn appendSequence(
     var current_file: u32 = std.math.maxInt(u32);
     var current_line: u32 = 1;
     var current_column: u32 = 0;
+    var in_prologue = false;
 
     for (entries) |entry| {
         if (entry.file >= file_count) continue;
@@ -123,6 +125,8 @@ fn appendSequence(
             try appendUleb(out, alloc, entry.column);
             current_column = entry.column;
         }
+        if (in_prologue and !entry.prologue) try appendU8(out, alloc, set_prologue_end_opcode);
+        in_prologue = entry.prologue;
         try appendU8(out, alloc, 1);
     }
 

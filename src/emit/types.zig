@@ -145,72 +145,86 @@ pub const DebugLine = struct {
     file: u32,
     line: u32,
     column: u32,
-};
-
-pub const DebugTypeKind = enum {
-    signed_int,
-    float,
-    pointer,
-};
-
-pub const DebugType = struct {
-    name: []const u8,
-    byte_size: u32,
-    kind: DebugTypeKind,
+    scope: u32 = 0,
+    prologue: bool = false,
 };
 
 pub const DebugLocation = union(enum) {
     none,
-    reg: u16,
     frame_offset: i64,
+    // NOTE: at the frame offset rounded up to the alignment.
+    realigned: struct {
+        offset: i64,
+        alignment: u32,
+    },
+    symbol: []const u8,
 };
 
-pub const DebugValueLocation = struct {
-    value_id: u32,
-    location: DebugLocation = .none,
-};
-
+// NOTE: one for each variable of the function, in the same order.
 pub const DebugFunctionLocations = struct {
-    values: []const DebugValueLocation = &.{},
+    values: []const DebugLocation = &.{},
 };
 
-pub const DebugParam = struct {
-    name: ?[]const u8 = null,
-    type_index: ?u32 = null,
-    has_loc: bool = false,
-    decl_file: u32 = 0,
-    decl_line: u32 = 0,
-    decl_column: u32 = 0,
-    location: DebugLocation = .none,
+pub const DebugRange = struct {
+    start: u32,
+    end: u32,
 };
 
-pub const DebugLocal = struct {
+pub const DebugScope = struct {
+    parent: u32,
+    // NOTE: relative to the start of the function.
+    ranges: []const DebugRange = &.{},
+};
+
+pub const DebugVariable = struct {
     name: []const u8,
-    type_index: ?u32 = null,
-    has_loc: bool = false,
-    decl_file: u32 = 0,
-    decl_line: u32 = 0,
-    decl_column: u32 = 0,
+    type: ir.debug.TypeRef,
+    file: u32,
+    line: u32,
+    column: u32,
+    scope: u32 = 0,
+    parameter: u32 = 0,
     location: DebugLocation = .none,
+};
+
+pub const DebugDeclaration = struct {
+    file: u32,
+    line: u32,
+    column: u32,
 };
 
 pub const DebugFunction = struct {
     name: []const u8,
     offset: u32,
     size: u32,
-    ret_type_index: ?u32 = null,
-    has_decl: bool = false,
-    decl_file: u32 = 0,
-    decl_line: u32 = 0,
-    decl_column: u32 = 0,
-    params: []DebugParam = &.{},
-    locals: []DebugLocal = &.{},
+    external: bool = true,
+    decl: ?DebugDeclaration = null,
+    result: ir.debug.TypeRef = ir.debug.void_type,
+    variadic: bool = false,
+    prototyped: bool = false,
+    scopes: []const DebugScope = &.{},
+    variables: []const DebugVariable = &.{},
+};
+
+pub const DebugGlobal = struct {
+    name: []const u8,
+    type: ir.debug.TypeRef,
+    file: u32,
+    line: u32,
+    column: u32,
+    symbol: []const u8,
+    external: bool,
+    // NOTE: defined elsewhere.
+    declaration: bool = false,
+    // NOTE: whether this object holds the symbol at an address a relocation can name.
+    located: bool,
 };
 
 pub const DebugInfo = struct {
     arena: ?*std.heap.ArenaAllocator = null,
-    types: []DebugType = &.{},
+    types: []const ir.debug.Type = &.{},
     functions: []DebugFunction = &.{},
+    globals: []const DebugGlobal = &.{},
 };
 
 pub const RelocKind = enum {

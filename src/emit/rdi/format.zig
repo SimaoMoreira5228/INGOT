@@ -89,6 +89,15 @@ pub const arch_x64: u32 = 1;
 
 pub const TypeKind = enum(u16) {
     void = 0x0001,
+    char8 = 0x0004,
+    uchar8 = 0x0007,
+    u8 = 0x000a,
+    u16 = 0x000b,
+    u32 = 0x000c,
+    u64 = 0x000d,
+    u128 = 0x000e,
+    u256 = 0x000f,
+    u512 = 0x0010,
     s8 = 0x0011,
     s16 = 0x0012,
     s32 = 0x0013,
@@ -96,6 +105,7 @@ pub const TypeKind = enum(u16) {
     s128 = 0x0015,
     s256 = 0x0016,
     s512 = 0x0017,
+    boolean = 0x0018,
     bf16 = 0x0019,
     f16 = 0x001a,
     f32 = 0x001b,
@@ -104,9 +114,17 @@ pub const TypeKind = enum(u16) {
     f80 = 0x001f,
     f96 = 0x0020,
     f128 = 0x0021,
+    modifier = 0x1000,
     ptr = 0x1001,
+    array = 0x1004,
     function = 0x1005,
+    structure = 0x2000,
+    union_type = 0x2002,
+    enumeration = 0x2003,
     alias = 0x2004,
+    incomplete_structure = 0x2005,
+    incomplete_union = 0x2006,
+    bit_field = 0xf000,
 };
 
 pub const LocationKind = enum(u8) {
@@ -186,40 +204,8 @@ pub fn locationVoff(voff: u64) u64 {
     return (kind << 56) | (voff & location_off_mask);
 }
 
-pub fn locationValReg(reg_code: u8) u64 {
-    const kind: u64 = @backingInt(LocationKind.val_reg);
-    return (kind << 56) | (@as(u64, reg_code) << 48);
-}
-
 pub fn locationBytecode(kind: LocationKind, off: u64) u64 {
     return (@as(u64, @backingInt(kind)) << 56) | (off & location_off_mask);
-}
-
-pub fn x64RegCodeFromDwarf(reg: u16) ?u8 {
-    return switch (reg) {
-        0 => 1,
-        1 => 3,
-        2 => 2,
-        3 => 4,
-        4 => 7,
-        5 => 8,
-        6 => 6,
-        7 => 5,
-        8...15 => |value| @intCast(value + 1),
-        16 => 23,
-        17...32 => |value| @intCast(value + 24),
-        33...40 => |value| @intCast(value),
-        49 => 24,
-        50 => 17,
-        51 => 18,
-        52 => 19,
-        53 => 20,
-        54 => 21,
-        55 => 22,
-        58 => 82,
-        59 => 83,
-        else => null,
-    };
 }
 
 pub fn hash(bytes: []const u8) u64 {
@@ -291,6 +277,19 @@ pub fn signedTypeKind(byte_size: u32) ?TypeKind {
     };
 }
 
+pub fn unsignedTypeKind(byte_size: u32) ?TypeKind {
+    return switch (byte_size) {
+        1 => .u8,
+        2 => .u16,
+        4 => .u32,
+        8 => .u64,
+        16 => .u128,
+        32 => .u256,
+        64 => .u512,
+        else => null,
+    };
+}
+
 pub fn floatTypeKind(byte_size: u32, name: []const u8) ?TypeKind {
     if (byte_size == 2 and std.mem.indexOf(u8, name, "bf") != null) return .bf16;
     if (std.mem.eql(u8, name, "long double")) return .f80;
@@ -303,30 +302,6 @@ pub fn floatTypeKind(byte_size: u32, name: []const u8) ?TypeKind {
         12 => .f96,
         16 => .f128,
         else => null,
-    };
-}
-
-pub fn typeKindName(kind: TypeKind) []const u8 {
-    return switch (kind) {
-        .void => "Void",
-        .s8 => "S8",
-        .s16 => "S16",
-        .s32 => "S32",
-        .s64 => "S64",
-        .s128 => "S128",
-        .s256 => "S256",
-        .s512 => "S512",
-        .bf16 => "BF16",
-        .f16 => "F16",
-        .f32 => "F32",
-        .f48 => "F48",
-        .f64 => "F64",
-        .f80 => "F80",
-        .f96 => "F96",
-        .f128 => "F128",
-        .ptr => "Ptr",
-        .function => "Function",
-        .alias => "Alias",
     };
 }
 

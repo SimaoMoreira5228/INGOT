@@ -9,22 +9,47 @@ const rdi_format = @import("../../../../src/emit/rdi/format.zig");
 
 const debug_source =
     \\file @0 "src/foo.c"
+    \\debug_type 1 base "long" 8 signed
+    \\debug_type 2 pointer 0
     \\func @work(%a: i64, %b: i64) -> i64 {
+    \\debug_function 1 loc 0:9:6 prototyped
+    \\debug_scope 1 in 0 loc 0:13:3
+    \\debug_variable "a" 1 loc 0:9:16 parameter 1 %pa
+    \\debug_variable "b" 1 loc 0:9:24 parameter 2 %pb
+    \\debug_variable "slot" 1 loc 0:10:8 %slot
+    \\debug_variable "sum" 1 loc 0:13:10 in 1 %sum
     \\entry:
+    \\  %pa = alloca.i64, align 8, loc 0:10:3
+    \\  %pb = alloca.i64, align 8, loc 0:10:3
     \\  %slot = alloca.i64, align 8, loc 0:10:3
+    \\  %sum = alloca.i64, align 8, loc 0:10:3
+    \\  store.i64 %pa, %a, align 8, loc 0:10:3
+    \\  store.i64 %pb, %b, align 8, loc 0:10:3
     \\  store.i64 %slot, %a, align 8, loc 0:11:3
     \\  %v = load.i64 %slot, align 8, loc 0:12:3
-    \\  %s = add.i64 %v, %b, loc 0:13:5
+    \\  %s = add.i64 %v, %b, loc 0:13:5 scope 1
+    \\  store.i64 %sum, %s, align 8, loc 0:13:10 scope 1
     \\  ret %s, loc 0:14:3
     \\}
     \\func @leaf(%x: i64) -> i64 {
+    \\debug_function 1 loc 0:19:6 prototyped
+    \\debug_variable "x" 1 loc 0:19:16 parameter 1 %px
+    \\debug_variable "one" 1 loc 0:20:8 %slot
     \\entry:
+    \\  %px = alloca.i64, align 8, loc 0:20:3
+    \\  %slot = alloca.i64, align 8, loc 0:20:3
+    \\  store.i64 %px, %x, align 8, loc 0:20:3
     \\  %one = const.i64 1, loc 0:20:3
+    \\  store.i64 %slot, %one, align 8, loc 0:20:8
     \\  %r = add.i64 %x, %one, loc 0:21:3
     \\  ret %r, loc 0:22:3
     \\}
     \\func @caller(%x: ptr) -> ptr {
+    \\debug_function 2 loc 0:29:7 prototyped
+    \\debug_variable "x" 2 loc 0:29:20 parameter 1 %px
     \\entry:
+    \\  %px = alloca.ptr, align 8, loc 0:30:3
+    \\  store.ptr %px, %x, align 8, loc 0:30:3
     \\  ret %x, loc 0:30:3
     \\}
     \\
@@ -320,7 +345,7 @@ test "x86-64 RDI top level, strings, sections, paths, sources and unit" {
         try std.testing.expect(!seen.contains(value));
         try seen.put(value, {});
     }
-    for ([_][]const u8{ "INGOT 0.1.0", "src/foo.c", "Void", "S64", "work", "leaf", "caller" }) |needle| {
+    for ([_][]const u8{ "INGOT 0.1.0", "src/foo.c", "Void", "long", "work", "leaf", "caller" }) |needle| {
         try std.testing.expect(findStringIndex(bytes, needle) != null);
     }
 
@@ -471,44 +496,33 @@ test "x86-64 RDI types, procedures, scopes, locals and name maps match debug met
     const void_type = typeAt(bytes, 1);
     try std.testing.expectEqual(@as(u16, @backingInt(rdi_format.TypeKind.void)), void_type.kind);
     try std.testing.expectEqualStrings("Void", stringAt(bytes, void_type.field0));
-    for (compiled.debug.types, 0..) |debug_type, index| {
-        const type_node = typeAt(bytes, index + 2);
-        try std.testing.expectEqual(debug_type.byte_size, type_node.byte_size);
-        switch (debug_type.kind) {
-            .signed_int => {
-                const expected: u16 = switch (debug_type.byte_size) {
-                    1 => @backingInt(rdi_format.TypeKind.s8),
-                    2 => @backingInt(rdi_format.TypeKind.s16),
-                    4 => @backingInt(rdi_format.TypeKind.s32),
-                    8 => @backingInt(rdi_format.TypeKind.s64),
-                    16 => @backingInt(rdi_format.TypeKind.s128),
-                    else => unreachable,
-                };
-                try std.testing.expectEqual(expected, type_node.kind);
-            },
-            .float => {
-                const expected: u16 = switch (debug_type.byte_size) {
-                    4 => @backingInt(rdi_format.TypeKind.f32),
-                    8 => @backingInt(rdi_format.TypeKind.f64),
-                    else => unreachable,
-                };
-                try std.testing.expectEqual(expected, type_node.kind);
-            },
-            .pointer => {
-                try std.testing.expectEqual(@as(u16, @backingInt(rdi_format.TypeKind.ptr)), type_node.kind);
-                try std.testing.expectEqual(@as(u32, 1), type_node.field0);
-            },
-        }
-    }
+    try std.testing.expectEqual(@as(usize, 2), compiled.debug.types.len);
+    const long_type = typeAt(bytes, 2);
+    try std.testing.expectEqual(@as(u16, @backingInt(rdi_format.TypeKind.s64)), long_type.kind);
+    try std.testing.expectEqual(@as(u32, 8), long_type.byte_size);
+    try std.testing.expectEqualStrings("long", stringAt(bytes, long_type.field0));
+    const pointer_type = typeAt(bytes, 3);
+    try std.testing.expectEqual(@as(u16, @backingInt(rdi_format.TypeKind.ptr)), pointer_type.kind);
+    try std.testing.expectEqual(@as(u32, 8), pointer_type.byte_size);
+    try std.testing.expectEqual(@as(u32, 1), pointer_type.field0);
+
+    const signatures = [_]struct {
+        result: u32,
+        params: []const u32,
+    }{
+        .{ .result = 2, .params = &.{ 2, 2 } },
+        .{ .result = 2, .params = &.{2} },
+        .{ .result = 3, .params = &.{3} },
+    };
     const runs = sectionSlice(bytes, .index_runs);
-    for (compiled.debug.functions, 0..) |func, func_index| {
+    for (signatures, 0..) |signature, func_index| {
         const type_node = typeAt(bytes, 2 + compiled.debug.types.len + func_index);
         try std.testing.expectEqual(@as(u16, @backingInt(rdi_format.TypeKind.function)), type_node.kind);
         try std.testing.expectEqual(@as(u32, 8), type_node.byte_size);
-        try std.testing.expectEqual(@as(u32, @intCast(func.params.len)), type_node.field1);
-        for (func.params, 0..) |param, param_index| {
+        try std.testing.expectEqual(signature.result, type_node.field0);
+        try std.testing.expectEqual(@as(u32, @intCast(signature.params.len)), type_node.field1);
+        for (signature.params, 0..) |expected, param_index| {
             const run_index = @as(usize, type_node.field2) + param_index;
-            const expected = if (param.type_index) |index| index + 2 else 1;
             try std.testing.expectEqual(expected, readU32(runs, run_index * 4));
         }
     }
@@ -546,27 +560,19 @@ test "x86-64 RDI types, procedures, scopes, locals and name maps match debug met
         const local_count = readU32(scopes, scope_base + 28);
         try std.testing.expectEqual(@as(u32, @intCast(local_cursor)), local_first);
         local_cursor += @as(usize, local_count);
-        var local_index: usize = 0;
-        for (func.params) |param| {
-            const name = param.name orelse continue;
+        try std.testing.expectEqual(@as(u32, @intCast(func.variables.len)), local_count);
+        for (func.variables, 0..) |variable, local_index| {
             const symbol = symbolAt(bytes, .local_variables, @as(usize, local_first) + local_index);
-            try std.testing.expectEqualStrings(name, symbol.name);
-            try std.testing.expectEqual(rdi_format.symbol_flag_is_param, symbol.symbol_flags);
+            const flags: u8 = if (variable.parameter != 0) rdi_format.symbol_flag_is_param else 0;
+            try std.testing.expectEqualStrings(variable.name, symbol.name);
+            try std.testing.expectEqual(flags, symbol.symbol_flags);
             try std.testing.expectEqual(@as(u8, @backingInt(rdi_format.ContainerKind.scope)), symbol.container_flags);
             try std.testing.expectEqual(@as(u32, @intCast(func_index + 1)), symbol.container_idx);
             try std.testing.expectEqual(@as(u32, 0), symbol.root_scope_idx);
-            local_index += 1;
+            try std.testing.expectEqual(variable.type + 1, symbol.type_idx);
         }
-        for (func.locals) |local| {
-            const symbol = symbolAt(bytes, .local_variables, @as(usize, local_first) + local_index);
-            try std.testing.expectEqualStrings(local.name, symbol.name);
-            try std.testing.expectEqual(@as(u8, 0), symbol.symbol_flags);
-            try std.testing.expectEqual(@as(u8, @backingInt(rdi_format.ContainerKind.scope)), symbol.container_flags);
-            try std.testing.expectEqual(@as(u32, @intCast(func_index + 1)), symbol.container_idx);
-            local_index += 1;
-        }
-        try std.testing.expectEqual(@as(u32, @intCast(local_index)), local_count);
     }
+    try std.testing.expectEqual(@as(usize, 8), local_cursor);
     try std.testing.expectEqual(@as(usize, local_cursor), locals.len / rdi_format.sizes.symbol);
 
     const scope_vmap = sectionSlice(bytes, .scope_vmap);
@@ -581,7 +587,8 @@ test "x86-64 RDI types, procedures, scopes, locals and name maps match debug met
     try std.testing.expectEqual(@as(?u32, 1), nameMapLookup(bytes, .normal_source_paths, "src/foo.c"));
     try std.testing.expectEqual(@as(?u32, 1), nameMapLookup(bytes, .units, "src/foo.c"));
     try std.testing.expect(nameMapLookup(bytes, .types, "Void") != null);
-    try std.testing.expect(nameMapLookup(bytes, .types, "S64") != null);
+    try std.testing.expectEqual(@as(?u32, 2), nameMapLookup(bytes, .types, "long"));
+    try std.testing.expect(nameMapLookup(bytes, .types, "S64") == null);
     try std.testing.expect(nameMapLookup(bytes, .types, "Ptr") == null);
 }
 

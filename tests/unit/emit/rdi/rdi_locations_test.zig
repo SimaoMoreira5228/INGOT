@@ -8,40 +8,40 @@ const rdi_format = @import("../../../../src/emit/rdi/format.zig");
 
 const pressure_source =
     \\file @0 "src/pressure.c"
-    \\func @pressure(%pa: i64, %pb: i64) -> i64 {
+    \\debug_type 1 base "long" 8 signed
+    \\global @calls: i64 = 0
+    \\func @pressure(%xa: i64, %xb: i64) -> i64 {
+    \\debug_function 1 loc 0:10:6 prototyped
+    \\debug_variable "pa" 1 loc 0:10:20 parameter 1 %a
+    \\debug_variable "pb" 1 loc 0:10:28 parameter 2 %b
+    \\debug_variable "big" 1 loc 0:11:8 %big
+    \\debug_variable "wide" 1 loc 0:11:20 %wide
+    \\debug_variable "near" 1 loc 0:11:30 %near
+    \\debug_variable "gone" 1 loc 0:11:40
+    \\debug_variable "calls" 1 loc 0:11:50 @calls
     \\entry:
-    \\  %pv0 = add.i64 %pa, %pb, loc 0:12:3
-    \\  %pv1 = add.i64 %pv0, %pa, loc 0:13:3
-    \\  %pv2 = add.i64 %pv1, %pb, loc 0:14:3
-    \\  %pv3 = add.i64 %pv2, %pa, loc 0:15:3
-    \\  %pv4 = add.i64 %pv3, %pb, loc 0:16:3
-    \\  %pv5 = add.i64 %pv4, %pa, loc 0:17:3
-    \\  %pv6 = add.i64 %pv5, %pb, loc 0:18:3
-    \\  %pv7 = add.i64 %pv6, %pa, loc 0:19:3
-    \\  %pv8 = add.i64 %pv7, %pb, loc 0:20:3
-    \\  %pv9 = add.i64 %pv8, %pa, loc 0:21:3
-    \\  %pv10 = add.i64 %pv9, %pb, loc 0:22:3
-    \\  %pv11 = add.i64 %pv10, %pa, loc 0:23:3
-    \\  %pv12 = add.i64 %pv11, %pb, loc 0:24:3
-    \\  %pcall = call.i64 @helper(%pv0), loc 0:25:3
-    \\  %ps0 = add.i64 %pv0, %pcall, loc 0:26:3
-    \\  %ps1 = add.i64 %ps0, %pv1, loc 0:27:3
-    \\  %ps2 = add.i64 %ps1, %pv2, loc 0:28:3
-    \\  %ps3 = add.i64 %ps2, %pv3, loc 0:29:3
-    \\  %ps4 = add.i64 %ps3, %pv4, loc 0:30:3
-    \\  %ps5 = add.i64 %ps4, %pv5, loc 0:31:3
-    \\  %ps6 = add.i64 %ps5, %pv6, loc 0:32:3
-    \\  %ps7 = add.i64 %ps6, %pv7, loc 0:33:3
-    \\  %ps8 = add.i64 %ps7, %pv8, loc 0:34:3
-    \\  %ps9 = add.i64 %ps8, %pv9, loc 0:35:3
-    \\  %ps10 = add.i64 %ps9, %pv10, loc 0:36:3
-    \\  %ps11 = add.i64 %ps10, %pv11, loc 0:37:3
-    \\  %ps12 = add.i64 %ps11, %pv12, loc 0:38:3
-    \\  ret %ps12, loc 0:39:3
+    \\  %a = alloca.i64, align 8
+    \\  %b = alloca.i64, align 8
+    \\  %big = alloca.i64 40, align 8
+    \\  %wide = alloca.i64, align 64
+    \\  %near = alloca.i64, align 8
+    \\  store.i64 %a, %xa, loc 0:12:3
+    \\  store.i64 %b, %xb, loc 0:12:3
+    \\  store.i64 %big, %xa, loc 0:13:3
+    \\  store.i64 %wide, %xb, loc 0:14:3
+    \\  %sum = add.i64 %xa, %xb, loc 0:15:3
+    \\  %call = call.i64 @helper(%sum), loc 0:16:3
+    \\  %total = add.i64 %call, %sum, loc 0:17:3
+    \\  store.i64 %near, %total, loc 0:18:3
+    \\  ret %total, loc 0:19:3
     \\}
-    \\func @helper(%hx: i64) -> i64 {
+    \\func @helper(%xh: i64) -> i64 {
+    \\debug_function 1 loc 0:41:6 prototyped
+    \\debug_variable "hx" 1 loc 0:41:18 parameter 1 %h
     \\entry:
-    \\  %hr = add.i64 %hx, %hx, loc 0:42:3
+    \\  %h = alloca.i64, align 8
+    \\  store.i64 %h, %xh, loc 0:42:3
+    \\  %hr = add.i64 %xh, %xh, loc 0:42:3
     \\  ret %hr, loc 0:43:3
     \\}
     \\
@@ -168,7 +168,24 @@ fn decodeSignedOffset(bytes: []const u8, start: usize) !i64 {
     return error.UnexpectedOp;
 }
 
-test "x86-64 RDI local locations encode registers and frame offsets" {
+// NOTE: the CFA plus a signed offset, or zero for a variable without a location.
+fn expectFrameLocation(bytes: []const u8, symbol: SymbolView, offset: i64) !void {
+    const bytecode = sectionSlice(bytes, .locations_bytecode_data);
+    const kind = symbol.location >> 56;
+    try std.testing.expectEqual(@as(u64, @backingInt(rdi_format.LocationKind.addr_bytecode_stream)), kind);
+    const start: usize = @intCast(symbol.location & rdi_format.location_off_mask);
+    try std.testing.expect(start < bytecode.len);
+    try std.testing.expectEqual(@as(u8, @backingInt(rdi_format.EvalOp.push_cfa)), bytecode[start]);
+    try std.testing.expectEqual(offset, try decodeSignedOffset(bytecode, start + 1));
+
+    const add = start + 1 + signedConstBytes(bytecode[start + 1]);
+    try std.testing.expectEqual(@as(u8, @backingInt(rdi_format.EvalOp.add)), bytecode[add]);
+    try std.testing.expectEqual(@as(u8, @backingInt(rdi_format.EvalTypeGroup.signed)), bytecode[add + 1]);
+    try std.testing.expectEqual(@as(u8, 0), bytecode[add + 2]);
+    try std.testing.expectEqual(@as(u8, @backingInt(rdi_format.EvalOp.stop)), bytecode[add + 3]);
+}
+
+test "x86-64 RDI local locations encode frame offsets" {
     const alloc = std.testing.allocator;
     var ctx = try ir.Context.init(alloc);
     defer ctx.deinit();
@@ -180,73 +197,43 @@ test "x86-64 RDI local locations encode registers and frame offsets" {
     defer alloc.free(bytes);
 
     const scopes = sectionSlice(bytes, .scopes);
-    const bytecode = sectionSlice(bytes, .locations_bytecode_data);
-    const locals = sectionSlice(bytes, .local_variables);
-    var saw_reg = false;
-    var saw_frame = false;
+    var short_offsets: usize = 0;
+    var long_offsets: usize = 0;
+    var without_location: usize = 0;
     for (compiled.debug.functions, 0..) |func, func_index| {
         const scope_base = (func_index + 1) * rdi_format.sizes.scope;
         const local_first = readU32(scopes, scope_base + 24);
-        var local_index: usize = 0;
-        for (func.params) |param| {
-            const name = param.name orelse continue;
+        try std.testing.expectEqual(@as(u32, @intCast(func.variables.len)), readU32(scopes, scope_base + 28));
+        for (func.variables, 0..) |variable, local_index| {
             const symbol = symbolAt(bytes, .local_variables, @as(usize, local_first) + local_index);
-            try std.testing.expectEqualStrings(name, symbol.name);
-            try std.testing.expectEqual(@as(u32, if (param.type_index) |index| index + 2 else 0), symbol.type_idx);
-            switch (param.location) {
-                .none => try std.testing.expectEqual(@as(u64, 0), symbol.location),
-                .reg => |reg| {
-                    const expected = rdi_format.x64RegCodeFromDwarf(reg) orelse 0;
-                    const expected_location = if (expected == 0) 0 else rdi_format.locationValReg(expected);
-                    try std.testing.expectEqual(expected_location, symbol.location);
-                    saw_reg = true;
-                },
+            try std.testing.expectEqualStrings(variable.name, symbol.name);
+            try std.testing.expectEqual(@as(u32, 2), symbol.type_idx);
+            switch (variable.location) {
                 .frame_offset => |offset| {
-                    const kind = symbol.location >> 56;
-                    try std.testing.expectEqual(@as(u64, @backingInt(rdi_format.LocationKind.addr_bytecode_stream)), kind);
-                    const byte_offset: usize = @intCast(symbol.location & rdi_format.location_off_mask);
-                    try std.testing.expect(byte_offset < bytecode.len);
-                    try std.testing.expectEqual(@as(u8, @backingInt(rdi_format.EvalOp.push_cfa)), bytecode[byte_offset]);
-                    const decoded = try decodeSignedOffset(bytecode, byte_offset + 1);
-                    try std.testing.expectEqual(offset, decoded);
-                    const add_index = byte_offset + 1 + signedConstBytes(bytecode[byte_offset + 1]);
-                    try std.testing.expectEqual(@as(u8, @backingInt(rdi_format.EvalOp.add)), bytecode[add_index]);
-                    try std.testing.expectEqual(@as(u8, @backingInt(rdi_format.EvalTypeGroup.signed)), bytecode[add_index + 1]);
-                    try std.testing.expectEqual(@as(u8, 0), bytecode[add_index + 2]);
-                    try std.testing.expectEqual(@as(u8, @backingInt(rdi_format.EvalOp.stop)), bytecode[add_index + 3]);
-                    saw_frame = true;
+                    try expectFrameLocation(bytes, symbol, offset);
+                    if (offset >= -0x80) {
+                        short_offsets += 1;
+                        continue;
+                    }
+                    long_offsets += 1;
+                },
+                // NOTE: RDI describes neither a realigned address nor static storage yet.
+                .none, .realigned, .symbol => {
+                    try std.testing.expectEqual(@as(u64, 0), symbol.location);
+                    without_location += 1;
                 },
             }
-            local_index += 1;
-        }
-        for (func.locals) |local| {
-            const symbol = symbolAt(bytes, .local_variables, @as(usize, local_first) + local_index);
-            try std.testing.expectEqualStrings(local.name, symbol.name);
-            switch (local.location) {
-                .none => try std.testing.expectEqual(@as(u64, 0), symbol.location),
-                .reg => |reg| {
-                    const expected = rdi_format.x64RegCodeFromDwarf(reg) orelse 0;
-                    const expected_location = if (expected == 0) 0 else rdi_format.locationValReg(expected);
-                    try std.testing.expectEqual(expected_location, symbol.location);
-                    saw_reg = true;
-                },
-                .frame_offset => |offset| {
-                    const kind = symbol.location >> 56;
-                    try std.testing.expectEqual(@as(u64, @backingInt(rdi_format.LocationKind.addr_bytecode_stream)), kind);
-                    const byte_offset: usize = @intCast(symbol.location & rdi_format.location_off_mask);
-                    try std.testing.expect(byte_offset < bytecode.len);
-                    try std.testing.expectEqual(@as(u8, @backingInt(rdi_format.EvalOp.push_cfa)), bytecode[byte_offset]);
-                    const decoded = try decodeSignedOffset(bytecode, byte_offset + 1);
-                    try std.testing.expectEqual(offset, decoded);
-                    saw_frame = true;
-                },
-            }
-            local_index += 1;
         }
     }
-    try std.testing.expect(saw_reg);
-    try std.testing.expect(saw_frame);
-    try std.testing.expect(locals.len > rdi_format.sizes.symbol);
+    try std.testing.expect(short_offsets > 0);
+    try std.testing.expect(long_offsets > 0);
+    try std.testing.expectEqual(@as(usize, 3), without_location);
+
+    const pressure = compiled.debug.functions[0];
+    try std.testing.expect(pressure.variables[0].location == .frame_offset);
+    try std.testing.expect(pressure.variables[3].location == .realigned);
+    try std.testing.expect(pressure.variables[5].location == .none);
+    try std.testing.expect(pressure.variables[6].location == .symbol);
 }
 
 test "RDI dump parses with radbin when available" {
@@ -277,5 +264,5 @@ test "RDI dump parses with radbin when available" {
     try std.testing.expect(std.mem.indexOf(u8, dump, "kind: AddrBytecodeStream") != null);
     try std.testing.expect(std.mem.indexOf(u8, dump, "RDI_EvalOp_PushCfa") != null);
     try std.testing.expect(std.mem.indexOf(u8, dump, "RDI_EvalOp_Add(S)") != null);
-    try std.testing.expect(std.mem.indexOf(u8, dump, "kind: ValReg") != null);
+    try std.testing.expect(std.mem.indexOf(u8, dump, "kind: ValReg") == null);
 }

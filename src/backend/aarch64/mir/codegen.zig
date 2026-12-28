@@ -635,6 +635,11 @@ pub fn compileFunction(
         _ = try mir_isel.requireInst(.BTI);
         try encode.encode_BTI(enc);
     }
+    if (func.debug) |described| {
+        var declared = described.loc;
+        declared.prologue = true;
+        try self.recorder.record(enc.len(), declared);
+    }
     if (hardening.pac) {
         _ = try mir_isel.requireInst(.PACIASP);
         try encode.encode_PACIASP(enc);
@@ -681,10 +686,8 @@ pub fn compileFunction(
                 arena,
                 func,
                 mir_func,
-                &alloc,
                 &frame,
                 @intCast(unwind.cfa_offset),
-                mir_config,
             ),
         };
     };

@@ -713,6 +713,11 @@ pub fn compileFunction(
             try self.labels.append(arena, ct.no_label);
         }
 
+        if (func.debug) |described| {
+            var declared = described.loc;
+            declared.prologue = true;
+            try self.recorder.record(enc.len(), declared);
+        }
         if (plan.frameless or plan.prologue_block != null) {
             try spillParams(&self);
         } else {
@@ -760,10 +765,8 @@ pub fn compileFunction(
                 arena,
                 func,
                 mir_func,
-                &alloc,
                 &frame,
                 @intCast(unwind.cfa_offset),
-                mir_config,
             ),
         };
     };

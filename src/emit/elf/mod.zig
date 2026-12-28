@@ -653,6 +653,7 @@ pub fn emitElf64ForArchDebugStackmaps(
             .abbrev = debug_abbrev_symbol,
             .str = debug_str_symbol,
             .line = debug_line_symbol,
+            .defined = &defined,
         });
     }
 
