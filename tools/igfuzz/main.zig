@@ -14,6 +14,7 @@ const Options = struct {
     verbose: bool = false,
     keep: bool = false,
     target: ?cross.Target = null,
+    features: ?[]const u8 = null,
 };
 
 const CommandResult = struct {
@@ -39,6 +40,7 @@ const RunContext = struct {
     opt_level: u8 = 0,
     defined_mismatch: bool = false,
     cross_target: ?cross.Cross = null,
+    features: ?[]const u8 = null,
 };
 
 // NOTE: a reduction that reads uninitialized memory makes the interpreter result poison.
@@ -55,7 +57,7 @@ pub fn main(init: std.process.Init) !void {
 
 fn usage() void {
     std.debug.print(
-        \\usage: igfuzz --ingot <path> [--iterations N] [--seed S] [--opt O0..O3] [--verbose] [--keep] [--target aarch64|riscv64]
+        \\usage: igfuzz --ingot <path> [--iterations N] [--seed S] [--opt O0..O3] [--verbose] [--keep] [--target aarch64|riscv64] [--features=avx2]
         \\
     , .{});
 }
@@ -98,6 +100,8 @@ fn parseOptions(args: []const []const u8) !Options {
             index += 1;
             if (index >= args.len) return error.MissingOptLevel;
             options.opt = parseOptLevel(args[index]) orelse return error.InvalidOptLevel;
+        } else if (std.mem.startsWith(u8, arg, "--features=")) {
+            options.features = arg;
         } else if (std.mem.eql(u8, arg, "--verbose")) {
             options.verbose = true;
         } else if (std.mem.eql(u8, arg, "--keep")) {
@@ -110,6 +114,7 @@ fn parseOptions(args: []const []const u8) !Options {
         }
     }
     if (!have_ingot or options.ingot.len == 0) return error.MissingIngotPath;
+    if (options.features != null and options.target != null) return error.UnsupportedTargetFeature;
     return options;
 }
 
@@ -144,19 +149,26 @@ fn runDiffCommand(ctx: *RunContext, level: u8) !CommandResult {
     }
     var opt_buffer: [8]u8 = undefined;
     const opt_flag = try std.fmt.bufPrint(&opt_buffer, "-O{d}", .{level});
+    var compile_argv: std.ArrayList([]const u8) = .empty;
+    defer compile_argv.deinit(ctx.gpa);
+    try compile_argv.appendSlice(ctx.gpa, &.{ ctx.ingot, "compile", "-g", opt_flag, ctx.case_path, "-o", ctx.object_path });
+    var diff_argv: std.ArrayList([]const u8) = .empty;
+    defer diff_argv.deinit(ctx.gpa);
+    try diff_argv.appendSlice(ctx.gpa, &.{ ctx.ingot, "diff", opt_flag, ctx.case_path });
+    if (ctx.features) |flag| {
+        try compile_argv.append(ctx.gpa, flag);
+        try diff_argv.append(ctx.gpa, flag);
+    }
+
     // NOTE: `diff` compiles without debug info, which takes other paths through the optimizer.
-    const compiled = try std.process.run(ctx.gpa, ctx.io, .{
-        .argv = &.{ ctx.ingot, "compile", "-g", opt_flag, ctx.case_path, "-o", ctx.object_path },
-    });
+    const compiled = try std.process.run(ctx.gpa, ctx.io, .{ .argv = compile_argv.items });
     if (!compiled.term.success()) {
         return .{ .success = false, .stdout = compiled.stdout, .stderr = compiled.stderr, .compile_failed = true };
     }
     ctx.gpa.free(compiled.stdout);
     ctx.gpa.free(compiled.stderr);
 
-    const result = try std.process.run(ctx.gpa, ctx.io, .{
-        .argv = &.{ ctx.ingot, "diff", opt_flag, ctx.case_path },
-    });
+    const result = try std.process.run(ctx.gpa, ctx.io, .{ .argv = diff_argv.items });
     return .{
         .success = result.term.success(),
         .stdout = result.stdout,
@@ -253,6 +265,7 @@ fn run(init: std.process.Init) !void {
         .temp_dir = temp_dir,
         .case_path = case_path,
         .object_path = try std.fs.path.join(arena, &.{ root_path, "case.o" }),
+        .features = options.features,
     };
 
     if (options.target) |target| {

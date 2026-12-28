@@ -120,6 +120,11 @@ enum {
     IG_FLAG_VOLATILE = 1u << 10
 };
 
+/* NOTE: a feature the target lacks fails the compilation. The JIT also needs the host to have it. */
+enum {
+    IG_FEATURE_AVX2 = 1u << 0
+};
+
 typedef struct ig_options {
     int32_t opt_level;
     int32_t debug_info;
@@ -127,6 +132,7 @@ typedef struct ig_options {
     int32_t clear_call_clobbered;
     int32_t pic;
     int32_t keep_frame_pointer;
+    uint32_t features;
 } ig_options;
 
 IG_API const char *ig_status_string(ig_status status);

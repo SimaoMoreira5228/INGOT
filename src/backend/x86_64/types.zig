@@ -21,6 +21,7 @@ pub const CompiledModule = object_types.CompiledModule;
 pub const Error = error{
     SecretLeak,
     LongDoubleUnsupported,
+    UnsupportedTargetFeature,
     Unsupported,
     OutputTooLarge,
     MissingSlot,

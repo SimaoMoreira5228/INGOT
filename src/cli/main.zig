@@ -100,6 +100,7 @@ fn printUsage(io: Io) !void {
         \\    rdi output requires an x86_64 target
         \\    --pic builds ELF objects for shared libraries
         \\    hardening defaults: --no-hardening, --no-cet, --no-bti, --no-pac, --no-stack-protector, --no-stack-clash; enable: --init-locals=zero, --clear-call-clobbered
+        \\    target features, x86_64 only: --features=avx2 (also taken by run and diff)
         \\    plans: --plan=fixed|baseline|balanced|speed|size|interactive, --max-work-credits=N, --max-resident-bytes=N
         \\  check-ct <file.ig|.igb>
         \\  encode <file.ig> -o <out.igb>
@@ -370,6 +371,7 @@ fn cmdCompile(init: std.process.Init, args: []const []const u8) !void {
     var debug_info = false;
     var pic = false;
     var hardening: object.HardeningOptions = .{};
+    var features: object.TargetFeatures = .{};
     var cache_directory: ?[]const u8 = null;
     const default_limits = ingot.opt.budget.Limits{};
     var plan_contract: ?ingot.opt.budget.Contract = null;
@@ -446,7 +448,7 @@ fn cmdCompile(init: std.process.Init, args: []const []const u8) !void {
             max_work_credits = std.fmt.parseInt(u64, arg["--max-work-credits=".len..], 10) catch return error.InvalidValue;
         } else if (std.mem.startsWith(u8, arg, "--max-resident-bytes=")) {
             max_resident_bytes = std.fmt.parseInt(u64, arg["--max-resident-bytes=".len..], 10) catch return error.InvalidValue;
-        } else if (hardening.applyFlag(arg)) {} else if (parseOptFlag(arg)) |level| {
+        } else if (hardening.applyFlag(arg) or features.applyFlag(arg)) {} else if (parseOptFlag(arg)) |level| {
             opt_level = level;
         } else if (std.mem.startsWith(u8, arg, "-")) {
             return error.UnknownOption;
@@ -493,6 +495,7 @@ fn cmdCompile(init: std.process.Init, args: []const []const u8) !void {
         .debug_info = need_debug,
         .pic = pic,
         .hardening = hardening,
+        .features = features,
     };
     const bytes = if (plan_contract) |contract| blk: {
         var active_budget = ingot.opt.budget.Budget.init(contract, .{
@@ -527,7 +530,7 @@ fn cmdInterp(init: std.process.Init, args: []const []const u8, allow_jit: bool) 
     var input: ?[]const u8 = null;
     var func_name: []const u8 = "main";
     var use_jit = allow_jit;
-    var opt_level: u8 = 0;
+    var options = object.CompileOptions{};
     var i: usize = 0;
     while (i < split.opts.len) : (i += 1) {
         const arg = split.opts[i];
@@ -542,8 +545,8 @@ fn cmdInterp(init: std.process.Init, args: []const []const u8, allow_jit: bool) 
             use_jit = false;
         } else if (parseOptFlag(arg)) |level| {
             if (!allow_jit) return error.UnknownOption;
-            opt_level = level;
-        } else if (std.mem.startsWith(u8, arg, "-")) {
+            options.opt_level = level;
+        } else if (allow_jit and options.features.applyFlag(arg)) {} else if (std.mem.startsWith(u8, arg, "-")) {
             return error.UnknownOption;
         } else if (input == null) {
             input = arg;
@@ -561,7 +564,7 @@ fn cmdInterp(init: std.process.Init, args: []const []const u8, allow_jit: bool) 
     defer freeResults(init.gpa, parsed_args);
 
     var result = if (use_jit)
-        try runJit(init.gpa, module, func, parsed_args, opt_level)
+        try runJit(init.gpa, module, func, parsed_args, options)
     else
         try interp.evalFunction(init.gpa, func, parsed_args);
     defer result.deinit(init.gpa);
@@ -572,7 +575,7 @@ fn cmdDiff(init: std.process.Init, args: []const []const u8) !void {
     const split = splitRuntimeArgs(args);
     var input: ?[]const u8 = null;
     var func_name: []const u8 = "main";
-    var opt_level: u8 = 0;
+    var options = object.CompileOptions{};
     var i: usize = 0;
     while (i < split.opts.len) : (i += 1) {
         const arg = split.opts[i];
@@ -581,8 +584,8 @@ fn cmdDiff(init: std.process.Init, args: []const []const u8) !void {
             if (i >= split.opts.len) return error.MissingFunction;
             func_name = split.opts[i];
         } else if (parseOptFlag(arg)) |level| {
-            opt_level = level;
-        } else if (std.mem.startsWith(u8, arg, "-")) {
+            options.opt_level = level;
+        } else if (options.features.applyFlag(arg)) {} else if (std.mem.startsWith(u8, arg, "-")) {
             return error.UnknownOption;
         } else if (input == null) {
             input = arg;
@@ -601,7 +604,7 @@ fn cmdDiff(init: std.process.Init, args: []const []const u8) !void {
 
     var interpreted = try interp.evalFunction(init.gpa, func, parsed_args);
     defer interpreted.deinit(init.gpa);
-    var compiled = try runJit(init.gpa, module, func, parsed_args, opt_level);
+    var compiled = try runJit(init.gpa, module, func, parsed_args, options);
     defer compiled.deinit(init.gpa);
     const same = interpreted.poison == compiled.poison and
         interpreted.bits == compiled.bits and
@@ -679,7 +682,7 @@ fn runJit(
     module: *ir.Module,
     func: *ir.Function,
     args: []const interp.Result,
-    opt_level: u8,
+    options: CompileOptions,
 ) !interp.Result {
     for (func.params.items, args) |param, arg| {
         if (!param.ty.eql(arg.ty)) return error.ArgumentTypeMismatch;
@@ -692,7 +695,7 @@ fn runJit(
 
     var jit = jit_mod.Jit.init(gpa);
     defer jit.deinit();
-    try jit.addModule(module, .{ .opt_level = opt_level });
+    try jit.addModule(module, options);
     const addr = jit.lookup(func.name) orelse return error.FunctionNotFound;
 
     const all_int = blk: {

@@ -260,6 +260,7 @@ pub fn environmentDigest(
     hashBool(&hasher, options.hardening.clear_call_clobbered);
     hashBool(&hasher, options.hardening.keep_frame_pointer);
     hashString(&hasher, @tagName(options.hardening.runtime));
+    hashU32(&hasher, options.features.bits());
     var digest: Digest = undefined;
     hasher.final(&digest);
     return digest;

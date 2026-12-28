@@ -69,6 +69,7 @@ pub fn compileModuleWithFunctionOptions(
     options: CompileOptions,
     function_options: FunctionCompileOptions,
 ) Error!CompiledModule {
+    if (!options.features.availableOn(.x86_64)) return error.UnsupportedTargetFeature;
     const fragment_cache = function_options.fragments;
     try verifier.verifyModule(gpa, module);
     try constant_time.enforce(gpa, module);

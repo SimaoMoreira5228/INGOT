@@ -4,6 +4,7 @@ const ir = @import("../ir/mod.zig");
 const codegen = @import("../backend/x86_64/mod.zig");
 const debug_info = @import("../emit/dwarf/debug_info.zig");
 const lazy = @import("../ir/lazy.zig");
+const host_cpu = @import("host_cpu.zig");
 
 pub const CompileOptions = codegen.CompileOptions;
 
@@ -54,6 +55,7 @@ pub const Jit = struct {
     }
 
     pub fn addModule(self: *Jit, module: *ir.Module, options: CompileOptions) !void {
+        if (options.features.avx2 and !host_cpu.hasAvx2()) return error.UnsupportedTargetFeature;
         if (is_posix) {
             return self.addModulePosix(module, options);
         } else {

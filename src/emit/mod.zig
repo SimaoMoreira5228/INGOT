@@ -30,6 +30,7 @@ pub const FunctionCompileOptions = struct {
 pub const Arch = object_types.Arch;
 pub const ObjectFormat = object_types.ObjectFormat;
 pub const HardeningOptions = object_types.HardeningOptions;
+pub const TargetFeatures = object_types.TargetFeatures;
 pub const CompileOptions = object_types.CompileOptions;
 pub const CompiledModule = object_types.CompiledModule;
 pub const FunctionInfo = object_types.FunctionInfo;
@@ -75,6 +76,7 @@ pub fn compileModuleForArchWithFunctionOptions(
     arch: Arch,
     function_options: FunctionCompileOptions,
 ) !CompiledModule {
+    if (!options.features.availableOn(arch)) return error.UnsupportedTargetFeature;
     try lazy.materializeNeeded(gpa, module);
     if (function_options.budget != null and arch != .x86_64) return error.Unsupported;
     return switch (arch) {

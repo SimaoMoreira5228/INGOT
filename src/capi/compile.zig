@@ -54,13 +54,14 @@ pub fn mapOptions(options: ?*const Options) object.CompileOptions {
             .clear_call_clobbered = opts.clear_call_clobbered != 0,
             .keep_frame_pointer = opts.keep_frame_pointer != 0,
         },
+        .features = @bitCast(opts.features),
     };
 }
 
 fn statusFromError(err: anyerror) Status {
     return switch (err) {
         error.OutOfMemory => .out_of_memory,
-        error.Unsupported, error.UnsupportedType, error.UnsupportedSignature, error.UnsupportedCall, error.UnsupportedGlobal => .unsupported,
+        error.Unsupported, error.UnsupportedTargetFeature, error.UnsupportedType, error.UnsupportedSignature, error.UnsupportedCall, error.UnsupportedGlobal => .unsupported,
         error.MissingBodyProvider, error.MissingBody, error.ProviderFailed => .compile,
         error.SymbolNotFound, error.FunctionNotFound => .not_found,
         else => .compile,

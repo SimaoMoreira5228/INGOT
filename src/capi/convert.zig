@@ -81,6 +81,7 @@ pub const Options = extern struct {
     clear_call_clobbered: i32 = 0,
     pic: i32 = 0,
     keep_frame_pointer: i32 = 0,
+    features: u32 = 0,
 };
 
 pub fn statusFromError(err: anyerror) Status {

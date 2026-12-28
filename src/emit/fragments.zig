@@ -481,6 +481,7 @@ fn hashOptions(hasher: *Sha256, options: CompileOptions) void {
     hashBool(hasher, options.hardening.clear_call_clobbered);
     hashBool(hasher, options.hardening.keep_frame_pointer);
     hashString(hasher, @tagName(options.hardening.runtime));
+    hashU32(hasher, options.features.bits());
 }
 
 fn hashU8(hasher: *Sha256, value: u8) void {

@@ -388,6 +388,16 @@ int main(void) {
     ig_free(lazy_object);
     ig_free(eager_object);
 
+    ig_options foreign_options = {0};
+    foreign_options.features = IG_FEATURE_AVX2;
+    ig_target *foreign_target = ig_target_new(ctx, IG_TARGET_AARCH64, IG_FORMAT_ELF);
+    assert(foreign_target != NULL);
+    uint8_t *foreign_object = NULL;
+    size_t foreign_size = 0;
+    status = ig_compile_object_mem(eager_module, foreign_target, &foreign_options, &foreign_object, &foreign_size);
+    assert(status == IG_ERROR_UNSUPPORTED);
+    ig_target_free(foreign_target);
+
     ig_jit *lazy_jit = ig_jit_new(ctx, target);
     assert(lazy_jit != NULL);
     assert(ig_jit_add_module(lazy_jit, lazy_module, NULL) == IG_OK);

@@ -124,6 +124,7 @@ test "cached emit keys distinguish options targets formats and hardening" {
     }{
         .{ .options = .{ .opt_level = 1 }, .arch = .x86_64, .format = .elf },
         .{ .options = .{ .opt_level = 2, .debug_info = true }, .arch = .x86_64, .format = .elf },
+        .{ .options = .{ .opt_level = 2, .features = .{ .avx2 = true } }, .arch = .x86_64, .format = .elf },
         .{
             .options = .{ .opt_level = 2, .hardening = .{ .cet = false } },
             .arch = .x86_64,
@@ -321,5 +322,12 @@ test "cached emission is deterministic across targets and optimization levels" {
             defer alloc.free(second);
             try std.testing.expectEqualSlices(u8, uncached, second);
         }
+    }
+}
+
+test "a target feature the architecture lacks fails the compilation" {
+    const options: object.CompileOptions = .{ .features = .{ .avx2 = true } };
+    for ([_]object.Arch{ .aarch64, .riscv64 }) |arch| {
+        try std.testing.expectError(error.UnsupportedTargetFeature, emitFresh(sum_source, options, arch, .elf));
     }
 }
