@@ -7,6 +7,7 @@ const DataReloc = data_relocs.DataReloc;
 
 const sht_progbits: u32 = 1;
 const sht_note: u32 = 7;
+pub const sht_nobits: u32 = 8;
 const sht_init_array: u32 = 14;
 const sht_fini_array: u32 = 15;
 const sht_preinit_array: u32 = 16;
@@ -47,13 +48,19 @@ fn sectionType(name: []const u8) u32 {
     if (std.mem.startsWith(u8, name, ".fini_array")) return sht_fini_array;
     if (std.mem.startsWith(u8, name, ".preinit_array")) return sht_preinit_array;
     if (std.mem.startsWith(u8, name, ".note")) return sht_note;
+    if (std.mem.eql(u8, name, ".bss")) return sht_nobits;
     return sht_progbits;
 }
 
-fn namedSection(global: GlobalInfo) ?[]const u8 {
-    const name = global.section orelse return null;
-    if (std.mem.eql(u8, name, ".data") or std.mem.eql(u8, name, ".bss")) return null;
-    return name;
+// NOTE: null is `.data`, which takes what is written to and not all zero.
+fn namedSection(global: GlobalInfo, bytes: []const u8) ?[]const u8 {
+    if (global.section) |name| {
+        if (std.mem.eql(u8, name, ".data") or std.mem.eql(u8, name, ".bss")) return null;
+        return name;
+    }
+    if (global.is_const) return if (global.relocs.len > 0) ".data.rel.ro" else ".rodata";
+    if (global.relocs.len == 0 and std.mem.allEqual(u8, bytes, 0)) return ".bss";
+    return null;
 }
 
 pub fn split(arena: std.mem.Allocator, data: []const u8, globals: []const GlobalInfo) !Split {
@@ -67,13 +74,15 @@ pub fn split(arena: std.mem.Allocator, data: []const u8, globals: []const Global
     const moved = try arena.dupe(GlobalInfo, globals);
     for (moved) |*global| {
         if (global.is_extern) continue;
+        const bytes = data[global.offset..][0..global.size];
         var target = &shared;
         var relocs: ?*std.ArrayList(DataReloc) = &shared_relocs;
         if (global.thread_local) {
             target = &per_thread;
             relocs = null;
             thread_alignment = @max(thread_alignment, global.alignment);
-        } else if (namedSection(global.*)) |name| {
+        } else if (namedSection(global.*, bytes)) |name| {
+            global.section = name;
             const entry = try by_name.getOrPut(arena, name);
             if (!entry.found_existing) {
                 const section_type = sectionType(name);
@@ -94,7 +103,7 @@ pub fn split(arena: std.mem.Allocator, data: []const u8, globals: []const Global
 
         const offset = std.mem.alignForward(usize, target.items.len, global.alignment);
         try target.appendNTimes(arena, 0, offset - target.items.len);
-        try target.appendSlice(arena, data[global.offset..][0..global.size]);
+        try target.appendSlice(arena, bytes);
         global.offset = std.math.cast(u32, offset) orelse return error.OutputTooLarge;
         if (relocs) |list| try data_relocs.append(arena, list, global.*);
     }

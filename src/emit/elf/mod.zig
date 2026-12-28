@@ -464,7 +464,9 @@ pub fn emitElf64ForArchDebugStackmaps(
     var after_data = try addSize(data_offset, split.data.len);
     for (split.named) |*section| {
         section.offset = try alignUp(after_data, section.alignment);
-        after_data = try addSize(section.offset, section.bytes.items.len);
+        if (section.section_type != elf_data_sections.sht_nobits) {
+            after_data = try addSize(section.offset, section.bytes.items.len);
+        }
     }
     const traps_offset = try alignUp(after_data, 8);
     const traps_bytes = try mulSize(traps.len, trap_entry_size);
@@ -592,7 +594,9 @@ pub fn emitElf64ForArchDebugStackmaps(
         @memcpy(out[tdata_offset..][0..split.thread_data.len], split.thread_data);
     }
     for (split.named) |section| {
-        @memcpy(out[section.offset..][0..section.bytes.items.len], section.bytes.items);
+        if (section.section_type != elf_data_sections.sht_nobits) {
+            @memcpy(out[section.offset..][0..section.bytes.items.len], section.bytes.items);
+        }
         if (section.relocs.items.len == 0) continue;
         const rela_bytes = section.relocs.items.len * rela_size;
         elf_data_relocs.write(out[section.rela_offset..][0..rela_bytes], section.relocs.items, arch);

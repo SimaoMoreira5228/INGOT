@@ -380,7 +380,7 @@ test "symbol linkage survives text, binary and the elf symbol table" {
 }
 
 test "the data section takes the alignment of its most aligned global" {
-    const data: [72]u8 = @splat(0);
+    const data: [72]u8 = @splat(1);
     const bytes = try elf.emitElf64(std.testing.allocator, &.{0xC3}, &.{}, &.{}, &data, &.{.{
         .name = "wide",
         .linkage = .exported,
@@ -393,6 +393,40 @@ test "the data section takes the alignment of its most aligned global" {
 
     const section = parseSection(bytes, @intCast(readU64(bytes, 40)), 3);
     try std.testing.expectEqual(@as(u64, 64), section.addralign);
+}
+
+test "globals are placed by whether they are written, relocated or zero" {
+    var data: [32]u8 = @splat(0);
+    data[0] = 1;
+    data[8] = 2;
+    const bytes = try elf.emitElf64(std.testing.allocator, &.{0xC3}, &.{}, &.{}, &data, &.{
+        .{ .name = "written", .offset = 0, .size = 8, .alignment = 8 },
+        .{ .name = "table", .is_const = true, .offset = 8, .size = 8, .alignment = 8 },
+        .{ .name = "names", .is_const = true, .offset = 16, .size = 8, .alignment = 8, .relocs = &.{
+            .{ .offset = 0, .symbol = "table", .addend = 0 },
+        } },
+        .{ .name = "zeros", .offset = 24, .size = 8, .alignment = 8 },
+    }, &.{});
+    defer std.testing.allocator.free(bytes);
+
+    const shoff: usize = @intCast(readU64(bytes, 40));
+    const count = readU16(bytes, 60);
+    const names = readU16(bytes, 62);
+    const expected = [_]struct { name: []const u8, section_type: u32, flags: u64 }{
+        .{ .name = ".data", .section_type = 1, .flags = 3 },
+        .{ .name = ".rodata", .section_type = 1, .flags = 2 },
+        .{ .name = ".data.rel.ro", .section_type = 1, .flags = 3 },
+        .{ .name = ".bss", .section_type = 8, .flags = 3 },
+    };
+    for (expected) |wanted| {
+        const index = for (0..count) |index| {
+            if (std.mem.eql(u8, sectionName(bytes, shoff, names, index), wanted.name)) break index;
+        } else return error.MissingSection;
+        const section = parseSection(bytes, shoff, index);
+        try std.testing.expectEqual(wanted.section_type, section.section_type);
+        try std.testing.expectEqual(wanted.flags, section.flags);
+        try std.testing.expectEqual(@as(u64, 8), section.size);
+    }
 }
 
 test "undefined weak globals keep weak ELF binding" {
