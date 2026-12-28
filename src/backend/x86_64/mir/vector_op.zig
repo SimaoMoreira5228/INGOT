@@ -291,6 +291,16 @@ pub fn emit(ctx: anytype, inst: mir.Inst) !void {
         },
         else => {
             const out = try vector.outputRegister(ctx, dst);
+            if (info.op == .shuffle_bytes) {
+                if (try vector.memoryOperand(ctx, inst.operands[1])) |mask| {
+                    const held = try vector.inputRegister(ctx, source, out);
+                    try if (ymm)
+                        encode.encode_VPSHUFBrm_256(ctx.enc, out, held, mask)
+                    else
+                        encode.encode_VPSHUFBrm(ctx.enc, out, held, mask);
+                    return ctx.storeVector(dst, out);
+                }
+            }
             const other = try vector.prepareOperands(ctx, source, inst.operands[1], out, false);
             try emitBinary(ctx, info.op, info.imm, from.bits, ymm, out, other);
             return ctx.storeVector(dst, out);

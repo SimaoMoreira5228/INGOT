@@ -33,6 +33,12 @@ pub fn inputRegister(ctx: anytype, vreg: mir.VReg, scratch: u8) !u8 {
     return scratch;
 }
 
+// NOTE: a VEX memory operand needs no alignment, so a spilled value can be read where it is.
+pub fn memoryOperand(ctx: anytype, vreg: mir.VReg) !?encode.AddrMode {
+    if (!ctx.enc.vex or try ctx.locationOf(vreg) != .slot) return null;
+    return .{ .base = ctx.base, .disp = try ctx.valueDisp(vreg) };
+}
+
 fn storeVectorToScratch(ctx: anytype, vreg: mir.VReg, offset: i32) !void {
     try ctx.loadVector(vreg, 0);
     try vector_move.store(ctx, isYmm(ctx, vreg), try scratchAddr(ctx, offset), 0);
@@ -92,8 +98,7 @@ pub fn emitMove(ctx: anytype, inst: mir.Inst) !void {
     const src = inst.operands[0];
     if (dst == src) return;
     const out = try outputRegister(ctx, dst);
-    try ctx.loadVector(src, out);
-    try ctx.storeVector(dst, out);
+    try ctx.storeVector(dst, try inputRegister(ctx, src, out));
 }
 
 pub fn emitSplat(ctx: anytype, inst: mir.Inst) !void {
@@ -599,16 +604,32 @@ fn emitIntBinaryDirect(ctx: anytype, inst: mir.Inst, expected: []const encode.In
     const out_xmm = try ctx.xmmLocation(dst) orelse 0;
     const id = try mir_isel.requireVectorBinary(inst.op, inst.ty, expected);
 
-    const other = try prepareOperands(ctx, lhs, rhs, out_xmm, inst.op != .sub);
+    const commutative = inst.op != .sub;
+    var first = lhs;
+    var second = rhs;
+    if (commutative and try memoryOperand(ctx, second) == null and try memoryOperand(ctx, first) != null) {
+        first = rhs;
+        second = lhs;
+    }
+    const spilled = try memoryOperand(ctx, second);
+    var other: u8 = 0;
+    if (spilled == null) {
+        other = try prepareOperands(ctx, first, second, out_xmm, commutative);
+    } else {
+        try ctx.loadVector(first, out_xmm);
+    }
+
     switch (id) {
         inline .PADDB, .PADDW, .PSUBB, .PSUBW, .PMULLW, .PADDD, .PADDQ, .PSUBD, .PSUBQ, .PAND, .POR, .PXOR, .PMULLD => |tag| {
-            try sized(@tagName(tag), isYmm(ctx, dst), .{ ctx.enc, out_xmm, other });
+            if (spilled) |address| {
+                try sized(@tagName(tag) ++ "rm", isYmm(ctx, dst), .{ ctx.enc, out_xmm, address });
+            } else {
+                try sized(@tagName(tag), isYmm(ctx, dst), .{ ctx.enc, out_xmm, other });
+            }
         },
         else => return error.Unsupported,
     }
-    if (try ctx.xmmLocation(dst) == null) {
-        try ctx.storeVector(dst, out_xmm);
-    }
+    try ctx.storeVector(dst, out_xmm);
 }
 
 pub fn emitCompare(ctx: anytype, inst: mir.Inst) !void {

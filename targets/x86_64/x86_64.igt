@@ -1611,6 +1611,71 @@ target x86_64 {
     sched: alu, lat 1
     asm: "vpermd {src2}, {src1}, {dst}"
   }
+  inst PADDBrm(dst: xmm = src1, m: base_index_scale_disp) {
+    encode: prefix 66 REX 0F FC /r(dst, m) vex(dst) ymm
+    sched: alu, lat 1
+    asm: "paddb {m}, {dst}"
+  }
+  inst PADDWrm(dst: xmm = src1, m: base_index_scale_disp) {
+    encode: prefix 66 REX 0F FD /r(dst, m) vex(dst) ymm
+    sched: alu, lat 1
+    asm: "paddw {m}, {dst}"
+  }
+  inst PADDDrm(dst: xmm = src1, m: base_index_scale_disp) {
+    encode: prefix 66 REX 0F FE /r(dst, m) vex(dst) ymm
+    sched: alu, lat 1
+    asm: "paddd {m}, {dst}"
+  }
+  inst PADDQrm(dst: xmm = src1, m: base_index_scale_disp) {
+    encode: prefix 66 REX 0F D4 /r(dst, m) vex(dst) ymm
+    sched: alu, lat 1
+    asm: "paddq {m}, {dst}"
+  }
+  inst PSUBBrm(dst: xmm = src1, m: base_index_scale_disp) {
+    encode: prefix 66 REX 0F F8 /r(dst, m) vex(dst) ymm
+    sched: alu, lat 1
+    asm: "psubb {m}, {dst}"
+  }
+  inst PSUBWrm(dst: xmm = src1, m: base_index_scale_disp) {
+    encode: prefix 66 REX 0F F9 /r(dst, m) vex(dst) ymm
+    sched: alu, lat 1
+    asm: "psubw {m}, {dst}"
+  }
+  inst PSUBDrm(dst: xmm = src1, m: base_index_scale_disp) {
+    encode: prefix 66 REX 0F FA /r(dst, m) vex(dst) ymm
+    sched: alu, lat 1
+    asm: "psubd {m}, {dst}"
+  }
+  inst PSUBQrm(dst: xmm = src1, m: base_index_scale_disp) {
+    encode: prefix 66 REX 0F FB /r(dst, m) vex(dst) ymm
+    sched: alu, lat 1
+    asm: "psubq {m}, {dst}"
+  }
+  inst PANDrm(dst: xmm = src1, m: base_index_scale_disp) {
+    encode: prefix 66 REX 0F DB /r(dst, m) vex(dst) ymm
+    sched: alu, lat 1
+    asm: "pand {m}, {dst}"
+  }
+  inst PORrm(dst: xmm = src1, m: base_index_scale_disp) {
+    encode: prefix 66 REX 0F EB /r(dst, m) vex(dst) ymm
+    sched: alu, lat 1
+    asm: "por {m}, {dst}"
+  }
+  inst PXORrm(dst: xmm = src1, m: base_index_scale_disp) {
+    encode: prefix 66 REX 0F EF /r(dst, m) vex(dst) ymm
+    sched: alu, lat 1
+    asm: "pxor {m}, {dst}"
+  }
+  inst PMULLWrm(dst: xmm = src1, m: base_index_scale_disp) {
+    encode: prefix 66 REX 0F D5 /r(dst, m) vex(dst) ymm
+    sched: alu, lat 1
+    asm: "pmullw {m}, {dst}"
+  }
+  inst PMULLDrm(dst: xmm = src1, m: base_index_scale_disp) {
+    encode: prefix 66 REX 0F 38 40 /r(dst, m) vex(dst) ymm
+    sched: alu, lat 1
+    asm: "pmulld {m}, {dst}"
+  }
   inst VPSHUFBrm(dst: xmm, src1: xmm, m: base_index_scale_disp) {
     encode: prefix 66 REX 0F 38 00 /r(dst, m) vex(src1) ymm avx
     sched: alu, lat 1
