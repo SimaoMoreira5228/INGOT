@@ -114,6 +114,15 @@ pub const Reporter = struct {
         try self.missed(label, "attribute: callee is never inlined", "drop the attribute to allow it", loc);
     }
 
+    pub fn missedTargetFeatures(self: *const Reporter, label: []const u8, loc: ?ir.SourceLoc) !void {
+        try self.missed(
+            label,
+            "legality: callee needs target features the caller lacks",
+            "give the caller the same target features",
+            loc,
+        );
+    }
+
     pub fn missedRecursionSelf(self: *const Reporter, label: []const u8, loc: ?ir.SourceLoc) !void {
         try self.missed(
             label,

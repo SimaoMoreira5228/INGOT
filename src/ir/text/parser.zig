@@ -500,6 +500,15 @@ pub const Parser = struct {
             inlining = if (eq(mode.text, "always")) .always else if (eq(mode.text, "never")) .never else return error.InvalidAttribute;
             _ = try self.expect(.rparen);
         }
+        var features: ir.TargetFeatures = .{};
+        if (self.peek().kind == .ident and eq(self.peek().text, "target")) {
+            self.pos += 1;
+            _ = try self.expect(.lparen);
+            const name = try self.expect(.ident);
+            if (!eq(name.text, "avx2")) return error.InvalidAttribute;
+            features.avx2 = true;
+            _ = try self.expect(.rparen);
+        }
         var used = false;
         if (self.peek().kind == .ident and eq(self.peek().text, "used")) {
             self.pos += 1;
@@ -518,6 +527,7 @@ pub const Parser = struct {
         func.ret_layout = ret_abi.layout;
         func.variadic = variadic;
         func.inlining = inlining;
+        func.features = features;
         func.used = used;
         func.section = section;
         for (secret_params.items) |index| func.params.items[index].secret = true;

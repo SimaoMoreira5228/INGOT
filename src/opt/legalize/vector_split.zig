@@ -13,11 +13,12 @@ pub const Error = error{Unsupported} || std.mem.Allocator.Error;
 // NOTE: a mask splits as the comparison that made it did, so consumers regroup it to their own width.
 pub fn run(gpa: std.mem.Allocator, module: *ir.Module, width: registers.Width) Error!void {
     for (module.functions.items) |func| {
-        if (!needsSplit(func, width)) continue;
+        const own: registers.Width = if (func.features.avx2) .avx2 else width;
+        if (!needsSplit(func, own)) continue;
 
         var arena_state = std.heap.ArenaAllocator.init(gpa);
         defer arena_state.deinit();
-        var pass = Pass{ .arena = arena_state.allocator(), .func = func, .width = width };
+        var pass = Pass{ .arena = arena_state.allocator(), .func = func, .width = own };
         try pass.rewrite();
     }
 }

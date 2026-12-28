@@ -79,7 +79,7 @@ pub fn compileModuleWithFunctionOptions(
     const windows = options.hardening.runtime == .windows;
     const width: vector_width.Width = if (options.features.avx2) .avx2 else .baseline;
     // NOTE: Windows x64 passes a 256-bit vector in memory, as a build without the registers does.
-    try vector_abi.lowerModule(module, .x86_64, if (windows) .baseline else width);
+    try vector_abi.lowerModule(gpa, module, .x86_64, if (windows) .baseline else width, !windows);
     // TODO: Windows passes `long double` by reference, which is not lowered.
     if (windows and x87.isUsed(module)) return error.LongDoubleUnsupported;
     if (module.lowered_for_windows) |previous| {
@@ -91,6 +91,7 @@ pub fn compileModuleWithFunctionOptions(
     if (function_options.budget) |active_budget| {
         try opt.optimizeModuleWithOptions(gpa, module, options.opt_level, .{
             .unit = targetVecUnit(options.features),
+            .avx2_unit = targetVecUnit(.{ .avx2 = true }),
             .unaligned_memory = true,
             .optimize_size = options.optimize_size,
             .budget = active_budget,
@@ -99,13 +100,15 @@ pub fn compileModuleWithFunctionOptions(
     } else {
         try opt.optimizeModuleWithOptions(gpa, module, options.opt_level, .{
             .unit = targetVecUnit(options.features),
+            .avx2_unit = targetVecUnit(.{ .avx2 = true }),
             .unaligned_memory = true,
             .optimize_size = options.optimize_size,
         });
     }
     try x87.lowerCasts(gpa, module);
     if (options.opt_level > 0) try vector_constants.run(gpa, module);
-    try vector_op_expand.run(gpa, module, if (options.features.avx2) vector_op.nativeAvx2 else vector_op.nativeSse2);
+    const native: vector_op_expand.Native = if (options.features.avx2) vector_op.nativeAvx2 else vector_op.nativeSse2;
+    try vector_op_expand.run(gpa, module, native, vector_op.nativeAvx2);
     try vector_split.run(gpa, module, width);
     _ = try vector_scalarize.run(gpa, module, .{ .max_bits = width.bits });
     if (options.opt_level >= 2) try branch_split.run(gpa, module);
@@ -122,7 +125,6 @@ pub fn compileModuleWithFunctionOptions(
 
     var enc = encode.Encoder.init(gpa);
     errdefer enc.deinit();
-    enc.vex = options.features.avx2;
 
     var functions: std.ArrayList(FunctionInfo) = .empty;
     errdefer functions.deinit(gpa);
@@ -213,6 +215,7 @@ pub fn compileModuleWithFunctionOptions(
                     }
                 }
             }
+            enc.vex = options.features.avx2 or func.features.avx2;
             const reloc_start = relocs.items.len;
             const trap_start = traps.items.len;
             const site_start = stackmap_sites.items.len;
@@ -439,7 +442,7 @@ fn runParallelTaskInner(
 
     var enc = encode.Encoder.init(gpa);
     defer enc.deinit();
-    enc.vex = options.features.avx2;
+    enc.vex = options.features.avx2 or task.func.features.avx2;
     var relocs: std.ArrayList(Reloc) = .empty;
     defer relocs.deinit(gpa);
     var traps: std.ArrayList(TrapInfo) = .empty;

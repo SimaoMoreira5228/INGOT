@@ -230,6 +230,7 @@ pub const Printer = struct {
             try self.print(" gc \"{s}\"", .{strategy});
         }
         if (func.inlining != .automatic) try self.print(" inline({s})", .{@tagName(func.inlining)});
+        if (func.features.avx2) try self.write(" target(avx2)");
         if (func.used) try self.write(" used");
         if (func.section) |section| try self.print(" section \"{s}\"", .{section});
         try self.write(" {\n");

@@ -52,6 +52,8 @@ const max_iterations: usize = 16;
 
 pub const Options = struct {
     unit: ?*const vec_unit.VecUnit = null,
+    // NOTE: the unit of a function that asks for AVX2 itself.
+    avx2_unit: ?*const vec_unit.VecUnit = null,
     remarks: ?*remarks.Recorder = null,
     budget: ?*budget_mod.Budget = null,
     ledger: ?*budget_mod.Ledger = null,
@@ -134,6 +136,10 @@ pub fn optimizeFunctionWithVecUnit(
     unit: ?*const vec_unit.VecUnit,
 ) !void {
     return optimizeFunctionWithOptions(gpa, func, opt_level, .{ .unit = unit });
+}
+
+fn unitFor(func: *const ir.Function, options: Options) ?*const vec_unit.VecUnit {
+    return if (func.features.avx2) options.avx2_unit orelse options.unit else options.unit;
 }
 
 // NOTE: each pass starts with an empty arena; sharing one ran out of memory on huge functions.
@@ -462,7 +468,7 @@ fn optimizeFunctionWithPlan(
                     scratch(&arena_state),
                     func,
                     plan.opt_level,
-                    options.unit,
+                    unitFor(func, options),
                     options.remarks,
                 );
                 changed = changed or loop_vectorized;
@@ -502,7 +508,7 @@ fn optimizeFunctionWithPlan(
                 scratch(&arena_state),
                 func,
                 plan.opt_level,
-                options.unit,
+                unitFor(func, options),
                 options.remarks,
             );
             changed = changed or vectorized;

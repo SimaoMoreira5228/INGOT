@@ -12,30 +12,81 @@ const Layout = ir.StructLayout;
 pub const Error = abi_args.Error;
 
 // NOTE: System V, AAPCS64 and LP64D pass a vector with no register of its width as they pass a struct.
-pub fn lowerModule(module: *ir.Module, arch: ir.TargetArch, width: registers.Width) Error!void {
+// NOTE: a function only AVX2 code of this module reaches takes wide vectors in registers if `private` is set.
+pub fn lowerModule(
+    gpa: std.mem.Allocator,
+    module: *ir.Module,
+    arch: ir.TargetArch,
+    width: registers.Width,
+    private: bool,
+) Error!void {
+    var in_registers: Private = .empty;
+    defer in_registers.deinit(gpa);
+    if (private) try findPrivate(gpa, module, &in_registers);
+
     for (module.functions.items) |func| {
-        var lowering = Lowering{ .func = func, .arch = arch, .width = width };
+        var lowering = Lowering{ .func = func, .arch = arch, .width = width, .private = &in_registers };
         try lowering.parameters();
         try lowering.body();
     }
+}
+
+const Private = std.AutoHashMapUnmanaged(*const ir.Function, void);
+
+fn findPrivate(gpa: std.mem.Allocator, module: *ir.Module, private: *Private) Error!void {
+    for (module.functions.items) |func| {
+        if (func.features.avx2 and func.linkage == .local and !func.used) try private.put(gpa, func, {});
+    }
+    if (private.count() == 0) return;
+
+    for (module.symbol_aliases.values()) |alias| reject(module, private, alias.target);
+    for (module.globals.items) |global| {
+        for (global.relocs) |reloc| reject(module, private, reloc.symbol);
+    }
+    for (module.functions.items) |func| {
+        for (func.blocks.items) |block| {
+            var next = block.first;
+            while (next) |value| : (next = value.next) {
+                switch (value.extra) {
+                    .global => |found| reject(module, private, found.name),
+                    .call => |info| if (!func.features.avx2) switch (info.callee) {
+                        .function => |callee| _ = private.remove(callee),
+                        .symbol => |name| reject(module, private, name),
+                        .indirect => {},
+                    },
+                    else => {},
+                }
+            }
+        }
+    }
+}
+
+fn reject(module: *ir.Module, private: *Private, name: []const u8) void {
+    if (module.findFunction(name)) |func| _ = private.remove(func);
 }
 
 const Lowering = struct {
     func: *ir.Function,
     arch: ir.TargetArch,
     width: registers.Width,
+    private: *const Private,
 
-    fn isWide(self: *const Lowering, cc: ir.CallingConvention, ty: *const Type) bool {
+    fn widthOf(self: *const Lowering, func: ?*const ir.Function) registers.Width {
+        const found = func orelse return self.width;
+        return if (self.private.contains(found)) .avx2 else self.width;
+    }
+
+    fn isWide(width: registers.Width, cc: ir.CallingConvention, ty: *const Type) bool {
         // NOTE: only the C convention has registers for more than 128 bits.
-        const bits = if (cc == .c) @max(self.width.bits, registers.baseline_bits) else registers.baseline_bits;
+        const bits = if (cc == .c) @max(width.bits, registers.baseline_bits) else registers.baseline_bits;
         return ty.isVector() and !ty.scalable and ty.totalBits() > bits and
             ty.totalBits() % registers.baseline_bits == 0;
     }
 
     // NOTE: the variadic arguments of a call have no register wider than 128 bits, so those go on the stack.
-    fn passesWide(self: *const Lowering, info: ir.CallInfo, index: usize, ty: *const Type) bool {
+    fn passesWide(width: registers.Width, info: ir.CallInfo, index: usize, ty: *const Type) bool {
         const unnamed = if (info.named_args) |named| index >= named else false;
-        return self.isWide(if (unnamed) .fast else info.cc, ty);
+        return isWide(width, if (unnamed) .fast else info.cc, ty);
     }
 
     fn layoutOf(self: *Lowering, ty: *const Type) Error!*const Layout {
@@ -79,8 +130,9 @@ const Lowering = struct {
 
     fn parameters(self: *Lowering) Error!void {
         const entry = self.func.entry orelse return;
+        const width = self.widthOf(self.func);
         for (self.func.params.items) |param| {
-            if (!self.isWide(self.func.cc, param.ty)) continue;
+            if (!isWide(width, self.func.cc, param.ty)) continue;
             const layout = try self.layoutOf(param.ty);
             const load = try self.loadFrom(param, param.ty, layout);
             self.func.replaceAllUses(param, load);
@@ -92,7 +144,7 @@ const Lowering = struct {
     }
 
     fn body(self: *Lowering) Error!void {
-        const returns_wide = self.isWide(self.func.cc, self.func.ret_type);
+        const returns_wide = isWide(self.widthOf(self.func), self.func.cc, self.func.ret_type);
         if (returns_wide) {
             self.func.ret_layout = try self.layoutOf(self.func.ret_type);
             self.func.ret_type = try self.pointerType();
@@ -115,11 +167,16 @@ const Lowering = struct {
         var info = value.extra.call;
         const first: usize = if (info.callee == .indirect) 1 else 0;
         const arguments = value.operands[first..];
-        const wide_result = self.isWide(info.cc, value.ty);
+        const width = self.widthOf(switch (info.callee) {
+            .function => |callee| callee,
+            .symbol => |name| self.func.module.findFunction(name),
+            .indirect => null,
+        });
+        const wide_result = isWide(width, info.cc, value.ty);
 
         var wide_argument = false;
         for (arguments, 0..) |argument, index| {
-            wide_argument = wide_argument or self.passesWide(info, index, argument.ty);
+            wide_argument = wide_argument or passesWide(width, info, index, argument.ty);
         }
         if (!wide_result and !wide_argument) return;
 
@@ -127,7 +184,7 @@ const Lowering = struct {
             const marks = try ctx.alloc.alloc(ir.ArgAbi, arguments.len);
             for (marks, 0..) |*mark, index| mark.* = if (index < info.args_abi.len) info.args_abi[index] else .{};
             for (arguments, marks, 0..) |*argument, *mark, index| {
-                if (!self.passesWide(info, index, argument.*.ty)) continue;
+                if (!passesWide(width, info, index, argument.*.ty)) continue;
                 mark.layout = try self.layoutOf(argument.*.ty);
                 argument.* = try self.spill(argument.*, mark.layout.?, value);
             }

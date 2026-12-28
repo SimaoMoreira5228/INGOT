@@ -15,7 +15,7 @@ pub fn none(_: ir.VectorOp, _: *const Type, _: *const Type) bool {
     return false;
 }
 
-pub fn run(gpa: std.mem.Allocator, module: *ir.Module, native: Native) Error!void {
+pub fn run(gpa: std.mem.Allocator, module: *ir.Module, native: Native, avx2_native: Native) Error!void {
     for (module.functions.items) |func| {
         var arena_state = std.heap.ArenaAllocator.init(gpa);
         defer arena_state.deinit();
@@ -26,7 +26,8 @@ pub fn run(gpa: std.mem.Allocator, module: *ir.Module, native: Native) Error!voi
             var next = block.first;
             while (next) |value| : (next = value.next) {
                 if (value.op != .vector_op) continue;
-                if (native(value.extra.vector.op, value.operands[0].ty, value.ty)) continue;
+                const supported = if (func.features.avx2) avx2_native else native;
+                if (supported(value.extra.vector.op, value.operands[0].ty, value.ty)) continue;
                 try work.append(arena, value);
             }
         }

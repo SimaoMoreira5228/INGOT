@@ -263,6 +263,8 @@ typedef enum ig_inlining {
     IG_INLINING_NEVER = 2
 } ig_inlining;
 
+/* NOTE: `IG_FEATURE_*` bits the function may use on top of those the module is compiled for. */
+IG_API ig_status ig_func_set_features(ig_func *func, uint32_t features);
 IG_API ig_status ig_func_set_inlining(ig_func *func, ig_inlining inlining);
 IG_API ig_status ig_func_set_used(ig_func *func, int used);
 /* NOTE: ELF only. */

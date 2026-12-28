@@ -78,6 +78,9 @@ pub fn compileModuleForArchWithFunctionOptions(
 ) !CompiledModule {
     if (!options.features.availableOn(arch)) return error.UnsupportedTargetFeature;
     try lazy.materializeNeeded(gpa, module);
+    for (module.functions.items) |func| {
+        if (!func.features.availableOn(arch)) return error.UnsupportedTargetFeature;
+    }
     if (function_options.budget != null and arch != .x86_64) return error.Unsupported;
     return switch (arch) {
         .x86_64 => x86_codegen.compileModuleWithFunctionOptions(gpa, module, options, .{

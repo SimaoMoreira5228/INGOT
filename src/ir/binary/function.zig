@@ -27,6 +27,7 @@ pub const FunctionHeader = struct {
     ret_layout: ?*const ir.StructLayout = null,
     variadic: bool = false,
     inlining: ir.Inlining,
+    features: ir.TargetFeatures,
     used: bool,
     section: ?[]const u8 = null,
     entry: ?u32,
@@ -49,6 +50,7 @@ pub fn encodeFunctionSignature(
     try struct_codec.writeReference(writer, func.ret_layout, &tables.layouts);
     try writer.writeBool(func.variadic);
     try writer.writeU8(@backingInt(func.inlining));
+    try writer.writeU32(func.features.bits());
     try writer.writeBool(func.used);
     try writer.writeOptionalString(func.section);
 }
@@ -167,6 +169,8 @@ pub fn readFunctionHeader(reader: *format.Reader, module: *const ir.Module) !Fun
     const variadic = try reader.readBool();
     const inlining_tag = try reader.readU8();
     if (inlining_tag > @backingInt(ir.Inlining.never)) return error.InvalidAttribute;
+    const features: ir.TargetFeatures = @bitCast(try reader.readU32());
+    if (features.reserved != 0) return error.InvalidAttribute;
     const used = try reader.readBool();
     const section = try reader.readOptionalString();
 
@@ -189,6 +193,7 @@ pub fn readFunctionHeader(reader: *format.Reader, module: *const ir.Module) !Fun
         .ret_layout = ret_layout,
         .variadic = variadic,
         .inlining = @fromBackingInt(@intCast(inlining_tag)),
+        .features = features,
         .used = used,
         .section = if (section) |placed| try ctx.alloc.dupe(u8, placed) else null,
         .gc_strategy = if (gc_strategy) |strategy| try ctx.alloc.dupe(u8, strategy) else null,

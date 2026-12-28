@@ -298,6 +298,8 @@ pub const Function = struct {
     lazy: bool = false,
     gc_strategy: ?[]const u8 = null,
     inlining: Inlining = .automatic,
+    // NOTE: added to what the whole module is compiled for.
+    features: TargetFeatures = .{},
     used: bool = false,
     section: ?[]const u8 = null,
     ret_type: *const Type,
@@ -471,6 +473,33 @@ pub const Linkage = enum(u8) {
     local,
     weak,
     available,
+};
+
+// NOTE: the C API passes these bits as they are and the cache keys hash them; append only.
+pub const TargetFeatures = packed struct(u32) {
+    avx2: bool = false,
+    reserved: u31 = 0,
+
+    pub fn availableOn(self: TargetFeatures, arch: anytype) bool {
+        if (self.reserved != 0) return false;
+        return arch == .x86_64 or !self.avx2;
+    }
+
+    pub fn contains(self: TargetFeatures, other: TargetFeatures) bool {
+        return self.bits() & other.bits() == other.bits();
+    }
+
+    pub fn bits(self: TargetFeatures) u32 {
+        return @bitCast(self);
+    }
+
+    pub fn applyFlag(self: *TargetFeatures, arg: []const u8) bool {
+        if (std.mem.eql(u8, arg, "--features=avx2")) {
+            self.avx2 = true;
+            return true;
+        }
+        return false;
+    }
 };
 
 pub const Inlining = enum(u8) {

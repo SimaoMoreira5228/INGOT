@@ -42,13 +42,13 @@ pub fn compileModule(gpa: std.mem.Allocator, module: *ir.Module, options: Compil
     try verifier.verifyModule(gpa, module);
     if (x87.isUsed(module)) return error.LongDoubleUnsupported;
     try constant_time.enforce(gpa, module);
-    try vector_abi.lowerModule(module, .riscv64, .scalar);
+    try vector_abi.lowerModule(gpa, module, .riscv64, .scalar, false);
     try abi_args.lowerModule(module, .riscv64);
     try opt.optimizeModuleWithOptions(gpa, module, options.opt_level, .{
         .unit = targetVecUnit(),
         .optimize_size = options.optimize_size,
     });
-    try vector_op_expand.run(gpa, module, vector_op_expand.none);
+    try vector_op_expand.run(gpa, module, vector_op_expand.none, vector_op_expand.none);
     try vector_split.run(gpa, module, .scalar);
     _ = try legalize.legalizeModule(gpa, module, .{
         .legal_widths = mir_config.lower_config.int_widths,

@@ -117,6 +117,14 @@ pub export fn ig_func_set_inlining(func: ?*ir.Function, inlining: c_int) Status 
     return .ok;
 }
 
+pub export fn ig_func_set_features(func: ?*ir.Function, features: u32) Status {
+    const target = func orelse return .invalid_argument;
+    const wanted: ir.TargetFeatures = @bitCast(features);
+    if (wanted.reserved != 0) return .invalid_argument;
+    target.features = wanted;
+    return .ok;
+}
+
 pub export fn ig_func_set_used(func: ?*ir.Function, used: c_int) Status {
     const target = func orelse return .invalid_argument;
     target.used = used != 0;

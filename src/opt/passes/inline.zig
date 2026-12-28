@@ -413,6 +413,11 @@ fn maybeInlineCall(
         try reporter.missedNeverInline(label, loc);
         return false;
     }
+    // NOTE: inlined code would run without the check that guards the call.
+    if (!caller.features.contains(callee.features)) {
+        try reporter.missedTargetFeatures(label, loc);
+        return false;
+    }
     if (!graph.callee_allowed[callee_index]) {
         if (reporter.rec != null) {
             if (graph.recursive[callee_index]) {

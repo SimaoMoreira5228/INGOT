@@ -333,6 +333,8 @@ int main(void) {
     assert(ig_func_set_linkage(forward, IG_LINKAGE_AVAILABLE) == IG_OK);
     assert(ig_func_set_inlining(keep, IG_INLINING_NEVER) == IG_OK);
     assert(ig_func_set_inlining(keep, (ig_inlining)3) == IG_ERROR_INVALID_ARGUMENT);
+    assert(ig_func_set_features(keep, 0) == IG_OK);
+    assert(ig_func_set_features(keep, 1u << 31) == IG_ERROR_INVALID_ARGUMENT);
 
     ig_module *section_mod = ig_module_new(ctx, "section_capi");
     assert(section_mod != NULL);

@@ -1,5 +1,6 @@
 const std = @import("std");
 const ir = @import("../../ir/mod.zig");
+const registers = @import("vector_width.zig");
 const types = @import("../../ir/types.zig");
 const edit = @import("../../ir/edit.zig");
 const Cursor = @import("cursor.zig").Cursor;
@@ -21,7 +22,9 @@ pub fn run(gpa: std.mem.Allocator, module: *ir.Module, options: Options) Error!b
     for (module.functions.items) |func| {
         var arena_state = std.heap.ArenaAllocator.init(gpa);
         defer arena_state.deinit();
-        var pass = Pass{ .arena = arena_state.allocator(), .func = func, .options = options };
+        var own = options;
+        if (func.features.avx2) own.max_bits = registers.Width.avx2.bits;
+        var pass = Pass{ .arena = arena_state.allocator(), .func = func, .options = own };
         if (try pass.rewrite()) changed = true;
     }
     return changed;

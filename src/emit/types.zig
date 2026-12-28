@@ -90,28 +90,7 @@ pub const HardeningOptions = struct {
     }
 };
 
-// NOTE: the C API passes these bits as they are and the cache keys hash them; append only.
-pub const TargetFeatures = packed struct(u32) {
-    avx2: bool = false,
-    reserved: u31 = 0,
-
-    pub fn availableOn(self: TargetFeatures, arch: Arch) bool {
-        if (self.reserved != 0) return false;
-        return arch == .x86_64 or !self.avx2;
-    }
-
-    pub fn bits(self: TargetFeatures) u32 {
-        return @bitCast(self);
-    }
-
-    pub fn applyFlag(self: *TargetFeatures, arg: []const u8) bool {
-        if (std.mem.eql(u8, arg, "--features=avx2")) {
-            self.avx2 = true;
-            return true;
-        }
-        return false;
-    }
-};
+pub const TargetFeatures = ir.TargetFeatures;
 
 pub const CompileOptions = struct {
     opt_level: u8 = 0,

@@ -506,6 +506,7 @@ fn decodeFunctions(
         func.ret_layout = header.ret_layout;
         func.variadic = header.variadic;
         func.inlining = header.inlining;
+        func.features = header.features;
         func.used = header.used;
         func.section = header.section;
     }
