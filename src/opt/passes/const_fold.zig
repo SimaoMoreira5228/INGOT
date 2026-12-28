@@ -55,6 +55,7 @@ fn foldValue(
         .select => return foldSelect(temp, forwards, v),
         .freeze => return foldFreeze(temp, forwards, v),
         .extract => return try foldExtract(temp, func, v, results),
+        .load => return foldConstantLoad(func, v),
         else => {},
     }
 
@@ -69,6 +70,41 @@ fn foldValue(
     const res = evaluated catch return false;
     if (res.poison or res.ty.isTuple()) return false;
     return applyResult(func, v, res);
+}
+
+fn foldConstantLoad(func: *ir.Function, v: *Value) bool {
+    if (v.secret or v.flags.volatile_ or v.frame_state.len != 0) return false;
+    if (v.extra != .memory or v.extra.memory.volatile_) return false;
+    if (!v.ty.isInt() and !v.ty.isFloat()) return false;
+    if (v.ty.bits % 8 != 0 or v.ty.bits > 128) return false;
+
+    var address = v.operands[0];
+    var offset: u64 = 0;
+    while (address.op == .ptradd) : (address = address.operands[0]) {
+        const step = address.operands[1];
+        if (step.op != .const_int or step.ty.bits != 64) return false;
+        offset +%= ir.intConstToU64(step.extra.int_const) orelse return false;
+    }
+    if (address.op != .global_addr or address.extra != .global) return false;
+
+    // NOTE: only a local definition is certain to be the one the program reads.
+    const global = address.extra.global;
+    if (!global.is_const or global.is_extern or global.thread_local or global.linkage != .local) return false;
+
+    const size = v.ty.sizeBytes();
+    const length = global.ty.sizeBytes();
+    if (offset > length or size > length - offset) return false;
+    for (global.relocs) |reloc| {
+        if (reloc.offset < offset + size and offset < @as(u64, reloc.offset) + 8) return false;
+    }
+
+    var bytes: [16]u8 = @splat(0);
+    const init = global.init orelse &.{};
+    if (offset < init.len) {
+        const present = @min(size, init.len - offset);
+        @memcpy(bytes[0..present], init[@intCast(offset)..][0..present]);
+    }
+    return applyResult(func, v, .{ .ty = v.ty, .bits = std.mem.readInt(u128, &bytes, .little) });
 }
 
 fn classify(op: ir.Op) ?ScalarOp {
