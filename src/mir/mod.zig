@@ -262,8 +262,8 @@ pub const Inst = struct {
     trap_code: u16 = 0,
     tail: bool = false,
     nogc: bool = false,
-    // NOTE: a call to a function known to take no variable arguments.
-    fixed_callee: bool = false,
+    // NOTE: a call marked as variadic, or to a function declared so.
+    variadic_call: bool = false,
     call_cc: ir.CallingConvention = .c,
     source_loc: ?ir.SourceLoc = null,
     arg_places: []const ir.ArgPlace = &.{},
