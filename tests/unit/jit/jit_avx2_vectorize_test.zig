@@ -59,7 +59,6 @@ const loops = loop("scale", 2, "",
     \\
 );
 
-// NOTE: eight adjacent stores, for the straight-line vectorizer.
 fn straight() []const u8 {
     var body: []const u8 = "func @eight(%a: ptr, %b: ptr, %out: ptr, %n: i64) -> void {\nentry:\n";
     for (0..8) |lane| {
@@ -132,7 +131,6 @@ test "code vectorized for AVX2 computes what its scalar form computes" {
     for (0..8) |i| try std.testing.expectEqual(a[i] +% b[i], sums[i]);
     try std.testing.expectEqual(@as(u32, 0), sums[8]);
 
-    // NOTE: trip counts past two 32-lane steps reach every remainder loop.
     for (0..72) |n| {
         for ([_]usize{ 0, 1, 3 }) |skew| {
             var words: [capacity]u32 = @splat(0x55);
@@ -146,7 +144,6 @@ test "code vectorized for AVX2 computes what its scalar form computes" {
             try std.testing.expectEqual(expected, words);
             try std.testing.expectEqual(sum, total(a[skew..].ptr, &b, &words, @intCast(n)));
 
-            // NOTE: an output overlapping the input must be seen element by element.
             var shared = a;
             var model = a;
             scale(&shared, &b, shared[skew..].ptr, @intCast(n));
