@@ -83,6 +83,7 @@ test {
     _ = @import("tests/unit/jit/jit_tail_test.zig");
     _ = @import("tests/unit/jit/jit_test.zig");
     _ = @import("tests/unit/mir/frame/shrink_test.zig");
+    _ = @import("tests/unit/mir/layout_test.zig");
     _ = @import("tests/unit/mir/shared_test.zig");
     _ = @import("tests/unit/mir/stackmap_test.zig");
     _ = @import("tests/unit/opt/switch_table_test.zig");

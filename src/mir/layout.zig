@@ -31,6 +31,54 @@ fn successorsOf(block: *const mir.Block) Successors {
     return result;
 }
 
+const LoopBody = struct {
+    preds: []std.ArrayList(u32),
+    member: []u32,
+    pending: std.ArrayList(u32) = .empty,
+    loop: u32 = 0,
+
+    fn init(arena: std.mem.Allocator, func: *const mir.Function) !LoopBody {
+        const preds = try arena.alloc(std.ArrayList(u32), func.blocks.len);
+        @memset(preds, .empty);
+        for (func.blocks, 0..) |block, index| {
+            const succs = successorsOf(&block);
+            for (succs.targets[0..succs.len]) |target| {
+                if (target < preds.len) try preds[target].append(arena, @intCast(index));
+            }
+        }
+
+        const member = try arena.alloc(u32, func.blocks.len);
+        @memset(member, 0);
+        return .{ .preds = preds, .member = member };
+    }
+
+    fn contains(self: *const LoopBody, block: u32) bool {
+        return self.member[block] == self.loop;
+    }
+
+    // NOTE: reaching the entry without passing `header` means the edge closes no loop.
+    fn collect(self: *LoopBody, arena: std.mem.Allocator, func: *const mir.Function, header: u32, latch: u32) !bool {
+        self.loop += 1;
+        self.member[header] = self.loop;
+        self.pending.clearRetainingCapacity();
+        try self.visit(arena, latch);
+
+        while (self.pending.pop()) |block| {
+            if (block == func.entry) return false;
+            for (self.preds[block].items) |pred| {
+                try self.visit(arena, pred);
+            }
+        }
+        return true;
+    }
+
+    fn visit(self: *LoopBody, arena: std.mem.Allocator, block: u32) !void {
+        if (self.contains(block)) return;
+        self.member[block] = self.loop;
+        try self.pending.append(arena, block);
+    }
+};
+
 pub fn blockOrder(arena: std.mem.Allocator, func: *const mir.Function) ![]u32 {
     const entry = func.entry;
     if (entry >= func.blocks.len) return error.InvalidBlock;
@@ -81,24 +129,33 @@ pub fn blockOrder(arena: std.mem.Allocator, func: *const mir.Function) ![]u32 {
         }
     }
 
-    for (backedges.items) |backedge| {
-        var target_pos: ?usize = null;
-        var source_pos: ?usize = null;
-        for (order, 0..) |block_index, pos| {
-            if (block_index == backedge.target) target_pos = pos;
-            if (block_index == backedge.source) source_pos = pos;
-        }
-        if (target_pos == null or source_pos == null) continue;
-        if (target_pos.? == 0 or target_pos.? >= source_pos.?) continue;
+    var loop = try LoopBody.init(arena, func);
+    const rest = try arena.alloc(u32, count);
 
-        const start = target_pos.?;
-        const end = source_pos.?;
-        const moved = order[start];
-        var k = start;
-        while (k < end) : (k += 1) {
-            order[k] = order[k + 1];
+    for (backedges.items) |backedge| {
+        const start = positions[backedge.target];
+        const end = positions[backedge.source];
+        if (start == 0 or start >= end) continue;
+        // NOTE: the target of a backward edge outside any loop moves whole past its source.
+        const closes_loop = try loop.collect(arena, func, backedge.target, backedge.source);
+
+        var kept = start;
+        var outside: usize = 0;
+        for (order[start + 1 .. end + 1]) |block| {
+            if (!closes_loop or loop.contains(block)) {
+                order[kept] = block;
+                kept += 1;
+            } else {
+                rest[outside] = block;
+                outside += 1;
+            }
         }
-        order[end] = moved;
+        order[kept] = backedge.target;
+        @memcpy(order[kept + 1 .. end + 1], rest[0..outside]);
+
+        for (order[start .. end + 1], start..) |block, position| {
+            positions[block] = position;
+        }
     }
 
     return order;
