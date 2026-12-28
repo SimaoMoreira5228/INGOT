@@ -218,6 +218,7 @@ pub fn emitShuffle(ctx: anytype, inst: mir.Inst) !void {
     const lane_bytes: i32 = inst.ty.bits / 8;
     const stride = vectorBytes(ctx, lhs);
     const whole = ctx.func.vregs[lhs].ty.totalBits() >= 128 and ctx.func.vregs[dst].ty.totalBits() >= 128;
+    if (whole and stride == vectorBytes(ctx, dst) and try emitSingleShuffle(ctx, inst, @intCast(lane_bytes))) return;
     if (ctx.enc.vex and whole) return emitShuffleBytes(ctx, inst);
 
     try storeVectorToScratch(ctx, lhs, 0);
@@ -248,8 +249,6 @@ fn emitShuffleBytes(ctx: anytype, inst: mir.Inst) !void {
     const ymm = size == 32;
     const lane_bytes: usize = inst.ty.bits / 8;
     var filled = false;
-
-    if (source_size == result_size and try emitSingleShuffle(ctx, inst, lane_bytes, size)) return;
 
     for ([_]mir.VReg{ inst.operands[0], inst.operands[1] }, 0..) |operand, source| {
         for ([_]bool{ false, true }) |crossed| {
@@ -288,9 +287,42 @@ fn shuffledByte(indices: []const u32, lane_bytes: usize, byte: usize) usize {
     return indices[byte / lane_bytes] * lane_bytes + byte % lane_bytes;
 }
 
-fn emitSingleShuffle(ctx: anytype, inst: mir.Inst, lane_bytes: usize, size: usize) !bool {
+// NOTE: the order `pshufd` gives, when every dword comes whole from the same half of one source.
+fn dwordOrder(indices: []const u32, lane_bytes: usize, size: usize, source: usize) ?u8 {
+    var order: u8 = 0;
+    for (0..size / 4) |dword| {
+        const start = shuffledByte(indices, lane_bytes, dword * 4);
+        if (start % 4 != 0 or start / size != source) return null;
+        for (1..4) |byte| {
+            if (shuffledByte(indices, lane_bytes, dword * 4 + byte) != start + byte) return null;
+        }
+
+        const from = start % size / 4;
+        if (from / 4 != dword / 4) return null;
+        const shift: u3 = @intCast(dword % 4 * 2);
+        const pick: u8 = @intCast(from % 4);
+        if (dword < 4) {
+            order |= pick << shift;
+        } else if (order >> shift & 3 != pick) {
+            return null;
+        }
+    }
+    return order;
+}
+
+fn emitSingleShuffle(ctx: anytype, inst: mir.Inst, lane_bytes: usize) !bool {
     const dst = inst.dst orelse return error.MissingSlot;
     const indices = inst.extra.shuffle;
+    const size: usize = @intCast(vectorBytes(ctx, dst));
+    if (size == 32 and !ctx.enc.vex) return false;
+
+    for (0..2) |source| {
+        const order = dwordOrder(indices, lane_bytes, size, source) orelse continue;
+        try ctx.loadVector(inst.operands[source], 0);
+        try sized("PSHUFD", size == 32, .{ ctx.enc, 0, 0, order });
+        try ctx.storeVector(dst, 0);
+        return true;
+    }
 
     for ([_]usize{ 1, 2, 4, 8 }) |width| {
         for ([_]usize{ 0, 1 }) |first| {
@@ -303,10 +335,9 @@ fn emitSingleShuffle(ctx: anytype, inst: mir.Inst, lane_bytes: usize, size: usiz
                 } else true;
                 if (!matches) continue;
 
-                try ctx.loadVector(inst.operands[0], 0);
-                try ctx.loadVector(inst.operands[1], 1);
-                const even: u8 = @intCast(first);
-                try emitUnpack(ctx, width, half != 0, size == 32, even, even ^ 1);
+                try ctx.loadVector(inst.operands[first], 0);
+                try ctx.loadVector(inst.operands[first ^ 1], 1);
+                try emitUnpack(ctx, width, half != 0, size == 32);
                 try ctx.storeVector(dst, 0);
                 return true;
             }
@@ -330,13 +361,13 @@ fn emitSingleShuffle(ctx: anytype, inst: mir.Inst, lane_bytes: usize, size: usiz
     return true;
 }
 
-fn emitUnpack(ctx: anytype, width: usize, high: bool, ymm: bool, first: u8, second: u8) !void {
-    const args = .{ ctx.enc, 0, first, second };
+fn emitUnpack(ctx: anytype, width: usize, high: bool, ymm: bool) !void {
+    const args = .{ ctx.enc, 0, 1 };
     switch (width) {
-        1 => try if (high) sized("VPUNPCKHBW", ymm, args) else sized("VPUNPCKLBW", ymm, args),
-        2 => try if (high) sized("VPUNPCKHWD", ymm, args) else sized("VPUNPCKLWD", ymm, args),
-        4 => try if (high) sized("VPUNPCKHDQ", ymm, args) else sized("VPUNPCKLDQ", ymm, args),
-        else => try if (high) sized("VPUNPCKHQDQ", ymm, args) else sized("VPUNPCKLQDQ", ymm, args),
+        1 => try if (high) sized("PUNPCKHBW", ymm, args) else sized("PUNPCKLBW", ymm, args),
+        2 => try if (high) sized("PUNPCKHWD", ymm, args) else sized("PUNPCKLWD", ymm, args),
+        4 => try if (high) sized("PUNPCKHDQ", ymm, args) else sized("PUNPCKLDQ", ymm, args),
+        else => try if (high) sized("PUNPCKHQDQ", ymm, args) else sized("PUNPCKLQDQ", ymm, args),
     }
 }
 

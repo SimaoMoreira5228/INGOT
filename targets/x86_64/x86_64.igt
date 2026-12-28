@@ -1221,6 +1221,41 @@ target x86_64 {
     pattern: (splat.vec64 src) unverified
     asm: "punpcklqdq {src}, {dst}"
   }
+  inst PUNPCKLBW(dst: xmm = src1, src: xmm) {
+    encode: prefix 66 REX 0F 60 /r(dst, src) vex(dst) ymm
+    sched: alu, lat 1
+    asm: "punpcklbw {src}, {dst}"
+  }
+  inst PUNPCKLWD(dst: xmm = src1, src: xmm) {
+    encode: prefix 66 REX 0F 61 /r(dst, src) vex(dst) ymm
+    sched: alu, lat 1
+    asm: "punpcklwd {src}, {dst}"
+  }
+  inst PUNPCKLDQ(dst: xmm = src1, src: xmm) {
+    encode: prefix 66 REX 0F 62 /r(dst, src) vex(dst) ymm
+    sched: alu, lat 1
+    asm: "punpckldq {src}, {dst}"
+  }
+  inst PUNPCKHBW(dst: xmm = src1, src: xmm) {
+    encode: prefix 66 REX 0F 68 /r(dst, src) vex(dst) ymm
+    sched: alu, lat 1
+    asm: "punpckhbw {src}, {dst}"
+  }
+  inst PUNPCKHWD(dst: xmm = src1, src: xmm) {
+    encode: prefix 66 REX 0F 69 /r(dst, src) vex(dst) ymm
+    sched: alu, lat 1
+    asm: "punpckhwd {src}, {dst}"
+  }
+  inst PUNPCKHDQ(dst: xmm = src1, src: xmm) {
+    encode: prefix 66 REX 0F 6A /r(dst, src) vex(dst) ymm
+    sched: alu, lat 1
+    asm: "punpckhdq {src}, {dst}"
+  }
+  inst PUNPCKHQDQ(dst: xmm = src1, src: xmm) {
+    encode: prefix 66 REX 0F 6D /r(dst, src) vex(dst) ymm
+    sched: alu, lat 1
+    asm: "punpckhqdq {src}, {dst}"
+  }
   inst PSLLDimm(dst: xmm = src1, imm: u8) {
     encode: prefix 66 REX 0F 72 /6(dst) imm8(imm) vex(dst) ymm
     sched: alu, lat 1
@@ -1700,46 +1735,6 @@ target x86_64 {
     encode: prefix 66 REX 0F 3A 38 /r(dst, src2) imm8(imm) vex(src1) l1 avx
     sched: fp, lat 3
     asm: "vinserti128 {imm}, {src2}, {src1}, {dst}"
-  }
-  inst VPUNPCKLBW(dst: xmm, src1: xmm, src2: xmm) {
-    encode: prefix 66 REX 0F 60 /r(dst, src2) vex(src1) ymm avx
-    sched: alu, lat 1
-    asm: "vpunpcklbw {src2}, {src1}, {dst}"
-  }
-  inst VPUNPCKLWD(dst: xmm, src1: xmm, src2: xmm) {
-    encode: prefix 66 REX 0F 61 /r(dst, src2) vex(src1) ymm avx
-    sched: alu, lat 1
-    asm: "vpunpcklwd {src2}, {src1}, {dst}"
-  }
-  inst VPUNPCKLDQ(dst: xmm, src1: xmm, src2: xmm) {
-    encode: prefix 66 REX 0F 62 /r(dst, src2) vex(src1) ymm avx
-    sched: alu, lat 1
-    asm: "vpunpckldq {src2}, {src1}, {dst}"
-  }
-  inst VPUNPCKLQDQ(dst: xmm, src1: xmm, src2: xmm) {
-    encode: prefix 66 REX 0F 6C /r(dst, src2) vex(src1) ymm avx
-    sched: alu, lat 1
-    asm: "vpunpcklqdq {src2}, {src1}, {dst}"
-  }
-  inst VPUNPCKHBW(dst: xmm, src1: xmm, src2: xmm) {
-    encode: prefix 66 REX 0F 68 /r(dst, src2) vex(src1) ymm avx
-    sched: alu, lat 1
-    asm: "vpunpckhbw {src2}, {src1}, {dst}"
-  }
-  inst VPUNPCKHWD(dst: xmm, src1: xmm, src2: xmm) {
-    encode: prefix 66 REX 0F 69 /r(dst, src2) vex(src1) ymm avx
-    sched: alu, lat 1
-    asm: "vpunpckhwd {src2}, {src1}, {dst}"
-  }
-  inst VPUNPCKHDQ(dst: xmm, src1: xmm, src2: xmm) {
-    encode: prefix 66 REX 0F 6A /r(dst, src2) vex(src1) ymm avx
-    sched: alu, lat 1
-    asm: "vpunpckhdq {src2}, {src1}, {dst}"
-  }
-  inst VPUNPCKHQDQ(dst: xmm, src1: xmm, src2: xmm) {
-    encode: prefix 66 REX 0F 6D /r(dst, src2) vex(src1) ymm avx
-    sched: alu, lat 1
-    asm: "vpunpckhqdq {src2}, {src1}, {dst}"
   }
   inst VPERM2I128(dst: xmm, src1: xmm, src2: xmm, imm: u8) {
     encode: prefix 66 REX 0F 3A 46 /r(dst, src2) imm8(imm) vex(src1) l1 avx
