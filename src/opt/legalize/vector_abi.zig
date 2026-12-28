@@ -32,6 +32,12 @@ const Lowering = struct {
             ty.totalBits() % registers.baseline_bits == 0;
     }
 
+    // NOTE: the variadic arguments of a call have no register wider than 128 bits, so those go on the stack.
+    fn passesWide(self: *const Lowering, info: ir.CallInfo, index: usize, ty: *const Type) bool {
+        const unnamed = if (info.named_args) |named| index >= named else false;
+        return self.isWide(if (unnamed) .fast else info.cc, ty);
+    }
+
     fn layoutOf(self: *Lowering, ty: *const Type) Error!*const Layout {
         const ctx = self.func.module.ctx;
         const size = ty.sizeBytes();
@@ -112,14 +118,16 @@ const Lowering = struct {
         const wide_result = self.isWide(info.cc, value.ty);
 
         var wide_argument = false;
-        for (arguments) |argument| wide_argument = wide_argument or self.isWide(info.cc, argument.ty);
+        for (arguments, 0..) |argument, index| {
+            wide_argument = wide_argument or self.passesWide(info, index, argument.ty);
+        }
         if (!wide_result and !wide_argument) return;
 
         if (wide_argument) {
             const marks = try ctx.alloc.alloc(ir.ArgAbi, arguments.len);
             for (marks, 0..) |*mark, index| mark.* = if (index < info.args_abi.len) info.args_abi[index] else .{};
-            for (arguments, marks) |*argument, *mark| {
-                if (!self.isWide(info.cc, argument.*.ty)) continue;
+            for (arguments, marks, 0..) |*argument, *mark, index| {
+                if (!self.passesWide(info, index, argument.*.ty)) continue;
                 mark.layout = try self.layoutOf(argument.*.ty);
                 argument.* = try self.spill(argument.*, mark.layout.?, value);
             }

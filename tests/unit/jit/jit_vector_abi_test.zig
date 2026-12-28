@@ -96,6 +96,41 @@ test "256-bit vectors cross the C ABI in both directions" {
     }
 }
 
+const Stacked = extern struct { lanes: [8]u32 };
+
+fn readStacked(n: u64, value: Stacked) callconv(.c) u64 {
+    var sum = n;
+    for (value.lanes, 1..) |lane, weight| sum += lane * weight;
+    return sum;
+}
+
+test "unnamed 256-bit arguments of a variadic call go on the stack" {
+    if (builtin.cpu.arch != .x86_64 or builtin.os.tag == .windows) return error.SkipZigTest;
+    if (!host_cpu.hasAvx2()) return error.SkipZigTest;
+    // NOTE: a struct this large is read from where System V puts an unnamed `__m256`.
+    const source =
+        \\func @f(%callee: ptr, %p: ptr) -> i64 {
+        \\entry:
+        \\  %v = load.v8xi32 %p, align 4
+        \\  %n = const.i64 100
+        \\  %r = call.i64 %callee(%n, ..., %v)
+        \\  ret %r
+        \\}
+        \\
+    ;
+    var ctx = try ir.Context.init(gpa);
+    defer ctx.deinit();
+    const module = try text.parseModule(gpa, &ctx, source);
+    var jit = Jit.init(gpa);
+    defer jit.deinit();
+    try jit.addModule(module, .{ .opt_level = 2, .features = .{ .avx2 = true } });
+
+    const F = *const fn (*const fn (u64, Stacked) callconv(.c) u64, *const Stacked) callconv(.c) u64;
+    const f: F = @ptrCast(@alignCast(jit.lookup("f") orelse return error.TestUnexpectedResult));
+    const input: Stacked = .{ .lanes = .{ 1, 2, 3, 4, 5, 6, 7, 8 } };
+    try std.testing.expectEqual(readStacked(100, input), f(&readStacked, &input));
+}
+
 test "vector arguments leave the integer registers to a following struct" {
     if (builtin.cpu.arch != .x86_64 or builtin.os.tag == .windows) return error.SkipZigTest;
     const source =
