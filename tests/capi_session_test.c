@@ -244,7 +244,7 @@ int main(void) {
         size_t side_size = 0;
         assert(ig_sidecar_write(side_module, side_target, &side_bytes, &side_size) == IG_OK);
         assert(side_bytes != NULL && side_size > 64);
-        const char *side_path = ".zig-cache/capi-sidecar-test.igb";
+        const char *side_path = "capi-sidecar-test.igb";
         FILE *side_file = fopen(side_path, "wb");
         assert(side_file != NULL);
         assert(fwrite(side_bytes, 1, side_size, side_file) == side_size);
@@ -294,10 +294,10 @@ int main(void) {
         ig_sidecar_resolution_free(resolution);
         ig_sidecar_resolution_free(NULL);
 
-        assert(remove(side_path) == 0);
         ig_free(side_bytes);
         ig_target_free(side_target);
         ig_context_free(side_ctx);
+        assert(remove(side_path) == 0);
     }
 
     ig_target_free(target);
