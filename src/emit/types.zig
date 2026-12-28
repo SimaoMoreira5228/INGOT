@@ -115,6 +115,8 @@ pub const TargetFeatures = packed struct(u32) {
 
 pub const CompileOptions = struct {
     opt_level: u8 = 0,
+    // NOTE: drops what `opt_level` would copy to gain speed.
+    optimize_size: bool = false,
     debug_info: bool = false,
     pic: bool = false,
     hardening: HardeningOptions = .{},

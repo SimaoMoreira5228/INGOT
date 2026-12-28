@@ -366,6 +366,7 @@ fn cmdCompile(init: std.process.Init, args: []const []const u8) !void {
     var input: ?[]const u8 = null;
     var output: ?[]const u8 = null;
     var opt_level: u8 = 0;
+    var optimize_size = false;
     var arch: object.Arch = .x86_64;
     var format: ?object.ObjectFormat = null;
     var target_format: ?object.ObjectFormat = null;
@@ -451,6 +452,7 @@ fn cmdCompile(init: std.process.Init, args: []const []const u8) !void {
             max_resident_bytes = std.fmt.parseInt(u64, arg["--max-resident-bytes=".len..], 10) catch return error.InvalidValue;
         } else if (hardening.applyFlag(arg) or features.applyFlag(arg)) {} else if (parseOptFlag(arg)) |level| {
             opt_level = level;
+            optimize_size = std.mem.eql(u8, arg, "-Os");
         } else if (std.mem.startsWith(u8, arg, "-")) {
             return error.UnknownOption;
         } else if (input == null) {
@@ -493,6 +495,7 @@ fn cmdCompile(init: std.process.Init, args: []const []const u8) !void {
 
     const compile_options = object.CompileOptions{
         .opt_level = opt_level,
+        .optimize_size = optimize_size,
         .debug_info = need_debug,
         .pic = pic,
         .hardening = hardening,
@@ -547,6 +550,7 @@ fn cmdInterp(init: std.process.Init, args: []const []const u8, allow_jit: bool) 
         } else if (parseOptFlag(arg)) |level| {
             if (!allow_jit) return error.UnknownOption;
             options.opt_level = level;
+            options.optimize_size = std.mem.eql(u8, arg, "-Os");
         } else if (allow_jit and options.features.applyFlag(arg)) {} else if (std.mem.startsWith(u8, arg, "-")) {
             return error.UnknownOption;
         } else if (input == null) {
@@ -586,6 +590,7 @@ fn cmdDiff(init: std.process.Init, args: []const []const u8) !void {
             func_name = split.opts[i];
         } else if (parseOptFlag(arg)) |level| {
             options.opt_level = level;
+            options.optimize_size = std.mem.eql(u8, arg, "-Os");
         } else if (options.features.applyFlag(arg)) {} else if (std.mem.startsWith(u8, arg, "-")) {
             return error.UnknownOption;
         } else if (input == null) {

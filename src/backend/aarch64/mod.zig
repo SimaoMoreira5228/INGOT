@@ -50,6 +50,7 @@ pub fn compileModule(gpa: std.mem.Allocator, module: *ir.Module, options: Compil
     try opt.optimizeModuleWithOptions(gpa, module, options.opt_level, .{
         .unit = targetVecUnit(),
         .unaligned_memory = true,
+        .optimize_size = options.optimize_size,
     });
     try vector_op_expand.run(gpa, module, vector_op_expand.none);
     try vector_split.run(gpa, module, .baseline);

@@ -178,6 +178,7 @@ typedef struct ig_options {
     int32_t pic;
     int32_t keep_frame_pointer;
     uint32_t features;
+    int32_t optimize_size;
 } ig_options;
 
 IG_API const char *ig_status_string(ig_status status);

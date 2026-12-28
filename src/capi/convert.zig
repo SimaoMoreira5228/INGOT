@@ -82,6 +82,7 @@ pub const Options = extern struct {
     pic: i32 = 0,
     keep_frame_pointer: i32 = 0,
     features: u32 = 0,
+    optimize_size: i32 = 0,
 };
 
 pub fn statusFromError(err: anyerror) Status {

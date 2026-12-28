@@ -91,6 +91,7 @@ pub fn compileModuleWithFunctionOptions(
         try opt.optimizeModuleWithOptions(gpa, module, options.opt_level, .{
             .unit = targetVecUnit(options.features),
             .unaligned_memory = true,
+            .optimize_size = options.optimize_size,
             .budget = active_budget,
             .ledger = function_options.ledger,
         });
@@ -98,6 +99,7 @@ pub fn compileModuleWithFunctionOptions(
         try opt.optimizeModuleWithOptions(gpa, module, options.opt_level, .{
             .unit = targetVecUnit(options.features),
             .unaligned_memory = true,
+            .optimize_size = options.optimize_size,
         });
     }
     try x87.lowerCasts(gpa, module);

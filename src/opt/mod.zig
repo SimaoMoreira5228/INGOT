@@ -57,6 +57,7 @@ pub const Options = struct {
     ledger: ?*budget_mod.Ledger = null,
     // NOTE: set only if the target reads and writes integers at any address.
     unaligned_memory: bool = false,
+    optimize_size: bool = false,
 };
 
 fn tabulateSwitches(gpa: std.mem.Allocator, func: *ir.Function) !void {
@@ -103,14 +104,16 @@ pub fn optimizeModuleWithOptions(
         }
         return;
     }
-    _ = try inliner.inlineModuleWithRemarks(gpa, module, opt_level, options.remarks);
+    _ = try inliner.inlineModuleWithRemarks(gpa, module, inlineLevel(opt_level, options), options.remarks);
     var specialize_arena = std.heap.ArenaAllocator.init(gpa);
     defer specialize_arena.deinit();
-    _ = try specialize.specializeModule(specialize_arena.allocator(), module, opt_level);
+    if (!options.optimize_size) {
+        _ = try specialize.specializeModule(specialize_arena.allocator(), module, opt_level);
+    }
     try lazy.removeUnreferenced(gpa, module);
     for (module.functions.items) |func| {
         try optimizeFunctionWithOptions(gpa, func, opt_level, options);
-        if (opt_level < 2) continue;
+        if (opt_level < 2 or options.optimize_size) continue;
 
         var expansion_arena = std.heap.ArenaAllocator.init(gpa);
         defer expansion_arena.deinit();
@@ -137,6 +140,23 @@ pub fn optimizeFunctionWithVecUnit(
 fn scratch(arena: *std.heap.ArenaAllocator) std.mem.Allocator {
     _ = arena.reset(.retain_capacity);
     return arena.allocator();
+}
+
+// NOTE: the passes left out here grow code to save time.
+fn shrinkPlan(plan: budget_mod.Plan, options: Options) budget_mod.Plan {
+    var shrunk = plan;
+    if (!options.optimize_size) return shrunk;
+    shrunk.loop_vector = false;
+    shrunk.runtime_unroll = false;
+    shrunk.slp = false;
+    shrunk.specialize = false;
+    shrunk.recursive_inline = false;
+    return shrunk;
+}
+
+// NOTE: inlining for size takes the limits of the lowest level that inlines.
+fn inlineLevel(opt_level: u8, options: Options) u8 {
+    return if (options.optimize_size) @min(opt_level, 1) else opt_level;
 }
 
 fn fixedPlan(opt_level: u8) budget_mod.Plan {
@@ -189,7 +209,7 @@ fn optimizeFunctionAdaptive(
     options: Options,
 ) !void {
     const features = budget_mod.measureFunction(func);
-    const plan = active_budget.planFor(features);
+    const plan = shrinkPlan(active_budget.planFor(features), options);
     if (plan.tabulate) try tabulateSwitches(gpa, func);
     _ = try switch_lowering.lowerSwitches(func);
     const before_used = active_budget.used_credits;
@@ -218,7 +238,7 @@ fn optimizeModuleAdaptive(
     options: Options,
 ) !void {
     const module_features = budget_mod.measureModule(module);
-    const module_plan = active_budget.planFor(module_features);
+    const module_plan = shrinkPlan(active_budget.planFor(module_features), options);
     for (module.functions.items) |func| {
         if (module_plan.tabulate) try tabulateSwitches(gpa, func);
         _ = try switch_lowering.lowerSwitches(func);
@@ -243,7 +263,7 @@ fn optimizeModuleAdaptive(
 
     if (module_plan.inlining) {
         if (active_budget.charge(module_features, .inlining)) {
-            _ = try inliner.inlineModuleWithRemarks(gpa, module, module_plan.opt_level, options.remarks);
+            _ = try inliner.inlineModuleWithRemarks(gpa, module, inlineLevel(module_plan.opt_level, options), options.remarks);
         }
     }
     if (module_plan.specialize) {
@@ -257,7 +277,7 @@ fn optimizeModuleAdaptive(
 
     for (module.functions.items) |func| {
         const features = budget_mod.measureFunction(func);
-        const plan = active_budget.planFor(features);
+        const plan = shrinkPlan(active_budget.planFor(features), options);
         const before_used = active_budget.used_credits;
         var skipped: u32 = 0;
         if (plan.opt_level > 0) {
@@ -302,7 +322,7 @@ pub fn optimizeFunctionWithOptions(
     if (opt_level > 0) try tabulateSwitches(gpa, func);
     _ = try switch_lowering.lowerSwitches(func);
     if (opt_level == 0) return;
-    const plan = fixedPlan(opt_level);
+    const plan = shrinkPlan(fixedPlan(opt_level), options);
     _ = try optimizeFunctionWithPlan(gpa, func, &plan, .{}, null, options);
 }
 

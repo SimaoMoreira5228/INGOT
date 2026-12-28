@@ -55,6 +55,7 @@ pub fn mapOptions(options: ?*const Options) object.CompileOptions {
             .keep_frame_pointer = opts.keep_frame_pointer != 0,
         },
         .features = @bitCast(opts.features),
+        .optimize_size = opts.optimize_size != 0,
     };
 }
 

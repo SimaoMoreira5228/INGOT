@@ -803,3 +803,40 @@ test "division by a constant agrees with the division it replaces" {
     try std.testing.expectEqual(@as(usize, 0), countOp(opt.findFunction("urem32by10").?, .urem));
     try std.testing.expectEqual(@as(usize, 0), countOp(opt.findFunction("exact64by24").?, .sdiv));
 }
+
+const unknown_trip_source =
+    \\func @total(%p: ptr, %n: i64) -> i64 {
+    \\entry:
+    \\  %zero = const.i64 0
+    \\  br loop(%zero, %zero)
+    \\loop(%i: i64, %sum: i64):
+    \\  %more = icmp.slt.i64 %i, %n
+    \\  brif %more, body, done
+    \\body:
+    \\  %eight = const.i64 8
+    \\  %offset = mul.i64 %i, %eight
+    \\  %slot = ptradd %p, %offset
+    \\  %value = load.i64 %slot, align 8
+    \\  %next_sum = xor.i64 %sum, %value
+    \\  %one = const.i64 1
+    \\  %next = add.i64 %i, %one
+    \\  br loop(%next, %next_sum)
+    \\done:
+    \\  ret %sum
+    \\}
+    \\
+;
+
+test "optimizing for size does not unroll a loop with an unknown trip count" {
+    var loads: [2]usize = undefined;
+    for ([_]bool{ false, true }, &loads) |optimize_size, *count| {
+        var ctx = try ir.Context.init(alloc);
+        defer ctx.deinit();
+        const module = try parseModule(&ctx, unknown_trip_source);
+        try optimize.optimizeModuleWithOptions(alloc, module, 2, .{ .optimize_size = optimize_size });
+        try verifier.verifyModule(alloc, module);
+        count.* = countOp(module.findFunction("total").?, .load);
+    }
+    try std.testing.expect(loads[0] > 1);
+    try std.testing.expectEqual(@as(usize, 1), loads[1]);
+}

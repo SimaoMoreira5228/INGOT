@@ -316,6 +316,7 @@ pub fn computeObjectKeyWithPolicy(
     hashBool(&hasher, options.hardening.keep_frame_pointer);
     hashString(&hasher, @tagName(options.hardening.runtime));
     hashU32(&hasher, options.features.bits());
+    hashU8(&hasher, @intFromBool(options.optimize_size));
     hashString(&hasher, cpu_model_tag);
     if (policy_identity) |identity| {
         hashU8(&hasher, 1);
