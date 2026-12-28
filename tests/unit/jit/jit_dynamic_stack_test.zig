@@ -94,3 +94,52 @@ test "win64 functions handle dynamic frames, calls and stack arguments" {
         try std.testing.expectEqual(@as(i64, 21), f(3, 1, 2, 3, 4, 5, 6));
     }
 }
+
+test "a run time sized frame survives a callee that tail calls with arguments in its base register" {
+    if (builtin.cpu.arch != .x86_64) return error.SkipZigTest;
+
+    var ctx = try ir.Context.init(alloc);
+    defer ctx.deinit();
+    const module = try text.parseModule(alloc, &ctx,
+        \\callconv @plain on x86_64 {
+        \\  args: r12 r13
+        \\  returns: rax
+        \\  preserved: none
+        \\  stack: align 16, no red zone
+        \\}
+        \\callconv @high on x86_64 {
+        \\  args: r15
+        \\  returns: rax
+        \\  preserved: none
+        \\  stack: align 16, no red zone
+        \\}
+        \\func callconv @high @leaf(%a: i64) -> i64 {
+        \\entry:
+        \\  ret %a
+        \\}
+        \\func callconv @plain @hop(%a: i64, %b: i64) -> i64 {
+        \\entry:
+        \\  %r = call.i64 callconv @high tail @leaf(%b)
+        \\  ret %r
+        \\}
+        \\func @f(%n: i64) -> i64 {
+        \\entry:
+        \\  %buf = alloca.i64 %n, align 16
+        \\  store.i64 %buf, %n
+        \\  %r = call.i64 callconv @plain @hop(%n, %n)
+        \\  %x = load.i64 %buf
+        \\  %sum = add.i64 %r, %x
+        \\  ret %sum
+        \\}
+        \\
+    );
+
+    for ([_]u8{ 0, 2 }) |optimization| {
+        var jit = Jit.init(alloc);
+        defer jit.deinit();
+        try jit.addModule(module, .{ .opt_level = optimization });
+        const F = *const fn (i64) callconv(.c) i64;
+        const f: F = @ptrCast(@alignCast(jit.lookup("f") orelse return error.TestUnexpectedResult));
+        try std.testing.expectEqual(@as(i64, 6), f(3));
+    }
+}

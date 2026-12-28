@@ -31,6 +31,8 @@ pub const Conventions = struct {
     }
 };
 
+const base_spill_size = 16;
+
 const c_saved = [_]abi.Preserved{
     .{ .gpr = .rbx },
     .{ .gpr = .rbp },
@@ -410,6 +412,10 @@ pub fn emitCustomCall(ctx: anytype, inst: mir.Inst) !void {
         return;
     }
 
+    // NOTE: a convention need not preserve the register a dynamic frame is addressed from.
+    const spills_base = ctx.base != .rsp and !custom_calls.preservedHasGpr(target.preserved, ctx.base);
+    if (spills_base) try spillBase(ctx);
+
     switch (callee) {
         .symbol => |symbol| {
             _ = try mir_isel.requireOpName("call", 1, &.{.CALLrel32});
@@ -421,6 +427,7 @@ pub fn emitCustomCall(ctx: anytype, inst: mir.Inst) !void {
         },
     }
     try ctx.stackmap.record(ctx.enc.len());
+    if (spills_base) try reloadBase(ctx);
 
     if (inst.ty.kind == .void) return;
     const dst = inst.dst orelse return error.MissingSlot;
@@ -436,6 +443,16 @@ pub fn emitCustomCall(ctx: anytype, inst: mir.Inst) !void {
             try ctx.storeRaw(dst, reg);
         },
     }
+}
+
+fn spillBase(ctx: anytype) !void {
+    try encode.encode_SUB64ri8(ctx.enc, .rsp, base_spill_size);
+    try encode.encode_MOV64mr(ctx.enc, ctx.base, .{ .base = .rsp, .disp = 0 });
+}
+
+fn reloadBase(ctx: anytype) !void {
+    try encode.encode_MOV64rm(ctx.enc, ctx.base, .{ .base = .rsp, .disp = 0 });
+    try encode.encode_ADD64ri8(ctx.enc, .rsp, base_spill_size);
 }
 
 pub fn emitCustomReturn(ctx: anytype, inst: mir.Inst, own: abi.Convention) !void {
