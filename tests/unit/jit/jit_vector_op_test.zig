@@ -356,30 +356,32 @@ test "512-bit vector operations match the interpreter with and without AVX2" {
     try check(512);
 }
 
-fn checkShuffles(comptime T: type, seed: u64) !void {
+fn checkShuffles(comptime T: type, comptime width: usize, seed: u64) !void {
     const info = @typeInfo(T).vector;
+    const Out = @Vector(width, info.child);
+    const result_name = std.fmt.comptimePrint("v{d}xi{d}", .{ width, @bitSizeOf(info.child) });
     const name = std.fmt.comptimePrint("v{d}xi{d}", .{ info.len, @bitSizeOf(info.child) });
     var prng = std.Random.DefaultPrng.init(seed);
     const random = prng.random();
 
     var source: std.Io.Writer.Allocating = .init(gpa);
     defer source.deinit();
-    var masks: [60][info.len]u32 = undefined;
+    var masks: [60][width]u32 = undefined;
     for (&masks, 0..) |*mask, number| {
         const half = info.len / 2;
         for (mask, 0..) |*index, lane| {
             index.* = @intCast(switch (number % 4) {
                 0 => random.uintLessThan(usize, info.len * 2),
-                1 => lane + if (random.boolean()) info.len else @as(usize, 0),
+                1 => lane % info.len + if (random.boolean()) info.len else @as(usize, 0),
                 2 => (lane + half) % info.len,
                 else => random.uintLessThan(usize, info.len),
             });
         }
         try source.writer.print("func @s{d}(%pa: ptr, %pb: ptr, %out: ptr) -> void {{\nentry:\n", .{number});
         try source.writer.print("  %a = load.{s} %pa, align 1\n  %b = load.{s} %pb, align 1\n", .{ name, name });
-        try source.writer.print("  %r = shuffle.{s} %a, %b, [", .{name});
+        try source.writer.print("  %r = shuffle.{s} %a, %b, [", .{result_name});
         for (mask, 0..) |index, lane| try source.writer.print("{s}{d}", .{ if (lane > 0) ", " else "", index });
-        try source.writer.print("]\n  store.{s} %out, %r, align 1\n  ret\n}}\n", .{name});
+        try source.writer.print("]\n  store.{s} %out, %r, align 1\n  ret\n}}\n", .{result_name});
     }
 
     var ctx = try ir.Context.init(gpa);
@@ -392,34 +394,40 @@ fn checkShuffles(comptime T: type, seed: u64) !void {
         for (masks, 0..) |mask, number| {
             var label: [8]u8 = undefined;
             const found = jit.lookup(try std.fmt.bufPrint(&label, "s{d}", .{number})).?;
-            const kernel: *const fn (*const T, *const T, *T) callconv(.c) void = @ptrCast(@alignCast(found));
+            const kernel: *const fn (*const T, *const T, *Out) callconv(.c) void = @ptrCast(@alignCast(found));
             var a: [info.len]info.child = undefined;
             var b: [info.len]info.child = undefined;
             for (&a, &b) |*x, *y| {
                 x.* = random.int(info.child);
                 y.* = random.int(info.child);
             }
-            var expected: [info.len]info.child = undefined;
+            var expected: [width]info.child = undefined;
             for (&expected, mask) |*lane, index| {
                 lane.* = if (index < info.len) a[index] else b[index - info.len];
             }
             const first: T = a;
             const second: T = b;
-            var out: T = undefined;
+            var out: Out = undefined;
             kernel(&first, &second, &out);
-            try std.testing.expectEqual(@as(T, expected), out);
+            try std.testing.expectEqual(@as(Out, expected), out);
         }
     }
 }
 
 test "constant shuffles through vpshufb pick the named lanes" {
     if (@import("builtin").cpu.arch != .x86_64 or !host_cpu.hasAvx2()) return error.SkipZigTest;
-    try checkShuffles(@Vector(32, u8), 1);
-    try checkShuffles(@Vector(16, u16), 2);
-    try checkShuffles(@Vector(8, u32), 3);
-    try checkShuffles(@Vector(4, u64), 4);
-    try checkShuffles(@Vector(16, u8), 5);
-    try checkShuffles(@Vector(4, u32), 6);
+    try checkShuffles(@Vector(32, u8), 32, 1);
+    try checkShuffles(@Vector(16, u16), 16, 2);
+    try checkShuffles(@Vector(8, u32), 8, 3);
+    try checkShuffles(@Vector(4, u64), 4, 4);
+    try checkShuffles(@Vector(16, u8), 16, 5);
+    try checkShuffles(@Vector(4, u32), 4, 6);
+    try checkShuffles(@Vector(32, u8), 16, 7);
+    try checkShuffles(@Vector(8, u32), 4, 8);
+    try checkShuffles(@Vector(4, u64), 2, 9);
+    try checkShuffles(@Vector(16, u8), 32, 10);
+    try checkShuffles(@Vector(4, u32), 8, 11);
+    try checkShuffles(@Vector(2, u64), 4, 12);
 }
 
 test "vector operations compile for targets without vector instructions" {

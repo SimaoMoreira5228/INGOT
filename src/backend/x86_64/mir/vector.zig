@@ -192,7 +192,8 @@ pub fn emitShuffle(ctx: anytype, inst: mir.Inst) !void {
     const src_lanes = ctx.func.vregs[lhs].ty.lanes;
     const lane_bytes: i32 = inst.ty.bits / 8;
     const stride = vectorBytes(ctx, lhs);
-    if (ctx.enc.vex and vectorBytes(ctx, dst) == stride) return emitShuffleBytes(ctx, inst);
+    const whole = ctx.func.vregs[lhs].ty.totalBits() >= 128 and ctx.func.vregs[dst].ty.totalBits() >= 128;
+    if (ctx.enc.vex and whole) return emitShuffleBytes(ctx, inst);
 
     try storeVectorToScratch(ctx, lhs, 0);
     try storeVectorToScratch(ctx, rhs, stride);
@@ -216,8 +217,10 @@ pub fn emitShuffle(ctx: anytype, inst: mir.Inst) !void {
 fn emitShuffleBytes(ctx: anytype, inst: mir.Inst) !void {
     const dst = inst.dst orelse return error.MissingSlot;
     const indices = inst.extra.shuffle;
-    const ymm = isYmm(ctx, dst);
-    const size: usize = if (ymm) 32 else 16;
+    const source_size: usize = @intCast(vectorBytes(ctx, inst.operands[0]));
+    const result_size: usize = @intCast(vectorBytes(ctx, dst));
+    const size = @max(source_size, result_size);
+    const ymm = size == 32;
     const lane_bytes: usize = inst.ty.bits / 8;
     var filled = false;
 
@@ -226,10 +229,10 @@ fn emitShuffleBytes(ctx: anytype, inst: mir.Inst) !void {
             var picks: [32]u8 = @splat(0x80);
             var used = false;
             var whole = true;
-            for (0..size) |byte| {
+            for (0..result_size) |byte| {
                 const from = indices[byte / lane_bytes] * lane_bytes + byte % lane_bytes;
-                const offset = from % size;
-                if (from / size == source and (offset / 16 != byte / 16) == crossed) {
+                const offset = from % source_size;
+                if (from / source_size == source and (offset / 16 != byte / 16) == crossed) {
                     picks[byte] = @intCast(offset % 16);
                     used = true;
                 }
