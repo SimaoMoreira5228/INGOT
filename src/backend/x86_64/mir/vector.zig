@@ -9,7 +9,7 @@ fn sized(comptime name: []const u8, ymm: bool, args: anytype) !void {
     return @call(.auto, @field(encode, "encode_" ++ name), args);
 }
 
-fn isYmm(ctx: anytype, vreg: mir.VReg) bool {
+pub fn isYmm(ctx: anytype, vreg: mir.VReg) bool {
     return ctx.func.vregs[vreg].ty.isYmm();
 }
 
@@ -20,6 +20,17 @@ fn vectorBytes(ctx: anytype, vreg: mir.VReg) i32 {
 fn scratchAddr(ctx: anytype, offset: i32) !encode.AddrMode {
     const disp = try ctx.scratchDisp(offset);
     return .{ .base = ctx.base, .disp = disp };
+}
+
+// NOTE: the register a result is built in, which is its own unless it lives on the stack.
+pub fn outputRegister(ctx: anytype, dst: mir.VReg) !u8 {
+    return try ctx.xmmLocation(dst) orelse 0;
+}
+
+pub fn inputRegister(ctx: anytype, vreg: mir.VReg, scratch: u8) !u8 {
+    if (try ctx.xmmLocation(vreg)) |held| return held;
+    try ctx.loadVector(vreg, scratch);
+    return scratch;
 }
 
 fn storeVectorToScratch(ctx: anytype, vreg: mir.VReg, offset: i32) !void {
@@ -80,8 +91,9 @@ pub fn emitMove(ctx: anytype, inst: mir.Inst) !void {
     const dst = inst.dst orelse return error.MissingSlot;
     const src = inst.operands[0];
     if (dst == src) return;
-    try ctx.loadVector(src, 0);
-    try ctx.storeVector(dst, 0);
+    const out = try outputRegister(ctx, dst);
+    try ctx.loadVector(src, out);
+    try ctx.storeVector(dst, out);
 }
 
 pub fn emitSplat(ctx: anytype, inst: mir.Inst) !void {
@@ -267,14 +279,18 @@ fn emitShuffleBytes(ctx: anytype, inst: mir.Inst) !void {
             if (!used) continue;
 
             if (!whole) try storeTable(ctx, picks[0..size]);
-            try ctx.loadVector(operand, 1);
-            if (crossed) try encode.encode_VPERMQ_256(ctx.enc, 1, 1, 0x4e);
-            if (!whole) try shuffleByTable(ctx, ymm);
-            if (filled) {
-                try sized("POR", ymm, .{ ctx.enc, 0, 1 });
-            } else {
-                try vector_move.register(ctx, ymm, 0, 1);
+            const target: u8 = if (filled) 1 else 0;
+            var held = try inputRegister(ctx, operand, target);
+            if (crossed) {
+                try encode.encode_VPERMQ_256(ctx.enc, target, held, 0x4e);
+                held = target;
             }
+            if (!whole) {
+                try shuffleByTable(ctx, ymm, target, held);
+            } else if (held != target) {
+                try vector_move.register(ctx, ymm, target, held);
+            }
+            if (filled) try sized("POR", ymm, .{ ctx.enc, 0, 1 });
             filled = true;
         }
     }
@@ -318,9 +334,10 @@ fn emitSingleShuffle(ctx: anytype, inst: mir.Inst, lane_bytes: usize) !bool {
 
     for (0..2) |source| {
         const order = dwordOrder(indices, lane_bytes, size, source) orelse continue;
-        try ctx.loadVector(inst.operands[source], 0);
-        try sized("PSHUFD", size == 32, .{ ctx.enc, 0, 0, order });
-        try ctx.storeVector(dst, 0);
+        const out = try outputRegister(ctx, dst);
+        const held = try inputRegister(ctx, inst.operands[source], out);
+        try sized("PSHUFD", size == 32, .{ ctx.enc, out, held, order });
+        try ctx.storeVector(dst, out);
         return true;
     }
 
@@ -335,10 +352,10 @@ fn emitSingleShuffle(ctx: anytype, inst: mir.Inst, lane_bytes: usize) !bool {
                 } else true;
                 if (!matches) continue;
 
-                try ctx.loadVector(inst.operands[first], 0);
-                try ctx.loadVector(inst.operands[first ^ 1], 1);
-                try emitUnpack(ctx, width, half != 0, size == 32);
-                try ctx.storeVector(dst, 0);
+                const out = try outputRegister(ctx, dst);
+                const other = try prepareOperands(ctx, inst.operands[first], inst.operands[first ^ 1], out, false);
+                try emitUnpack(ctx, width, half != 0, size == 32, out, other);
+                try ctx.storeVector(dst, out);
                 return true;
             }
         }
@@ -354,15 +371,16 @@ fn emitSingleShuffle(ctx: anytype, inst: mir.Inst, lane_bytes: usize) !bool {
         }
         selector |= @as(u8, @intCast(start / 16)) << @intCast(half * 4);
     }
-    try ctx.loadVector(inst.operands[0], 0);
-    try ctx.loadVector(inst.operands[1], 1);
-    try encode.encode_VPERM2I128_256(ctx.enc, 0, 0, 1, selector);
-    try ctx.storeVector(dst, 0);
+    const out = try outputRegister(ctx, dst);
+    const low = try inputRegister(ctx, inst.operands[0], 0);
+    const high = try inputRegister(ctx, inst.operands[1], 1);
+    try encode.encode_VPERM2I128_256(ctx.enc, out, low, high, selector);
+    try ctx.storeVector(dst, out);
     return true;
 }
 
-fn emitUnpack(ctx: anytype, width: usize, high: bool, ymm: bool) !void {
-    const args = .{ ctx.enc, 0, 1 };
+fn emitUnpack(ctx: anytype, width: usize, high: bool, ymm: bool, out: u8, other: u8) !void {
+    const args = .{ ctx.enc, out, other };
     switch (width) {
         1 => try if (high) sized("PUNPCKHBW", ymm, args) else sized("PUNPCKLBW", ymm, args),
         2 => try if (high) sized("PUNPCKHWD", ymm, args) else sized("PUNPCKLWD", ymm, args),
@@ -391,10 +409,10 @@ fn storeTable(ctx: anytype, picks: []const u8) !void {
     }
 }
 
-fn shuffleByTable(ctx: anytype, ymm: bool) !void {
+fn shuffleByTable(ctx: anytype, ymm: bool, dst: u8, src: u8) !void {
     const table = try scratchAddr(ctx, 0);
-    if (ymm) return encode.encode_VPSHUFBrm_256(ctx.enc, 1, 1, table);
-    try encode.encode_VPSHUFBrm(ctx.enc, 1, 1, table);
+    if (ymm) return encode.encode_VPSHUFBrm_256(ctx.enc, dst, src, table);
+    try encode.encode_VPSHUFBrm(ctx.enc, dst, src, table);
 }
 
 fn emitIntMul64(ctx: anytype, inst: mir.Inst) !void {
@@ -556,7 +574,7 @@ fn emitShiftVariable(ctx: anytype, inst: mir.Inst) !void {
 }
 
 // NOTE: the returned register must not be `out`.
-fn prepareOperands(ctx: anytype, lhs: mir.VReg, rhs: mir.VReg, out: u8, commutative: bool) !u8 {
+pub fn prepareOperands(ctx: anytype, lhs: mir.VReg, rhs: mir.VReg, out: u8, commutative: bool) !u8 {
     if (try ctx.xmmLocation(rhs)) |right| {
         if (right != out) {
             try ctx.loadVector(lhs, out);
