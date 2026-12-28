@@ -208,7 +208,6 @@ fn collectGlobals(
 ) ![]const object_types.DebugGlobal {
     const globals = try arena.alloc(object_types.DebugGlobal, module.debug.globals.items.len);
     for (globals, module.debug.globals.items) |*global, source| {
-        // NOTE: a symbol that was removed is neither here nor elsewhere.
         const symbol = symbols.get(source.symbol) orelse
             Symbol{ .external = false, .declaration = false, .located = false };
         global.* = .{
@@ -254,7 +253,6 @@ pub fn collect(
         else
             &.{};
         const function = try collectFunction(arena, func, info, lines, locations);
-        // NOTE: a symbol that was removed or that lives elsewhere has no address here.
         for (@constCast(function.variables)) |*variable| {
             if (variable.location != .symbol) continue;
             const symbol = symbols.get(variable.location.symbol);

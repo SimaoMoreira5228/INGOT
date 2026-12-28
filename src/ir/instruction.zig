@@ -284,9 +284,7 @@ pub const SourceLoc = struct {
     file: u32 = 0,
     line: u32 = 0,
     column: u32 = 0,
-    // NOTE: the lexical scope in the function's debug information.
     scope: u32 = 0,
-    // NOTE: entry code, which a breakpoint on the function goes past.
     prologue: bool = false,
 };
 

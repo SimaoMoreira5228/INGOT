@@ -170,7 +170,6 @@ fn parseTypeBody(p: *Parser, arena: std.mem.Allocator) Error!debug.Type {
     }
     if (eq(kind, "pointer")) return .{ .pointer = try number(p, u32) };
     if (eq(kind, "qualified")) {
-        // NOTE: `volatile` is also an identifier to the lexer.
         return .{ .qualified = .{ .qualifier = try tagged(p, debug.Qualifier), .type = try number(p, u32) } };
     }
     if (eq(kind, "typedef")) return .{ .typedef = .{ .name = try string(p), .type = try number(p, u32) } };
@@ -253,7 +252,6 @@ fn description(func: *ir.Function) Error!*debug.Function {
     return func.debug orelse error.InvalidDebugInfo;
 }
 
-// NOTE: false when the line is an instruction and not part of the description.
 pub fn parseFunctionLine(p: *Parser, func: *ir.Function) Error!bool {
     if (p.matchIdent("debug_function")) {
         const result = try number(p, u32);
@@ -292,7 +290,6 @@ fn parseVariable(p: *Parser, described: *debug.Function) Error!void {
     if (p.check(.global)) {
         variable.storage = .{ .symbol = p.next().text };
     } else if (p.check(.value)) {
-        // NOTE: the value is defined further down the body.
         try p.pending_storage.append(p.gpa, .{
             .variable = described.variables.items.len,
             .value = p.next().text,

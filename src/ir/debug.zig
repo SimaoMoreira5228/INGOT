@@ -43,7 +43,6 @@ pub const Typedef = struct {
 
 pub const Array = struct {
     element: TypeRef,
-    // NOTE: null when the length is unknown.
     count: ?u64,
     vector: bool = false,
 };
@@ -59,7 +58,6 @@ pub const Member = struct {
     name: []const u8 = "",
     type: TypeRef,
     bit_offset: u64,
-    // NOTE: nonzero for a bit field.
     bit_size: u32 = 0,
 };
 
@@ -73,7 +71,6 @@ pub const Record = struct {
 
 pub const Enumerator = struct {
     name: []const u8,
-    // NOTE: the bits of the value, which the underlying type says how to read.
     value: i64,
 };
 
@@ -130,9 +127,7 @@ pub const Scope = struct {
 
 pub const Storage = union(enum) {
     none,
-    // NOTE: an `alloca` that holds the variable for as long as its scope lasts.
     address: *ir.Value,
-    // NOTE: the symbol of a variable with static storage.
     symbol: []const u8,
 };
 
@@ -140,12 +135,9 @@ pub const Variable = struct {
     name: []const u8,
     type: TypeRef,
     loc: SourceLoc,
-    // NOTE: zero is the function itself, and scope `n` is `scopes[n - 1]`.
     scope: u32 = 0,
-    // NOTE: the position among the source parameters counted from one, or zero for a local.
     parameter: u32 = 0,
     storage: Storage = .none,
-    // NOTE: when set, the variable is at the address in `storage` rounded up to this.
     realign: u32 = 0,
 };
 
@@ -209,7 +201,6 @@ pub const Info = struct {
             .loc = global.loc,
             .symbol = try alloc.dupe(u8, global.symbol),
         };
-        // NOTE: a later declaration of a symbol may complete its type, as with `int a[]; int a[4];`.
         for (self.globals.items) |*existing| {
             if (std.mem.eql(u8, existing.symbol, copy.symbol)) {
                 existing.* = copy;
@@ -224,7 +215,6 @@ pub const Info = struct {
     }
 };
 
-// NOTE: null for `void`, functions, incomplete types and reference cycles.
 pub fn sizeIn(types: []const Type, ref: TypeRef) ?u64 {
     var current = ref;
     var count: u64 = 1;

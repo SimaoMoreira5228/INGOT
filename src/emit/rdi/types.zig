@@ -31,7 +31,6 @@ pub const Table = struct {
     udts: *std.ArrayList(u8),
     members: *std.ArrayList(u8),
     enum_members: *std.ArrayList(u8),
-    // NOTE: nodes for bit fields and functions, which follow those of the IR types.
     extra: std.ArrayList(Node) = .empty,
     udt_count: u32 = 1,
     member_count: u32 = 1,
@@ -60,7 +59,6 @@ pub const Table = struct {
         return self.strings.intern(name);
     }
 
-    // NOTE: every section starts with a zeroed entry, and `signatures` follow the IR types in order.
     pub fn write(self: *Table, signatures: []const debug.Signature) !void {
         var out = self.writer(self.nodes);
         try out.zeros(rdi_format.sizes.type_node);

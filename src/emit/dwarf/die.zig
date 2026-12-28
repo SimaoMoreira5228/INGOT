@@ -81,7 +81,6 @@ pub const Reloc = struct {
     offset: u32,
     target: RelocTarget,
     addend: i64,
-    // NOTE: an address of eight bytes, and otherwise an offset of four.
     address: bool,
 };
 
@@ -125,7 +124,6 @@ const AttrSpec = struct {
     form: u32,
 };
 
-// NOTE: collects the attributes of one entry, whose abbreviation is only known once all are there.
 pub const Writer = struct {
     alloc: Allocator,
     info: *std.ArrayList(u8),
@@ -265,7 +263,6 @@ pub const Writer = struct {
         try appendInt(&self.values, self.alloc, u64, 0);
     }
 
-    // NOTE: `void` is an entry without a type.
     pub fn typeRef(self: *Writer, ref: debug.TypeRef) !void {
         if (ref == debug.void_type) return;
         try self.spec(at.type_, form.ref4);

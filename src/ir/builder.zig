@@ -61,7 +61,6 @@ pub const FunctionBuilder = struct {
     next_var_id: u32 = 0,
     source_loc: ?SourceLoc = null,
     debug_scope: u32 = 0,
-    // NOTE: while set, instructions count as entry code on the line of the function.
     prologue: bool = false,
     uninitialized_policy: UninitializedPolicy = .reject,
 

@@ -76,7 +76,6 @@ fn parameterBefore(_: void, a: *const object_types.DebugVariable, b: *const obje
     return a.parameter < b.parameter;
 }
 
-// NOTE: a scope split into several ranges of code is described once for each, inside `window`.
 fn writeScope(writer: *Writer, func: *const Function, scope: u32, window: Range) !void {
     for (func.variables) |*variable| {
         if (variable.scope == scope and variable.parameter == 0) try writeVariable(writer, variable);

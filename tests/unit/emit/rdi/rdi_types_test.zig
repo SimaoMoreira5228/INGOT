@@ -93,7 +93,6 @@ fn expectNode(bytes: []const u8, index: usize, kind: TypeKind, size: u32) !Node 
     return node;
 }
 
-// NOTE: type `n` of the IR is node `n + 1`.
 fn expectDirect(bytes: []const u8, ref: usize, kind: TypeKind, size: u32, direct: u32) !void {
     const node = try expectNode(bytes, ref + 1, kind, size);
     try std.testing.expectEqual(direct + 1, node.fields[0]);
@@ -155,7 +154,6 @@ test "RDI type nodes for scalars, modifiers, arrays and functions" {
     _ = try expectNamed(bytes, 6, .u64, 8, "unsigned long");
     _ = try expectNamed(bytes, 7, .u16, 2, "char16_t");
     _ = try expectNamed(bytes, 8, .f80, 16, "long double");
-    // NOTE: a size RDI has no builtin for becomes an alias of `void`.
     const odd = try expectNamed(bytes, 9, .alias, 3, "int24");
     try std.testing.expectEqual(@as(u32, 1), odd.fields[1]);
 
@@ -209,7 +207,6 @@ test "RDI type nodes for records, unions, bit fields and enumerations" {
     try std.testing.expectEqual(@as(u32, 21), record.self_type);
     try std.testing.expectEqual(@as(u32, 4), record.member_count);
 
-    // NOTE: the bit field nodes follow the signature of the one function.
     const low: u32 = signature_node + 1;
     const high: u32 = signature_node + 2;
     try expectMember(bytes, record.member_first, "next", 22, 0);
@@ -241,7 +238,6 @@ test "RDI type nodes for records, unions, bit fields and enumerations" {
     try expectEnumerator(bytes, values.member_first, "red", -1);
     try expectEnumerator(bytes, values.member_first + 1, "green", 5);
 
-    // NOTE: the parameter refers to the enumeration by its node.
     const locals = sectionSlice(bytes, .local_variables);
     try std.testing.expectEqual(@as(u32, 26), readU32(locals, rdi_format.sizes.symbol + 20));
 }

@@ -245,8 +245,7 @@ IG_API ig_builder *ig_builder_new(ig_func *func);
 IG_API ig_status ig_builder_set_uninitialized_policy(ig_builder *builder, uint32_t policy);
 IG_API ig_status ig_builder_set_loc(ig_builder *builder, uint32_t file, uint32_t line, uint32_t column);
 
-/* NOTE: Source level debug information. Types are numbered per module, and 0 is void. Files are
-   those of ig_module_add_file. The optimizer drops the addresses of variables above level 0. */
+/* NOTE: Debug type 0 is void. The optimizer drops variable addresses above level 0. */
 typedef uint32_t ig_debug_type;
 
 #define IG_DEBUG_TYPE_INVALID UINT32_MAX
@@ -270,9 +269,9 @@ typedef enum ig_debug_qualifier {
 } ig_debug_qualifier;
 
 typedef struct ig_debug_member {
-    const char *name; /* NOTE: null or empty for an anonymous member. */
+    const char *name;
     ig_debug_type type;
-    uint32_t bit_size; /* NOTE: nonzero for a bit field. */
+    uint32_t bit_size;
     uint64_t bit_offset;
 } ig_debug_member;
 
@@ -287,10 +286,10 @@ typedef struct ig_debug_variable {
     uint32_t file;
     uint32_t line;
     uint32_t column;
-    uint32_t scope;     /* NOTE: 0 is the function, others come from ig_builder_debug_scope. */
+    uint32_t scope;     /* NOTE: 0 is the function itself. */
     uint32_t parameter; /* NOTE: counted from 1, or 0 for a local. */
-    ig_value *address;  /* NOTE: the alloca that holds it, or null. */
-    const char *symbol; /* NOTE: the symbol of a variable with static storage, or null. */
+    ig_value *address;  /* NOTE: must be an alloca. */
+    const char *symbol;
 } ig_debug_variable;
 
 IG_API ig_debug_type ig_debug_base_type(ig_module *module, const char *name, uint32_t size,
@@ -304,7 +303,6 @@ IG_API ig_debug_type ig_debug_array_type(ig_module *module, ig_debug_type elemen
 IG_API ig_debug_type ig_debug_function_type(ig_module *module, ig_debug_type result,
                                             const ig_debug_type *params, size_t count, int variadic,
                                             int prototyped);
-/* NOTE: Incomplete until ig_debug_record_complete, so that members can point back to it. */
 IG_API ig_debug_type ig_debug_record_type(ig_module *module, const char *name, int is_union);
 IG_API ig_status ig_debug_record_complete(ig_module *module, ig_debug_type record, uint64_t size,
                                           const ig_debug_member *members, size_t count);

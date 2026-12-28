@@ -89,7 +89,6 @@ fn verifyType(info: *const Info, ty: debug.Type) Error!void {
     }
 }
 
-// NOTE: only pointers and function types may close a cycle, or the type would have no end.
 fn verifyContainment(info: *const Info, states: []State, ref: TypeRef) Error!void {
     if (ref == debug.void_type) return;
     switch (states[ref - 1]) {
@@ -115,7 +114,6 @@ fn verifyMembers(info: *const Info, ty: debug.Type) Error!void {
     if (ty != .record or !ty.record.complete) return;
     const record_bits = std.math.mul(u64, ty.record.size, 8) catch return error.InvalidDebugInfo;
     for (ty.record.members) |member| {
-        // NOTE: a flexible array member has no size.
         const bytes = info.sizeOf(member.type) orelse 0;
         const bits = if (member.bit_size != 0) member.bit_size else std.math.mul(u64, bytes, 8) catch
             return error.InvalidDebugInfo;
@@ -160,7 +158,6 @@ fn verifyFunction(module: *const ir.Module, func: *const ir.Function) Error!void
         switch (variable.storage) {
             .none => {},
             .symbol => |symbol| try verifyName(symbol),
-            // NOTE: a removed `alloca` stays referenced, and is read as no location.
             .address => |value| {
                 const block = value.block orelse continue;
                 if (block.func != func or value.op != .alloca) return error.InvalidDebugInfo;

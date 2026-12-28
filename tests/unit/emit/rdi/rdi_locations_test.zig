@@ -168,7 +168,6 @@ fn decodeSignedOffset(bytes: []const u8, start: usize) !i64 {
     return error.UnexpectedOp;
 }
 
-// NOTE: the CFA plus a signed offset, or zero for a variable without a location.
 fn expectFrameLocation(bytes: []const u8, symbol: SymbolView, offset: i64) !void {
     const bytecode = sectionSlice(bytes, .locations_bytecode_data);
     const kind = symbol.location >> 56;
@@ -217,7 +216,6 @@ test "x86-64 RDI local locations encode frame offsets" {
                     }
                     long_offsets += 1;
                 },
-                // NOTE: RDI describes neither a realigned address nor static storage yet.
                 .none, .realigned, .symbol => {
                     try std.testing.expectEqual(@as(u64, 0), symbol.location);
                     without_location += 1;

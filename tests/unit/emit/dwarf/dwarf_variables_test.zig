@@ -116,7 +116,6 @@ const Expected = struct {
     line: u64,
     column: u64,
     parameter: bool,
-    // NOTE: for x86-64, AArch64 and RISC-V in turn.
     offsets: [3]i64,
 };
 
@@ -176,7 +175,6 @@ fn expectVariable(unit: *const Unit, parent: usize, expected: Expected, offset: 
     try std.testing.expectEqual(offset, try reader.frameOffset(try unit.expression(entry, at.location)));
 }
 
-// NOTE: a scope split into two runs of code is one block for each, and each lists its variables.
 fn expectSplitScope(unit: *const Unit, function: usize, offset: i64) !void {
     try std.testing.expectEqual(@as(usize, 2), unit.childCount(function, tag.lexical_block));
     const low = unit.number(function, at.low_pc).?;
@@ -246,7 +244,6 @@ test "debug variables have frame locations on all targets" {
         try std.testing.expect(!unit.has(bare, at.type_));
         try std.testing.expect(!unit.has(bare, at.decl_line));
 
-        // NOTE: parameters are listed by position, whatever order they were described in.
         const simple = try subprogram(&unit, "simple");
         const first = try unit.child(simple, tag.formal_parameter, null);
         try std.testing.expectEqualStrings("sa", unit.nameOf(first));

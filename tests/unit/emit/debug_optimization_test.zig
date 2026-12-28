@@ -97,7 +97,6 @@ test "optimized code has no variable locations" {
         for (unit.dies, 0..) |entry, index| {
             if (entry.tag != die.tag.variable and entry.tag != die.tag.formal_parameter) continue;
             const name = unit.nameOf(index);
-            // NOTE: static storage stays where it is at any level.
             if (std.mem.eql(u8, name, "total") or std.mem.eql(u8, name, "calls")) {
                 try std.testing.expectEqualStrings(name, try unit.symbolOf(index, die.at.location));
                 continue;

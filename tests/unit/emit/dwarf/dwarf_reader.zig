@@ -88,7 +88,6 @@ pub fn relocation(obj: []const u8, section: usize, entry: usize) Relocation {
     };
 }
 
-// NOTE: empty for a section symbol.
 pub fn symbolName(obj: []const u8, index: u32) []const u8 {
     const symbols = sectionHeader(obj, findSection(obj, ".symtab").?);
     const names = contents(obj, sectionHeader(obj, symbols.link));
@@ -193,7 +192,6 @@ pub fn addressRelocType(obj: []const u8) u32 {
     };
 }
 
-// NOTE: the addresses of a relocatable object are only in its relocations, so they are applied first.
 fn relocatedInfo(arena: std.mem.Allocator, obj: []const u8) ![]u8 {
     const info = try arena.dupe(u8, sectionBytes(obj, ".debug_info") orelse return error.MissingSection);
     const section = findSection(obj, ".rela.debug_info") orelse return info;
@@ -277,7 +275,6 @@ pub const Unit = struct {
         return found.string;
     }
 
-    // NOTE: the entry a `ref4` attribute points at.
     pub fn target(self: *const Unit, die: usize, name: u64) !usize {
         const found = self.attribute(die, name) orelse return error.MissingAttribute;
         for (self.dies, 0..) |other, index| {
@@ -291,7 +288,6 @@ pub const Unit = struct {
         return found.expression.bytes;
     }
 
-    // NOTE: the symbol an address inside an expression is relocated against.
     pub fn symbolOf(self: *const Unit, die: usize, name: u64) ![]const u8 {
         const found = self.attribute(die, name) orelse return error.MissingAttribute;
         const section = findSection(self.obj, ".rela.debug_info") orelse return error.MissingSection;
@@ -302,7 +298,6 @@ pub const Unit = struct {
         return error.MissingRelocation;
     }
 
-    // NOTE: the direct child of `parent` with the tag and, unless null, the name.
     pub fn child(self: *const Unit, parent: usize, tag: u64, name: ?[]const u8) !usize {
         for (self.dies, 0..) |die, index| {
             if (die.parent != parent or die.tag != tag) continue;
@@ -364,7 +359,6 @@ fn readValue(info: []const u8, pos: *usize, form: u64, strings: []const u8) !Val
     }
 }
 
-// NOTE: the offset from the frame base of a plain `DW_OP_fbreg` location.
 pub fn frameOffset(expression: []const u8) !i64 {
     const op_fbreg: u8 = 0x91;
     if (expression.len < 2 or expression[0] != op_fbreg) return error.UnexpectedOpcode;

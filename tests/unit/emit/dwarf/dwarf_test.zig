@@ -300,7 +300,6 @@ test "x86-64 debug info describes units, functions, parameters, and types" {
         if (rela.addend == @as(i64, work_off)) saw_work = true;
         if (rela.addend == @as(i64, long_off)) saw_long = true;
     }
-    // NOTE: the unit, each function and the one lexical block begin somewhere in the text.
     try std.testing.expectEqual(compiled.functions.len + 2, address_count);
     try std.testing.expectEqual(@as(usize, 1), global_count);
     try std.testing.expectEqual((@as(u32, 1) << @intCast(compiled.functions.len)) - 1, function_mask);

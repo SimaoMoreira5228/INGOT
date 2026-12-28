@@ -152,7 +152,6 @@ pub const DebugLine = struct {
 pub const DebugLocation = union(enum) {
     none,
     frame_offset: i64,
-    // NOTE: at the frame offset rounded up to the alignment.
     realigned: struct {
         offset: i64,
         alignment: u32,
@@ -160,7 +159,6 @@ pub const DebugLocation = union(enum) {
     symbol: []const u8,
 };
 
-// NOTE: one for each variable of the function, in the same order.
 pub const DebugFunctionLocations = struct {
     values: []const DebugLocation = &.{},
 };
@@ -172,7 +170,6 @@ pub const DebugRange = struct {
 
 pub const DebugScope = struct {
     parent: u32,
-    // NOTE: relative to the start of the function.
     ranges: []const DebugRange = &.{},
 };
 
@@ -214,9 +211,7 @@ pub const DebugGlobal = struct {
     column: u32,
     symbol: []const u8,
     external: bool,
-    // NOTE: defined elsewhere.
     declaration: bool = false,
-    // NOTE: whether this object holds the symbol at an address a relocation can name.
     located: bool,
 };
 

@@ -346,7 +346,6 @@ const Builder = struct {
 
     fn encodeLocation(self: *Builder, location: DebugLocation) !u64 {
         return switch (location) {
-            // NOTE: variables with static storage are not written.
             .none, .symbol => 0,
             .realigned => 0,
             .frame_offset => |offset| blk: {

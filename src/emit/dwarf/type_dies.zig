@@ -6,7 +6,6 @@ const Writer = die.Writer;
 const tag = die.tag;
 const at = die.at;
 
-// NOTE: returns where each type begins, counted from the start of the unit.
 pub fn write(writer: *Writer, types: []const debug.Type, unit_start: usize) ![]const u32 {
     const offsets = try writer.alloc.alloc(u32, types.len);
     for (types, offsets) |ty, *offset| {

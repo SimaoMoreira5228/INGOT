@@ -72,7 +72,6 @@ const encoding_unsigned: u64 = 0x07;
 const encoding_unsigned_char: u64 = 0x08;
 const encoding_utf: u64 = 0x10;
 
-// NOTE: the entries of the types are the first children of the unit, in the order of the IR.
 fn typeEntries(unit: *const Unit) ![type_count + 1]usize {
     var entries: [type_count + 1]usize = @splat(0);
     var ref: usize = 1;

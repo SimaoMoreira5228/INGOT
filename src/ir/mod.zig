@@ -327,7 +327,6 @@ pub const Function = struct {
         return v;
     }
 
-    // NOTE: the source level description, made on the first use.
     pub fn describe(self: *Function, loc: SourceLoc, result: debug.TypeRef) !*debug.Function {
         if (self.debug) |found| return found;
         const described = try self.module.ctx.alloc.create(debug.Function);
