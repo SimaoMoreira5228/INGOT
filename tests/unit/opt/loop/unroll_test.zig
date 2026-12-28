@@ -114,7 +114,7 @@ const source =
     \\body:
     \\  %sum = add.i64 %acc, %i
     \\  %one = const.i64 1
-    \\  %next = sub.i64 %i, %one
+    \\  %next = sub.i64 %i, %one, nsw
     \\  br loop(%next, %sum)
     \\done(%r: i64):
     \\  ret %r
@@ -130,7 +130,7 @@ const source =
     \\  brif %cond, body, done(%acc)
     \\body:
     \\  %sum = add.i64 %acc, %i
-    \\  %next = add.i64 %i, %negone
+    \\  %next = add.i64 %i, %negone, nsw
     \\  br loop(%next, %sum)
     \\done(%r: i64):
     \\  ret %r

@@ -192,7 +192,11 @@ fn tryUnrollLoop(
     if (back_arg.op != .add and back_arg.op != .sub) return false;
     if (!back_arg.ty.isInt() or !back_arg.ty.eql(iv.ty)) return false;
     if (back_arg.secret or back_arg.frame_state.len != 0 or back_arg.trap_code != 0) return false;
-    if (ir.flagsToBits(back_arg.flags) != 0) return false;
+    // NOTE: the clones keep the no-wrap flags, as each computes what one iteration did.
+    var other_flags = back_arg.flags;
+    other_flags.nsw = false;
+    other_flags.nuw = false;
+    if (ir.flagsToBits(other_flags) != 0) return false;
     if (back_arg.operands.len != 2) return false;
     if (back_arg.block == null or !loops_mod.contains(loop, back_arg.block.?.id)) return false;
 
