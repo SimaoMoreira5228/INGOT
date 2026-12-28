@@ -11,6 +11,7 @@ pub const StructLayout = struct_abi.StructLayout;
 pub const StructField = struct_abi.StructField;
 pub const ArgAbi = struct_abi.ArgAbi;
 pub const ArgPlace = struct_abi.ArgPlace;
+pub const StackBlock = struct_abi.StackBlock;
 pub const CallingConvention = callconv_mod.CallingConvention;
 pub const CallConvDesc = callconv_mod.CallConvDesc;
 pub const debug = @import("debug.zig");

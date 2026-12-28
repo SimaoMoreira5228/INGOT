@@ -8,6 +8,7 @@ pub fn writeArgAbi(printer: *Printer, abi: ir.ArgAbi) !void {
         .stack => try printer.write(" onstack"),
         .result_register => try printer.write(" inresult"),
         .integer => try printer.write(" asinteger"),
+        .block => |block| try printer.print(" block {d} align {d}", .{ block.bytes, block.alignment }),
     }
 }
 

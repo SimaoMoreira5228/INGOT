@@ -16,6 +16,14 @@ pub fn parseArgAbi(self: *Parser) Error!ir.ArgAbi {
         abi.place = .result_register;
     } else if (self.matchIdent("asinteger")) {
         abi.place = .integer;
+    } else if (self.matchIdent("block")) {
+        const bytes = try self.expect(.int);
+        try self.expectWord("align");
+        const alignment = try self.expect(.int);
+        abi.place = .{ .block = .{
+            .bytes = std.fmt.parseInt(u32, bytes.text, 10) catch return error.InvalidType,
+            .alignment = std.fmt.parseInt(u32, alignment.text, 10) catch return error.InvalidType,
+        } };
     }
     return abi;
 }

@@ -673,10 +673,10 @@ pub const Emitter = struct {
     }
 };
 
-fn passesYmmOnStack(func: *const mir.Function) bool {
+fn passesWideAlignedOnStack(func: *const mir.Function) bool {
     for (func.blocks) |block| {
         for (block.insts) |inst| {
-            if (arg_places.passesYmmOnStack(func, inst, &mir_config.target_config)) return true;
+            if (arg_places.passesWideAlignedOnStack(func, inst, &mir_config.target_config)) return true;
         }
     }
     return false;
@@ -712,7 +712,7 @@ pub fn compileFunction(
     var lower_config = mir_config.lowerConfig(enc.vex);
     lower_config.pic = pic;
     const mir_func = try mir_lower.lower(arena, func, &lower_config);
-    conventions.ymm_stack = passesYmmOnStack(mir_func);
+    conventions.wide_stack = passesWideAlignedOnStack(mir_func);
     try mir_opt.optimize(arena, mir_func, &mir_config.opt_config);
     if (opt_level >= 1) {
         if (target_config.sched_model) |model| {

@@ -60,8 +60,8 @@ const Builder = struct {
         if (alignment <= 8) return pointer;
         const word = try self.cursor.intType(8);
         const bits = try self.cursor.emit(.bitcast, word, &.{pointer}, .none);
-        const bumped = try self.binary(.add, bits, try self.number(8, 15));
-        const rounded = try self.binary(.and_, bumped, try self.number(8, ~@as(u64, 15)));
+        const bumped = try self.binary(.add, bits, try self.number(8, alignment - 1));
+        const rounded = try self.binary(.and_, bumped, try self.number(8, ~@as(u64, alignment - 1)));
         return self.cursor.emit(.bitcast, pointer.ty, &.{rounded}, .none);
     }
 };
@@ -146,7 +146,7 @@ fn takeAapcsRegisters(builder: Builder, temporary: *Value, layout: *const Layout
 
     const top = try builder.load(ptr_ty, if (floating) 16 else 8);
     const stack = try builder.load(ptr_ty, 0);
-    const aligned = try builder.alignPointer(stack, layout.alignment);
+    const aligned = try builder.alignPointer(stack, @min(layout.alignment, 16));
     const first = try builder.advance(top, offset);
     for (parts.slice(), 0..) |part, i| {
         const in_register: u32 = if (floating) @intCast(i * 16) else part.offset;
@@ -179,7 +179,7 @@ fn takeInline(builder: Builder, arch: ir.TargetArch, temporary: *Value, layout: 
         .riscv64 => {
             if (layout.size > 16) return false;
             const current = try builder.load(try builder.pointerType(), 0);
-            const aligned = try builder.alignPointer(current, layout.alignment);
+            const aligned = try builder.alignPointer(current, @min(layout.alignment, 16));
             try copyFromMemory(builder, temporary, layout, aligned);
             try builder.store(0, try builder.cursor.address(aligned, roundedSize(layout)));
         },

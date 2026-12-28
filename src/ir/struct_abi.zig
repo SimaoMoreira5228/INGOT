@@ -13,11 +13,18 @@ pub const StructLayout = struct {
     fields: []const StructField,
 };
 
-pub const ArgPlace = enum {
+// NOTE: the argument is the address of this many bytes, which travel on the stack in its place.
+pub const StackBlock = struct {
+    bytes: u32,
+    alignment: u32,
+};
+
+pub const ArgPlace = union(enum) {
     assigned,
     stack,
     result_register,
     integer,
+    block: StackBlock,
 };
 
 pub const ArgAbi = struct {

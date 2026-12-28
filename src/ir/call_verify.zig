@@ -1,3 +1,4 @@
+const std = @import("std");
 const ir = @import("mod.zig");
 const Value = ir.Value;
 const Function = ir.Function;
@@ -44,7 +45,7 @@ pub fn verifyCallStructs(module: *const ir.Module, call: *const Value) !void {
         const actual: ir.ArgAbi = if (info.args_abi.len != 0) info.args_abi[i] else .{};
         // NOTE: a variadic call of only scalars is never lowered and carries no mark, which is compatible.
         const implied = info.args_abi.len == 0 and expected.layout == null and expected.place == .stack;
-        if (expected.layout != actual.layout or (expected.place != actual.place and !implied)) return error.InvalidCall;
+        if (expected.layout != actual.layout or (!std.meta.eql(expected.place, actual.place) and !implied)) return error.InvalidCall;
     }
 }
 

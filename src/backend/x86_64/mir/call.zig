@@ -39,11 +39,16 @@ pub fn emitCall(ctx: anytype, inst: mir.Inst) !void {
 
     var stack_pass = arg_places.Assigner.init(&mir_config.target_config);
     for (inst.operands, 0..) |arg, i| {
-        const place = stack_pass.nextFor(ctx.func.vregs[arg].ty, arg_places.markOf(inst.arg_places, i));
+        const mark = arg_places.markOf(inst.arg_places, i);
+        const place = stack_pass.nextFor(ctx.func.vregs[arg].ty, mark);
         if (place != .stack) continue;
         // NOTE: a tail call would have to write into the caller's own incoming area.
         if (inst.tail) return error.Unsupported;
-        try storeStackArgument(ctx, arg, place.stack);
+        if (mark == .block) {
+            try copyStackBlock(ctx, arg, place.stack, mark.block.bytes);
+        } else {
+            try storeStackArgument(ctx, arg, place.stack);
+        }
     }
 
     // NOTE: register moves must happen in parallel, before the loads from memory.
@@ -260,8 +265,14 @@ pub fn storeParams(ctx: anytype) !void {
     // NOTE: register parameters move first, since loading a stack one may overwrite an argument register.
     var stack_pass = arg_places.Assigner.init(&mir_config.target_config);
     for (ctx.func.params, 0..) |vreg, i| {
-        const place = stack_pass.nextFor(ctx.func.vregs[vreg].ty, arg_places.markOf(ctx.func.param_places, i));
-        if (place == .stack) try loadStackParam(ctx, vreg, place.stack);
+        const mark = arg_places.markOf(ctx.func.param_places, i);
+        const place = stack_pass.nextFor(ctx.func.vregs[vreg].ty, mark);
+        if (place != .stack) continue;
+        if (mark == .block) {
+            try takeBlockAddress(ctx, vreg, place.stack);
+        } else {
+            try loadStackParam(ctx, vreg, place.stack);
+        }
     }
 }
 
@@ -282,6 +293,39 @@ fn storeStackArgument(ctx: anytype, vreg: mir.VReg, index: usize) !void {
             try ctx.loadRaw(vreg, .rax);
             try encode.encode_MOV64mr(ctx.enc, .rax, address);
         },
+    }
+}
+
+// NOTE: the argument registers may already hold values, so the three `rep movsb` needs are kept in the red
+// zone, which leaves `rsp` where the destination is addressed from.
+fn copyStackBlock(ctx: anytype, source: mir.VReg, index: usize, bytes: u32) !void {
+    const slot = arg_places.stack_slot_size;
+    const saved = [_]encode.Reg{ .rsi, .rdi, .rcx };
+    try ctx.loadRaw(source, .rax);
+    for (saved, 1..) |reg, depth| {
+        try encode.encode_MOV64mr(ctx.enc, reg, .{ .base = .rsp, .disp = -@as(i32, @intCast(depth * slot)) });
+    }
+    try encode.encode_MOV64rr(ctx.enc, .rsi, .rax);
+    try encode.encode_LEA64rm(ctx.enc, .rdi, .{ .base = .rsp, .disp = @intCast(index * slot) });
+    try encode.encode_MOV32ri(ctx.enc, .rcx, @intCast(bytes));
+    // rep movsb
+    try ctx.enc.byte(0xf3);
+    try ctx.enc.byte(0xa4);
+    for (saved, 1..) |reg, depth| {
+        try encode.encode_MOV64rm(ctx.enc, reg, .{ .base = .rsp, .disp = -@as(i32, @intCast(depth * slot)) });
+    }
+}
+
+fn takeBlockAddress(ctx: anytype, vreg: mir.VReg, index: usize) !void {
+    const address = try frame_emit.incomingAddress(ctx, index);
+    switch (try ctx.locationOf(vreg)) {
+        .gpr => |id| try encode.encode_LEA64rm(ctx.enc, try mir_config.regFromId(id), address),
+        .slot => {
+            try encode.encode_LEA64rm(ctx.enc, .rax, address);
+            const home = encode.AddrMode{ .base = ctx.base, .disp = try ctx.valueDisp(vreg) };
+            try encode.encode_MOV64mr(ctx.enc, .rax, home);
+        },
+        else => return error.Unsupported,
     }
 }
 

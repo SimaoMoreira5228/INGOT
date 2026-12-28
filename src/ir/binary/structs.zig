@@ -57,12 +57,22 @@ pub fn readReference(reader: *format.Reader, module: *const ir.Module) !?*const 
 
 pub fn writeArgAbi(writer: *format.Writer, abi: ir.ArgAbi, indices: *const LayoutIndices) !void {
     try writeReference(writer, abi.layout, indices);
-    try writer.writeU8(@backingInt(abi.place));
+    try writer.writeU8(@backingInt(std.meta.activeTag(abi.place)));
+    if (abi.place == .block) {
+        try writer.writeU32(abi.place.block.bytes);
+        try writer.writeU32(abi.place.block.alignment);
+    }
 }
 
 pub fn readArgAbi(reader: *format.Reader, module: *const ir.Module) !ir.ArgAbi {
     const layout = try readReference(reader, module);
-    const place = try reader.readU8();
-    if (place > @backingInt(ir.ArgPlace.integer)) return error.InvalidArgPlace;
-    return .{ .layout = layout, .place = @fromBackingInt(@intCast(place)) };
+    const place: ir.ArgPlace = switch (try reader.readU8()) {
+        0 => .assigned,
+        1 => .stack,
+        2 => .result_register,
+        3 => .integer,
+        4 => .{ .block = .{ .bytes = try reader.readU32(), .alignment = try reader.readU32() } },
+        else => return error.InvalidArgPlace,
+    };
+    return .{ .layout = layout, .place = place };
 }

@@ -26,6 +26,20 @@ pub fn newTemporary(func: *ir.Function, layout: *const Layout) Error!*Value {
     return cursor.emit(.alloca, ptr_ty, &.{count}, .{ .alloca = .{ .elem_ty = word, .alignment = @max(8, layout.alignment) } });
 }
 
+// NOTE: beyond this a struct in memory is copied as a block, not passed word by word.
+const max_split_bytes = 64;
+
+// NOTE: only System V for x86-64 copies a large struct to the stack; the others pass its address.
+fn travelsAsBlock(arch: ir.TargetArch, layout: *const Layout) bool {
+    return arch == .x86_64 and (layout.size > max_split_bytes or layout.alignment > 16);
+}
+
+fn blockPlace(registers: *Registers, layout: *const Layout) ir.ArgPlace {
+    const words = std.math.divCeil(u32, layout.size, 8) catch unreachable;
+    registers.stack = std.mem.alignForward(usize, registers.stack, stackWords(layout)) + words;
+    return .{ .block = .{ .bytes = layout.size, .alignment = layout.alignment } };
+}
+
 // NOTE: the psABIs pass `__int128` as they pass a struct of two words aligned to 16 bytes.
 pub const Int128 = struct {
     fields: [2]ir.StructField,
@@ -113,6 +127,11 @@ fn lowerParams(func: *ir.Function, arch: ir.TargetArch, hidden: *?*Value) Error!
         const passing = registers.take(struct_layout, true);
         if (passing == .reference) {
             try params.keep(func, param, registers.scalar(param.ty));
+            continue;
+        }
+
+        if (passing == .memory and travelsAsBlock(arch, struct_layout)) {
+            try params.keep(func, param, blockPlace(&registers, struct_layout));
             continue;
         }
 
@@ -265,6 +284,10 @@ fn lowerArgument(
             }
         },
         .memory => {
+            if (travelsAsBlock(registers.arch, layout)) {
+                try arguments.add(argument, blockPlace(registers, layout));
+                return;
+            }
             while (registers.stack % stackWords(layout) != 0) {
                 try arguments.add(try cursor.constant(try cursor.intType(8), 0), .stack);
                 registers.stack += 1;

@@ -64,7 +64,15 @@ pub const Assigner = struct {
         return .{ .stack = self.stack_used - 2 };
     }
 
+    pub fn nextBlock(self: *Assigner, block: ir.StackBlock) Place {
+        const slots = std.math.divCeil(u32, block.bytes, stack_slot_size) catch unreachable;
+        const start = std.mem.alignForward(usize, self.stack_used, @max(1, block.alignment / stack_slot_size));
+        self.stack_used = start + slots;
+        return .{ .stack = start };
+    }
+
     pub fn nextFor(self: *Assigner, ty: mir.MirType, mark: ir.ArgPlace) Place {
+        if (mark == .block) return self.nextBlock(mark.block);
         if (ty.isVector()) return self.nextVector(if (ty.isYmm()) 4 else 2);
         if (ty.kind == .x87) return self.nextX87();
         return self.next(ty.isFloat(), mark);
@@ -87,13 +95,15 @@ pub fn hasStackParams(func: *const mir.Function, config: *const target.Config) b
     return stackCount(func, func.params, func.param_places, config) > 0;
 }
 
-// NOTE: System V aligns the stack to 32 bytes at a call that passes a 256-bit vector on it.
-pub fn passesYmmOnStack(func: *const mir.Function, inst: mir.Inst, config: *const target.Config) bool {
+// NOTE: System V aligns the stack to 32 bytes at a call that passes something aligned so on it.
+pub fn passesWideAlignedOnStack(func: *const mir.Function, inst: mir.Inst, config: *const target.Config) bool {
     if (inst.op != .call or inst.call_cc != .c) return false;
     var assigner = Assigner.init(config);
     for (inst.operands, 0..) |operand, i| {
         const ty = func.vregs[operand].ty;
-        if (assigner.nextFor(ty, markOf(inst.arg_places, i)) == .stack and ty.isYmm()) return true;
+        const mark = markOf(inst.arg_places, i);
+        const wide = ty.isYmm() or (mark == .block and mark.block.alignment > 16);
+        if (assigner.nextFor(ty, mark) == .stack and wide) return true;
     }
     return false;
 }
