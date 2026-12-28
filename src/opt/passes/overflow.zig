@@ -26,7 +26,9 @@ pub fn mergeOverflowChecks(temp: std.mem.Allocator, func: *Function) !bool {
     var changed = false;
     var uses = ir.UseIndex.init(temp);
     defer uses.deinit();
-    for (func.blocks.items) |block| {
+    // NOTE: rewriting a chain appends blocks, which moves the list.
+    for (0..func.blocks.items.len) |index| {
+        const block = func.blocks.items[index];
         var chains: std.ArrayList(Chain) = .empty;
         defer chains.deinit(temp);
 

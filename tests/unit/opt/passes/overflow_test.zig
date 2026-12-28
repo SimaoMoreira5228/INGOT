@@ -393,3 +393,47 @@ test "merged overflow checks report the location of the operation that failed" {
     const args = [_][]const i64{ &.{ 1, 2, 3 }, &.{ max, 1, 0 }, &.{ 0, max, 1 }, &.{ max - 1, 0, 1 } };
     try expectSameOutcome(&orig_ctx, orig, &opt_ctx, opt, "lines", &args);
 }
+
+test "merges chains in later blocks after the block list moves" {
+    var ctx = try ir.Context.init(alloc);
+    defer ctx.deinit();
+    const module = try parseModule(&ctx,
+        \\func @f(%a: i64) -> i64 {
+        \\entry:
+        \\  %x = add.trap.s.i64 %a, %a, trap 1
+        \\  %y = add.trap.s.i64 %x, %a, trap 1
+        \\  br next
+        \\next:
+        \\  %z = add.trap.s.i64 %y, %a, trap 1
+        \\  %w = add.trap.s.i64 %z, %a, trap 1
+        \\  ret %w
+        \\}
+        \\
+    );
+
+    var arena_state = std.heap.ArenaAllocator.init(alloc);
+    defer arena_state.deinit();
+
+    const func = module.findFunction("f").?;
+    const file = try module.addSourceFile("chains.c");
+    var line: u32 = 0;
+    for (func.blocks.items) |block| {
+        var cur = block.first;
+        while (cur) |value| : (cur = value.next) {
+            line += 1;
+            value.source_loc = .{ .file = file, .line = line };
+        }
+    }
+    // NOTE: the arena would otherwise grow the list in place and hide a stale slice.
+    func.blocks.shrinkAndFree(ctx.alloc, func.blocks.items.len);
+    _ = try ctx.alloc.create(u64);
+
+    try std.testing.expect(try overflow.mergeOverflowChecks(arena_state.allocator(), func));
+    try verifier.verifyModule(alloc, module);
+    try std.testing.expectEqual(@as(usize, 0), countTrapArithmetic(func));
+    try std.testing.expectEqual(@as(usize, 4), countChecks(func, 1));
+
+    const result = try evalInt(&ctx, module, "f", &.{1});
+    defer result.deinit(alloc);
+    try std.testing.expectEqual(@as(u128, 5), result.bits);
+}
