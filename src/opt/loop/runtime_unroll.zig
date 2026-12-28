@@ -20,7 +20,7 @@ const Canonical = plan.Canonical;
 
 pub const marker_prefix = plan.marker_prefix;
 
-const max_unroll_attempts: usize = 64;
+const max_unroll_attempts: usize = 1024;
 const small_loop_instructions: usize = 48;
 const merge_instruction_limit: usize = 12;
 const small_factor: usize = 4;
