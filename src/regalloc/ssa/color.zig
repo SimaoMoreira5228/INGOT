@@ -58,6 +58,34 @@ fn buildPreferences(
     const prefs = try arena.alloc(std.ArrayList(mir.VReg), vcount);
     for (prefs) |*list| list.* = .empty;
 
+    // NOTE: edges first, as a missed one costs a move on every pass while an operand costs one once.
+    for (func.blocks) |block| {
+        if (block.insts.len == 0) continue;
+        const term = block.insts[block.insts.len - 1];
+        switch (term.op) {
+            .br => switch (term.extra) {
+                .edge => |edge| try addEdgePrefs(
+                    arena,
+                    func,
+                    analysis,
+                    ranges,
+                    active,
+                    prefs,
+                    edge,
+                ),
+                else => {},
+            },
+            .brif => switch (term.extra) {
+                .brif => |info| {
+                    try addEdgePrefs(arena, func, analysis, ranges, active, prefs, info.then_edge);
+                    try addEdgePrefs(arena, func, analysis, ranges, active, prefs, info.else_edge);
+                },
+                else => {},
+            },
+            else => {},
+        }
+    }
+
     for (func.blocks) |block| {
         for (block.insts) |inst| {
             const dst = inst.dst orelse continue;
@@ -93,33 +121,6 @@ fn buildPreferences(
                 },
                 else => {},
             }
-        }
-    }
-
-    for (func.blocks) |block| {
-        if (block.insts.len == 0) continue;
-        const term = block.insts[block.insts.len - 1];
-        switch (term.op) {
-            .br => switch (term.extra) {
-                .edge => |edge| try addEdgePrefs(
-                    arena,
-                    func,
-                    analysis,
-                    ranges,
-                    active,
-                    prefs,
-                    edge,
-                ),
-                else => {},
-            },
-            .brif => switch (term.extra) {
-                .brif => |info| {
-                    try addEdgePrefs(arena, func, analysis, ranges, active, prefs, info.then_edge);
-                    try addEdgePrefs(arena, func, analysis, ranges, active, prefs, info.else_edge);
-                },
-                else => {},
-            },
-            else => {},
         }
     }
     return prefs;
