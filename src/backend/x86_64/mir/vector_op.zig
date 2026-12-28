@@ -35,13 +35,11 @@ fn isYmm(ctx: anytype, vreg: mir.VReg) bool {
     return ctx.func.vregs[vreg].ty.isYmm();
 }
 
-// NOTE: `dst op= src`, which has both a legacy and a VEX encoding.
 fn pair(ctx: anytype, comptime name: []const u8, ymm: bool, dst: u8, src: u8) !void {
     if (ymm) return @call(.auto, @field(encode, "encode_" ++ name ++ "_256"), .{ ctx.enc, dst, src });
     return @call(.auto, @field(encode, "encode_" ++ name), .{ ctx.enc, dst, src });
 }
 
-// NOTE: `dst = first op second`, which needs VEX.
 fn triple(ctx: anytype, comptime name: []const u8, ymm: bool, dst: u8, first: u8, second: u8) !void {
     if (ymm) return @call(.auto, @field(encode, "encode_" ++ name ++ "_256"), .{ ctx.enc, dst, first, second });
     return @call(.auto, @field(encode, "encode_" ++ name), .{ ctx.enc, dst, first, second });

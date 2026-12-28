@@ -193,7 +193,6 @@ const Pass = struct {
         return cursor.emit(.trunc, ty, &.{whole}, .none);
     }
 
-    // NOTE: 64-bit lane comparisons need the 256-bit registers of AVX2.
     fn comparesLanes(self: *const Pass, elem: *const Type) bool {
         const widest: u16 = if (self.options.max_bits == 256) 64 else 32;
         return elem.isInt() and elem.bits >= 8 and elem.bits <= widest and std.math.isPowerOfTwo(elem.bits);

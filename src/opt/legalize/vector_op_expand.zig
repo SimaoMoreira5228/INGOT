@@ -9,7 +9,6 @@ const Value = ir.Value;
 
 pub const Error = error{Unsupported} || std.mem.Allocator.Error;
 
-// NOTE: says whether the backend has an instruction for the operation, which is then left alone.
 pub const Native = *const fn (op: ir.VectorOp, operand: *const Type, result: *const Type) bool;
 
 pub fn none(_: ir.VectorOp, _: *const Type, _: *const Type) bool {
@@ -156,7 +155,6 @@ const Expansion = struct {
         return self.cast(.zext, clear, self.value.ty);
     }
 
-    // NOTE: the lane is reached through memory, as its index is not a constant.
     fn indexed(self: *Expansion, vector: *Value, base: usize, index: *Value) Error!*Value {
         const ctx = self.cursor.ctx();
         const pointer = ctx.typePtr(0) catch return error.OutOfMemory;
