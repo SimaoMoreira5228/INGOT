@@ -163,7 +163,12 @@ pub fn emitInst(ctx: anytype, inst: mir.Inst) !void {
                 try emitMove(ctx, inst);
             }
         },
-        .const_int, .const_null => try emitConstInt(ctx, inst),
+        .const_int, .const_null => {
+            if (inst.dst) |dst| {
+                if (ctx.unread.isSet(dst)) return;
+            }
+            try emitConstInt(ctx, inst);
+        },
         .const_float => try emitConstFloat(ctx, inst),
         .rotl => try emitRotate(ctx, inst),
         .umulh => try emitHighProduct(ctx, inst),
@@ -224,6 +229,8 @@ pub fn emitInst(ctx: anytype, inst: mir.Inst) !void {
         .bitcast => {
             if (!inst.ty.isVector() and ctx.func.vregs[inst.operands[0]].ty.isVector()) {
                 try mir_vector.emitGather(ctx, inst);
+            } else if (inst.ty.isVector()) {
+                try mir_vector.emitMove(ctx, inst);
             } else {
                 try emitBitcast(ctx, inst);
             }

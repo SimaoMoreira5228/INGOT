@@ -9,6 +9,7 @@ const mir_config = @import("config.zig");
 const mir_ops = @import("ops.zig");
 const compare_branch = @import("../../../mir/compare_branch.zig");
 const mir_isel = @import("isel.zig");
+const mir_vector_op = @import("vector_op.zig");
 const vector_move = @import("vector_move.zig");
 const mir_lower = @import("../../../mir/lower/mod.zig");
 const mir_opt = @import("../../../mir/opt/mod.zig");
@@ -89,6 +90,7 @@ pub const Emitter = struct {
     fixups: std.ArrayList(Fixup),
     switches: jump_table.Plan = undefined,
     use_counts: []const u32,
+    unread: std.DynamicBitSetUnmanaged = .{},
     recorder: debug_info.Recorder,
     location: ir.SourceLoc = .{},
     pic: bool = false,
@@ -654,6 +656,7 @@ pub const Emitter = struct {
         );
         self.jump_targets = threading.targets;
         self.switches = try jump_table.plan(self.arena, self.func, self.use_counts, self.plan.prologue_block);
+        self.unread = try mir_vector_op.unreadConstants(self, self.use_counts);
 
         const order = threading.order;
         const loop_headers = try loop_align.smallLoopHeaders(self.arena, self.func, order, threading.targets);

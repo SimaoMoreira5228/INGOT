@@ -358,8 +358,8 @@ fn emitSingleShuffle(ctx: anytype, inst: mir.Inst, lane_bytes: usize) !bool {
                 if (!matches) continue;
 
                 const out = try outputRegister(ctx, dst);
-                const other = try prepareOperands(ctx, inst.operands[first], inst.operands[first ^ 1], out, false);
-                try emitUnpack(ctx, width, half != 0, size == 32, out, other);
+                const held = try sources(ctx, inst.operands[first], inst.operands[first ^ 1], out, false);
+                try emitUnpack(ctx, width, half != 0, size == 32, out, held);
                 try ctx.storeVector(dst, out);
                 return true;
             }
@@ -384,13 +384,14 @@ fn emitSingleShuffle(ctx: anytype, inst: mir.Inst, lane_bytes: usize) !bool {
     return true;
 }
 
-fn emitUnpack(ctx: anytype, width: usize, high: bool, ymm: bool, out: u8, other: u8) !void {
-    const args = .{ ctx.enc, out, other };
+fn emitUnpack(ctx: anytype, width: usize, high: bool, ymm: bool, out: u8, held: Sources) !void {
+    const first = held.first;
+    const second = held.second;
     switch (width) {
-        1 => try if (high) sized("PUNPCKHBW", ymm, args) else sized("PUNPCKLBW", ymm, args),
-        2 => try if (high) sized("PUNPCKHWD", ymm, args) else sized("PUNPCKLWD", ymm, args),
-        4 => try if (high) sized("PUNPCKHDQ", ymm, args) else sized("PUNPCKLDQ", ymm, args),
-        else => try if (high) sized("PUNPCKHQDQ", ymm, args) else sized("PUNPCKLQDQ", ymm, args),
+        1 => try if (high) binary(ctx, "PUNPCKHBW", ymm, out, first, second) else binary(ctx, "PUNPCKLBW", ymm, out, first, second),
+        2 => try if (high) binary(ctx, "PUNPCKHWD", ymm, out, first, second) else binary(ctx, "PUNPCKLWD", ymm, out, first, second),
+        4 => try if (high) binary(ctx, "PUNPCKHDQ", ymm, out, first, second) else binary(ctx, "PUNPCKLDQ", ymm, out, first, second),
+        else => try if (high) binary(ctx, "PUNPCKHQDQ", ymm, out, first, second) else binary(ctx, "PUNPCKLQDQ", ymm, out, first, second),
     }
 }
 

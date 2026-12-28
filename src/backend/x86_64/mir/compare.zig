@@ -151,12 +151,6 @@ pub fn emitBitcast(ctx: anytype, inst: mir.Inst) !void {
     const dst = inst.dst orelse return error.MissingSlot;
     const src = inst.operands[0];
     const src_ty = ctx.func.vregs[src].ty;
-    if (inst.ty.isVector()) {
-        const out_xmm = try ctx.xmmLocation(dst) orelse 0;
-        try ctx.loadVector(src, out_xmm);
-        if (try ctx.xmmLocation(dst) == null) try ctx.storeVector(dst, out_xmm);
-        return;
-    }
     const bits: u16 = if (inst.ty.isPointer()) 64 else inst.ty.bits;
     if (src_ty.isFloat()) {
         const expected: []const encode.InstId = if (bits == 32) &.{.MOVDXmmGpr32} else &.{.MOVQXmmGpr64};
