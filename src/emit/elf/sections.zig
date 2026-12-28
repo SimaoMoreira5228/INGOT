@@ -86,6 +86,7 @@ pub const Layout = struct {
     tdata_offset: usize,
     tdata_bytes: usize,
     tdata_alignment: u32,
+    data_alignment: u32,
 
     named: []const data_sections.Named,
     code: []const code_sections.Section,
@@ -278,7 +279,7 @@ pub fn write(out: []u8, layout: Layout) void {
         layout.data_bytes,
         0,
         0,
-        16,
+        layout.data_alignment,
         0,
     );
 

@@ -379,6 +379,22 @@ test "symbol linkage survives text, binary and the elf symbol table" {
     try std.testing.expect(jit.lookup("replaceable") != null);
 }
 
+test "the data section takes the alignment of its most aligned global" {
+    const data: [72]u8 = @splat(0);
+    const bytes = try elf.emitElf64(std.testing.allocator, &.{0xC3}, &.{}, &.{}, &data, &.{.{
+        .name = "wide",
+        .linkage = .exported,
+        .is_extern = false,
+        .offset = 8,
+        .size = 64,
+        .alignment = 64,
+    }}, &.{});
+    defer std.testing.allocator.free(bytes);
+
+    const section = parseSection(bytes, @intCast(readU64(bytes, 40)), 3);
+    try std.testing.expectEqual(@as(u64, 64), section.addralign);
+}
+
 test "undefined weak globals keep weak ELF binding" {
     const text = [_]u8{ 0xE8, 0, 0, 0, 0 };
     const relocs = [_]object_types.Reloc{

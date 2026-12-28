@@ -460,7 +460,7 @@ pub fn emitElf64ForArchDebugStackmaps(
     const text_offset = try alignUp(elf_header_size, 16);
     const rela_text_offset = try alignUp(try addSize(text_offset, text.len), 8);
     const rela_text_bytes = try mulSize(code.sections[0].reloc_count, rela_size);
-    const data_offset = try alignUp(try addSize(rela_text_offset, rela_text_bytes), 16);
+    const data_offset = try alignUp(try addSize(rela_text_offset, rela_text_bytes), split.data_alignment);
     var after_data = try addSize(data_offset, split.data.len);
     for (split.named) |*section| {
         section.offset = try alignUp(after_data, section.alignment);
@@ -714,6 +714,7 @@ pub fn emitElf64ForArchDebugStackmaps(
         .rela_text_offset = rela_text_offset,
         .rela_text_bytes = rela_text_bytes,
         .data_offset = data_offset,
+        .data_alignment = split.data_alignment,
         .data_bytes = split.data.len,
         .traps_offset = traps_offset,
         .traps_bytes = traps_bytes,

@@ -28,6 +28,7 @@ pub const Named = struct {
 
 pub const Split = struct {
     data: []const u8,
+    data_alignment: u32,
     data_relocs: []DataReloc,
     thread_data: []const u8,
     thread_alignment: u32,
@@ -60,6 +61,7 @@ pub fn split(arena: std.mem.Allocator, data: []const u8, globals: []const Global
     var shared_relocs: std.ArrayList(DataReloc) = .empty;
     var per_thread: std.ArrayList(u8) = .empty;
     var thread_alignment: u32 = 1;
+    var data_alignment: u32 = 16;
     var named: std.ArrayList(Named) = .empty;
     var by_name: std.StringArrayHashMapUnmanaged(void) = .empty;
     const moved = try arena.dupe(GlobalInfo, globals);
@@ -86,6 +88,8 @@ pub fn split(arena: std.mem.Allocator, data: []const u8, globals: []const Global
             section.writable = section.writable or !global.is_const or global.relocs.len > 0;
             target = &section.bytes;
             relocs = &section.relocs;
+        } else {
+            data_alignment = @max(data_alignment, global.alignment);
         }
 
         const offset = std.mem.alignForward(usize, target.items.len, global.alignment);
@@ -96,6 +100,7 @@ pub fn split(arena: std.mem.Allocator, data: []const u8, globals: []const Global
     }
     return .{
         .data = shared.items,
+        .data_alignment = data_alignment,
         .data_relocs = shared_relocs.items,
         .thread_data = per_thread.items,
         .thread_alignment = thread_alignment,
