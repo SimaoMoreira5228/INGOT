@@ -830,3 +830,48 @@ test "a local function that nothing reaches is dropped unless it is marked used"
     try std.testing.expect(module.findFunction("kept") != null);
     try std.testing.expect(module.findFunction("caller") != null);
 }
+
+test "a function pointer passed into inlined code is called directly and inlined" {
+    var ctx = try ir.Context.init(alloc);
+    defer ctx.deinit();
+    const module = try parseModule(&ctx,
+        \\module @m {
+        \\local func @apply(%f: ptr, %a: i64) -> i64 inline(always) {
+        \\entry:
+        \\  %eight = const.i64 8
+        \\  %slot = alloca.i8 %eight, align 8
+        \\  store.ptr %slot, %f, align 8
+        \\  %g = load.ptr %slot, align 8
+        \\  %r = call.i64 %g(%a)
+        \\  ret %r
+        \\}
+        \\func @main(%x: i64) -> i64 {
+        \\entry:
+        \\  %f = global.addr @triple
+        \\  %r = call.i64 @apply(%f, %x)
+        \\  ret %r
+        \\}
+        \\local func @scale(%a: i64, %b: i64) -> i64 inline(always) {
+        \\entry:
+        \\  %r = call.i64 @product(%a, %b)
+        \\  ret %r
+        \\}
+        \\local func @triple(%a: i64) -> i64 inline(always) {
+        \\entry:
+        \\  %three = const.i64 3
+        \\  %r = call.i64 @scale(%a, %three)
+        \\  ret %r
+        \\}
+        \\extern @triple: i8
+        \\local func @product(%a: i64, %b: i64) -> i64 inline(always) {
+        \\entry:
+        \\  %r = mul.i64 %a, %b
+        \\  ret %r
+        \\}
+        \\}
+    );
+    try optimizeAt(module, 2);
+    try std.testing.expectEqual(@as(usize, 0), countCalls(module.findFunction("main").?));
+    const result = try evalInt(&ctx, module, "main", &.{7});
+    try std.testing.expectEqual(21, result.bits);
+}

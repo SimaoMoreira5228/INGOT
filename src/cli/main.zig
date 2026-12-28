@@ -342,6 +342,7 @@ fn cmdExplain(init: std.process.Init, args: []const []const u8) !void {
     try ingot.opt.optimizeModuleWithOptions(init.gpa, module, opt_level, .{
         .unit = unit,
         .remarks = &recorder,
+        .features = features,
     });
 
     const output = try ingot.remarks.formatExplain(init.gpa, recorder.remarks.items, kind, selector);

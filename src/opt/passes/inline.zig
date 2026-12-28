@@ -4,6 +4,7 @@ const edit = @import("../../ir/edit.zig");
 const ir_clone = @import("../../ir/clone.zig");
 const remarks = @import("../../diagnostics/mod.zig");
 const inline_remarks = @import("inline_remarks.zig");
+const mem2reg = @import("../mem/mem2reg.zig");
 
 const Allocator = std.mem.Allocator;
 const Value = ir.Value;
@@ -28,6 +29,7 @@ pub const FunctionStats = struct {
 };
 
 const CallGraph = struct {
+    module_features: ir.TargetFeatures = .{},
     func_index: std.AutoHashMap(*Function, u32),
     sccs: []const []u32,
     scc_of: []u32,
@@ -80,7 +82,7 @@ const Tarjan = struct {
 const unvisited: u32 = std.math.maxInt(u32);
 
 pub fn inlineModule(gpa: Allocator, module: *Module, opt_level: u8) !bool {
-    return inlineModuleWithRemarks(gpa, module, opt_level, null);
+    return inlineModuleWithRemarks(gpa, module, opt_level, null, .{});
 }
 
 pub fn inlineModuleWithRemarks(
@@ -88,6 +90,7 @@ pub fn inlineModuleWithRemarks(
     module: *Module,
     opt_level: u8,
     recorder: ?*remarks.Recorder,
+    module_features: ir.TargetFeatures,
 ) !bool {
     if (opt_level == 0) return false;
     if (module.functions.items.len == 0) return false;
@@ -99,16 +102,97 @@ pub fn inlineModuleWithRemarks(
     bindSymbolCalls(module);
     const limits = limitsFor(opt_level);
     var graph = try buildCallGraph(temp, module);
+    graph.module_features = module_features;
 
-    var changed = false;
+    var run = Run{
+        .temp = temp,
+        .module = module,
+        .graph = &graph,
+        .limits = limits,
+        .recorder = recorder,
+        .visited = try temp.alloc(bool, module.functions.items.len),
+    };
+    @memset(run.visited, false);
     for (graph.sccs) |scc| {
-        for (scc) |func_index| {
-            const caller = module.functions.items[func_index];
-            const inlined = try inlineFunctionCalls(temp, caller, func_index, &graph, limits, recorder);
-            changed = changed or inlined;
+        for (scc) |func_index| try run.visit(func_index);
+    }
+    return run.changed;
+}
+
+const Run = struct {
+    temp: Allocator,
+    module: *Module,
+    graph: *const CallGraph,
+    limits: InlineLimits,
+    recorder: ?*remarks.Recorder,
+    visited: []bool,
+    changed: bool = false,
+
+    // NOTE: named, since a function that calls itself cannot have its error set inferred.
+    const Error = @typeInfo(@typeInfo(@TypeOf(inlineFunctionCalls)).@"fn".return_type.?).error_union.error_set;
+
+    fn visit(self: *Run, func_index: u32) Error!void {
+        if (self.visited[func_index]) return;
+        self.visited[func_index] = true;
+        const caller = self.module.functions.items[func_index];
+        // NOTE: a callee reached through a pointer is visited out of the graph's order.
+        for (caller.blocks.items) |block| {
+            var cur = block.first;
+            while (cur) |v| : (cur = v.next) {
+                if (v.op != .call or v.extra != .call or v.extra.call.callee != .function) continue;
+                const callee = self.graph.func_index.get(v.extra.call.callee.function) orelse continue;
+                try self.visit(callee);
+            }
+        }
+        try self.inlineInto(caller, func_index);
+
+        // NOTE: a pointer passed into inlined code names its function only afterwards.
+        var found: std.ArrayList(*Function) = .empty;
+        for (0..max_devirtualization_rounds) |_| {
+            found.clearRetainingCapacity();
+            try devirtualize(self.temp, caller, &found);
+            if (found.items.len == 0) break;
+            for (found.items) |callee| try self.visit(self.graph.func_index.get(callee).?);
+            try self.inlineInto(caller, func_index);
+            self.changed = true;
         }
     }
-    return changed;
+
+    fn inlineInto(self: *Run, caller: *Function, func_index: u32) Error!void {
+        const inlined = try inlineFunctionCalls(self.temp, caller, func_index, self.graph, self.limits, self.recorder);
+        self.changed = self.changed or inlined;
+    }
+};
+
+const max_devirtualization_rounds = 4;
+
+fn devirtualize(temp: Allocator, func: *Function, found: *std.ArrayList(*Function)) !void {
+    if (!hasIndirectCall(func)) return;
+    _ = try mem2reg.promoteScalarAllocas(temp, func);
+
+    for (func.blocks.items) |block| {
+        var cur = block.first;
+        while (cur) |v| : (cur = v.next) {
+            if (v.op != .call or v.extra != .call or v.extra.call.callee != .indirect) continue;
+            const target = v.operands[0];
+            if (target.op != .global_addr or target.extra != .global) continue;
+            const callee = func.module.findFunction(target.extra.global.name) orelse continue;
+            if (!callee.cc.eql(v.extra.call.cc) or !matchesSignature(v.ty, v.operands[1..], callee)) continue;
+            v.operands = v.operands[1..];
+            v.extra.call.callee = .{ .function = callee };
+            try found.append(temp, callee);
+        }
+    }
+}
+
+fn hasIndirectCall(func: *const Function) bool {
+    for (func.blocks.items) |block| {
+        var cur = block.first;
+        while (cur) |v| : (cur = v.next) {
+            if (v.op == .call and v.extra == .call and v.extra.call.callee == .indirect) return true;
+        }
+    }
+    return false;
 }
 
 fn bindSymbolCalls(module: *Module) void {
@@ -120,15 +204,15 @@ fn bindSymbolCalls(module: *Module) void {
                 else => continue,
             };
             const callee = module.findFunction(name) orelse continue;
-            if (matchesSignature(v, callee)) v.extra.call.callee = .{ .function = callee };
+            if (matchesSignature(v.ty, v.operands, callee)) v.extra.call.callee = .{ .function = callee };
         }
     }
 }
 
-fn matchesSignature(call: *const Value, callee: *const Function) bool {
-    if (callee.variadic or !call.ty.eql(callee.ret_type)) return false;
-    if (call.operands.len != callee.params.items.len) return false;
-    for (call.operands, callee.params.items) |arg, param| {
+fn matchesSignature(result: *const ir.Type, arguments: []const *Value, callee: *const Function) bool {
+    if (callee.variadic or !result.eql(callee.ret_type)) return false;
+    if (arguments.len != callee.params.items.len) return false;
+    for (arguments, callee.params.items) |arg, param| {
         if (!arg.ty.eql(param.ty)) return false;
     }
     return true;
@@ -414,7 +498,8 @@ fn maybeInlineCall(
         return false;
     }
     // NOTE: inlined code would run without the check that guards the call.
-    if (!caller.features.contains(callee.features)) {
+    const available: ir.TargetFeatures = @bitCast(caller.features.bits() | graph.module_features.bits());
+    if (!available.contains(callee.features)) {
         try reporter.missedTargetFeatures(label, loc);
         return false;
     }

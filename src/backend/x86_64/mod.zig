@@ -92,6 +92,7 @@ pub fn compileModuleWithFunctionOptions(
         try opt.optimizeModuleWithOptions(gpa, module, options.opt_level, .{
             .unit = targetVecUnit(options.features),
             .avx2_unit = targetVecUnit(.{ .avx2 = true }),
+            .features = options.features,
             .unaligned_memory = true,
             .optimize_size = options.optimize_size,
             .budget = active_budget,
@@ -101,6 +102,7 @@ pub fn compileModuleWithFunctionOptions(
         try opt.optimizeModuleWithOptions(gpa, module, options.opt_level, .{
             .unit = targetVecUnit(options.features),
             .avx2_unit = targetVecUnit(.{ .avx2 = true }),
+            .features = options.features,
             .unaligned_memory = true,
             .optimize_size = options.optimize_size,
         });

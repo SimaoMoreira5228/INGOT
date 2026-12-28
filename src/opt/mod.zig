@@ -55,6 +55,8 @@ pub const Options = struct {
     // NOTE: the unit of a function that asks for AVX2 itself.
     avx2_unit: ?*const vec_unit.VecUnit = null,
     remarks: ?*remarks.Recorder = null,
+    // NOTE: what the whole module is compiled for.
+    features: ir.TargetFeatures = .{},
     budget: ?*budget_mod.Budget = null,
     ledger: ?*budget_mod.Ledger = null,
     // NOTE: set only if the target reads and writes integers at any address.
@@ -106,7 +108,7 @@ pub fn optimizeModuleWithOptions(
         }
         return;
     }
-    _ = try inliner.inlineModuleWithRemarks(gpa, module, inlineLevel(opt_level, options), options.remarks);
+    _ = try inliner.inlineModuleWithRemarks(gpa, module, inlineLevel(opt_level, options), options.remarks, options.features);
     var specialize_arena = std.heap.ArenaAllocator.init(gpa);
     defer specialize_arena.deinit();
     if (!options.optimize_size) {
@@ -269,7 +271,7 @@ fn optimizeModuleAdaptive(
 
     if (module_plan.inlining) {
         if (active_budget.charge(module_features, .inlining)) {
-            _ = try inliner.inlineModuleWithRemarks(gpa, module, inlineLevel(module_plan.opt_level, options), options.remarks);
+            _ = try inliner.inlineModuleWithRemarks(gpa, module, inlineLevel(module_plan.opt_level, options), options.remarks, options.features);
         }
     }
     if (module_plan.specialize) {
@@ -405,6 +407,11 @@ fn optimizeFunctionWithPlan(
         }
 
         if (plan.loop_opts) {
+            // NOTE: before any loop pass, so that none copies a loop around a branch that is never taken.
+            if (!chargeStage(active_budget, features, .cfg, &skipped)) break;
+            const assumed = try cfg.removeImpossibleArms(scratch(&arena_state), func);
+            changed = changed or assumed;
+
             if (!chargeStage(active_budget, features, .licm, &skipped)) break;
             const hoisted_early = try licm.hoistLoopInvariants(scratch(&arena_state), func);
             changed = changed or hoisted_early;

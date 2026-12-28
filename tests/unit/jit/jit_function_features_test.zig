@@ -120,3 +120,25 @@ test "a function gets the features it asks for and its callers keep their own" {
     try std.testing.expectEqual(7 * 101, out[7]);
     try std.testing.expect(decoded.findFunction("add_shared").?.params.items[0].ty.isPointer());
 }
+
+test "functions get inlined into callers that have their features from the module" {
+    var ctx = try ir.Context.init(gpa);
+    defer ctx.deinit();
+    if (!host_cpu.hasAvx2()) return error.SkipZigTest;
+    var jit = Jit.init(gpa);
+    defer jit.deinit();
+    const helpers = try text.parseModule(gpa, &ctx,
+        \\func @f(%x: i64) -> i64 {
+        \\entry:
+        \\  %r = call.i64 @wide(%x)
+        \\  ret %r
+        \\}
+        \\local func @wide(%x: i64) -> i64 inline(always) target(avx2) {
+        \\entry:
+        \\  %r = add.i64 %x, %x
+        \\  ret %r
+        \\}
+    );
+    try jit.addModule(helpers, .{ .opt_level = 2, .features = .{ .avx2 = true } });
+    try std.testing.expectEqual(null, helpers.findFunction("wide"));
+}
