@@ -221,6 +221,7 @@ fn builtinKind(base: debug.Base) ?TypeKind {
         .boolean => if (base.size == 1) .boolean else null,
         .float => rdi_format.floatTypeKind(base.size, base.name),
         .utf => rdi_format.unsignedTypeKind(base.size),
+        .complex_float => null,
     };
 }
 

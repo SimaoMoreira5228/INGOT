@@ -16,6 +16,7 @@ pub const Encoding = enum(u8) {
     boolean,
     float,
     utf,
+    complex_float,
 };
 
 pub const Qualifier = enum(u8) {

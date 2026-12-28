@@ -314,7 +314,8 @@ typedef enum ig_debug_encoding {
     IG_DEBUG_UNSIGNED_CHAR = 3,
     IG_DEBUG_BOOLEAN = 4,
     IG_DEBUG_FLOAT = 5,
-    IG_DEBUG_UTF = 6
+    IG_DEBUG_UTF = 6,
+    IG_DEBUG_COMPLEX_FLOAT = 7
 } ig_debug_encoding;
 
 typedef enum ig_debug_qualifier {

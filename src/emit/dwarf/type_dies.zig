@@ -130,6 +130,7 @@ fn writeRecord(writer: *Writer, record: debug.Record) !void {
 fn encoding(kind: debug.Encoding) u8 {
     return switch (kind) {
         .boolean => 0x02,
+        .complex_float => 0x03,
         .float => 0x04,
         .signed => 0x05,
         .signed_char => 0x06,
