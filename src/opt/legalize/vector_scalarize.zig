@@ -13,6 +13,7 @@ pub const Error = error{Unsupported} || std.mem.Allocator.Error;
 // NOTE: without `sse` every compare goes lane by lane, and only the operations NEON lacks are split.
 pub const Options = struct {
     sse: bool = true,
+    max_bits: u32 = 128,
 };
 
 pub fn run(gpa: std.mem.Allocator, module: *ir.Module, options: Options) Error!bool {
@@ -111,7 +112,7 @@ const Pass = struct {
         const operand_ty = value.operands[0].ty;
         const elem = operand_ty.elem.?;
         if (!elem.isInt() or (elem.bits != 8 and elem.bits != 16 and elem.bits != 32)) return null;
-        if (!self.options.sse or operand_ty.totalBits() != 128) return null;
+        if (!self.options.sse or !self.comparesWhole(operand_ty)) return null;
         const pred = switch (value.extra) {
             .cmp => |p| p,
             else => return null,
@@ -153,7 +154,7 @@ const Pass = struct {
         };
         if (!isMask(source.ty)) return null;
         if (value.op == .bitcast and self.options.sse) {
-            if (signSource(source)) |lanes| {
+            if (self.signSource(source)) |lanes| {
                 var cursor = self.cursorBefore(value);
                 return try gatherSigns(&cursor, source.ty, self.current(lanes), value.ty);
             }
@@ -192,7 +193,11 @@ const Pass = struct {
         return cursor.emit(.trunc, ty, &.{whole}, .none);
     }
 
-    fn signSource(mask: *const Value) ?*Value {
+    fn comparesWhole(self: *const Pass, ty: *const Type) bool {
+        return ty.totalBits() == 128 or ty.totalBits() == self.options.max_bits;
+    }
+
+    fn signSource(self: *const Pass, mask: *const Value) ?*Value {
         if (mask.op != .icmp or mask.extra != .cmp) return null;
         const x = switch (mask.extra.cmp) {
             .slt => if (isZero(mask.operands[1])) mask.operands[0] else return null,
@@ -201,7 +206,7 @@ const Pass = struct {
         };
         const elem = x.ty.elem.?;
         if (!elem.isInt() or (elem.bits != 8 and elem.bits != 16 and elem.bits != 32)) return null;
-        return if (x.ty.totalBits() == 128) x else null;
+        return if (self.comparesWhole(x.ty)) x else null;
     }
 
     fn isZero(value: *const Value) bool {

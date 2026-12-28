@@ -4,6 +4,9 @@ const aarch64 = @import("aarch64_gen");
 const riscv64 = @import("riscv64_gen");
 const elf = @import("../../../src/emit/elf/mod.zig");
 const object_types = @import("../../../src/emit/types.zig");
+const ir = @import("../../../src/ir/mod.zig");
+const ir_text = @import("../../../src/ir/text/mod.zig");
+const object = @import("../../../src/emit/mod.zig");
 
 const Target = enum {
     x86_64,
@@ -208,6 +211,121 @@ test "x86 generated disassembly matches llvm-mc for every spec form" {
     try verifyLlvmMc(x86, .x86_64);
 }
 
+fn llvmMcLines(alloc: std.mem.Allocator, code: []const u8) !?RunResult {
+    if (!try toolAvailable(std.testing.io, &.{ "llvm-mc", "--version" })) return null;
+    var input: std.ArrayList(u8) = .empty;
+    defer input.deinit(alloc);
+    for (code) |byte| try input.print(alloc, "0x{x:0>2} ", .{byte});
+    try input.append(alloc, '\n');
+    return try runWithInput(alloc, &.{ "llvm-mc", "--disassemble", "--triple=x86_64" }, input.items);
+}
+
+fn expectLlvmMc(code: []const u8, want: []const []const u8) !void {
+    const alloc = std.testing.allocator;
+    const result = try llvmMcLines(alloc, code) orelse return;
+    defer alloc.free(result.stdout);
+    defer alloc.free(result.stderr);
+    var lines = std.mem.splitScalar(u8, result.stdout, '\n');
+    var index: usize = 0;
+    while (lines.next()) |line| {
+        const got = try normalizeAsm(alloc, std.mem.trim(u8, line, " \t\r"), .x86_64);
+        defer alloc.free(got);
+        if (got.len == 0) continue;
+        try std.testing.expect(index < want.len);
+        try std.testing.expectEqualStrings(want[index], got);
+        index += 1;
+    }
+    try std.testing.expectEqual(want.len, index);
+}
+
+test "x86 VEX forms name the same instruction as the legacy ones" {
+    const alloc = std.testing.allocator;
+    var enc = x86.Encoder.init(alloc);
+    defer enc.deinit();
+    var checked: usize = 0;
+    var i: usize = 0;
+    while (i < x86.inst_count) : (i += 1) {
+        const id: x86.InstId = @fromBackingInt(@intCast(i));
+        enc.code.clearRetainingCapacity();
+        enc.vex = true;
+        try x86.encodeSample(id, &enc);
+        if (enc.code.items[0] != 0xC4 and enc.code.items[0] != 0xC5) continue;
+        const result = try llvmMcLines(alloc, enc.code.items) orelse return;
+        defer alloc.free(result.stdout);
+        defer alloc.free(result.stderr);
+        const got = try normalizeAsm(alloc, std.mem.trim(u8, result.stdout, " \t\r\n"), .x86_64);
+        defer alloc.free(got);
+
+        enc.code.clearRetainingCapacity();
+        enc.vex = false;
+        try x86.encodeSample(id, &enc);
+        const dis = (try x86.disassemble(alloc, enc.code.items)) orelse return error.TestUnexpectedResult;
+        defer alloc.free(dis);
+        const legacy = try normalizeAsm(alloc, dis, .x86_64);
+        defer alloc.free(legacy);
+
+        const same = try std.fmt.allocPrint(alloc, "v{s}", .{legacy});
+        defer alloc.free(same);
+        const last = std.mem.lastIndexOf(u8, legacy, ", ") orelse return error.TestUnexpectedResult;
+        const tied = try std.fmt.allocPrint(alloc, "v{s}{s}", .{ legacy, legacy[last..] });
+        defer alloc.free(tied);
+        if (!std.mem.eql(u8, got, same) and !std.mem.eql(u8, got, tied)) {
+            std.debug.print("{s}: llvm-mc reads '{s}', legacy form is '{s}'\n", .{ x86.instDesc(id).name, got, legacy });
+            return error.TestUnexpectedResult;
+        }
+        checked += 1;
+    }
+    try std.testing.expect(checked > 60);
+}
+
+test "x86 256-bit and AVX-only encodings match llvm-mc" {
+    var enc = x86.Encoder.init(std.testing.allocator);
+    defer enc.deinit();
+    const memory: x86.AddrMode = .{ .base = .r10, .index = .r11, .scale = 4, .disp = 8 };
+    try x86.encode_MOVDQUrm_256(&enc, 9, memory);
+    try x86.encode_MOVDQUmr_256(&enc, 1, .{ .base = .rsp, .disp = 32 });
+    try x86.encode_MOVDQUrr_256(&enc, 1, 10);
+    try x86.encode_PADDD_256(&enc, 9, 10);
+    try x86.encode_PMULLD_256(&enc, 1, 2);
+    try x86.encode_PSLLQimm_256(&enc, 9, 3);
+    try x86.encode_PSHUFD_256(&enc, 1, 2, 27);
+    try x86.encode_PMOVMSKB_256(&enc, .r10, 9);
+    try x86.encode_DIVPDrr_256(&enc, 8, 15);
+    try x86.encode_VZEROUPPER(&enc);
+    try x86.encode_VPBROADCASTB(&enc, 9, 1);
+    try x86.encode_VPBROADCASTW_256(&enc, 1, 9);
+    try x86.encode_VPBROADCASTD_256(&enc, 2, 3);
+    try x86.encode_VPBROADCASTQ_256(&enc, 8, 9);
+    try x86.encode_VPSLLVD_256(&enc, 9, 10, 11);
+    try x86.encode_VPSLLVQ(&enc, 1, 2, 3);
+    try x86.encode_VPSRLVD(&enc, 1, 10, 3);
+    try x86.encode_VPSRLVQ_256(&enc, 1, 2, 11);
+    try x86.encode_VPSRAVD_256(&enc, 9, 1, 2);
+    try x86.encode_VEXTRACTI128_256(&enc, 9, 1, 1);
+    try expectLlvmMc(enc.code.items, &.{
+        "vmovdqu 8(%r10,%r11,4), %ymm9",
+        "vmovdqu %ymm1, 32(%rsp)",
+        "vmovdqu %ymm10, %ymm1",
+        "vpaddd %ymm10, %ymm9, %ymm9",
+        "vpmulld %ymm2, %ymm1, %ymm1",
+        "vpsllq $3, %ymm9, %ymm9",
+        "vpshufd $27, %ymm2, %ymm1",
+        "vpmovmskb %ymm9, %r10d",
+        "vdivpd %ymm15, %ymm8, %ymm8",
+        "vzeroupper",
+        "vpbroadcastb %xmm1, %xmm9",
+        "vpbroadcastw %xmm9, %ymm1",
+        "vpbroadcastd %xmm3, %ymm2",
+        "vpbroadcastq %xmm9, %ymm8",
+        "vpsllvd %ymm11, %ymm10, %ymm9",
+        "vpsllvq %xmm3, %xmm2, %xmm1",
+        "vpsrlvd %xmm3, %xmm10, %xmm1",
+        "vpsrlvq %ymm11, %ymm2, %ymm1",
+        "vpsravd %ymm2, %ymm1, %ymm9",
+        "vextracti128 $1, %ymm9, %xmm1",
+    });
+}
+
 test "aarch64 generated disassembly matches llvm-mc for every spec form" {
     try verifyLlvmMc(aarch64, .aarch64);
 }
@@ -387,4 +505,62 @@ test "aarch64 generated disassembly matches llvm-objdump on an ELF object" {
         .FMOVGprS,
     };
     try verifyObjdump(aarch64, .aarch64, &ids);
+}
+
+test "x86 AVX2 objects hold no legacy SSE instructions" {
+    const alloc = std.testing.allocator;
+    const io = std.testing.io;
+    if (!try toolAvailable(io, &.{ "llvm-objdump", "--version" })) return;
+
+    var ctx = try ir.Context.init(alloc);
+    defer ctx.deinit();
+    const module = try ir_text.parseModule(alloc, &ctx,
+        \\func @sink(%v: v4xf32) -> void {
+        \\entry:
+        \\  ret
+        \\}
+        \\func @f(%a: v8xi32, %b: v8xi32, %x: f64, %p: ptr, %n: i64) -> f64 {
+        \\entry:
+        \\  %sum = add.v8xi32 %a, %b
+        \\  %product = mul.v8xi32 %sum, %a
+        \\  %shifted = shl.v8xi32 %product, %b
+        \\  %less = icmp.slt.v8xi32 %shifted, %a
+        \\  %chosen = select %less, %sum, %b
+        \\  store.v8xi32 %p, %chosen, align 4
+        \\  %half = const.f32 0.5
+        \\  %small = splat.v4xf32 %half
+        \\  call @sink(%small)
+        \\  %y = sitofp.f64 %n
+        \\  %z = fadd.f64 %x, %y
+        \\  %w = fdiv.f64 %z, %x
+        \\  ret %w
+        \\}
+        \\
+    );
+    const object_bytes = try object.emitObjectBytesForArch(alloc, module, .{
+        .features = .{ .avx2 = true },
+    }, .x86_64);
+    defer alloc.free(object_bytes);
+
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "avx.o", .data = object_bytes });
+    const object_path = try tmp.dir.realPathFileAlloc(io, "avx.o", alloc);
+    defer alloc.free(object_path);
+
+    const result = try std.process.run(alloc, io, .{ .argv = &.{ "llvm-objdump", "-d", "--no-show-raw-insn", object_path } });
+    defer alloc.free(result.stdout);
+    defer alloc.free(result.stderr);
+    try std.testing.expect(result.term.success());
+    var lines = std.mem.splitScalar(u8, result.stdout, '\n');
+    while (lines.next()) |line| {
+        if (std.mem.indexOf(u8, line, "%xmm") == null and std.mem.indexOf(u8, line, "%ymm") == null) continue;
+        const tab = std.mem.indexOfScalar(u8, line, '\t') orelse continue;
+        std.testing.expect(std.mem.startsWith(u8, std.mem.trimStart(u8, line[tab..], " \t"), "v")) catch |err| {
+            std.debug.print("legacy instruction: {s}\n", .{line});
+            return err;
+        };
+    }
+    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "%ymm") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "vzeroupper") != null);
 }

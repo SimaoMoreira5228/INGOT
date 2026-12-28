@@ -71,6 +71,7 @@ fn emitPreamble(out: *Out, program: *const analyze.Program) EmitError!void {
         \\pub const Encoder = struct {{
         \\    gpa: std.mem.Allocator,
         \\    code: std.ArrayList(u8) = .empty,
+        \\{s}
         \\
         \\    pub fn init(gpa: std.mem.Allocator) Encoder {{
         \\        return .{{ .gpa = gpa }};
@@ -90,7 +91,10 @@ fn emitPreamble(out: *Out, program: *const analyze.Program) EmitError!void {
         \\}};
         \\
         \\
-    , .{program.spec.target_name});
+    , .{ program.spec.target_name, if (program.spec.kind == .x86_64)
+        "    // NOTE: set for the whole compilation; mixing legacy SSE with AVX costs state transitions.\n    vex: bool = false,\n"
+    else
+        "" });
 }
 
 fn emitStringSlice(out: *Out, names: []const []const u8) EmitError!void {

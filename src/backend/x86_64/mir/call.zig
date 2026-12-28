@@ -105,6 +105,7 @@ pub fn emitCall(ctx: anytype, inst: mir.Inst) !void {
         try emitTailJump(ctx, target, indirect);
         return;
     }
+    try ctx.leaveYmm();
     switch (target) {
         .symbol => |symbol| {
             _ = try mir_isel.requireOpName("call", 1, &.{.CALLrel32});
@@ -137,6 +138,7 @@ fn emitTailJump(ctx: anytype, target: mir.CallTarget, indirect: encode.Reg) !voi
     if (!ctx.plan.isFast(ctx.current_block)) {
         try frame_emit.emitEpilogue(ctx);
     }
+    try ctx.leaveYmm();
     switch (target) {
         .symbol => |symbol| try custom_calls.emitJumpSymbol(ctx, symbol),
         .indirect => try encode.encode_JMP64r(ctx.enc, indirect),

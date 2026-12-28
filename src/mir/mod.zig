@@ -45,6 +45,15 @@ pub const MirType = struct {
         return self.kind == .x87;
     }
 
+    pub fn isYmm(self: MirType) bool {
+        return self.kind == .vector and self.totalBits() == 256;
+    }
+
+    pub fn slotBytes(self: MirType) u32 {
+        if (self.isYmm()) return 32;
+        return if (self.isWide()) 16 else 8;
+    }
+
     pub fn isWide(self: MirType) bool {
         return self.kind == .vector or self.kind == .x87;
     }

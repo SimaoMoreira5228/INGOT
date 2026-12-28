@@ -356,6 +356,15 @@ pub const lower_config = mir_lower.LowerConfig{
     .x87 = true,
 };
 
+pub fn lowerConfig(avx2: bool) mir_lower.LowerConfig {
+    var config = lower_config;
+    if (avx2) {
+        config.vector_gate = vector_meta.avx2LowerGate();
+        config.vector_bits = 256;
+    }
+    return config;
+}
+
 pub const opt_config = mir_opt.Config{
     .immediate_bits = 32,
 };

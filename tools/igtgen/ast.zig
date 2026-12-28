@@ -70,6 +70,11 @@ pub const OperandDecl = struct {
 pub const EncOp = union(enum) {
     prefix: u8,
     rex: struct { w: bool },
+    // NOTE: `vex` names the operand in `VEX.vvvv`; `ymm` adds a 256-bit form, `l1` has only that.
+    vex: ?[]const u8,
+    ymm,
+    l1,
+    avx,
     opcode: u8,
     opcode_cond: struct { base: u8, operand: []const u8 },
     opcode_reg: struct { base: u8, operand: []const u8 },

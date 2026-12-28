@@ -47,13 +47,12 @@ pub fn layoutFrameWithCanary(
     const alloca_disp = try arena.alloc(i32, vcount);
     @memset(alloca_disp, no_disp);
 
-    var has_wide = false;
+    // NOTE: the stack is only 16-byte aligned, so 32-byte slots are read and written unaligned.
+    var wide_bytes: u32 = 0;
     for (func.vregs) |info| {
-        if (info.ty.isWide()) {
-            has_wide = true;
-            break;
-        }
+        if (info.ty.isWide()) wide_bytes = @max(wide_bytes, info.ty.slotBytes());
     }
+    const has_wide = wide_bytes != 0;
 
     var cursor: u64 = arg_places.outgoingBytes(func, config);
     for (func.vregs, 0..) |info, vreg| {
@@ -65,7 +64,7 @@ pub fn layoutFrameWithCanary(
         if (vreg < alloc.representative.len and alloc.representative[vreg] != vreg) continue;
         const wide_slot = info.ty.isWide();
         const slot_alignment: u64 = if (wide_slot) 16 else config.word_size;
-        const slot_size: u64 = if (wide_slot) 16 else config.word_size;
+        const slot_size: u64 = if (wide_slot) info.ty.slotBytes() else config.word_size;
         cursor = alignUp(cursor, slot_alignment);
         value_disp[vreg] = @intCast(cursor);
         cursor += slot_size;
@@ -84,7 +83,7 @@ pub fn layoutFrameWithCanary(
     const temp_len: usize = if (needs_temp) max_params else 0;
     const temp_disp = try arena.alloc(i32, temp_len);
     const temp_alignment: u64 = if (has_wide) 16 else config.word_size;
-    const temp_size: u64 = if (has_wide) 16 else config.word_size;
+    const temp_size: u64 = if (has_wide) wide_bytes else config.word_size;
     for (temp_disp) |*disp| {
         cursor = alignUp(cursor, temp_alignment);
         disp.* = @intCast(cursor);
@@ -95,9 +94,10 @@ pub fn layoutFrameWithCanary(
     var scratch_disp: i32 = no_disp;
     if (has_wide) {
         cursor = alignUp(cursor, 16);
-        if (cursor + 48 > target.max_frame_size) return error.OutputTooLarge;
+        const scratch_bytes = 3 * @as(u64, wide_bytes);
+        if (cursor + scratch_bytes > target.max_frame_size) return error.OutputTooLarge;
         scratch_disp = @intCast(cursor);
-        cursor += 48;
+        cursor += scratch_bytes;
     }
 
     var has_call = false;

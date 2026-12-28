@@ -25,6 +25,7 @@ pub const LowerConfig = struct {
     c_vectors: bool = false,
     x87: bool = false,
     vector_compare: bool = false,
+    vector_bits: u16 = 128,
     tail_calls: bool = false,
 };
 
@@ -136,7 +137,8 @@ pub fn foldedCompare(v: *const ir.Value, config: *const LowerConfig) bool {
     const operand = v.operands[0].ty;
     const elem = operand.elem orelse return false;
     if (!elem.isInt() or (elem.bits != 8 and elem.bits != 16 and elem.bits != 32)) return false;
-    if (operand.totalBits() != 128 or !vectorElemSupported(operand, config, false)) return false;
+    const bits = operand.totalBits();
+    if ((bits != 128 and bits != config.vector_bits) or !vectorElemSupported(operand, config, false)) return false;
     return v.extra.cmp == .eq or v.extra.cmp == .sgt;
 }
 

@@ -214,5 +214,6 @@ pub fn emitRet(ctx: anytype, inst: mir.Inst) !void {
         try emitEpilogue(ctx);
     }
     try hardening.emitClearCallClobbered(ctx, keep_gprs, keep_fprs, ctx.conventions.saved);
+    try ctx.leaveYmm();
     try encode.encode_RET64(ctx.enc);
 }

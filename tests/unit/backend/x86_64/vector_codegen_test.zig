@@ -126,18 +126,18 @@ test "x86 mir supports local fixed vectors and rejects unsupported vector forms"
     defer ctx.deinit();
     const module = try parseValid(&ctx, vector_support_source);
 
-    try std.testing.expect(mir_codegen.supports(module.findFunction("vec_int_local").?));
-    try std.testing.expect(mir_codegen.supports(module.findFunction("vec_float_local").?));
-    try std.testing.expect(mir_codegen.supports(module.findFunction("vec_mem_local").?));
-    try std.testing.expect(mir_codegen.supports(module.findFunction("vec_v2_local").?));
+    try std.testing.expect(mir_codegen.supports(module.findFunction("vec_int_local").?, false));
+    try std.testing.expect(mir_codegen.supports(module.findFunction("vec_float_local").?, false));
+    try std.testing.expect(mir_codegen.supports(module.findFunction("vec_mem_local").?, false));
+    try std.testing.expect(mir_codegen.supports(module.findFunction("vec_v2_local").?, false));
 
-    try std.testing.expect(mir_codegen.supports(module.findFunction("vec_param").?));
-    try std.testing.expect(mir_codegen.supports(module.findFunction("vec_ret").?));
-    try std.testing.expect(mir_codegen.supports(module.findFunction("vec_caller").?));
-    try std.testing.expect(!mir_codegen.supports(module.findFunction("vec_udiv").?));
-    try std.testing.expect(!mir_codegen.supports(module.findFunction("vec_icmp").?));
-    try std.testing.expect(!mir_codegen.supports(module.findFunction("vec_select").?));
-    try std.testing.expect(!mir_codegen.supports(module.findFunction("vec_wide").?));
+    try std.testing.expect(mir_codegen.supports(module.findFunction("vec_param").?, false));
+    try std.testing.expect(mir_codegen.supports(module.findFunction("vec_ret").?, false));
+    try std.testing.expect(mir_codegen.supports(module.findFunction("vec_caller").?, false));
+    try std.testing.expect(!mir_codegen.supports(module.findFunction("vec_udiv").?, false));
+    try std.testing.expect(!mir_codegen.supports(module.findFunction("vec_icmp").?, false));
+    try std.testing.expect(!mir_codegen.supports(module.findFunction("vec_select").?, false));
+    try std.testing.expect(!mir_codegen.supports(module.findFunction("vec_wide").?, false));
 
     const local_fn = module.findFunction("vec_int_local").?;
     var arena_state = std.heap.ArenaAllocator.init(gpa);

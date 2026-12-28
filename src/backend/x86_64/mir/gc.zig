@@ -21,6 +21,7 @@ fn loadActiveFlag(ctx: anytype, dst: encode.Reg, symbol: []const u8) !void {
 
 fn emitRuntimeCall(ctx: anytype, symbol: []const u8) !void {
     _ = try mir_isel.requireOpName("call", 1, &.{.CALLrel32});
+    try ctx.leaveYmm();
     try custom_calls.emitCallSymbol(ctx, symbol);
 }
 

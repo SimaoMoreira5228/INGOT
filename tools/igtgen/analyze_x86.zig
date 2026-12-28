@@ -10,6 +10,7 @@ const AnalyzeError = analyze.AnalyzeError;
 const Builder = analyze.Builder;
 const InstInfo = analyze.InstInfo;
 const X86Form = analyze.X86Form;
+const X86Vex = analyze.X86Vex;
 const X86Modrm = analyze.X86Modrm;
 const X86RexMode = analyze.X86RexMode;
 const X86Role = analyze.X86Role;
@@ -48,6 +49,10 @@ pub const X86Build = struct {
     modrm_ext: ?u8 = null,
     imm_seen: bool = false,
     stage: u8 = 0,
+    vex: ?X86Vex = null,
+    ymm: bool = false,
+    l1: bool = false,
+    avx: bool = false,
 };
 
 pub fn checkRole(roles: []X86Role, operand_index: u8) AnalyzeError!void {
@@ -176,6 +181,19 @@ pub fn analyzeX86(b: *Builder, operands: []const Operand, ops: []const ast.EncOp
                 if (!ty.signed and token_bits < ty.bits) return error.EncodingWidthMismatch;
                 try setRole(roles.items, idx, if (ty.signed) .imm_signed else .imm_unsigned, imm_op.width);
             },
+            .vex => |vvvv| {
+                if (build.vex != null) return error.InvalidEncoding;
+                build.vex = .{};
+                if (vvvv) |name| {
+                    const idx = findOperand(operands, name) orelse return error.UnknownOperand;
+                    if (operands[idx].ty.kind != .reg) return error.InvalidEncoding;
+                    build.vex.?.vvvv = idx;
+                    if (roles.items[idx].kind == .none) try setRole(roles.items, idx, .reg_vvvv, 0);
+                }
+            },
+            .ymm => build.ymm = true,
+            .l1 => build.l1 = true,
+            .avx => build.avx = true,
             .word_base, .bitfield => return error.InvalidEncoding,
         }
     }
@@ -193,6 +211,7 @@ pub fn analyzeX86(b: *Builder, operands: []const Operand, ops: []const ast.EncOp
         .opcode_len = build.opcode_len,
         .modrm = build.modrm,
         .modrm_ext = build.modrm_ext,
+        .vex = if (build.vex) |vex| .{ .vvvv = vex.vvvv, .ymm = build.ymm, .l1 = build.l1, .avx = build.avx } else null,
         .roles = try roles.toOwnedSlice(b.alloc),
     };
 }

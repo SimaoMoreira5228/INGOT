@@ -405,6 +405,7 @@ pub fn emitCustomCall(ctx: anytype, inst: mir.Inst) !void {
         if (!ctx.plan.isFast(ctx.current_block)) {
             try frame_emit.emitEpilogue(ctx);
         }
+        try ctx.leaveYmm();
         switch (callee) {
             .symbol => |symbol| try custom_calls.emitJumpSymbol(ctx, symbol),
             .indirect => try encode.encode_JMP64r(ctx.enc, indirect.?),
@@ -416,6 +417,7 @@ pub fn emitCustomCall(ctx: anytype, inst: mir.Inst) !void {
     const spills_base = ctx.base != .rsp and !custom_calls.preservedHasGpr(target.preserved, ctx.base);
     if (spills_base) try spillBase(ctx);
 
+    try ctx.leaveYmm();
     switch (callee) {
         .symbol => |symbol| {
             _ = try mir_isel.requireOpName("call", 1, &.{.CALLrel32});
@@ -486,5 +488,6 @@ pub fn emitCustomReturn(ctx: anytype, inst: mir.Inst, own: abi.Convention) !void
 
     try frame_emit.emitEpilogue(ctx);
     try frame_emit.emitClearCallClobbered(ctx, preserve_gpr, preserve_xmm);
+    try ctx.leaveYmm();
     try encode.encode_RET64(ctx.enc);
 }

@@ -134,7 +134,7 @@ const SlotGroups = struct {
 
 const Slot = struct {
     cover: Cover = .{},
-    vector: bool,
+    bytes: u32,
     owner: u32,
 };
 
@@ -192,12 +192,12 @@ pub fn shareSlots(
         const v: u32 = @intCast(index);
         if (locations[v] != .slot or findRoot(parent, v) != v) continue;
 
-        const vector = func.vregs[v].ty.isWide();
+        const bytes = func.vregs[v].ty.slotBytes();
         const group = try groups.cover(v);
         const chosen: u32 = for (slots.items, 0..) |*slot, position| {
-            if (slot.vector == vector and !slot.cover.overlaps(group.segments.items)) break @intCast(position);
+            if (slot.bytes == bytes and !slot.cover.overlaps(group.segments.items)) break @intCast(position);
         } else blk: {
-            try slots.append(arena, .{ .vector = vector, .owner = v });
+            try slots.append(arena, .{ .bytes = bytes, .owner = v });
             break :blk @intCast(slots.items.len - 1);
         };
 

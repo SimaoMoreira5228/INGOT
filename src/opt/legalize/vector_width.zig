@@ -10,6 +10,7 @@ pub const Width = struct {
 
     pub const scalar = Width{ .bits = 0 };
     pub const baseline = Width{ .bits = baseline_bits };
+    pub const avx2 = Width{ .bits = 256 };
 
     pub fn lanesPer(self: Width, ty: *const Type) u32 {
         if (!ty.isVector() or ty.scalable) return ty.lanes;

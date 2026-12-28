@@ -67,6 +67,7 @@ pub const X86RoleKind = enum {
     reg_modrm_reg,
     reg_modrm_rm,
     reg_opcode,
+    reg_vvvv,
     cond_opcode,
     mem,
     imm_signed,
@@ -78,7 +79,15 @@ pub const X86Role = struct {
     imm_width: u8 = 0,
 };
 
+pub const X86Vex = struct {
+    vvvv: ?usize = null,
+    ymm: bool = false,
+    l1: bool = false,
+    avx: bool = false,
+};
+
 pub const X86Form = struct {
+    vex: ?X86Vex = null,
     prefixes: []const u8 = &.{},
     rex_mode: X86RexMode = .none,
     opcode: [3]u8 = .{ 0, 0, 0 },
@@ -129,6 +138,8 @@ pub const InstInfo = struct {
 pub const Program = struct {
     spec: *const ast.Spec,
     insts: []const InstInfo,
+    // NOTE: instructions without a legacy form only get encoders, so the legacy tables stay unambiguous.
+    avx_insts: []const InstInfo = &.{},
     pattern_nodes: []const pattern.PatternNode,
     pattern_children: []const u16,
     patterns: []const pattern.PatternInfo,
@@ -492,7 +503,7 @@ fn validateAsmTemplate(alloc: std.mem.Allocator, inst_ast: *const ast.Inst, oper
     }
 }
 
-fn analyzeInsts(b: *Builder) AnalyzeError![]const InstInfo {
+fn analyzeInsts(b: *Builder, avx: *std.ArrayList(InstInfo)) AnalyzeError![]const InstInfo {
     var insts: std.ArrayList(InstInfo) = .empty;
     for (b.spec.insts) |*inst_ast| {
         if (b.inst_names.contains(inst_ast.name)) return error.DuplicateInstruction;
@@ -546,6 +557,12 @@ fn analyzeInsts(b: *Builder) AnalyzeError![]const InstInfo {
             .aarch64 => info.a64 = try analyzeA64(b, operands_slice, inst_ast.encode),
             .riscv64 => info.riscv = try analyzeRiscv(b, operands_slice, inst_ast.encode),
         }
+        const avx_only = info.x86 != null and info.x86.?.vex != null and info.x86.?.vex.?.avx;
+        if (avx_only) {
+            if (inst_ast.pattern != null) return error.InvalidSemantics;
+            try avx.append(b.alloc, info);
+            continue;
+        }
         if (inst_ast.pattern) |*pattern_node| {
             const root = try pattern.compilePattern(b.alloc, b.spec, &b.pattern_nodes, &b.pattern_children, pattern_node, operands_slice);
             const inst_index: u16 = @intCast(insts.items.len);
@@ -569,7 +586,8 @@ pub fn analyze(alloc: std.mem.Allocator, spec: *const ast.Spec) AnalyzeError!Pro
         .inst_names = std.StringHashMap(void).init(alloc),
     };
     try validateTypeNames(&builder);
-    const insts = try analyzeInsts(&builder);
+    var avx_insts: std.ArrayList(InstInfo) = .empty;
+    const insts = try analyzeInsts(&builder, &avx_insts);
     if (spec.kind == .x86_64) {
         try analyzeX86Overlap(insts);
     } else if (spec.kind == .aarch64) {
@@ -589,6 +607,7 @@ pub fn analyze(alloc: std.mem.Allocator, spec: *const ast.Spec) AnalyzeError!Pro
     return .{
         .spec = spec,
         .insts = insts,
+        .avx_insts = try avx_insts.toOwnedSlice(alloc),
         .pattern_nodes = try builder.pattern_nodes.toOwnedSlice(alloc),
         .pattern_children = try builder.pattern_children.toOwnedSlice(alloc),
         .patterns = try builder.patterns.toOwnedSlice(alloc),

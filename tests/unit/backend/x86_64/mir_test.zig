@@ -27,7 +27,7 @@ test "mir supports scalar C functions and rejects fallback features" {
         const x = try fb.paramVar(0, "x");
         _ = try fb.ret(try fb.freeze(try fb.use(x)));
     }
-    try std.testing.expect(mir_codegen.supports(ok));
+    try std.testing.expect(mir_codegen.supports(ok, false));
 
     const custom = try mod.createFunction("custom", .c, &.{i64_ty}, i64_ty);
     {
@@ -36,7 +36,7 @@ test "mir supports scalar C functions and rejects fallback features" {
         _ = try fb.ret(try fb.use(x));
     }
     custom.cc = .{ .custom = "vm" };
-    try std.testing.expect(mir_codegen.supports(custom));
+    try std.testing.expect(mir_codegen.supports(custom, false));
 
     const tail = try mod.createFunction("tail", .c, &.{i64_ty}, i64_ty);
     {
@@ -45,14 +45,14 @@ test "mir supports scalar C functions and rejects fallback features" {
         const res = try fb.callWithTail(.{ .function = tail }, &.{try fb.use(x)}, i64_ty, .c, true);
         _ = try fb.ret(res);
     }
-    try std.testing.expect(mir_codegen.supports(tail));
+    try std.testing.expect(mir_codegen.supports(tail, false));
 
     const trap_fn = try mod.createFunction("trap_fn", .c, &.{}, i64_ty);
     {
         var fb = try FunctionBuilder.init(trap_fn);
         _ = try fb.trap(1);
     }
-    try std.testing.expect(mir_codegen.supports(trap_fn));
+    try std.testing.expect(mir_codegen.supports(trap_fn, false));
 
     const bounds = try mod.createFunction("bounds", .c, &.{ i64_ty, i64_ty }, i64_ty);
     {
@@ -62,7 +62,7 @@ test "mir supports scalar C functions and rejects fallback features" {
         _ = try fb.checkBounds(try fb.use(i), try fb.use(len), 1);
         _ = try fb.ret(try fb.use(i));
     }
-    try std.testing.expect(mir_codegen.supports(bounds));
+    try std.testing.expect(mir_codegen.supports(bounds, false));
 
     const secret = try mod.createFunction("secret", .c, &.{i64_ty}, i64_ty);
     {
@@ -72,7 +72,7 @@ test "mir supports scalar C functions and rejects fallback features" {
         fb.markSecret(value);
         _ = try fb.ret(value);
     }
-    try std.testing.expect(mir_codegen.supports(secret));
+    try std.testing.expect(mir_codegen.supports(secret, false));
 
     const null_ptr = try mod.createFunction("null_ptr", .c, &.{ptr_ty}, ptr_ty);
     {
@@ -81,7 +81,7 @@ test "mir supports scalar C functions and rejects fallback features" {
         const null_value = try fb.constNull(ptr_ty);
         _ = try fb.ret(null_value);
     }
-    try std.testing.expect(mir_codegen.supports(null_ptr));
+    try std.testing.expect(mir_codegen.supports(null_ptr, false));
 }
 
 test "mir jit spills under integer register pressure and keeps callee-saved registers" {

@@ -329,6 +329,26 @@ const Parser = struct {
                 try ops.append(self.alloc, .{ .rex = .{ .w = w } });
                 continue;
             }
+            if (token.kind == .ident and std.mem.eql(u8, token.text, "vex")) {
+                _ = self.advance();
+                var vvvv: ?[]const u8 = null;
+                if (self.cur().kind == .lparen) {
+                    _ = self.advance();
+                    vvvv = try self.expectIdent();
+                    try self.expectPunct(.rparen);
+                }
+                try ops.append(self.alloc, .{ .vex = vvvv });
+                continue;
+            }
+            if (token.kind == .ident and (std.mem.eql(u8, token.text, "ymm") or std.mem.eql(u8, token.text, "l1") or std.mem.eql(u8, token.text, "avx"))) {
+                _ = self.advance();
+                try ops.append(self.alloc, switch (token.text[0]) {
+                    'y' => .ymm,
+                    'l' => .l1,
+                    else => .avx,
+                });
+                continue;
+            }
             if (token.kind == .slash) {
                 _ = self.advance();
                 const selector = self.cur();

@@ -99,6 +99,18 @@ pub fn emitTypes(out: *Out, program: *const analyze.Program) EmitError!void {
     }
     try out.print("}};\n\n", .{});
     try out.print(
+        \\fn vexPrefix(enc: *Encoder, r: bool, x: bool, b: bool, map: u8, w: bool, vvvv: u32, l: u8, pp: u8) Error!void {{
+        \\    const low: u8 = @as(u8, @intCast(~vvvv & 15)) << 3 | l << 2 | pp;
+        \\    if (!x and !b and !w and map == 1) {{
+        \\        try enc.byte(0xC5);
+        \\        try enc.byte(low | (if (r) @as(u8, 0) else 0x80));
+        \\        return;
+        \\    }}
+        \\    try enc.byte(0xC4);
+        \\    try enc.byte(map | (if (r) @as(u8, 0) else 0x80) | (if (x) @as(u8, 0) else 0x40) | (if (b) @as(u8, 0) else 0x20));
+        \\    try enc.byte(low | (if (w) @as(u8, 0x80) else 0));
+        \\}}
+        \\
         \\pub fn patchRel32(enc: *Encoder, field: usize, displacement: i32) void {{
         \\    std.mem.writeInt(i32, enc.code.items[field..][0..4], displacement, .little);
         \\}}
@@ -229,127 +241,195 @@ fn emitModrmMem(out: *Out, addr: []const u8, reg_low_expr: []const u8) EmitError
     , .{addr});
 }
 
+const EncodeForm = enum { dispatch, vex128, vex256 };
+
 pub fn emitEncoders(out: *Out, program: *const analyze.Program) EmitError!void {
+    for (program.insts) |*info| {
+        const vex = info.x86.?.vex;
+        try emitEncoder(out, program, info, .dispatch);
+        if (vex != null and vex.?.ymm) try emitEncoder(out, program, info, .vex256);
+    }
+    for (program.avx_insts) |*info| {
+        const vex = info.x86.?.vex.?;
+        if (vex.l1) {
+            try emitEncoder(out, program, info, .vex256);
+            continue;
+        }
+        try emitEncoder(out, program, info, .vex128);
+        if (vex.ymm) try emitEncoder(out, program, info, .vex256);
+    }
+}
+
+fn emitEncoder(out: *Out, program: *const analyze.Program, info: *const analyze.InstInfo, kind: EncodeForm) EmitError!void {
     const alloc = out.alloc;
     const spec = program.spec;
-    for (program.insts) |*info| {
-        const inst_ast = info.ast_inst;
-        const form = info.x86.?;
-        try out.print("pub fn encode_{s}(enc: *Encoder", .{inst_ast.name});
-        for (info.operands) |operand| {
-            try out.print(", {s}: {s}", .{ operand.name, operandParamType(spec, operand) });
-        }
-        try out.print(") Error!void {{\n", .{});
+    const inst_ast = info.ast_inst;
+    const form = info.x86.?;
+    const suffix: []const u8 = if (kind == .vex256) "_256" else "";
+    try out.print("pub fn encode_{s}{s}(enc: *Encoder", .{ inst_ast.name, suffix });
+    for (info.operands) |operand| {
+        try out.print(", {s}: {s}", .{ operand.name, operandParamType(spec, operand) });
+    }
+    try out.print(") Error!void {{\n", .{});
 
-        for (info.operands, 0..) |operand, oi| {
-            if (form.roles[oi].kind == .none) {
-                try out.print("_ = {s};\n", .{operand.name});
-                continue;
-            }
-            if (operand.ty.kind != .reg) continue;
-            if (regClassIsXmm(spec, operand.ty.class_id)) {
-                try out.print("const ix_{s}: u32 = {s};\n", .{ operand.name, operand.name });
-                try out.print("if (ix_{s} >= {d}) return error.InvalidRegister;\n", .{ operand.name, spec.regclasses[operand.ty.class_id].members.len });
-            } else {
-                try out.print("const ix_{s}: u32 = @intFromEnum({s});\n", .{ operand.name, operand.name });
+    for (info.operands, 0..) |operand, oi| {
+        if (form.roles[oi].kind == .none) {
+            try out.print("_ = {s};\n", .{operand.name});
+            continue;
+        }
+        if (operand.ty.kind != .reg) continue;
+        if (regClassIsXmm(spec, operand.ty.class_id)) {
+            try out.print("const ix_{s}: u32 = {s};\n", .{ operand.name, operand.name });
+            try out.print("if (ix_{s} >= {d}) return error.InvalidRegister;\n", .{ operand.name, spec.regclasses[operand.ty.class_id].members.len });
+        } else {
+            try out.print("const ix_{s}: u32 = @intFromEnum({s});\n", .{ operand.name, operand.name });
+        }
+    }
+
+    for (info.operands, 0..) |operand, oi| {
+        const role = form.roles[oi];
+        if (role.kind == .none) continue;
+        if (operand.ty.kind == .mem and role.kind == .mem) {
+            try out.print(
+                \\if ({s}.index) |__idx| {{
+                \\    _ = __idx;
+                \\    if ({s}.scale != 1 and {s}.scale != 2 and {s}.scale != 4 and {s}.scale != 8) return error.UnsupportedScale;
+                \\}}
+                \\
+            , .{ operand.name, operand.name, operand.name, operand.name, operand.name });
+        }
+        if (role.kind == .imm_signed) {
+            const token_bits: u16 = @as(u16, role.imm_width) * 8;
+            if (token_bits < operand.ty.bits) {
+                const max_value: i64 = (@as(i64, 1) << @intCast(token_bits - 1)) - 1;
+                const min_value: i64 = -(@as(i64, 1) << @intCast(token_bits - 1));
+                try out.print("if (@as(i64, @intCast({s})) < {d} or @as(i64, @intCast({s})) > {d}) return error.InvalidImmediate;\n", .{ operand.name, min_value, operand.name, max_value });
             }
         }
+    }
 
-        for (info.operands, 0..) |operand, oi| {
-            const role = form.roles[oi];
-            if (role.kind == .none) continue;
-            if (operand.ty.kind == .mem and role.kind == .mem) {
+    const legacy = kind == .dispatch;
+    const has_vex = form.vex != null;
+    if (has_vex or form.rex_mode != .none) {
+        try out.print("const rex_r: bool = {s};\n", .{try buildRexExpr(alloc, spec, info, .r)});
+        try out.print("const rex_x: bool = {s};\n", .{try buildRexExpr(alloc, spec, info, .x)});
+        try out.print("const rex_b: bool = {s};\n", .{try buildRexExpr(alloc, spec, info, .b)});
+    }
+    if (legacy and form.rex_mode != .none) {
+        try out.print("const rex_force: bool = {s};\n", .{try buildRexExpr(alloc, spec, info, .force)});
+    }
+    if (has_vex) {
+        if (legacy) try out.print("if (enc.vex) {{\n", .{});
+        try emitVexOpcode(out, info, if (kind == .vex256) 1 else 0);
+        try emitOperandBytes(out, info);
+        if (legacy) try out.print("return;\n}}\n", .{});
+    }
+    if (legacy) {
+        try emitLegacyOpcode(out, info);
+        try emitOperandBytes(out, info);
+    }
+    try out.print("}}\n\n", .{});
+}
+
+fn emitVexOpcode(out: *Out, info: *const analyze.InstInfo, l: u8) EmitError!void {
+    const form = info.x86.?;
+    var pp: u8 = 0;
+    for (form.prefixes) |prefix| {
+        if (pp != 0) return error.InvalidField;
+        pp = switch (prefix) {
+            0x66 => 1,
+            0xF3 => 2,
+            0xF2 => 3,
+            else => return error.InvalidField,
+        };
+    }
+    if (form.opcode_len < 2 or form.opcode[0] != 0x0F) return error.InvalidField;
+    const map: u8 = if (form.opcode_len == 2) 1 else switch (form.opcode[1]) {
+        0x38 => 2,
+        0x3A => 3,
+        else => return error.InvalidField,
+    };
+    try out.print("try vexPrefix(enc, rex_r, rex_x, rex_b, {d}, {}, ", .{ map, form.rex_mode == .required_w1 });
+    if (form.vex.?.vvvv) |index| {
+        try out.print("ix_{s}", .{info.operands[index].name});
+    } else {
+        try out.print("0", .{});
+    }
+    try out.print(", {d}, {d});\n", .{ l, pp });
+    try out.print("try enc.byte(0x{x:0>2});\n", .{form.opcode[form.opcode_len - 1]});
+}
+
+fn emitLegacyOpcode(out: *Out, info: *const analyze.InstInfo) EmitError!void {
+    for (info.ast_inst.encode) |op| {
+        switch (op) {
+            .prefix => |byte| try out.print("try enc.byte(0x{x:0>2});\n", .{byte}),
+            .rex => |rex| {
+                const w_part: []const u8 = if (rex.w) "8" else "0";
                 try out.print(
-                    \\if ({s}.index) |__idx| {{
-                    \\    _ = __idx;
-                    \\    if ({s}.scale != 1 and {s}.scale != 2 and {s}.scale != 4 and {s}.scale != 8) return error.UnsupportedScale;
-                    \\}}
+                    \\const __rex_value: u8 = 0x40 | {s} | (if (rex_r) @as(u8, 4) else 0) | (if (rex_x) @as(u8, 2) else 0) | (if (rex_b) @as(u8, 1) else 0);
                     \\
-                , .{ operand.name, operand.name, operand.name, operand.name, operand.name });
-            }
-            if (role.kind == .imm_signed) {
-                const token_bits: u16 = @as(u16, role.imm_width) * 8;
-                if (token_bits < operand.ty.bits) {
-                    const max_value: i64 = (@as(i64, 1) << @intCast(token_bits - 1)) - 1;
-                    const min_value: i64 = -(@as(i64, 1) << @intCast(token_bits - 1));
-                    try out.print("if (@as(i64, @intCast({s})) < {d} or @as(i64, @intCast({s})) > {d}) return error.InvalidImmediate;\n", .{ operand.name, min_value, operand.name, max_value });
+                , .{w_part});
+                if (rex.w) {
+                    try out.print("_ = rex_force;\ntry enc.byte(__rex_value);\n", .{});
+                } else {
+                    try out.print("if (rex_r or rex_x or rex_b or rex_force) try enc.byte(__rex_value);\n", .{});
                 }
-            }
+            },
+            .opcode => |byte| try out.print("try enc.byte(0x{x:0>2});\n", .{byte}),
+            .opcode_cond => |cond_op| {
+                const idx = findOperandIndex(info.operands, cond_op.operand).?;
+                const name = info.operands[idx].name;
+                try out.print("try enc.byte(0x{x:0>2} | @as(u8, @intCast(@intFromEnum({s}) & 0x0F)));\n", .{ cond_op.base, name });
+            },
+            .opcode_reg => |reg_op| {
+                const idx = findOperandIndex(info.operands, reg_op.operand).?;
+                const name = info.operands[idx].name;
+                try out.print("try enc.byte(0x{x:0>2} | @as(u8, @intCast(ix_{s} & 7)));\n", .{ reg_op.base, name });
+            },
+            else => {},
         }
+    }
+}
 
-        if (form.rex_mode != .none) {
-            const expr_r = try buildRexExpr(alloc, spec, info, .r);
-            const expr_x = try buildRexExpr(alloc, spec, info, .x);
-            const expr_b = try buildRexExpr(alloc, spec, info, .b);
-            const expr_force = try buildRexExpr(alloc, spec, info, .force);
-            try out.print("const rex_r: bool = {s};\n", .{expr_r});
-            try out.print("const rex_x: bool = {s};\n", .{expr_x});
-            try out.print("const rex_b: bool = {s};\n", .{expr_b});
-            try out.print("const rex_force: bool = {s};\n", .{expr_force});
+fn emitOperandBytes(out: *Out, info: *const analyze.InstInfo) EmitError!void {
+    const alloc = out.alloc;
+    for (info.ast_inst.encode) |op| {
+        switch (op) {
+            .modrm_reg => |mr| {
+                const reg_idx = findOperandIndex(info.operands, mr.reg).?;
+                const rm_idx = findOperandIndex(info.operands, mr.rm).?;
+                const reg_name = info.operands[reg_idx].name;
+                const rm_name = info.operands[rm_idx].name;
+                if (info.operands[rm_idx].ty.kind == .mem) {
+                    const reg_expr = try std.fmt.allocPrint(alloc, "ix_{s}", .{reg_name});
+                    try emitModrmMem(out, rm_name, reg_expr);
+                } else {
+                    try out.print("try enc.byte(0xC0 | (@as(u8, @intCast(ix_{s} & 7)) << 3) | @as(u8, @intCast(ix_{s} & 7)));\n", .{ reg_name, rm_name });
+                }
+            },
+            .modrm_ext => |me| {
+                const rm_idx = findOperandIndex(info.operands, me.rm).?;
+                const rm_name = info.operands[rm_idx].name;
+                if (info.operands[rm_idx].ty.kind == .mem) {
+                    const ext_expr = try std.fmt.allocPrint(alloc, "{d}", .{me.ext});
+                    try emitModrmMem(out, rm_name, ext_expr);
+                } else {
+                    try out.print("try enc.byte(0xC0 | ({d} << 3) | @as(u8, @intCast(ix_{s} & 7)));\n", .{ me.ext, rm_name });
+                }
+            },
+            .rip_rel => |rip| {
+                const idx = findOperandIndex(info.operands, rip.reg).?;
+                const name = info.operands[idx].name;
+                try out.print("try enc.byte(0x05 | (@as(u8, @intCast(ix_{s} & 7)) << 3));\n", .{name});
+            },
+            .imm => |imm_op| {
+                const idx = findOperandIndex(info.operands, imm_op.operand).?;
+                const operand = info.operands[idx];
+                try emitSizedImm(out, imm_op.width, operand.name, operand.ty.signed);
+            },
+            .word_base, .bitfield => return error.InvalidField,
+            else => {},
         }
-
-        for (inst_ast.encode) |op| {
-            switch (op) {
-                .prefix => |byte| try out.print("try enc.byte(0x{x:0>2});\n", .{byte}),
-                .rex => |rex| {
-                    const w_part: []const u8 = if (rex.w) "8" else "0";
-                    try out.print(
-                        \\const __rex_value: u8 = 0x40 | {s} | (if (rex_r) @as(u8, 4) else 0) | (if (rex_x) @as(u8, 2) else 0) | (if (rex_b) @as(u8, 1) else 0);
-                        \\
-                    , .{w_part});
-                    if (rex.w) {
-                        try out.print("_ = rex_force;\ntry enc.byte(__rex_value);\n", .{});
-                    } else {
-                        try out.print("if (rex_r or rex_x or rex_b or rex_force) try enc.byte(__rex_value);\n", .{});
-                    }
-                },
-                .opcode => |byte| try out.print("try enc.byte(0x{x:0>2});\n", .{byte}),
-                .opcode_cond => |cond_op| {
-                    const idx = findOperandIndex(info.operands, cond_op.operand).?;
-                    const name = info.operands[idx].name;
-                    try out.print("try enc.byte(0x{x:0>2} | @as(u8, @intCast(@intFromEnum({s}) & 0x0F)));\n", .{ cond_op.base, name });
-                },
-                .opcode_reg => |reg_op| {
-                    const idx = findOperandIndex(info.operands, reg_op.operand).?;
-                    const name = info.operands[idx].name;
-                    try out.print("try enc.byte(0x{x:0>2} | @as(u8, @intCast(ix_{s} & 7)));\n", .{ reg_op.base, name });
-                },
-                .modrm_reg => |mr| {
-                    const reg_idx = findOperandIndex(info.operands, mr.reg).?;
-                    const rm_idx = findOperandIndex(info.operands, mr.rm).?;
-                    const reg_name = info.operands[reg_idx].name;
-                    const rm_name = info.operands[rm_idx].name;
-                    if (info.operands[rm_idx].ty.kind == .mem) {
-                        const reg_expr = try std.fmt.allocPrint(alloc, "ix_{s}", .{reg_name});
-                        try emitModrmMem(out, rm_name, reg_expr);
-                    } else {
-                        try out.print("try enc.byte(0xC0 | (@as(u8, @intCast(ix_{s} & 7)) << 3) | @as(u8, @intCast(ix_{s} & 7)));\n", .{ reg_name, rm_name });
-                    }
-                },
-                .modrm_ext => |me| {
-                    const rm_idx = findOperandIndex(info.operands, me.rm).?;
-                    const rm_name = info.operands[rm_idx].name;
-                    if (info.operands[rm_idx].ty.kind == .mem) {
-                        const ext_expr = try std.fmt.allocPrint(alloc, "{d}", .{me.ext});
-                        try emitModrmMem(out, rm_name, ext_expr);
-                    } else {
-                        try out.print("try enc.byte(0xC0 | ({d} << 3) | @as(u8, @intCast(ix_{s} & 7)));\n", .{ me.ext, rm_name });
-                    }
-                },
-                .rip_rel => |rip| {
-                    const idx = findOperandIndex(info.operands, rip.reg).?;
-                    const name = info.operands[idx].name;
-                    try out.print("try enc.byte(0x05 | (@as(u8, @intCast(ix_{s} & 7)) << 3));\n", .{name});
-                },
-                .imm => |imm_op| {
-                    const idx = findOperandIndex(info.operands, imm_op.operand).?;
-                    const operand = info.operands[idx];
-                    try emitSizedImm(out, imm_op.width, operand.name, operand.ty.signed);
-                },
-                .word_base, .bitfield => return error.InvalidField,
-            }
-        }
-        try out.print("}}\n\n", .{});
     }
 }
 
@@ -359,6 +439,7 @@ fn emitDecRoleName(out: *Out, role: analyze.X86RoleKind) EmitError!void {
         .reg_modrm_reg => try out.print("reg_modrm_reg", .{}),
         .reg_modrm_rm => try out.print("reg_modrm_rm", .{}),
         .reg_opcode => try out.print("reg_opcode", .{}),
+        .reg_vvvv => return error.InvalidField,
         .cond_opcode => try out.print("cond_opcode", .{}),
         .mem => try out.print("mem", .{}),
         .imm_signed => try out.print("imm_signed", .{}),

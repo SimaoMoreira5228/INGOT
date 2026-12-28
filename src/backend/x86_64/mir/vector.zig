@@ -2,6 +2,20 @@ const std = @import("std");
 const mir = @import("../../../mir/mod.zig");
 const encode = @import("x86_64_gen");
 const mir_isel = @import("isel.zig");
+const vector_move = @import("vector_move.zig");
+
+fn sized(comptime name: []const u8, ymm: bool, args: anytype) !void {
+    if (ymm) return @call(.auto, @field(encode, "encode_" ++ name ++ "_256"), args);
+    return @call(.auto, @field(encode, "encode_" ++ name), args);
+}
+
+fn isYmm(ctx: anytype, vreg: mir.VReg) bool {
+    return ctx.func.vregs[vreg].ty.isYmm();
+}
+
+fn vectorBytes(ctx: anytype, vreg: mir.VReg) i32 {
+    return if (isYmm(ctx, vreg)) 32 else 16;
+}
 
 fn scratchAddr(ctx: anytype, offset: i32) !encode.AddrMode {
     const disp = try ctx.scratchDisp(offset);
@@ -10,13 +24,11 @@ fn scratchAddr(ctx: anytype, offset: i32) !encode.AddrMode {
 
 fn storeVectorToScratch(ctx: anytype, vreg: mir.VReg, offset: i32) !void {
     try ctx.loadVector(vreg, 0);
-    _ = try mir_isel.requireInst(.MOVDQUmr);
-    try encode.encode_MOVDQUmr(ctx.enc, 0, try scratchAddr(ctx, offset));
+    try vector_move.store(ctx, isYmm(ctx, vreg), try scratchAddr(ctx, offset), 0);
 }
 
 fn loadVectorFromScratch(ctx: anytype, dst: mir.VReg, offset: i32) !void {
-    _ = try mir_isel.requireInst(.MOVDQUrm);
-    try encode.encode_MOVDQUrm(ctx.enc, 0, try scratchAddr(ctx, offset));
+    try vector_move.load(ctx, isYmm(ctx, dst), 0, try scratchAddr(ctx, offset));
     try ctx.storeVector(dst, 0);
 }
 
@@ -78,7 +90,9 @@ pub fn emitSplat(ctx: anytype, inst: mir.Inst) !void {
     const out_xmm = try ctx.xmmLocation(dst) orelse 0;
 
     try ctx.loadRaw(src, .rax);
-    if (inst.ty.bits < 32) {
+    if (ctx.enc.vex) {
+        try emitBroadcast(ctx, inst.ty.bits, isYmm(ctx, dst), out_xmm);
+    } else if (inst.ty.bits < 32) {
         const narrow = inst.ty.bits == 8;
         try encode.encode_AND32ri32(ctx.enc, .rax, if (narrow) 0xff else 0xffff);
         try encode.encode_IMUL32rri(ctx.enc, .rax, .rax, if (narrow) 0x01010101 else 0x00010001);
@@ -104,6 +118,21 @@ pub fn emitSplat(ctx: anytype, inst: mir.Inst) !void {
 
     if (try ctx.xmmLocation(dst) == null) {
         try ctx.storeVector(dst, out_xmm);
+    }
+}
+
+fn emitBroadcast(ctx: anytype, bits: u16, ymm: bool, out_xmm: u8) !void {
+    if (bits == 64) {
+        try encode.encode_MOVQGprXmm64(ctx.enc, out_xmm, .rax);
+    } else {
+        try encode.encode_MOVDGprXmm32(ctx.enc, out_xmm, .rax);
+    }
+    switch (bits) {
+        8 => try sized("VPBROADCASTB", ymm, .{ ctx.enc, out_xmm, out_xmm }),
+        16 => try sized("VPBROADCASTW", ymm, .{ ctx.enc, out_xmm, out_xmm }),
+        32 => try sized("VPBROADCASTD", ymm, .{ ctx.enc, out_xmm, out_xmm }),
+        64 => try sized("VPBROADCASTQ", ymm, .{ ctx.enc, out_xmm, out_xmm }),
+        else => return error.Unsupported,
     }
 }
 
@@ -162,23 +191,24 @@ pub fn emitShuffle(ctx: anytype, inst: mir.Inst) !void {
     };
     const src_lanes = ctx.func.vregs[lhs].ty.lanes;
     const lane_bytes: i32 = inst.ty.bits / 8;
+    const stride = vectorBytes(ctx, lhs);
 
     try storeVectorToScratch(ctx, lhs, 0);
-    try storeVectorToScratch(ctx, rhs, 16);
+    try storeVectorToScratch(ctx, rhs, stride);
 
     for (mask, 0..) |lane, i| {
-        const dst_offset = 32 + @as(i32, @intCast(i * @as(u32, @intCast(lane_bytes))));
+        const dst_offset = 2 * stride + @as(i32, @intCast(i * @as(u32, @intCast(lane_bytes))));
         if (lane < src_lanes) {
             const src_offset = @as(i32, @intCast(lane * @as(u32, @intCast(lane_bytes))));
             try memLoadScalar(ctx, inst.ty.bits, try scratchAddr(ctx, src_offset));
         } else {
-            const src_offset = 16 + @as(i32, @intCast((lane - src_lanes) * @as(u32, @intCast(lane_bytes))));
+            const src_offset = stride + @as(i32, @intCast((lane - src_lanes) * @as(u32, @intCast(lane_bytes))));
             try memLoadScalar(ctx, inst.ty.bits, try scratchAddr(ctx, src_offset));
         }
         try memStoreScalar(ctx, inst.ty.bits, try scratchAddr(ctx, dst_offset));
     }
 
-    try loadVectorFromScratch(ctx, dst, 32);
+    try loadVectorFromScratch(ctx, dst, 2 * stride);
 }
 
 fn emitIntMul64(ctx: anytype, inst: mir.Inst) !void {
@@ -186,23 +216,24 @@ fn emitIntMul64(ctx: anytype, inst: mir.Inst) !void {
     const lhs = inst.operands[0];
     const rhs = inst.operands[1];
     const lanes: usize = inst.ty.lanes;
+    const stride = vectorBytes(ctx, dst);
 
     try storeVectorToScratch(ctx, lhs, 0);
-    try storeVectorToScratch(ctx, rhs, 16);
+    try storeVectorToScratch(ctx, rhs, stride);
 
     for (0..lanes) |i| {
         const offset: i32 = @intCast(i * 8);
         _ = try mir_isel.requireInst(.MOV64rm);
         try encode.encode_MOV64rm(ctx.enc, .rax, try scratchAddr(ctx, offset));
         _ = try mir_isel.requireInst(.MOV64rm);
-        try encode.encode_MOV64rm(ctx.enc, .rcx, try scratchAddr(ctx, 16 + offset));
+        try encode.encode_MOV64rm(ctx.enc, .rcx, try scratchAddr(ctx, stride + offset));
         _ = try mir_isel.requireInst(.IMUL64rr);
         try encode.encode_IMUL64rr(ctx.enc, .rax, .rcx);
         _ = try mir_isel.requireInst(.MOV64mr);
-        try encode.encode_MOV64mr(ctx.enc, .rax, try scratchAddr(ctx, 32 + offset));
+        try encode.encode_MOV64mr(ctx.enc, .rax, try scratchAddr(ctx, 2 * stride + offset));
     }
 
-    try loadVectorFromScratch(ctx, dst, 32);
+    try loadVectorFromScratch(ctx, dst, 2 * stride);
 }
 
 // NOTE: lowered code may write a register more than once, so only a lone write counts.
@@ -240,11 +271,9 @@ fn emitShiftImm(ctx: anytype, inst: mir.Inst, amount: u8) !void {
 
     try ctx.loadVector(lhs, out_xmm);
     switch (id) {
-        .PSLLDimm => try encode.encode_PSLLDimm(ctx.enc, out_xmm, amount),
-        .PSRLDimm => try encode.encode_PSRLDimm(ctx.enc, out_xmm, amount),
-        .PSRADimm => try encode.encode_PSRADimm(ctx.enc, out_xmm, amount),
-        .PSLLQimm => try encode.encode_PSLLQimm(ctx.enc, out_xmm, amount),
-        .PSRLQimm => try encode.encode_PSRLQimm(ctx.enc, out_xmm, amount),
+        inline .PSLLDimm, .PSRLDimm, .PSRADimm, .PSLLQimm, .PSRLQimm => |tag| {
+            try sized(@tagName(tag), isYmm(ctx, dst), .{ ctx.enc, out_xmm, amount });
+        },
         else => return error.Unsupported,
     }
     if (try ctx.xmmLocation(dst) == null) {
@@ -258,20 +287,21 @@ fn emitShiftLanes(ctx: anytype, inst: mir.Inst) !void {
     const rhs = inst.operands[1];
     const lanes: usize = inst.ty.lanes;
     const byte_width: i32 = inst.ty.bits / 8;
+    const stride = vectorBytes(ctx, dst);
 
     try storeVectorToScratch(ctx, lhs, 0);
-    try storeVectorToScratch(ctx, rhs, 16);
+    try storeVectorToScratch(ctx, rhs, stride);
 
     for (0..lanes) |i| {
         const offset: i32 = @intCast(i * @as(usize, @intCast(byte_width)));
         if (inst.ty.bits == 32) {
             _ = try mir_isel.requireInst(.MOV32rm);
             try encode.encode_MOV32rm(ctx.enc, .rax, try scratchAddr(ctx, offset));
-            try encode.encode_MOV32rm(ctx.enc, .rcx, try scratchAddr(ctx, 16 + offset));
+            try encode.encode_MOV32rm(ctx.enc, .rcx, try scratchAddr(ctx, stride + offset));
         } else {
             _ = try mir_isel.requireInst(.MOV64rm);
             try encode.encode_MOV64rm(ctx.enc, .rax, try scratchAddr(ctx, offset));
-            try encode.encode_MOV64rm(ctx.enc, .rcx, try scratchAddr(ctx, 16 + offset));
+            try encode.encode_MOV64rm(ctx.enc, .rcx, try scratchAddr(ctx, stride + offset));
         }
 
         const shift_id = try mir_isel.shiftRegId(inst.op, inst.ty.bits);
@@ -285,10 +315,53 @@ fn emitShiftLanes(ctx: anytype, inst: mir.Inst) !void {
             else => return error.Unsupported,
         }
 
-        try memStoreScalar(ctx, inst.ty.bits, try scratchAddr(ctx, 32 + offset));
+        try memStoreScalar(ctx, inst.ty.bits, try scratchAddr(ctx, 2 * stride + offset));
     }
 
-    try loadVectorFromScratch(ctx, dst, 32);
+    try loadVectorFromScratch(ctx, dst, 2 * stride);
+}
+
+fn hasVariableShift(op: mir.Op, bits: u16) bool {
+    return bits == 32 or (bits == 64 and op != .ashr);
+}
+
+// NOTE: AVX2 shifts past the lane width give zero or the sign, where IR shifts wrap the amount.
+fn emitShiftVariable(ctx: anytype, inst: mir.Inst) !void {
+    const dst = inst.dst orelse return error.MissingSlot;
+    const lhs = inst.operands[0];
+    const rhs = inst.operands[1];
+    const ymm = isYmm(ctx, dst);
+    const out_xmm = try ctx.xmmLocation(dst) orelse 0;
+    const amounts = try ctx.xmmLocation(rhs) orelse 0;
+
+    try sized("PCMPEQD", ymm, .{ ctx.enc, 1, 1 });
+    if (inst.ty.bits == 32) {
+        try sized("PSRLDimm", ymm, .{ ctx.enc, 1, 27 });
+    } else {
+        try sized("PSRLQimm", ymm, .{ ctx.enc, 1, 58 });
+    }
+    try ctx.loadVector(rhs, amounts);
+    try sized("PAND", ymm, .{ ctx.enc, 1, amounts });
+    try ctx.loadVector(lhs, out_xmm);
+
+    const wide = inst.ty.bits == 64;
+    switch (inst.op) {
+        .shl => if (wide) {
+            try sized("VPSLLVQ", ymm, .{ ctx.enc, out_xmm, out_xmm, 1 });
+        } else {
+            try sized("VPSLLVD", ymm, .{ ctx.enc, out_xmm, out_xmm, 1 });
+        },
+        .lshr => if (wide) {
+            try sized("VPSRLVQ", ymm, .{ ctx.enc, out_xmm, out_xmm, 1 });
+        } else {
+            try sized("VPSRLVD", ymm, .{ ctx.enc, out_xmm, out_xmm, 1 });
+        },
+        .ashr => try sized("VPSRAVD", ymm, .{ ctx.enc, out_xmm, out_xmm, 1 }),
+        else => return error.Unsupported,
+    }
+    if (try ctx.xmmLocation(dst) == null) {
+        try ctx.storeVector(dst, out_xmm);
+    }
 }
 
 // NOTE: the returned register must not be `out`.
@@ -319,19 +392,9 @@ fn emitIntBinaryDirect(ctx: anytype, inst: mir.Inst, expected: []const encode.In
 
     const other = try prepareOperands(ctx, lhs, rhs, out_xmm, inst.op != .sub);
     switch (id) {
-        .PADDB => try encode.encode_PADDB(ctx.enc, out_xmm, other),
-        .PADDW => try encode.encode_PADDW(ctx.enc, out_xmm, other),
-        .PSUBB => try encode.encode_PSUBB(ctx.enc, out_xmm, other),
-        .PSUBW => try encode.encode_PSUBW(ctx.enc, out_xmm, other),
-        .PMULLW => try encode.encode_PMULLW(ctx.enc, out_xmm, other),
-        .PADDD => try encode.encode_PADDD(ctx.enc, out_xmm, other),
-        .PADDQ => try encode.encode_PADDQ(ctx.enc, out_xmm, other),
-        .PSUBD => try encode.encode_PSUBD(ctx.enc, out_xmm, other),
-        .PSUBQ => try encode.encode_PSUBQ(ctx.enc, out_xmm, other),
-        .PAND => try encode.encode_PAND(ctx.enc, out_xmm, other),
-        .POR => try encode.encode_POR(ctx.enc, out_xmm, other),
-        .PXOR => try encode.encode_PXOR(ctx.enc, out_xmm, other),
-        .PMULLD => try encode.encode_PMULLD(ctx.enc, out_xmm, other),
+        inline .PADDB, .PADDW, .PSUBB, .PSUBW, .PMULLW, .PADDD, .PADDQ, .PSUBD, .PSUBQ, .PAND, .POR, .PXOR, .PMULLD => |tag| {
+            try sized(@tagName(tag), isYmm(ctx, dst), .{ ctx.enc, out_xmm, other });
+        },
         else => return error.Unsupported,
     }
     if (try ctx.xmmLocation(dst) == null) {
@@ -347,17 +410,18 @@ pub fn emitCompare(ctx: anytype, inst: mir.Inst) !void {
     };
     const out_xmm = try ctx.xmmLocation(dst) orelse 0;
     const other = try prepareOperands(ctx, inst.operands[0], inst.operands[1], out_xmm, pred == .eq);
+    const ymm = isYmm(ctx, inst.operands[0]);
     switch (pred) {
         .eq => switch (inst.ty.bits) {
-            8 => try encode.encode_PCMPEQB(ctx.enc, out_xmm, other),
-            16 => try encode.encode_PCMPEQW(ctx.enc, out_xmm, other),
-            32 => try encode.encode_PCMPEQD(ctx.enc, out_xmm, other),
+            8 => try sized("PCMPEQB", ymm, .{ ctx.enc, out_xmm, other }),
+            16 => try sized("PCMPEQW", ymm, .{ ctx.enc, out_xmm, other }),
+            32 => try sized("PCMPEQD", ymm, .{ ctx.enc, out_xmm, other }),
             else => return error.Unsupported,
         },
         .sgt => switch (inst.ty.bits) {
-            8 => try encode.encode_PCMPGTB(ctx.enc, out_xmm, other),
-            16 => try encode.encode_PCMPGTW(ctx.enc, out_xmm, other),
-            32 => try encode.encode_PCMPGTD(ctx.enc, out_xmm, other),
+            8 => try sized("PCMPGTB", ymm, .{ ctx.enc, out_xmm, other }),
+            16 => try sized("PCMPGTW", ymm, .{ ctx.enc, out_xmm, other }),
+            32 => try sized("PCMPGTD", ymm, .{ ctx.enc, out_xmm, other }),
             else => return error.Unsupported,
         },
         else => return error.Unsupported,
@@ -371,15 +435,21 @@ pub fn emitGather(ctx: anytype, inst: mir.Inst) !void {
     const dst = inst.dst orelse return error.MissingSlot;
     const src = inst.operands[0];
     const out = (try ctx.gprLocation(dst)) orelse .rax;
+    const ymm = isYmm(ctx, src);
     try ctx.loadVector(src, 0);
     switch (ctx.func.vregs[src].ty.bits) {
-        8 => try encode.encode_PMOVMSKB(ctx.enc, out, 0),
-        16 => {
+        8 => try sized("PMOVMSKB", ymm, .{ ctx.enc, out, 0 }),
+        16 => if (ymm) {
+            // NOTE: the 256-bit pack interleaves the halves, so the high one is packed from a register.
+            try encode.encode_VEXTRACTI128_256(ctx.enc, 0, 1, 1);
+            try encode.encode_PACKSSWB(ctx.enc, 0, 1);
+            try encode.encode_PMOVMSKB(ctx.enc, out, 0);
+        } else {
             try encode.encode_PACKSSWB(ctx.enc, 0, 0);
             try encode.encode_PMOVMSKB(ctx.enc, out, 0);
             try encode.encode_AND32ri32(ctx.enc, out, 0xff);
         },
-        32 => try encode.encode_MOVMSKPS(ctx.enc, out, 0),
+        32 => try sized("MOVMSKPS", ymm, .{ ctx.enc, out, 0 }),
         else => return error.Unsupported,
     }
     if (try ctx.gprLocation(dst) == null) try ctx.storeRaw(dst, out);
@@ -425,6 +495,7 @@ pub fn emitIntBinary(ctx: anytype, inst: mir.Inst) !void {
                     return;
                 }
             }
+            if (ctx.enc.vex and hasVariableShift(inst.op, inst.ty.bits)) return emitShiftVariable(ctx, inst);
             try emitShiftLanes(ctx, inst);
         },
         else => return error.Unsupported,
@@ -448,14 +519,9 @@ pub fn emitFloatBinary(ctx: anytype, inst: mir.Inst) !void {
     // NOTE: never swap float operands, since that changes which NaN payload survives.
     const other = try prepareOperands(ctx, lhs, rhs, out_xmm, false);
     switch (id) {
-        .ADDPSrr => try encode.encode_ADDPSrr(ctx.enc, out_xmm, other),
-        .ADDPDrr => try encode.encode_ADDPDrr(ctx.enc, out_xmm, other),
-        .SUBPSrr => try encode.encode_SUBPSrr(ctx.enc, out_xmm, other),
-        .SUBPDrr => try encode.encode_SUBPDrr(ctx.enc, out_xmm, other),
-        .MULPSrr => try encode.encode_MULPSrr(ctx.enc, out_xmm, other),
-        .MULPDrr => try encode.encode_MULPDrr(ctx.enc, out_xmm, other),
-        .DIVPSrr => try encode.encode_DIVPSrr(ctx.enc, out_xmm, other),
-        .DIVPDrr => try encode.encode_DIVPDrr(ctx.enc, out_xmm, other),
+        inline .ADDPSrr, .ADDPDrr, .SUBPSrr, .SUBPDrr, .MULPSrr, .MULPDrr, .DIVPSrr, .DIVPDrr => |tag| {
+            try sized(@tagName(tag), isYmm(ctx, dst), .{ ctx.enc, out_xmm, other });
+        },
         else => return error.Unsupported,
     }
     if (try ctx.xmmLocation(dst) == null) {
@@ -480,15 +546,16 @@ pub fn emitFloatUnary(ctx: anytype, inst: mir.Inst) !void {
     _ = try mir_isel.requireInst(.MOV64ri);
     try encode.encode_MOV64ri(ctx.enc, .rax, mask);
     _ = try mir_isel.requireInst(.MOV64mr);
-    try encode.encode_MOV64mr(ctx.enc, .rax, try scratchAddr(ctx, 0));
-    try encode.encode_MOV64mr(ctx.enc, .rax, try scratchAddr(ctx, 8));
-    _ = try mir_isel.requireInst(.MOVDQUrm);
-    try encode.encode_MOVDQUrm(ctx.enc, 1, try scratchAddr(ctx, 0));
+    const ymm = isYmm(ctx, dst);
+    var offset: i32 = 0;
+    while (offset < vectorBytes(ctx, dst)) : (offset += 8) {
+        try encode.encode_MOV64mr(ctx.enc, .rax, try scratchAddr(ctx, offset));
+    }
+    try vector_move.load(ctx, ymm, 1, try scratchAddr(ctx, 0));
 
     try ctx.loadVector(src, out_xmm);
     switch (id) {
-        .XORPSrr => try encode.encode_XORPSrr(ctx.enc, out_xmm, 1),
-        .ANDPDrr => try encode.encode_ANDPDrr(ctx.enc, out_xmm, 1),
+        inline .XORPSrr, .ANDPDrr => |tag| try sized(@tagName(tag), ymm, .{ ctx.enc, out_xmm, 1 }),
         else => return error.Unsupported,
     }
     if (try ctx.xmmLocation(dst) == null) {

@@ -9,6 +9,7 @@ const mir_config = @import("config.zig");
 const mir_ops = @import("ops.zig");
 const compare_branch = @import("../../../mir/compare_branch.zig");
 const mir_isel = @import("isel.zig");
+const vector_move = @import("vector_move.zig");
 const mir_lower = @import("../../../mir/lower/mod.zig");
 const mir_opt = @import("../../../mir/opt/mod.zig");
 const mir_sched = @import("../../../sched/mod.zig");
@@ -89,6 +90,7 @@ pub const Emitter = struct {
     jump_targets: []const u32 = &.{},
     override_vreg: ?mir.VReg = null,
     override_location: regalloc.Location = .unused,
+    uses_ymm: bool = false,
 
     pub fn recordLine(self: *Emitter, loc: ?ir.SourceLoc) Error!void {
         self.location = loc orelse .{};
@@ -263,16 +265,10 @@ pub const Emitter = struct {
 
     pub fn loadVector(self: *Emitter, vreg: mir.VReg, dst_xmm: u8) Error!void {
         const location = try self.locationOf(vreg);
+        const ymm = self.func.vregs[vreg].ty.isYmm();
         switch (location) {
-            .fpr => |xmm| if (xmm != dst_xmm) {
-                _ = try mir_isel.requireInst(.MOVDQUrr);
-                try encode.encode_MOVDQUrr(self.enc, dst_xmm, xmm);
-            },
-            .slot => {
-                const disp = try self.valueDisp(vreg);
-                _ = try mir_isel.requireInst(.MOVDQUrm);
-                try encode.encode_MOVDQUrm(self.enc, dst_xmm, .{ .base = self.base, .disp = disp });
-            },
+            .fpr => |xmm| if (xmm != dst_xmm) try vector_move.register(self, ymm, dst_xmm, xmm),
+            .slot => try vector_move.load(self, ymm, dst_xmm, .{ .base = self.base, .disp = try self.valueDisp(vreg) }),
             .gpr => return error.Unsupported,
             .unused => return error.MissingSlot,
         }
@@ -280,19 +276,18 @@ pub const Emitter = struct {
 
     pub fn storeVector(self: *Emitter, vreg: mir.VReg, src_xmm: u8) Error!void {
         const location = try self.locationOf(vreg);
+        const ymm = self.func.vregs[vreg].ty.isYmm();
         switch (location) {
-            .fpr => |xmm| if (xmm != src_xmm) {
-                _ = try mir_isel.requireInst(.MOVDQUrr);
-                try encode.encode_MOVDQUrr(self.enc, xmm, src_xmm);
-            },
-            .slot => {
-                const disp = try self.valueDisp(vreg);
-                _ = try mir_isel.requireInst(.MOVDQUmr);
-                try encode.encode_MOVDQUmr(self.enc, src_xmm, .{ .base = self.base, .disp = disp });
-            },
+            .fpr => |xmm| if (xmm != src_xmm) try vector_move.register(self, ymm, xmm, src_xmm),
+            .slot => try vector_move.store(self, ymm, .{ .base = self.base, .disp = try self.valueDisp(vreg) }, src_xmm),
             .gpr => return error.Unsupported,
             .unused => return error.MissingSlot,
         }
+    }
+
+    // NOTE: dirty upper halves slow down legacy SSE code that callers and callees may run.
+    pub fn leaveYmm(self: *Emitter) Error!void {
+        if (self.uses_ymm) try encode.encode_VZEROUPPER(self.enc);
     }
 
     pub fn canonicalizeReg(self: *Emitter, reg: encode.Reg, bits: u16) Error!void {
@@ -658,9 +653,16 @@ pub const Emitter = struct {
     }
 };
 
-pub fn supports(func: *const ir.Function) bool {
+fn hasYmm(func: *const mir.Function) bool {
+    for (func.vregs) |info| {
+        if (info.ty.isYmm()) return true;
+    }
+    return false;
+}
+
+pub fn supports(func: *const ir.Function, avx2: bool) bool {
     if (!conventions_emit.supportsSignature(func)) return false;
-    return ir_escape.tailCallsKeepFrameUnreachable(func) and mir_lower.supports(func, &mir_config.lower_config);
+    return ir_escape.tailCallsKeepFrameUnreachable(func) and mir_lower.supports(func, &mir_config.lowerConfig(avx2));
 }
 
 pub fn compileFunction(
@@ -678,7 +680,7 @@ pub fn compileFunction(
     pic: bool,
 ) Error!FunctionInfo {
     var conventions = try conventions_emit.analyze(arena, func);
-    var lower_config = mir_config.lower_config;
+    var lower_config = mir_config.lowerConfig(enc.vex);
     lower_config.pic = pic;
     const mir_func = try mir_lower.lower(arena, func, &lower_config);
     try mir_opt.optimize(arena, mir_func, &mir_config.opt_config);
@@ -793,6 +795,7 @@ pub fn compileFunction(
         .gpa = gpa,
         .arena = arena,
         .enc = enc,
+        .uses_ymm = hasYmm(mir_func),
         .relocs = relocs,
         .traps = traps,
         .pic = pic,

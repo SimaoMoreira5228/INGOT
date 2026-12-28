@@ -42,6 +42,34 @@ target x86_64 {
     op freeze: [i8 i16 i32 i64 f32 f64] cost 1
   }
 
+  vecunit avx2 {
+    widths: [64 128 256]
+    partial: false
+    lanes: [i8 i16 i32 i64 f32 f64]
+    op add: [i8 i16 i32 i64] cost 1
+    op sub: [i8 i16 i32 i64] cost 1
+    op mul: [i16 i32 i64] cost 5
+    op and: [i8 i16 i32 i64] cost 1
+    op or: [i8 i16 i32 i64] cost 1
+    op xor: [i8 i16 i32 i64] cost 1
+    op shl: [i32 i64] cost 1
+    op lshr: [i32 i64] cost 1
+    op ashr: [i32 i64] cost 1
+    op fadd: [f32 f64] cost 3
+    op fsub: [f32 f64] cost 3
+    op fmul: [f32 f64] cost 3
+    op fdiv: [f32 f64] cost 10
+    op fneg: [f32 f64] cost 1
+    op fabs: [f32 f64] cost 1
+    op splat: [i8 i16 i32 i64 f32 f64] cost 1
+    op extract: [i8 i16 i32 i64 f32 f64] cost 1
+    op insert: [i8 i16 i32 i64 f32 f64] cost 1
+    op shuffle: [i8 i16 i32 i64 f32 f64] cost 1
+    op load: [i8 i16 i32 i64 f32 f64] cost 1
+    op store: [i8 i16 i32 i64 f32 f64] cost 1
+    op freeze: [i8 i16 i32 i64 f32 f64] cost 1
+  }
+
   inst MOV64rr(dst: gpr64, src: gpr64) {
     encode: REX.W 89 /r(src, dst)
     sched: alu, lat 1
@@ -843,215 +871,215 @@ target x86_64 {
     asm: "j{cc} {disp:raw}"
   }
   inst MOVSSrm(dst: xmm, m: base_index_scale_disp) {
-    encode: prefix F3 REX 0F 10 /r(dst, m)
+    encode: prefix F3 REX 0F 10 /r(dst, m) vex
     sched: mem, lat 5
     pattern: (load.f32 m) unverified
     asm: "movss {m}, {dst}"
   }
   inst MOVSSmr(src: xmm, m: base_index_scale_disp) {
-    encode: prefix F3 REX 0F 11 /r(src, m)
+    encode: prefix F3 REX 0F 11 /r(src, m) vex
     sched: mem, lat 1
     pattern: (store.f32 m src) unverified
     asm: "movss {src}, {m}"
   }
   inst MOVSDrm(dst: xmm, m: base_index_scale_disp) {
-    encode: prefix F2 REX 0F 10 /r(dst, m)
+    encode: prefix F2 REX 0F 10 /r(dst, m) vex
     sched: mem, lat 5
     pattern: (load.f64 m) unverified
     asm: "movsd {m}, {dst}"
   }
   inst MOVSDmr(src: xmm, m: base_index_scale_disp) {
-    encode: prefix F2 REX 0F 11 /r(src, m)
+    encode: prefix F2 REX 0F 11 /r(src, m) vex
     sched: mem, lat 1
     pattern: (store.f64 m src) unverified
     asm: "movsd {src}, {m}"
   }
   inst MOVDQUrm(dst: xmm, m: base_index_scale_disp) {
-    encode: prefix F3 REX 0F 6F /r(dst, m)
+    encode: prefix F3 REX 0F 6F /r(dst, m) vex ymm
     sched: mem, lat 5
     pattern: (load.vec128 m) unverified
     asm: "movdqu {m}, {dst}"
   }
   inst MOVDQUmr(src: xmm, m: base_index_scale_disp) {
-    encode: prefix F3 REX 0F 7F /r(src, m)
+    encode: prefix F3 REX 0F 7F /r(src, m) vex ymm
     sched: mem, lat 1
     pattern: (store.vec128 m src) unverified
     asm: "movdqu {src}, {m}"
   }
   inst MOVDQUrr(dst: xmm, src: xmm) {
-    encode: prefix F3 REX 0F 6F /r(dst, src)
+    encode: prefix F3 REX 0F 6F /r(dst, src) vex ymm
     sched: alu, lat 1
     asm: "movdqu {src}, {dst}"
   }
   inst MOVQrm(dst: xmm, m: base_index_scale_disp) {
-    encode: prefix F3 REX 0F 7E /r(dst, m)
+    encode: prefix F3 REX 0F 7E /r(dst, m) vex
     sched: mem, lat 5
     pattern: (load.vec64 m) unverified
     asm: "movq {m}, {dst}"
   }
   inst MOVQmr(src: xmm, m: base_index_scale_disp) {
-    encode: prefix 66 REX 0F D6 /r(src, m)
+    encode: prefix 66 REX 0F D6 /r(src, m) vex
     sched: mem, lat 1
     pattern: (store.vec64 m src) unverified
     asm: "movq {src}, {m}"
   }
   inst MOVSSrr(dst: xmm, src: xmm) {
-    encode: prefix F3 REX 0F 10 /r(dst, src)
+    encode: prefix F3 REX 0F 10 /r(dst, src) vex(dst)
     sched: alu, lat 1
     asm: "movss {src}, {dst}"
   }
   inst MOVSDrr(dst: xmm, src: xmm) {
-    encode: prefix F2 REX 0F 10 /r(dst, src)
+    encode: prefix F2 REX 0F 10 /r(dst, src) vex(dst)
     sched: alu, lat 1
     asm: "movsd {src}, {dst}"
   }
   inst ADDSSrr(dst: xmm = src1, src2: xmm) {
-    encode: prefix F3 REX 0F 58 /r(dst, src2)
+    encode: prefix F3 REX 0F 58 /r(dst, src2) vex(dst)
     sched: alu, lat 3
     pattern: (fadd.f32 src1 src2)
     semantics: (fadd.f32 src1 src2)
     asm: "addss {src2}, {dst}"
   }
   inst SUBSSrr(dst: xmm = src1, src2: xmm) {
-    encode: prefix F3 REX 0F 5C /r(dst, src2)
+    encode: prefix F3 REX 0F 5C /r(dst, src2) vex(dst)
     sched: alu, lat 3
     pattern: (fsub.f32 src1 src2)
     semantics: (fsub.f32 src1 src2)
     asm: "subss {src2}, {dst}"
   }
   inst MULSSrr(dst: xmm = src1, src2: xmm) {
-    encode: prefix F3 REX 0F 59 /r(dst, src2)
+    encode: prefix F3 REX 0F 59 /r(dst, src2) vex(dst)
     sched: alu, lat 3
     pattern: (fmul.f32 src1 src2)
     semantics: (fmul.f32 src1 src2)
     asm: "mulss {src2}, {dst}"
   }
   inst DIVSSrr(dst: xmm = src1, src2: xmm) {
-    encode: prefix F3 REX 0F 5E /r(dst, src2)
+    encode: prefix F3 REX 0F 5E /r(dst, src2) vex(dst)
     sched: alu, lat 10
     pattern: (fdiv.f32 src1 src2)
     semantics: (fdiv.f32 src1 src2)
     asm: "divss {src2}, {dst}"
   }
   inst ADDSDrr(dst: xmm = src1, src2: xmm) {
-    encode: prefix F2 REX 0F 58 /r(dst, src2)
+    encode: prefix F2 REX 0F 58 /r(dst, src2) vex(dst)
     sched: alu, lat 3
     pattern: (fadd.f64 src1 src2)
     semantics: (fadd.f64 src1 src2)
     asm: "addsd {src2}, {dst}"
   }
   inst SUBSDrr(dst: xmm = src1, src2: xmm) {
-    encode: prefix F2 REX 0F 5C /r(dst, src2)
+    encode: prefix F2 REX 0F 5C /r(dst, src2) vex(dst)
     sched: alu, lat 3
     pattern: (fsub.f64 src1 src2)
     semantics: (fsub.f64 src1 src2)
     asm: "subsd {src2}, {dst}"
   }
   inst MULSDrr(dst: xmm = src1, src2: xmm) {
-    encode: prefix F2 REX 0F 59 /r(dst, src2)
+    encode: prefix F2 REX 0F 59 /r(dst, src2) vex(dst)
     sched: alu, lat 3
     pattern: (fmul.f64 src1 src2)
     semantics: (fmul.f64 src1 src2)
     asm: "mulsd {src2}, {dst}"
   }
   inst DIVSDrr(dst: xmm = src1, src2: xmm) {
-    encode: prefix F2 REX 0F 5E /r(dst, src2)
+    encode: prefix F2 REX 0F 5E /r(dst, src2) vex(dst)
     sched: alu, lat 10
     pattern: (fdiv.f64 src1 src2)
     semantics: (fdiv.f64 src1 src2)
     asm: "divsd {src2}, {dst}"
   }
   inst XORPSrr(dst: xmm = src1, src2: xmm) {
-    encode: REX 0F 57 /r(dst, src2)
+    encode: REX 0F 57 /r(dst, src2) vex(dst) ymm
     sched: alu, lat 1
     pattern: (fneg.vec src1) unverified
     asm: "xorps {src2}, {dst}"
   }
   inst ANDPDrr(dst: xmm = src1, src2: xmm) {
-    encode: prefix 66 REX 0F 54 /r(dst, src2)
+    encode: prefix 66 REX 0F 54 /r(dst, src2) vex(dst) ymm
     sched: alu, lat 1
     pattern: (fabs.vec src1) unverified
     asm: "andpd {src2}, {dst}"
   }
   inst UCOMISSrr(lhs: xmm, rhs: xmm) {
-    encode: REX 0F 2E /r(lhs, rhs)
+    encode: REX 0F 2E /r(lhs, rhs) vex
     flags: writes [CF PF ZF OF SF AF]
     sched: alu, lat 2
     pattern: (fcmp.f32 lhs rhs) unverified
     asm: "ucomiss {rhs}, {lhs}"
   }
   inst UCOMISDrr(lhs: xmm, rhs: xmm) {
-    encode: prefix 66 REX 0F 2E /r(lhs, rhs)
+    encode: prefix 66 REX 0F 2E /r(lhs, rhs) vex
     flags: writes [CF PF ZF OF SF AF]
     sched: alu, lat 2
     pattern: (fcmp.f64 lhs rhs) unverified
     asm: "ucomisd {rhs}, {lhs}"
   }
   inst CVTSI2SS64(dst: xmm, src: gpr64) {
-    encode: prefix F3 REX.W 0F 2A /r(dst, src)
+    encode: prefix F3 REX.W 0F 2A /r(dst, src) vex(dst)
     sched: alu, lat 4
     pattern: (sitofp.f32 src)
     semantics: (sitofp.f32 src)
     asm: "cvtsi2ss {src}, {dst}"
   }
   inst CVTSI2SD64(dst: xmm, src: gpr64) {
-    encode: prefix F2 REX.W 0F 2A /r(dst, src)
+    encode: prefix F2 REX.W 0F 2A /r(dst, src) vex(dst)
     sched: alu, lat 4
     pattern: (sitofp.f64 src)
     semantics: (sitofp.f64 src)
     asm: "cvtsi2sd {src}, {dst}"
   }
   inst CVTTSS2SI64(dst: gpr64, src: xmm) {
-    encode: prefix F3 REX.W 0F 2C /r(dst, src)
+    encode: prefix F3 REX.W 0F 2C /r(dst, src) vex
     sched: alu, lat 4
     pattern: (fptosi.f32 src)
     semantics: (fptosi.f32 src)
     asm: "cvttss2si {src}, {dst}"
   }
   inst CVTTSD2SI64(dst: gpr64, src: xmm) {
-    encode: prefix F2 REX.W 0F 2C /r(dst, src)
+    encode: prefix F2 REX.W 0F 2C /r(dst, src) vex
     sched: alu, lat 4
     pattern: (fptosi.f64 src)
     semantics: (fptosi.f64 src)
     asm: "cvttsd2si {src}, {dst}"
   }
   inst CVTSS2SDrr(dst: xmm, src: xmm) {
-    encode: prefix F3 REX 0F 5A /r(dst, src)
+    encode: prefix F3 REX 0F 5A /r(dst, src) vex(dst)
     sched: alu, lat 4
     pattern: (fpext.f32 src)
     semantics: (fpext.f32 src)
     asm: "cvtss2sd {src}, {dst}"
   }
   inst CVTSD2SSrr(dst: xmm, src: xmm) {
-    encode: prefix F2 REX 0F 5A /r(dst, src)
+    encode: prefix F2 REX 0F 5A /r(dst, src) vex(dst)
     sched: alu, lat 4
     pattern: (fptrunc.f64 src)
     semantics: (fptrunc.f64 src)
     asm: "cvtsd2ss {src}, {dst}"
   }
   inst MOVDXmmGpr32(dst: gpr32, src: xmm) {
-    encode: prefix 66 REX 0F 7E /r(src, dst)
+    encode: prefix 66 REX 0F 7E /r(src, dst) vex
     sched: alu, lat 1
     pattern: (bitcast.i32 src)
     semantics: (bitcast.i32 src)
     asm: "movd {src}, {dst}"
   }
   inst MOVQXmmGpr64(dst: gpr64, src: xmm) {
-    encode: prefix 66 REX.W 0F 7E /r(src, dst)
+    encode: prefix 66 REX.W 0F 7E /r(src, dst) vex
     sched: alu, lat 1
     pattern: (bitcast.i64 src)
     semantics: (bitcast.i64 src)
     asm: "movq {src}, {dst}"
   }
   inst MOVQGprXmm64(dst: xmm, src: gpr64) {
-    encode: prefix 66 REX.W 0F 6E /r(dst, src)
+    encode: prefix 66 REX.W 0F 6E /r(dst, src) vex
     sched: alu, lat 1
     pattern: (bitcast.f64 src)
     semantics: (bitcast.f64 src)
     asm: "movq {src}, {dst}"
   }
   inst MOVDGprXmm32(dst: xmm, src: gpr32) {
-    encode: prefix 66 REX 0F 6E /r(dst, src)
+    encode: prefix 66 REX 0F 6E /r(dst, src) vex
     sched: alu, lat 1
     pattern: (bitcast.f32 src)
     semantics: (bitcast.f32 src)
@@ -1059,214 +1087,269 @@ target x86_64 {
   }
 
   inst PADDB(dst: xmm = src1, src2: xmm) {
-    encode: prefix 66 REX 0F FC /r(dst, src2)
+    encode: prefix 66 REX 0F FC /r(dst, src2) vex(dst) ymm
     sched: alu, lat 1
     pattern: (add.vec.i8 src1 src2) unverified
     asm: "paddb {src2}, {dst}"
   }
   inst PADDW(dst: xmm = src1, src2: xmm) {
-    encode: prefix 66 REX 0F FD /r(dst, src2)
+    encode: prefix 66 REX 0F FD /r(dst, src2) vex(dst) ymm
     sched: alu, lat 1
     pattern: (add.vec.i16 src1 src2) unverified
     asm: "paddw {src2}, {dst}"
   }
   inst PSUBB(dst: xmm = src1, src2: xmm) {
-    encode: prefix 66 REX 0F F8 /r(dst, src2)
+    encode: prefix 66 REX 0F F8 /r(dst, src2) vex(dst) ymm
     sched: alu, lat 1
     pattern: (sub.vec.i8 src1 src2) unverified
     asm: "psubb {src2}, {dst}"
   }
   inst PSUBW(dst: xmm = src1, src2: xmm) {
-    encode: prefix 66 REX 0F F9 /r(dst, src2)
+    encode: prefix 66 REX 0F F9 /r(dst, src2) vex(dst) ymm
     sched: alu, lat 1
     pattern: (sub.vec.i16 src1 src2) unverified
     asm: "psubw {src2}, {dst}"
   }
   inst PMULLW(dst: xmm = src1, src2: xmm) {
-    encode: prefix 66 REX 0F D5 /r(dst, src2)
+    encode: prefix 66 REX 0F D5 /r(dst, src2) vex(dst) ymm
     sched: alu, lat 5
     pattern: (mul.vec.i16 src1 src2) unverified
     asm: "pmullw {src2}, {dst}"
   }
   inst PADDD(dst: xmm = src1, src2: xmm) {
-    encode: prefix 66 REX 0F FE /r(dst, src2)
+    encode: prefix 66 REX 0F FE /r(dst, src2) vex(dst) ymm
     sched: alu, lat 1
     pattern: (add.vec.i32 src1 src2) unverified
     asm: "paddd {src2}, {dst}"
   }
   inst PADDQ(dst: xmm = src1, src2: xmm) {
-    encode: prefix 66 REX 0F D4 /r(dst, src2)
+    encode: prefix 66 REX 0F D4 /r(dst, src2) vex(dst) ymm
     sched: alu, lat 1
     pattern: (add.vec.i64 src1 src2) unverified
     asm: "paddq {src2}, {dst}"
   }
   inst PSUBD(dst: xmm = src1, src2: xmm) {
-    encode: prefix 66 REX 0F FA /r(dst, src2)
+    encode: prefix 66 REX 0F FA /r(dst, src2) vex(dst) ymm
     sched: alu, lat 1
     pattern: (sub.vec.i32 src1 src2) unverified
     asm: "psubd {src2}, {dst}"
   }
   inst PSUBQ(dst: xmm = src1, src2: xmm) {
-    encode: prefix 66 REX 0F FB /r(dst, src2)
+    encode: prefix 66 REX 0F FB /r(dst, src2) vex(dst) ymm
     sched: alu, lat 1
     pattern: (sub.vec.i64 src1 src2) unverified
     asm: "psubq {src2}, {dst}"
   }
   inst PAND(dst: xmm = src1, src2: xmm) {
-    encode: prefix 66 REX 0F DB /r(dst, src2)
+    encode: prefix 66 REX 0F DB /r(dst, src2) vex(dst) ymm
     sched: alu, lat 1
     pattern: (and.vec src1 src2) unverified
     asm: "pand {src2}, {dst}"
   }
   inst POR(dst: xmm = src1, src2: xmm) {
-    encode: prefix 66 REX 0F EB /r(dst, src2)
+    encode: prefix 66 REX 0F EB /r(dst, src2) vex(dst) ymm
     sched: alu, lat 1
     pattern: (or.vec src1 src2) unverified
     asm: "por {src2}, {dst}"
   }
   inst PXOR(dst: xmm = src1, src2: xmm) {
-    encode: prefix 66 REX 0F EF /r(dst, src2)
+    encode: prefix 66 REX 0F EF /r(dst, src2) vex(dst) ymm
     sched: alu, lat 1
     pattern: (xor.vec src1 src2) unverified
     asm: "pxor {src2}, {dst}"
   }
   inst PMULLD(dst: xmm = src1, src2: xmm) {
-    encode: prefix 66 REX 0F 38 40 /r(dst, src2)
+    encode: prefix 66 REX 0F 38 40 /r(dst, src2) vex(dst) ymm
     sched: alu, lat 5
     pattern: (mul.vec.i32 src1 src2) unverified
     asm: "pmulld {src2}, {dst}"
   }
   inst PCMPEQB(dst: xmm = src1, src2: xmm) {
-    encode: prefix 66 REX 0F 74 /r(dst, src2)
+    encode: prefix 66 REX 0F 74 /r(dst, src2) vex(dst) ymm
     sched: alu, lat 1
     asm: "pcmpeqb {src2}, {dst}"
   }
   inst PCMPEQW(dst: xmm = src1, src2: xmm) {
-    encode: prefix 66 REX 0F 75 /r(dst, src2)
+    encode: prefix 66 REX 0F 75 /r(dst, src2) vex(dst) ymm
     sched: alu, lat 1
     asm: "pcmpeqw {src2}, {dst}"
   }
   inst PCMPEQD(dst: xmm = src1, src2: xmm) {
-    encode: prefix 66 REX 0F 76 /r(dst, src2)
+    encode: prefix 66 REX 0F 76 /r(dst, src2) vex(dst) ymm
     sched: alu, lat 1
     asm: "pcmpeqd {src2}, {dst}"
   }
   inst PCMPGTB(dst: xmm = src1, src2: xmm) {
-    encode: prefix 66 REX 0F 64 /r(dst, src2)
+    encode: prefix 66 REX 0F 64 /r(dst, src2) vex(dst) ymm
     sched: alu, lat 1
     asm: "pcmpgtb {src2}, {dst}"
   }
   inst PCMPGTW(dst: xmm = src1, src2: xmm) {
-    encode: prefix 66 REX 0F 65 /r(dst, src2)
+    encode: prefix 66 REX 0F 65 /r(dst, src2) vex(dst) ymm
     sched: alu, lat 1
     asm: "pcmpgtw {src2}, {dst}"
   }
   inst PCMPGTD(dst: xmm = src1, src2: xmm) {
-    encode: prefix 66 REX 0F 66 /r(dst, src2)
+    encode: prefix 66 REX 0F 66 /r(dst, src2) vex(dst) ymm
     sched: alu, lat 1
     asm: "pcmpgtd {src2}, {dst}"
   }
   inst PACKSSWB(dst: xmm = src1, src2: xmm) {
-    encode: prefix 66 REX 0F 63 /r(dst, src2)
+    encode: prefix 66 REX 0F 63 /r(dst, src2) vex(dst) ymm
     sched: alu, lat 1
     asm: "packsswb {src2}, {dst}"
   }
   inst PMOVMSKB(dst: gpr32, src: xmm) {
-    encode: prefix 66 REX 0F D7 /r(dst, src)
+    encode: prefix 66 REX 0F D7 /r(dst, src) vex ymm
     sched: alu, lat 3
     asm: "pmovmskb {src}, {dst}"
   }
   inst MOVMSKPS(dst: gpr32, src: xmm) {
-    encode: REX 0F 50 /r(dst, src)
+    encode: REX 0F 50 /r(dst, src) vex ymm
     sched: alu, lat 3
     asm: "movmskps {src}, {dst}"
   }
   inst PSHUFD(dst: xmm, src: xmm, imm: u8) {
-    encode: prefix 66 REX 0F 70 /r(dst, src) imm8(imm)
+    encode: prefix 66 REX 0F 70 /r(dst, src) imm8(imm) vex ymm
     sched: alu, lat 1
     pattern: (splat.vec32 src) unverified
     asm: "pshufd {imm}, {src}, {dst}"
   }
   inst PUNPCKLQDQ(dst: xmm = src1, src: xmm) {
-    encode: prefix 66 REX 0F 6C /r(dst, src)
+    encode: prefix 66 REX 0F 6C /r(dst, src) vex(dst) ymm
     sched: alu, lat 1
     pattern: (splat.vec64 src) unverified
     asm: "punpcklqdq {src}, {dst}"
   }
   inst PSLLDimm(dst: xmm = src1, imm: u8) {
-    encode: prefix 66 REX 0F 72 /6(dst) imm8(imm)
+    encode: prefix 66 REX 0F 72 /6(dst) imm8(imm) vex(dst) ymm
     sched: alu, lat 1
     pattern: (shl.vec.i32 src1 imm) unverified
     asm: "pslld {imm}, {dst}"
   }
   inst PSRLDimm(dst: xmm = src1, imm: u8) {
-    encode: prefix 66 REX 0F 72 /2(dst) imm8(imm)
+    encode: prefix 66 REX 0F 72 /2(dst) imm8(imm) vex(dst) ymm
     sched: alu, lat 1
     pattern: (lshr.vec.i32 src1 imm) unverified
     asm: "psrld {imm}, {dst}"
   }
   inst PSRADimm(dst: xmm = src1, imm: u8) {
-    encode: prefix 66 REX 0F 72 /4(dst) imm8(imm)
+    encode: prefix 66 REX 0F 72 /4(dst) imm8(imm) vex(dst) ymm
     sched: alu, lat 1
     pattern: (ashr.vec.i32 src1 imm) unverified
     asm: "psrad {imm}, {dst}"
   }
   inst PSLLQimm(dst: xmm = src1, imm: u8) {
-    encode: prefix 66 REX 0F 73 /6(dst) imm8(imm)
+    encode: prefix 66 REX 0F 73 /6(dst) imm8(imm) vex(dst) ymm
     sched: alu, lat 1
     pattern: (shl.vec.i64 src1 imm) unverified
     asm: "psllq {imm}, {dst}"
   }
   inst PSRLQimm(dst: xmm = src1, imm: u8) {
-    encode: prefix 66 REX 0F 73 /2(dst) imm8(imm)
+    encode: prefix 66 REX 0F 73 /2(dst) imm8(imm) vex(dst) ymm
     sched: alu, lat 1
     pattern: (lshr.vec.i64 src1 imm) unverified
     asm: "psrlq {imm}, {dst}"
   }
+  inst VZEROUPPER() {
+    encode: 0F 77 vex avx
+    sched: fp, lat 3
+    asm: "vzeroupper"
+  }
+  inst VPBROADCASTB(dst: xmm, src: xmm) {
+    encode: prefix 66 REX 0F 38 78 /r(dst, src) vex ymm avx
+    sched: fp, lat 3
+    asm: "vpbroadcastb {src}, {dst}"
+  }
+  inst VPBROADCASTW(dst: xmm, src: xmm) {
+    encode: prefix 66 REX 0F 38 79 /r(dst, src) vex ymm avx
+    sched: fp, lat 3
+    asm: "vpbroadcastw {src}, {dst}"
+  }
+  inst VPBROADCASTD(dst: xmm, src: xmm) {
+    encode: prefix 66 REX 0F 38 58 /r(dst, src) vex ymm avx
+    sched: fp, lat 3
+    asm: "vpbroadcastd {src}, {dst}"
+  }
+  inst VPBROADCASTQ(dst: xmm, src: xmm) {
+    encode: prefix 66 REX 0F 38 59 /r(dst, src) vex ymm avx
+    sched: fp, lat 3
+    asm: "vpbroadcastq {src}, {dst}"
+  }
+  inst VPSLLVD(dst: xmm, src1: xmm, src2: xmm) {
+    encode: prefix 66 REX 0F 38 47 /r(dst, src2) vex(src1) ymm avx
+    sched: fp, lat 3
+    asm: "vpsllvd {src2}, {src1}, {dst}"
+  }
+  inst VPSLLVQ(dst: xmm, src1: xmm, src2: xmm) {
+    encode: prefix 66 REX.W 0F 38 47 /r(dst, src2) vex(src1) ymm avx
+    sched: fp, lat 3
+    asm: "vpsllvq {src2}, {src1}, {dst}"
+  }
+  inst VPSRLVD(dst: xmm, src1: xmm, src2: xmm) {
+    encode: prefix 66 REX 0F 38 45 /r(dst, src2) vex(src1) ymm avx
+    sched: fp, lat 3
+    asm: "vpsrlvd {src2}, {src1}, {dst}"
+  }
+  inst VPSRLVQ(dst: xmm, src1: xmm, src2: xmm) {
+    encode: prefix 66 REX.W 0F 38 45 /r(dst, src2) vex(src1) ymm avx
+    sched: fp, lat 3
+    asm: "vpsrlvq {src2}, {src1}, {dst}"
+  }
+  inst VPSRAVD(dst: xmm, src1: xmm, src2: xmm) {
+    encode: prefix 66 REX 0F 38 46 /r(dst, src2) vex(src1) ymm avx
+    sched: fp, lat 3
+    asm: "vpsravd {src2}, {src1}, {dst}"
+  }
+  inst VEXTRACTI128(src: xmm, dst: xmm, imm: u8) {
+    encode: prefix 66 REX 0F 3A 39 /r(src, dst) imm8(imm) vex l1 avx
+    sched: fp, lat 3
+    asm: "vextracti128 ${imm}, {src}, {dst}"
+  }
   inst ADDPSrr(dst: xmm = src1, src2: xmm) {
-    encode: REX 0F 58 /r(dst, src2)
+    encode: REX 0F 58 /r(dst, src2) vex(dst) ymm
     sched: alu, lat 3
     pattern: (fadd.vec.f32 src1 src2) unverified
     asm: "addps {src2}, {dst}"
   }
   inst ADDPDrr(dst: xmm = src1, src2: xmm) {
-    encode: prefix 66 REX 0F 58 /r(dst, src2)
+    encode: prefix 66 REX 0F 58 /r(dst, src2) vex(dst) ymm
     sched: alu, lat 3
     pattern: (fadd.vec.f64 src1 src2) unverified
     asm: "addpd {src2}, {dst}"
   }
   inst SUBPSrr(dst: xmm = src1, src2: xmm) {
-    encode: REX 0F 5C /r(dst, src2)
+    encode: REX 0F 5C /r(dst, src2) vex(dst) ymm
     sched: alu, lat 3
     pattern: (fsub.vec.f32 src1 src2) unverified
     asm: "subps {src2}, {dst}"
   }
   inst SUBPDrr(dst: xmm = src1, src2: xmm) {
-    encode: prefix 66 REX 0F 5C /r(dst, src2)
+    encode: prefix 66 REX 0F 5C /r(dst, src2) vex(dst) ymm
     sched: alu, lat 3
     pattern: (fsub.vec.f64 src1 src2) unverified
     asm: "subpd {src2}, {dst}"
   }
   inst MULPSrr(dst: xmm = src1, src2: xmm) {
-    encode: REX 0F 59 /r(dst, src2)
+    encode: REX 0F 59 /r(dst, src2) vex(dst) ymm
     sched: alu, lat 3
     pattern: (fmul.vec.f32 src1 src2) unverified
     asm: "mulps {src2}, {dst}"
   }
   inst MULPDrr(dst: xmm = src1, src2: xmm) {
-    encode: prefix 66 REX 0F 59 /r(dst, src2)
+    encode: prefix 66 REX 0F 59 /r(dst, src2) vex(dst) ymm
     sched: alu, lat 3
     pattern: (fmul.vec.f64 src1 src2) unverified
     asm: "mulpd {src2}, {dst}"
   }
   inst DIVPSrr(dst: xmm = src1, src2: xmm) {
-    encode: REX 0F 5E /r(dst, src2)
+    encode: REX 0F 5E /r(dst, src2) vex(dst) ymm
     sched: alu, lat 10
     pattern: (fdiv.vec.f32 src1 src2) unverified
     asm: "divps {src2}, {dst}"
   }
   inst DIVPDrr(dst: xmm = src1, src2: xmm) {
-    encode: prefix 66 REX 0F 5E /r(dst, src2)
+    encode: prefix 66 REX 0F 5E /r(dst, src2) vex(dst) ymm
     sched: alu, lat 10
     pattern: (fdiv.vec.f64 src1 src2) unverified
     asm: "divpd {src2}, {dst}"

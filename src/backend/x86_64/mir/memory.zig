@@ -240,6 +240,7 @@ pub fn emitAlloca(ctx: anytype, inst: mir.Inst) !void {
 }
 
 fn emitVectorLoadMemory(ctx: anytype, dst_xmm: u8, addr: AddrOperand, ty: mir.MirType) !void {
+    if (ty.isYmm()) return encode.encode_MOVDQUrm_256(ctx.enc, dst_xmm, addr);
     const expected: []const encode.InstId = if (ty.totalBits() == 128) &.{.MOVDQUrm} else &.{.MOVQrm};
     const id = try mir_isel.requireVectorLoad(ty, expected);
     switch (id) {
@@ -250,6 +251,7 @@ fn emitVectorLoadMemory(ctx: anytype, dst_xmm: u8, addr: AddrOperand, ty: mir.Mi
 }
 
 fn emitVectorStoreMemory(ctx: anytype, addr: AddrOperand, src_xmm: u8, ty: mir.MirType) !void {
+    if (ty.isYmm()) return encode.encode_MOVDQUmr_256(ctx.enc, src_xmm, addr);
     const expected: []const encode.InstId = if (ty.totalBits() == 128) &.{.MOVDQUmr} else &.{.MOVQmr};
     const id = try mir_isel.requireVectorStore(ty, expected);
     switch (id) {

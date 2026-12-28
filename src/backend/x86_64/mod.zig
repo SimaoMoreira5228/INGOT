@@ -97,8 +97,9 @@ pub fn compileModuleWithFunctionOptions(
         });
     }
     try x87.lowerCasts(gpa, module);
-    try vector_split.run(gpa, module, .baseline);
-    _ = try vector_scalarize.run(gpa, module, .{});
+    const width: vector_width.Width = if (options.features.avx2) .avx2 else .baseline;
+    try vector_split.run(gpa, module, width);
+    _ = try vector_scalarize.run(gpa, module, .{ .max_bits = width.bits });
     _ = try legalize.legalizeModule(gpa, module, .{
         .legal_widths = mir_config.lower_config.int_widths,
         .arch = .x86_64,
@@ -112,6 +113,7 @@ pub fn compileModuleWithFunctionOptions(
 
     var enc = encode.Encoder.init(gpa);
     errdefer enc.deinit();
+    enc.vex = options.features.avx2;
 
     var functions: std.ArrayList(FunctionInfo) = .empty;
     errdefer functions.deinit(gpa);
@@ -428,6 +430,7 @@ fn runParallelTaskInner(
 
     var enc = encode.Encoder.init(gpa);
     defer enc.deinit();
+    enc.vex = options.features.avx2;
     var relocs: std.ArrayList(Reloc) = .empty;
     defer relocs.deinit(gpa);
     var traps: std.ArrayList(TrapInfo) = .empty;
@@ -662,7 +665,7 @@ fn compileFunction(
     hardening: ct.HardeningOptions,
     pic: bool,
 ) Error!FunctionInfo {
-    if (!mir_codegen.supports(func)) return error.Unsupported;
+    if (!mir_codegen.supports(func, enc.vex)) return error.Unsupported;
     return mir_codegen.compileFunction(
         gpa,
         arena,

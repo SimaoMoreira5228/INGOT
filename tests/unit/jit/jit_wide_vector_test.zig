@@ -3,6 +3,7 @@ const ir = @import("../../../src/ir/mod.zig");
 const text = @import("../../../src/ir/text/mod.zig");
 const object = @import("../../../src/emit/mod.zig");
 const Jit = @import("../../../src/jit/mod.zig").Jit;
+const host_cpu = @import("../../../src/jit/host_cpu.zig");
 
 const gpa = std.testing.allocator;
 
@@ -97,7 +98,11 @@ fn checkIntegers(comptime T: type, options: object.CompileOptions) !void {
     var body: [1024]u8 = undefined;
     for (std.enums.values(Op)) |op| {
         const lines = switch (op) {
-            .shl, .lshr, .ashr => try std.fmt.bufPrint(&body,
+            // NOTE: 32-bit and 64-bit shift amounts wrap, so only narrower lanes need the mask in the IR.
+            .shl, .lshr, .ashr => if (@bitSizeOf(info.child) >= 32)
+                try std.fmt.bufPrint(&body, "  %r = {t}.{s} %a, %b\n", .{ op, name })
+            else
+                try std.fmt.bufPrint(&body,
                 \\  %limit = const.i{d} {d}
                 \\  %low = splat.{s} %limit
                 \\  %amount = and.{s} %b, %low
@@ -198,6 +203,13 @@ test "wide vectors split into 128-bit registers match Zig's vector semantics" {
     if (@import("builtin").cpu.arch != .x86_64) return error.SkipZigTest;
     try checkAll(.{ .opt_level = 0 });
     try checkAll(.{ .opt_level = 2 });
+}
+
+test "wide vectors in AVX2 registers match Zig's vector semantics" {
+    if (@import("builtin").cpu.arch != .x86_64 or !host_cpu.hasAvx2()) return error.SkipZigTest;
+    const features: object.TargetFeatures = .{ .avx2 = true };
+    try checkAll(.{ .opt_level = 0, .features = features });
+    try checkAll(.{ .opt_level = 2, .features = features });
 }
 
 test "wide vector code compiles for targets without 256-bit registers" {
