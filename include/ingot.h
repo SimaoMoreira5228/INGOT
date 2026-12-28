@@ -244,6 +244,82 @@ IG_API ig_type *ig_type_tuple(ig_context *ctx, ig_type **elems, size_t count);
 IG_API ig_builder *ig_builder_new(ig_func *func);
 IG_API ig_status ig_builder_set_uninitialized_policy(ig_builder *builder, uint32_t policy);
 IG_API ig_status ig_builder_set_loc(ig_builder *builder, uint32_t file, uint32_t line, uint32_t column);
+
+/* NOTE: Source level debug information. Types are numbered per module, and 0 is void. Files are
+   those of ig_module_add_file. The optimizer drops the addresses of variables above level 0. */
+typedef uint32_t ig_debug_type;
+
+#define IG_DEBUG_TYPE_INVALID UINT32_MAX
+#define IG_DEBUG_UNKNOWN_COUNT UINT64_MAX
+
+typedef enum ig_debug_encoding {
+    IG_DEBUG_SIGNED = 0,
+    IG_DEBUG_UNSIGNED = 1,
+    IG_DEBUG_SIGNED_CHAR = 2,
+    IG_DEBUG_UNSIGNED_CHAR = 3,
+    IG_DEBUG_BOOLEAN = 4,
+    IG_DEBUG_FLOAT = 5,
+    IG_DEBUG_UTF = 6
+} ig_debug_encoding;
+
+typedef enum ig_debug_qualifier {
+    IG_DEBUG_CONST = 0,
+    IG_DEBUG_VOLATILE = 1,
+    IG_DEBUG_RESTRICT = 2,
+    IG_DEBUG_ATOMIC = 3
+} ig_debug_qualifier;
+
+typedef struct ig_debug_member {
+    const char *name; /* NOTE: null or empty for an anonymous member. */
+    ig_debug_type type;
+    uint32_t bit_size; /* NOTE: nonzero for a bit field. */
+    uint64_t bit_offset;
+} ig_debug_member;
+
+typedef struct ig_debug_enumerator {
+    const char *name;
+    int64_t value;
+} ig_debug_enumerator;
+
+typedef struct ig_debug_variable {
+    const char *name;
+    ig_debug_type type;
+    uint32_t file;
+    uint32_t line;
+    uint32_t column;
+    uint32_t scope;     /* NOTE: 0 is the function, others come from ig_builder_debug_scope. */
+    uint32_t parameter; /* NOTE: counted from 1, or 0 for a local. */
+    ig_value *address;  /* NOTE: the alloca that holds it, or null. */
+    const char *symbol; /* NOTE: the symbol of a variable with static storage, or null. */
+} ig_debug_variable;
+
+IG_API ig_debug_type ig_debug_base_type(ig_module *module, const char *name, uint32_t size,
+                                        ig_debug_encoding encoding);
+IG_API ig_debug_type ig_debug_pointer_type(ig_module *module, ig_debug_type pointee);
+IG_API ig_debug_type ig_debug_qualified_type(ig_module *module, ig_debug_qualifier qualifier,
+                                             ig_debug_type type);
+IG_API ig_debug_type ig_debug_typedef(ig_module *module, const char *name, ig_debug_type type);
+IG_API ig_debug_type ig_debug_array_type(ig_module *module, ig_debug_type element, uint64_t count,
+                                         int vector);
+IG_API ig_debug_type ig_debug_function_type(ig_module *module, ig_debug_type result,
+                                            const ig_debug_type *params, size_t count, int variadic,
+                                            int prototyped);
+/* NOTE: Incomplete until ig_debug_record_complete, so that members can point back to it. */
+IG_API ig_debug_type ig_debug_record_type(ig_module *module, const char *name, int is_union);
+IG_API ig_status ig_debug_record_complete(ig_module *module, ig_debug_type record, uint64_t size,
+                                          const ig_debug_member *members, size_t count);
+IG_API ig_debug_type ig_debug_enum_type(ig_module *module, const char *name, ig_debug_type underlying,
+                                        const ig_debug_enumerator *enumerators, size_t count);
+IG_API ig_status ig_debug_global(ig_module *module, const char *name, ig_debug_type type, uint32_t file,
+                                 uint32_t line, uint32_t column, const char *symbol);
+IG_API ig_status ig_func_set_debug(ig_func *func, ig_debug_type result, uint32_t file, uint32_t line,
+                                   uint32_t column, int variadic, int prototyped);
+IG_API uint32_t ig_builder_debug_scope(ig_builder *builder, uint32_t parent, uint32_t file, uint32_t line,
+                                       uint32_t column);
+IG_API ig_status ig_builder_set_debug_scope(ig_builder *builder, uint32_t scope);
+/* NOTE: While set, instructions are entry code, which a breakpoint on the function goes past. */
+IG_API ig_status ig_builder_set_prologue(ig_builder *builder, int prologue);
+IG_API ig_status ig_builder_debug_variable(ig_builder *builder, const ig_debug_variable *variable);
 IG_API void ig_builder_at(ig_builder *builder, ig_block *block);
 IG_API ig_block *ig_builder_current(ig_builder *b);
 /* NOTE: Call only after the function is built and sealed. */
