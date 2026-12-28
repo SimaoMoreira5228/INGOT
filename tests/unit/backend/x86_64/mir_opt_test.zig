@@ -645,6 +645,45 @@ test "mir folds alloca and pointer offsets into memory addressing" {
     }
 }
 
+test "mir keeps an indexed base and folds the second index into the access" {
+    var ctx = try ir.Context.init(std.testing.allocator);
+    defer ctx.deinit();
+    const mod = try ctx.createModule("mir_two_index_mod");
+    const i64_ty = try ctx.typeInt(64);
+    const ptr_ty = try ctx.typePtr(0);
+
+    const two = try mod.createFunction("two_index", .c, &.{ ptr_ty, i64_ty, i64_ty }, i64_ty);
+    {
+        var fb = try FunctionBuilder.init(two);
+        const base = try fb.use(try fb.paramVar(0, "base"));
+        const i = try fb.use(try fb.paramVar(1, "i"));
+        const j = try fb.use(try fb.paramVar(2, "j"));
+        const eight = try fb.constInt(i64_ty, 8);
+        const row = try fb.ptradd(base, try fb.binary(.mul, i, eight, .{}), false);
+        const cell = try fb.ptradd(row, try fb.binary(.mul, j, eight, .{}), false);
+        _ = try fb.ret(try fb.load(i64_ty, cell, .{ .alignment = 8 }));
+    }
+
+    const lowered = try lowerOptimized(two);
+    defer lowered.arena.deinit();
+    try std.testing.expectEqual(@as(usize, 1), countOp(lowered.mir_func, .ptradd));
+    for (lowered.mir_func.blocks) |block| {
+        for (block.insts) |inst| {
+            if (inst.op != .load) continue;
+            try std.testing.expect(inst.addr_index != null);
+            try std.testing.expectEqual(@as(u8, 8), inst.addr_scale);
+        }
+    }
+
+    var jit = Jit.init(std.testing.allocator);
+    defer jit.deinit();
+    try jit.addModule(mod, .{});
+    const TwoFn = *const fn (*const [6]u64, u64, u64) callconv(.c) u64;
+    const two_fn = try lookupFunction(TwoFn, &jit, "two_index");
+    const words = [_]u64{ 1, 2, 3, 4, 5, 6 };
+    try std.testing.expectEqual(@as(u64, 6), two_fn(&words, 3, 2));
+}
+
 test "mir simplifies select conditions fed by icmp against zero" {
     var ctx = try ir.Context.init(std.testing.allocator);
     defer ctx.deinit();

@@ -259,7 +259,7 @@ fn decomposeAddr(
                 addr.disp +%= signExtendTo64(value, off_bits);
                 return addr;
             }
-            if (addr.index != null) return null;
+            if (addr.index != null) addr = .{ .base = stripWrappers(func, defs, base) };
             if (scaledIndex(func, defs, constants, offset)) |scaled| {
                 addr.index = scaled.index;
                 addr.scale = scaled.scale;
@@ -286,14 +286,14 @@ fn decomposeAddr(
 
             if (scaledIndex(func, defs, constants, rhs)) |scaled| {
                 var addr = decomposeAddr(func, defs, constants, lhs, depth + 1) orelse return null;
-                if (addr.index != null) return null;
+                if (addr.index != null) addr = .{ .base = stripWrappers(func, defs, lhs) };
                 addr.index = scaled.index;
                 addr.scale = scaled.scale;
                 return addr;
             }
             if (scaledIndex(func, defs, constants, lhs)) |scaled| {
                 var addr = decomposeAddr(func, defs, constants, rhs, depth + 1) orelse return null;
-                if (addr.index != null) return null;
+                if (addr.index != null) addr = .{ .base = stripWrappers(func, defs, rhs) };
                 addr.index = scaled.index;
                 addr.scale = scaled.scale;
                 return addr;
@@ -305,7 +305,7 @@ fn decomposeAddr(
                 rhs = tmp;
             }
             var addr = decomposeAddr(func, defs, constants, lhs, depth + 1) orelse return null;
-            if (addr.index != null) return null;
+            if (addr.index != null) addr = .{ .base = stripWrappers(func, defs, lhs) };
             addr.index = rhs;
             addr.scale = 1;
             return addr;
