@@ -210,3 +210,57 @@ test "an indexed address that leaves the function keeps the object whole" {
     const func = module.findFunction("f").?;
     try std.testing.expectEqual(@as(usize, 1), countOp(func, .load));
 }
+
+test "an array updated as vectors and read as its elements leaves memory" {
+    var ctx = try ir.Context.init(alloc);
+    defer ctx.deinit();
+    const module = try text.parseModule(alloc, &ctx,
+        \\module @m {
+        \\func @f(%a: i64, %b: i64) -> i64 {
+        \\entry:
+        \\  %s = alloca.i64 4, align 16
+        \\  %eight = const.i64 8
+        \\  %high = const.i64 16
+        \\  %last = const.i64 24
+        \\  %p1 = ptradd %s, %eight
+        \\  %p2 = ptradd %s, %high
+        \\  %p3 = ptradd %s, %last
+        \\  store.i64 %s, %a, align 8
+        \\  store.i64 %p1, %b, align 8
+        \\  store.i64 %p2, 3, align 8
+        \\  store.i64 %p3, 4, align 8
+        \\  %low = load.v2xi64 %s, align 16
+        \\  %top = load.v2xi64 %p2, align 16
+        \\  %twice = add.v2xi64 %low, %low
+        \\  store.v2xi64 %s, %twice, align 16
+        \\  store.v2xi64 %p2, %top, align 16
+        \\  %view = load.v4xi32 %p2, align 16
+        \\  store.v4xi32 %p2, %view, align 16
+        \\  %w = load.i64 %s, align 8
+        \\  %x = load.i64 %p1, align 8
+        \\  %y = load.i64 %p2, align 8
+        \\  %z = load.i64 %p3, align 8
+        \\  %ten = const.i64 10
+        \\  %r0 = mul.i64 %w, %ten
+        \\  %r1 = add.i64 %r0, %x
+        \\  %r2 = mul.i64 %r1, %ten
+        \\  %r3 = add.i64 %r2, %y
+        \\  %r4 = mul.i64 %r3, %ten
+        \\  %r5 = add.i64 %r4, %z
+        \\  ret %r5
+        \\}
+        \\}
+    );
+    try verifier.verifyModule(alloc, module);
+    try optimize.optimizeModule(alloc, module, 2);
+    try verifier.verifyModule(alloc, module);
+    const func = module.findFunction("f").?;
+    try std.testing.expectEqual(0, countOp(func, .alloca));
+    try std.testing.expectEqual(0, countOp(func, .load));
+
+    var jit = Jit.init(alloc);
+    defer jit.deinit();
+    try jit.addModule(module, .{ .opt_level = 2 });
+    const run: *const fn (i64, i64) callconv(.c) i64 = @ptrCast(@alignCast(jit.lookup("f").?));
+    try std.testing.expectEqual(2434, run(1, 2));
+}

@@ -27,6 +27,13 @@ const Address = struct {
     offset: u64,
 };
 
+// NOTE: a scalar access to one lane of a slot that holds a vector.
+const Lane = struct {
+    inst: *Value,
+    offset: u64,
+    slot: u64,
+};
+
 const Region = struct {
     start: u64,
     end: u64,
@@ -162,11 +169,18 @@ fn splitOne(
     // NOTE: constant stores come last, since one can be cut to fit whatever the other accesses read.
     var fills: std.ArrayList(Access) = .empty;
     var placed: std.ArrayList(Access) = .empty;
+    var lanes: std.ArrayList(Lane) = .empty;
+    // NOTE: vectors come first, so that they make the slots the lane accesses fall into.
+    std.mem.sort(Access, accesses.items, {}, vectorFirst);
     for (accesses.items) |access| {
-        const ty = if (access.inst.op == .load) access.inst.ty else access.inst.operands[1].ty;
+        const ty = accessType(access.inst);
         const end = access.offset + ty.sizeBytes();
         if (try regionOf(regions.items, access.offset, end)) |_| {
             try placed.append(temp, access);
+            continue;
+        }
+        if (laneOf(slots.items, access.offset, ty)) |slot| {
+            try lanes.append(temp, .{ .inst = access.inst, .offset = access.offset, .slot = slot.offset });
             continue;
         }
         if (isFill(access.inst)) {
@@ -219,6 +233,10 @@ fn splitOne(
         access.inst.operands[0] = try slotAddress(func, entry, alloca, slot);
         try retype(func, access.inst, slot.ty);
     }
+    for (lanes.items) |access| {
+        const slot = find(slots.items, access.slot).?;
+        try accessLane(func, access, slot, try slotAddress(func, entry, alloca, slot));
+    }
     for (cut.items) |access| {
         const filled = access.inst.operands[1];
         const end = access.offset + filled.ty.sizeBytes();
@@ -230,6 +248,66 @@ fn splitOne(
     }
     removeAddresses(addresses.items);
     return true;
+}
+
+fn accessType(access: *const Value) *const ir.Type {
+    return if (access.op == .load) access.ty else access.operands[1].ty;
+}
+
+fn vectorFirst(_: void, a: Access, b: Access) bool {
+    return accessType(a.inst).isVector() and !accessType(b.inst).isVector();
+}
+
+fn laneOf(slots: []const Slot, offset: u64, ty: *const ir.Type) ?*const Slot {
+    if (ty.kind != .int and ty.kind != .float) return null;
+    for (slots) |*slot| {
+        if (!slot.ty.isVector() or offset < slot.offset) continue;
+        const within_slot = offset - slot.offset;
+        if (within_slot >= slot.ty.sizeBytes()) continue;
+        const elem = slot.ty.elem.?;
+        if (ty.totalBits() != elem.totalBits() or within_slot % elem.sizeBytes() != 0) return null;
+        return slot;
+    }
+    return null;
+}
+
+fn accessLane(func: *Function, access: Lane, slot: *const Slot, address: *Value) !void {
+    const inst = access.inst;
+    const block = inst.block.?;
+    const elem = slot.ty.elem.?;
+    const lane: u32 = @intCast((access.offset - slot.offset) / elem.sizeBytes());
+
+    const held = try func.newValue(.load, slot.ty, &.{address}, inst.flags, inst.extra);
+    held.source_loc = inst.source_loc;
+    edit.insertBefore(block, inst, held);
+
+    if (inst.op == .load) {
+        inst.flags = .{};
+        if (inst.ty.eql(elem)) {
+            inst.op = .extract;
+            inst.operands = try func.module.ctx.alloc.dupe(*Value, &.{held});
+            inst.extra = .{ .extract_index = lane };
+            return;
+        }
+        const taken = try func.newValue(.extract, elem, &.{held}, .{}, .{ .extract_index = lane });
+        taken.source_loc = inst.source_loc;
+        edit.insertBefore(block, inst, taken);
+        inst.op = .bitcast;
+        inst.operands = try func.module.ctx.alloc.dupe(*Value, &.{taken});
+        inst.extra = .none;
+        return;
+    }
+    var stored = inst.operands[1];
+    if (!stored.ty.eql(elem)) {
+        stored = try func.newValue(.bitcast, elem, &.{stored}, .{}, .none);
+        stored.source_loc = inst.source_loc;
+        edit.insertBefore(block, inst, stored);
+    }
+    const updated = try func.newValue(.insert, slot.ty, &.{ held, stored }, .{}, .{ .insert_lane = lane });
+    updated.source_loc = inst.source_loc;
+    edit.insertBefore(block, inst, updated);
+    inst.operands[0] = address;
+    inst.operands[1] = updated;
 }
 
 fn slotAddress(func: *Function, entry: *ir.Block, alloca: *Value, slot: *Slot) !*Value {
@@ -407,7 +485,8 @@ fn interchangeable(a: *const ir.Type, b: *const ir.Type) bool {
             };
         }
     };
-    return scalar.of(a) and scalar.of(b) and a.totalBits() == b.totalBits();
+    const same_kind = (scalar.of(a) and scalar.of(b)) or (a.isVector() and b.isVector());
+    return same_kind and a.totalBits() == b.totalBits();
 }
 
 fn retype(func: *Function, access: *Value, held: *const ir.Type) !void {
