@@ -246,31 +246,66 @@ const EncodeForm = enum { dispatch, vex128, vex256 };
 pub fn emitEncoders(out: *Out, program: *const analyze.Program) EmitError!void {
     for (program.insts) |*info| {
         const vex = info.x86.?.vex;
-        try emitEncoder(out, program, info, .dispatch);
-        if (vex != null and vex.?.ymm) try emitEncoder(out, program, info, .vex256);
+        try emitEncoder(out, program, info, .dispatch, false);
+        if (vex != null and vex.?.ymm) try emitEncoder(out, program, info, .vex256, false);
+        if (takesSource(info)) {
+            try emitEncoder(out, program, info, .vex128, true);
+            if (vex.?.ymm) try emitEncoder(out, program, info, .vex256, true);
+        }
     }
     for (program.avx_insts) |*info| {
         const vex = info.x86.?.vex.?;
         if (vex.l1) {
-            try emitEncoder(out, program, info, .vex256);
+            try emitEncoder(out, program, info, .vex256, false);
             continue;
         }
-        try emitEncoder(out, program, info, .vex128);
-        if (vex.ymm) try emitEncoder(out, program, info, .vex256);
+        try emitEncoder(out, program, info, .vex128, false);
+        if (vex.ymm) try emitEncoder(out, program, info, .vex256, false);
     }
 }
 
-fn emitEncoder(out: *Out, program: *const analyze.Program, info: *const analyze.InstInfo, kind: EncodeForm) EmitError!void {
+// NOTE: a two operand instruction whose first operand VEX can read from a register of its own.
+fn takesSource(info: *const analyze.InstInfo) bool {
+    const form = info.x86.?;
+    const vex = form.vex orelse return false;
+    const index = vex.vvvv orelse return false;
+    return form.roles[index].kind == .reg_modrm_reg or form.roles[index].kind == .reg_modrm_rm;
+}
+
+fn emitEncoder(
+    out: *Out,
+    program: *const analyze.Program,
+    info: *const analyze.InstInfo,
+    kind: EncodeForm,
+    from: bool,
+) EmitError!void {
     const alloc = out.alloc;
     const spec = program.spec;
     const inst_ast = info.ast_inst;
     const form = info.x86.?;
     const suffix: []const u8 = if (kind == .vex256) "_256" else "";
-    try out.print("pub fn encode_{s}{s}(enc: *Encoder", .{ inst_ast.name, suffix });
-    for (info.operands) |operand| {
+    const infix: []const u8 = if (from) "_from" else "";
+    const source: ?usize = if (from) form.vex.?.vvvv.? else null;
+    try out.print("pub fn encode_{s}{s}{s}(enc: *Encoder", .{ inst_ast.name, infix, suffix });
+    for (info.operands, 0..) |operand, oi| {
         try out.print(", {s}: {s}", .{ operand.name, operandParamType(spec, operand) });
+        if (source == oi) try out.print(", source: {s}", .{operandParamType(spec, operand)});
     }
     try out.print(") Error!void {{\n", .{});
+    // NOTE: in the `/r` form the source goes in `VEX.vvvv`, else it is the ModRM operand itself.
+    var vvvv: ?[]const u8 = null;
+    if (source) |index| {
+        const name = info.operands[index].name;
+        const count = spec.regclasses[info.operands[index].ty.class_id].members.len;
+        try out.print("if (source >= {d}) return error.InvalidRegister;\n", .{count});
+        if (form.roles[index].kind == .reg_modrm_reg) {
+            vvvv = "source";
+        } else {
+            vvvv = "ix_kept";
+            try out.print("const ix_kept: u32 = {s};\n", .{name});
+            try out.print("if (ix_kept >= {d}) return error.InvalidRegister;\n", .{count});
+        }
+    }
 
     for (info.operands, 0..) |operand, oi| {
         if (form.roles[oi].kind == .none) {
@@ -279,7 +314,8 @@ fn emitEncoder(out: *Out, program: *const analyze.Program, info: *const analyze.
         }
         if (operand.ty.kind != .reg) continue;
         if (regClassIsXmm(spec, operand.ty.class_id)) {
-            try out.print("const ix_{s}: u32 = {s};\n", .{ operand.name, operand.name });
+            const moved = source == oi and form.roles[oi].kind == .reg_modrm_rm;
+            try out.print("const ix_{s}: u32 = {s};\n", .{ operand.name, if (moved) "source" else operand.name });
             try out.print("if (ix_{s} >= {d}) return error.InvalidRegister;\n", .{ operand.name, spec.regclasses[operand.ty.class_id].members.len });
         } else {
             try out.print("const ix_{s}: u32 = @intFromEnum({s});\n", .{ operand.name, operand.name });
@@ -320,7 +356,7 @@ fn emitEncoder(out: *Out, program: *const analyze.Program, info: *const analyze.
     }
     if (has_vex) {
         if (legacy) try out.print("if (enc.vex) {{\n", .{});
-        try emitVexOpcode(out, info, if (kind == .vex256) 1 else 0);
+        try emitVexOpcode(out, info, if (kind == .vex256) 1 else 0, vvvv);
         try emitOperandBytes(out, info);
         if (legacy) try out.print("return;\n}}\n", .{});
     }
@@ -331,7 +367,7 @@ fn emitEncoder(out: *Out, program: *const analyze.Program, info: *const analyze.
     try out.print("}}\n\n", .{});
 }
 
-fn emitVexOpcode(out: *Out, info: *const analyze.InstInfo, l: u8) EmitError!void {
+fn emitVexOpcode(out: *Out, info: *const analyze.InstInfo, l: u8, source: ?[]const u8) EmitError!void {
     const form = info.x86.?;
     var pp: u8 = 0;
     for (form.prefixes) |prefix| {
@@ -350,7 +386,9 @@ fn emitVexOpcode(out: *Out, info: *const analyze.InstInfo, l: u8) EmitError!void
         else => return error.InvalidField,
     };
     try out.print("try vexPrefix(enc, rex_r, rex_x, rex_b, {d}, {}, ", .{ map, form.rex_mode == .required_w1 });
-    if (form.vex.?.vvvv) |index| {
+    if (source) |name| {
+        try out.print("{s}", .{name});
+    } else if (form.vex.?.vvvv) |index| {
         try out.print("ix_{s}", .{info.operands[index].name});
     } else {
         try out.print("0", .{});

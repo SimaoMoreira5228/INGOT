@@ -483,10 +483,10 @@ fn emitShiftImm(ctx: anytype, inst: mir.Inst, amount: u8) !void {
     };
     const id = try mir_isel.requireVectorShift(inst.op, inst.ty, expected);
 
-    try ctx.loadVector(lhs, out_xmm);
+    const first = try firstSource(ctx, lhs, out_xmm);
     switch (id) {
         inline .PSLLDimm, .PSRLDimm, .PSRADimm, .PSLLQimm, .PSRLQimm => |tag| {
-            try sized(@tagName(tag), isYmm(ctx, dst), .{ ctx.enc, out_xmm, amount });
+            try binary(ctx, @tagName(tag), isYmm(ctx, dst), out_xmm, first, amount);
         },
         else => return error.Unsupported,
     }
@@ -578,6 +578,35 @@ fn emitShiftVariable(ctx: anytype, inst: mir.Inst) !void {
     }
 }
 
+pub const Sources = struct {
+    first: u8,
+    second: u8,
+};
+
+// NOTE: VEX reads both operands where they are, the legacy form overwrites the first, which is `out`.
+pub fn sources(ctx: anytype, lhs: mir.VReg, rhs: mir.VReg, out: u8, commutative: bool) !Sources {
+    if (!ctx.enc.vex) return .{ .first = out, .second = try prepareOperands(ctx, lhs, rhs, out, commutative) };
+    if (try ctx.xmmLocation(lhs)) |left| return .{ .first = left, .second = try inputRegister(ctx, rhs, 1) };
+    if (try ctx.xmmLocation(rhs)) |right| {
+        return .{ .first = try inputRegister(ctx, lhs, if (right == out) 1 else out), .second = right };
+    }
+    const second = try inputRegister(ctx, rhs, 1);
+    return .{ .first = try inputRegister(ctx, lhs, out), .second = second };
+}
+
+// NOTE: where the first operand of a VEX instruction is, else `out` once it is loaded there.
+pub fn firstSource(ctx: anytype, lhs: mir.VReg, out: u8) !u8 {
+    if (ctx.enc.vex) return inputRegister(ctx, lhs, out);
+    try ctx.loadVector(lhs, out);
+    return out;
+}
+
+// NOTE: `name` is a two operand instruction with a `_from` form.
+fn binary(ctx: anytype, comptime name: []const u8, ymm: bool, out: u8, first: u8, second: anytype) !void {
+    if (ctx.enc.vex) return sized(name ++ "_from", ymm, .{ ctx.enc, out, first, second });
+    return sized(name, ymm, .{ ctx.enc, out, second });
+}
+
 // NOTE: the returned register must not be `out`.
 pub fn prepareOperands(ctx: anytype, lhs: mir.VReg, rhs: mir.VReg, out: u8, commutative: bool) !u8 {
     if (try ctx.xmmLocation(rhs)) |right| {
@@ -612,19 +641,17 @@ fn emitIntBinaryDirect(ctx: anytype, inst: mir.Inst, expected: []const encode.In
         second = lhs;
     }
     const spilled = try memoryOperand(ctx, second);
-    var other: u8 = 0;
-    if (spilled == null) {
-        other = try prepareOperands(ctx, first, second, out_xmm, commutative);
-    } else {
-        try ctx.loadVector(first, out_xmm);
-    }
+    const held: Sources = if (spilled == null)
+        try sources(ctx, first, second, out_xmm, commutative)
+    else
+        .{ .first = try firstSource(ctx, first, out_xmm), .second = 0 };
 
     switch (id) {
         inline .PADDB, .PADDW, .PSUBB, .PSUBW, .PMULLW, .PADDD, .PADDQ, .PSUBD, .PSUBQ, .PAND, .POR, .PXOR, .PMULLD => |tag| {
             if (spilled) |address| {
-                try sized(@tagName(tag) ++ "rm", isYmm(ctx, dst), .{ ctx.enc, out_xmm, address });
+                try binary(ctx, @tagName(tag) ++ "rm", isYmm(ctx, dst), out_xmm, held.first, address);
             } else {
-                try sized(@tagName(tag), isYmm(ctx, dst), .{ ctx.enc, out_xmm, other });
+                try binary(ctx, @tagName(tag), isYmm(ctx, dst), out_xmm, held.first, held.second);
             }
         },
         else => return error.Unsupported,
@@ -750,10 +777,10 @@ pub fn emitFloatBinary(ctx: anytype, inst: mir.Inst) !void {
     const id = try mir_isel.requireVectorBinary(inst.op, inst.ty, expected);
 
     // NOTE: never swap float operands, since that changes which NaN payload survives.
-    const other = try prepareOperands(ctx, lhs, rhs, out_xmm, false);
+    const held = try sources(ctx, lhs, rhs, out_xmm, false);
     switch (id) {
         inline .ADDPSrr, .ADDPDrr, .SUBPSrr, .SUBPDrr, .MULPSrr, .MULPDrr, .DIVPSrr, .DIVPDrr => |tag| {
-            try sized(@tagName(tag), isYmm(ctx, dst), .{ ctx.enc, out_xmm, other });
+            try binary(ctx, @tagName(tag), isYmm(ctx, dst), out_xmm, held.first, held.second);
         },
         else => return error.Unsupported,
     }

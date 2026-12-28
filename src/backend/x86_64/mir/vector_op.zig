@@ -46,6 +46,20 @@ fn triple(ctx: anytype, comptime name: []const u8, ymm: bool, dst: u8, first: u8
     return @call(.auto, @field(encode, "encode_" ++ name), .{ ctx.enc, dst, first, second });
 }
 
+fn both(ctx: anytype, comptime name: []const u8, ymm: bool, out: u8, first: u8, second: anytype) !void {
+    const rest = if (@TypeOf(second) == u8) .{second} else second;
+    if (!ctx.enc.vex) {
+        if (ymm) unreachable;
+        return @call(.auto, @field(encode, "encode_" ++ name), .{ ctx.enc, out } ++ rest);
+    }
+    switch (ymm) {
+        inline else => |wide| {
+            const form = "encode_" ++ name ++ "_from" ++ if (wide) "_256" else "";
+            return @call(.auto, @field(encode, form), .{ ctx.enc, out, first } ++ rest);
+        },
+    }
+}
+
 fn emitBinary(
     ctx: anytype,
     op: ir.VectorOp,
@@ -53,81 +67,82 @@ fn emitBinary(
     bits: u16,
     ymm: bool,
     out: u8,
+    first: u8,
     other: u8,
 ) !void {
     const byte = bits == 8;
     const word = bits == 16;
     switch (op) {
-        .add_sat_s => try if (byte) pair(ctx, "PADDSB", ymm, out, other) else pair(ctx, "PADDSW", ymm, out, other),
-        .add_sat_u => try if (byte) pair(ctx, "PADDUSB", ymm, out, other) else pair(ctx, "PADDUSW", ymm, out, other),
-        .sub_sat_s => try if (byte) pair(ctx, "PSUBSB", ymm, out, other) else pair(ctx, "PSUBSW", ymm, out, other),
-        .sub_sat_u => try if (byte) pair(ctx, "PSUBUSB", ymm, out, other) else pair(ctx, "PSUBUSW", ymm, out, other),
-        .avg_u => try if (byte) pair(ctx, "PAVGB", ymm, out, other) else pair(ctx, "PAVGW", ymm, out, other),
-        .mul_high_s => try pair(ctx, "PMULHW", ymm, out, other),
-        .mul_high_u => try pair(ctx, "PMULHUW", ymm, out, other),
-        .mul_round_s => try triple(ctx, "VPMULHRSW", ymm, out, out, other),
+        .add_sat_s => try if (byte) both(ctx, "PADDSB", ymm, out, first, other) else both(ctx, "PADDSW", ymm, out, first, other),
+        .add_sat_u => try if (byte) both(ctx, "PADDUSB", ymm, out, first, other) else both(ctx, "PADDUSW", ymm, out, first, other),
+        .sub_sat_s => try if (byte) both(ctx, "PSUBSB", ymm, out, first, other) else both(ctx, "PSUBSW", ymm, out, first, other),
+        .sub_sat_u => try if (byte) both(ctx, "PSUBUSB", ymm, out, first, other) else both(ctx, "PSUBUSW", ymm, out, first, other),
+        .avg_u => try if (byte) both(ctx, "PAVGB", ymm, out, first, other) else both(ctx, "PAVGW", ymm, out, first, other),
+        .mul_high_s => try both(ctx, "PMULHW", ymm, out, first, other),
+        .mul_high_u => try both(ctx, "PMULHUW", ymm, out, first, other),
+        .mul_round_s => try triple(ctx, "VPMULHRSW", ymm, out, first, other),
         .min_s => if (word)
-            try pair(ctx, "PMINSW", ymm, out, other)
+            try both(ctx, "PMINSW", ymm, out, first, other)
         else if (byte)
-            try triple(ctx, "VPMINSB", ymm, out, out, other)
+            try triple(ctx, "VPMINSB", ymm, out, first, other)
         else
-            try triple(ctx, "VPMINSD", ymm, out, out, other),
+            try triple(ctx, "VPMINSD", ymm, out, first, other),
         .max_s => if (word)
-            try pair(ctx, "PMAXSW", ymm, out, other)
+            try both(ctx, "PMAXSW", ymm, out, first, other)
         else if (byte)
-            try triple(ctx, "VPMAXSB", ymm, out, out, other)
+            try triple(ctx, "VPMAXSB", ymm, out, first, other)
         else
-            try triple(ctx, "VPMAXSD", ymm, out, out, other),
+            try triple(ctx, "VPMAXSD", ymm, out, first, other),
         .min_u => if (byte)
-            try pair(ctx, "PMINUB", ymm, out, other)
+            try both(ctx, "PMINUB", ymm, out, first, other)
         else if (word)
-            try triple(ctx, "VPMINUW", ymm, out, out, other)
+            try triple(ctx, "VPMINUW", ymm, out, first, other)
         else
-            try triple(ctx, "VPMINUD", ymm, out, out, other),
+            try triple(ctx, "VPMINUD", ymm, out, first, other),
         .max_u => if (byte)
-            try pair(ctx, "PMAXUB", ymm, out, other)
+            try both(ctx, "PMAXUB", ymm, out, first, other)
         else if (word)
-            try triple(ctx, "VPMAXUW", ymm, out, out, other)
+            try triple(ctx, "VPMAXUW", ymm, out, first, other)
         else
-            try triple(ctx, "VPMAXUD", ymm, out, out, other),
+            try triple(ctx, "VPMAXUD", ymm, out, first, other),
         .sign => if (byte)
-            try triple(ctx, "VPSIGNB", ymm, out, out, other)
+            try triple(ctx, "VPSIGNB", ymm, out, first, other)
         else if (word)
-            try triple(ctx, "VPSIGNW", ymm, out, out, other)
+            try triple(ctx, "VPSIGNW", ymm, out, first, other)
         else
-            try triple(ctx, "VPSIGND", ymm, out, out, other),
-        .shuffle_bytes => try triple(ctx, "VPSHUFB", ymm, out, out, other),
-        .permute => try triple(ctx, "VPERMD", ymm, out, other, out),
-        .shl_each => try if (bits == 32) triple(ctx, "VPSLLVD", ymm, out, out, other) else triple(ctx, "VPSLLVQ", ymm, out, out, other),
-        .lshr_each => try if (bits == 32) triple(ctx, "VPSRLVD", ymm, out, out, other) else triple(ctx, "VPSRLVQ", ymm, out, out, other),
-        .ashr_each => try triple(ctx, "VPSRAVD", ymm, out, out, other),
-        .fmin => try if (bits == 32) pair(ctx, "MINPS", ymm, out, other) else pair(ctx, "MINPD", ymm, out, other),
-        .fmax => try if (bits == 32) pair(ctx, "MAXPS", ymm, out, other) else pair(ctx, "MAXPD", ymm, out, other),
+            try triple(ctx, "VPSIGND", ymm, out, first, other),
+        .shuffle_bytes => try triple(ctx, "VPSHUFB", ymm, out, first, other),
+        .permute => try triple(ctx, "VPERMD", ymm, out, other, first),
+        .shl_each => try if (bits == 32) triple(ctx, "VPSLLVD", ymm, out, first, other) else triple(ctx, "VPSLLVQ", ymm, out, first, other),
+        .lshr_each => try if (bits == 32) triple(ctx, "VPSRLVD", ymm, out, first, other) else triple(ctx, "VPSRLVQ", ymm, out, first, other),
+        .ashr_each => try triple(ctx, "VPSRAVD", ymm, out, first, other),
+        .fmin => try if (bits == 32) both(ctx, "MINPS", ymm, out, first, other) else both(ctx, "MINPD", ymm, out, first, other),
+        .fmax => try if (bits == 32) both(ctx, "MAXPS", ymm, out, first, other) else both(ctx, "MAXPD", ymm, out, first, other),
         .fcompare => if (ymm) {
-            try if (bits == 32) encode.encode_CMPPS_256(ctx.enc, out, other, imm) else encode.encode_CMPPD_256(ctx.enc, out, other, imm);
+            try if (bits == 32) both(ctx, "CMPPS", true, out, first, .{ other, imm }) else both(ctx, "CMPPD", true, out, first, .{ other, imm });
         } else {
-            try if (bits == 32) encode.encode_CMPPS(ctx.enc, out, other, imm) else encode.encode_CMPPD(ctx.enc, out, other, imm);
+            try if (bits == 32) both(ctx, "CMPPS", false, out, first, .{ other, imm }) else both(ctx, "CMPPD", false, out, first, .{ other, imm });
         },
-        .pack_s => try if (word) pair(ctx, "PACKSSWB", ymm, out, other) else pair(ctx, "PACKSSDW", ymm, out, other),
-        .pack_u => try if (word) pair(ctx, "PACKUSWB", ymm, out, other) else triple(ctx, "VPACKUSDW", ymm, out, out, other),
-        .mul_add_words => try pair(ctx, "PMADDWD", ymm, out, other),
-        .mul_add_bytes => try triple(ctx, "VPMADDUBSW", ymm, out, out, other),
-        .mul_even_s => try triple(ctx, "VPMULDQ", ymm, out, out, other),
-        .mul_even_u => try pair(ctx, "PMULUDQ", ymm, out, other),
-        .sum_abs_diff => try pair(ctx, "PSADBW", ymm, out, other),
+        .pack_s => try if (word) both(ctx, "PACKSSWB", ymm, out, first, other) else both(ctx, "PACKSSDW", ymm, out, first, other),
+        .pack_u => try if (word) both(ctx, "PACKUSWB", ymm, out, first, other) else triple(ctx, "VPACKUSDW", ymm, out, first, other),
+        .mul_add_words => try both(ctx, "PMADDWD", ymm, out, first, other),
+        .mul_add_bytes => try triple(ctx, "VPMADDUBSW", ymm, out, first, other),
+        .mul_even_s => try triple(ctx, "VPMULDQ", ymm, out, first, other),
+        .mul_even_u => try both(ctx, "PMULUDQ", ymm, out, first, other),
+        .sum_abs_diff => try both(ctx, "PSADBW", ymm, out, first, other),
         .shl_all => try if (word)
-            pair(ctx, "PSLLWrr", ymm, out, other)
+            both(ctx, "PSLLWrr", ymm, out, first, other)
         else if (bits == 32)
-            pair(ctx, "PSLLDrr", ymm, out, other)
+            both(ctx, "PSLLDrr", ymm, out, first, other)
         else
-            pair(ctx, "PSLLQrr", ymm, out, other),
+            both(ctx, "PSLLQrr", ymm, out, first, other),
         .lshr_all => try if (word)
-            pair(ctx, "PSRLWrr", ymm, out, other)
+            both(ctx, "PSRLWrr", ymm, out, first, other)
         else if (bits == 32)
-            pair(ctx, "PSRLDrr", ymm, out, other)
+            both(ctx, "PSRLDrr", ymm, out, first, other)
         else
-            pair(ctx, "PSRLQrr", ymm, out, other),
-        .ashr_all => try if (word) pair(ctx, "PSRAWrr", ymm, out, other) else pair(ctx, "PSRADrr", ymm, out, other),
+            both(ctx, "PSRLQrr", ymm, out, first, other),
+        .ashr_all => try if (word) both(ctx, "PSRAWrr", ymm, out, first, other) else both(ctx, "PSRADrr", ymm, out, first, other),
         else => return error.Unsupported,
     }
 }
@@ -138,20 +153,16 @@ fn emitShiftImmediate(
     bits: u16,
     ymm: bool,
     out: u8,
+    first: u8,
     amount: u8,
 ) !void {
     const wide = bits == 64;
     switch (op) {
-        .shl_all => try if (wide) shift(ctx, "PSLLQimm", ymm, out, amount) else shift(ctx, "PSLLDimm", ymm, out, amount),
-        .lshr_all => try if (wide) shift(ctx, "PSRLQimm", ymm, out, amount) else shift(ctx, "PSRLDimm", ymm, out, amount),
-        .ashr_all => try shift(ctx, "PSRADimm", ymm, out, amount),
+        .shl_all => try if (wide) both(ctx, "PSLLQimm", ymm, out, first, amount) else both(ctx, "PSLLDimm", ymm, out, first, amount),
+        .lshr_all => try if (wide) both(ctx, "PSRLQimm", ymm, out, first, amount) else both(ctx, "PSRLDimm", ymm, out, first, amount),
+        .ashr_all => try both(ctx, "PSRADimm", ymm, out, first, amount),
         else => unreachable,
     }
-}
-
-fn shift(ctx: anytype, comptime name: []const u8, ymm: bool, out: u8, amount: u8) !void {
-    if (ymm) return @call(.auto, @field(encode, "encode_" ++ name ++ "_256"), .{ ctx.enc, out, amount });
-    return @call(.auto, @field(encode, "encode_" ++ name), .{ ctx.enc, out, amount });
 }
 
 fn emitExtend(
@@ -276,17 +287,17 @@ pub fn emit(ctx: anytype, inst: mir.Inst) !void {
                 if (vector.constantOf(ctx, inst.operands[1])) |amount| {
                     // NOTE: a count past the lane gives the same result from 64 up to any 64-bit number.
                     const out = try vector.outputRegister(ctx, dst);
-                    try ctx.loadVector(source, out);
+                    const first = try vector.firstSource(ctx, source, out);
                     const count: u8 = @intCast(@min(amount, 255));
-                    try emitShiftImmediate(ctx, info.op, from.bits, ymm, out, count);
+                    try emitShiftImmediate(ctx, info.op, from.bits, ymm, out, first, count);
                     return ctx.storeVector(dst, out);
                 }
             }
             try ctx.loadRaw(inst.operands[1], .rax);
             try encode.encode_MOVQGprXmm64(ctx.enc, 1, .rax);
             const out = try vector.outputRegister(ctx, dst);
-            try ctx.loadVector(source, out);
-            try emitBinary(ctx, info.op, info.imm, from.bits, ymm, out, 1);
+            const first = try vector.firstSource(ctx, source, out);
+            try emitBinary(ctx, info.op, info.imm, from.bits, ymm, out, first, 1);
             return ctx.storeVector(dst, out);
         },
         else => {
@@ -301,8 +312,8 @@ pub fn emit(ctx: anytype, inst: mir.Inst) !void {
                     return ctx.storeVector(dst, out);
                 }
             }
-            const other = try vector.prepareOperands(ctx, source, inst.operands[1], out, false);
-            try emitBinary(ctx, info.op, info.imm, from.bits, ymm, out, other);
+            const held = try vector.sources(ctx, source, inst.operands[1], out, false);
+            try emitBinary(ctx, info.op, info.imm, from.bits, ymm, out, held.first, held.second);
             return ctx.storeVector(dst, out);
         },
     }
