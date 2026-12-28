@@ -18,6 +18,7 @@ pub const Forwarding = @import("forwarding.zig").Forwarding;
 pub const UseIndex = @import("use_index.zig").UseIndex;
 const int_const_mod = @import("int_const.zig");
 const instruction_mod = @import("instruction.zig");
+pub const VectorOp = @import("vector_op.zig").VectorOp;
 pub const Flags = instruction_mod.Flags;
 pub const Op = instruction_mod.Op;
 pub const CmpPred = instruction_mod.CmpPred;
@@ -109,6 +110,12 @@ pub const Extra = union(enum) {
     // NOTE: the result and its derivations stay this many bytes from the base; `inrange_end` sets no upper bound.
     inrange: u32,
     asm_: *const AsmInfo,
+    vector: VectorExtra,
+};
+
+pub const VectorExtra = struct {
+    op: VectorOp,
+    imm: u8 = 0,
 };
 
 pub const AsmInfo = struct {

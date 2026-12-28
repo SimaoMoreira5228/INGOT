@@ -156,6 +156,7 @@ pub const Op = enum {
     // NOTE: the result is the first output; an `asm_result` follows for each further one.
     asm_,
     asm_result,
+    vector_op,
 
     br,
     brif,
@@ -238,6 +239,7 @@ pub const Extra = union(enum) {
     result_register: u8,
     prefetch: ir.PrefetchInfo,
     asm_: *const ir.AsmInfo,
+    vector: ir.VectorExtra,
 };
 
 pub const ImmOperand = enum {

@@ -13,6 +13,8 @@ const vector_scalarize = @import("../../opt/legalize/vector_scalarize.zig");
 const legalize = @import("../../opt/legalize/mod.zig");
 const vector_abi = @import("../../opt/legalize/vector_abi.zig");
 const vector_split = @import("../../opt/legalize/vector_split.zig");
+const vector_op_expand = @import("../../opt/legalize/vector_op_expand.zig");
+const vector_op = @import("mir/vector_op.zig");
 const vector_width = @import("../../opt/legalize/vector_width.zig");
 const encode = @import("x86_64_gen");
 const ct = @import("types.zig");
@@ -99,6 +101,7 @@ pub fn compileModuleWithFunctionOptions(
         });
     }
     try x87.lowerCasts(gpa, module);
+    try vector_op_expand.run(gpa, module, if (options.features.avx2) vector_op.nativeAvx2 else vector_op.nativeSse2);
     try vector_split.run(gpa, module, width);
     _ = try vector_scalarize.run(gpa, module, .{ .max_bits = width.bits });
     if (options.opt_level >= 2) try branch_split.run(gpa, module);

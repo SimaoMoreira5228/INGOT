@@ -111,7 +111,7 @@ const Pass = struct {
     fn wideCompare(self: *Pass, value: *Value) Error!?*Value {
         const operand_ty = value.operands[0].ty;
         const elem = operand_ty.elem.?;
-        if (!elem.isInt() or (elem.bits != 8 and elem.bits != 16 and elem.bits != 32)) return null;
+        if (!self.comparesLanes(elem)) return null;
         if (!self.options.sse or !self.comparesWhole(operand_ty)) return null;
         const pred = switch (value.extra) {
             .cmp => |p| p,
@@ -193,6 +193,12 @@ const Pass = struct {
         return cursor.emit(.trunc, ty, &.{whole}, .none);
     }
 
+    // NOTE: 64-bit lane comparisons need the 256-bit registers of AVX2.
+    fn comparesLanes(self: *const Pass, elem: *const Type) bool {
+        const widest: u16 = if (self.options.max_bits == 256) 64 else 32;
+        return elem.isInt() and elem.bits >= 8 and elem.bits <= widest and std.math.isPowerOfTwo(elem.bits);
+    }
+
     fn comparesWhole(self: *const Pass, ty: *const Type) bool {
         return ty.totalBits() == 128 or ty.totalBits() == self.options.max_bits;
     }
@@ -205,7 +211,7 @@ const Pass = struct {
             else => return null,
         };
         const elem = x.ty.elem.?;
-        if (!elem.isInt() or (elem.bits != 8 and elem.bits != 16 and elem.bits != 32)) return null;
+        if (!self.comparesLanes(elem)) return null;
         return if (self.comparesWhole(x.ty)) x else null;
     }
 

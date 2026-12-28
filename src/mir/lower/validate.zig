@@ -26,6 +26,7 @@ pub const LowerConfig = struct {
     x87: bool = false,
     vector_compare: bool = false,
     vector_bits: u16 = 128,
+    vector_ops: bool = false,
     tail_calls: bool = false,
 };
 
@@ -136,7 +137,9 @@ pub fn foldedCompare(v: *const ir.Value, config: *const LowerConfig) bool {
     if (!config.vector_compare or v.op != .icmp or !v.ty.isVector() or v.extra != .cmp) return false;
     const operand = v.operands[0].ty;
     const elem = operand.elem orelse return false;
-    if (!elem.isInt() or (elem.bits != 8 and elem.bits != 16 and elem.bits != 32)) return false;
+    // NOTE: 64-bit lane comparisons need AVX2.
+    const widest: u16 = if (config.vector_bits == 256) 64 else 32;
+    if (!elem.isInt() or elem.bits < 8 or elem.bits > widest or !std.math.isPowerOfTwo(elem.bits)) return false;
     const bits = operand.totalBits();
     if ((bits != 128 and bits != config.vector_bits) or !vectorElemSupported(operand, config, false)) return false;
     return v.extra.cmp == .eq or v.extra.cmp == .sgt;
@@ -316,6 +319,16 @@ pub fn valueSupported(v: *const Value, config: *const LowerConfig) bool {
                 else => return false,
             };
             return lane < v.ty.lanes;
+        },
+        .vector_op => {
+            if (!config.vector_ops) return false;
+            for (v.operands) |operand| {
+                if (operand.ty.isVector()) {
+                    if (!vectorElemSupported(operand.ty, config, operand.ty.elem.?.isFloat())) return false;
+                } else if (!scalarTypeSupported(operand.ty, config)) return false;
+            }
+            if (v.ty.isVector()) return vectorElemSupported(v.ty, config, v.ty.elem.?.isFloat());
+            return scalarTypeSupported(v.ty, config);
         },
         .shuffle => {
             if (v.operands.len != 2) return false;

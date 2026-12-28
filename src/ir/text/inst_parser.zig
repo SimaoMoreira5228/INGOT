@@ -255,6 +255,7 @@ fn parseInstructionBody(
     if (eq(root, "splat")) return vector_parser.parseSplat(p, func, block, lhs, rest);
     if (eq(root, "insert")) return vector_parser.parseInsert(p, func, block, lhs, rest);
     if (eq(root, "shuffle")) return vector_parser.parseShuffle(p, func, block, lhs, rest);
+    if (eq(root, "vector")) return vector_parser.parseOperation(p, func, block, lhs, rest);
     if (eq(root, "global")) {
         if (!eq(rest, "addr")) return error.UnknownOp;
         const name_tok = try p.expect(.global);

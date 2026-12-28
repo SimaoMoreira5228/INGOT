@@ -192,6 +192,7 @@ pub fn emitShuffle(ctx: anytype, inst: mir.Inst) !void {
     const src_lanes = ctx.func.vregs[lhs].ty.lanes;
     const lane_bytes: i32 = inst.ty.bits / 8;
     const stride = vectorBytes(ctx, lhs);
+    if (ctx.enc.vex and vectorBytes(ctx, dst) == stride) return emitShuffleBytes(ctx, inst);
 
     try storeVectorToScratch(ctx, lhs, 0);
     try storeVectorToScratch(ctx, rhs, stride);
@@ -209,6 +210,58 @@ pub fn emitShuffle(ctx: anytype, inst: mir.Inst) !void {
     }
 
     try loadVectorFromScratch(ctx, dst, 2 * stride);
+}
+
+// NOTE: `vpshufb` picks only within a 128-bit half, so bytes from the other half are taken from a swapped copy.
+fn emitShuffleBytes(ctx: anytype, inst: mir.Inst) !void {
+    const dst = inst.dst orelse return error.MissingSlot;
+    const indices = inst.extra.shuffle;
+    const ymm = isYmm(ctx, dst);
+    const size: usize = if (ymm) 32 else 16;
+    const lane_bytes: usize = inst.ty.bits / 8;
+    var filled = false;
+
+    for ([_]mir.VReg{ inst.operands[0], inst.operands[1] }, 0..) |operand, source| {
+        for ([_]bool{ false, true }) |crossed| {
+            var picks: [32]u8 = @splat(0x80);
+            var used = false;
+            var whole = true;
+            for (0..size) |byte| {
+                const from = indices[byte / lane_bytes] * lane_bytes + byte % lane_bytes;
+                const offset = from % size;
+                if (from / size == source and (offset / 16 != byte / 16) == crossed) {
+                    picks[byte] = @intCast(offset % 16);
+                    used = true;
+                }
+                whole = whole and picks[byte] == byte % 16;
+            }
+            if (!used) continue;
+
+            try ctx.loadVector(operand, 1);
+            if (crossed) try encode.encode_VPERMQ_256(ctx.enc, 1, 1, 0x4e);
+            if (!whole) try shuffleByTable(ctx, ymm, picks[0..size]);
+            if (filled) {
+                try sized("POR", ymm, .{ ctx.enc, 0, 1 });
+            } else {
+                try vector_move.register(ctx, ymm, 0, 1);
+            }
+            filled = true;
+        }
+    }
+
+    try ctx.storeVector(dst, 0);
+}
+
+fn shuffleByTable(ctx: anytype, ymm: bool, picks: []const u8) !void {
+    var offset: usize = 0;
+    while (offset < picks.len) : (offset += 8) {
+        const word = std.mem.readInt(u64, picks[offset..][0..8], .little);
+        try encode.encode_MOV64ri(ctx.enc, .rax, word);
+        try encode.encode_MOV64mr(ctx.enc, .rax, try scratchAddr(ctx, @intCast(offset)));
+    }
+    const table = try scratchAddr(ctx, 0);
+    if (ymm) return encode.encode_VPSHUFBrm_256(ctx.enc, 1, 1, table);
+    try encode.encode_VPSHUFBrm(ctx.enc, 1, 1, table);
 }
 
 fn emitIntMul64(ctx: anytype, inst: mir.Inst) !void {
@@ -416,12 +469,14 @@ pub fn emitCompare(ctx: anytype, inst: mir.Inst) !void {
             8 => try sized("PCMPEQB", ymm, .{ ctx.enc, out_xmm, other }),
             16 => try sized("PCMPEQW", ymm, .{ ctx.enc, out_xmm, other }),
             32 => try sized("PCMPEQD", ymm, .{ ctx.enc, out_xmm, other }),
+            64 => try sized("VPCMPEQQ", ymm, .{ ctx.enc, out_xmm, out_xmm, other }),
             else => return error.Unsupported,
         },
         .sgt => switch (inst.ty.bits) {
             8 => try sized("PCMPGTB", ymm, .{ ctx.enc, out_xmm, other }),
             16 => try sized("PCMPGTW", ymm, .{ ctx.enc, out_xmm, other }),
             32 => try sized("PCMPGTD", ymm, .{ ctx.enc, out_xmm, other }),
+            64 => try sized("VPCMPGTQ", ymm, .{ ctx.enc, out_xmm, out_xmm, other }),
             else => return error.Unsupported,
         },
         else => return error.Unsupported,
@@ -450,6 +505,7 @@ pub fn emitGather(ctx: anytype, inst: mir.Inst) !void {
             try encode.encode_AND32ri32(ctx.enc, out, 0xff);
         },
         32 => try sized("MOVMSKPS", ymm, .{ ctx.enc, out, 0 }),
+        64 => try sized("MOVMSKPD", ymm, .{ ctx.enc, out, 0 }),
         else => return error.Unsupported,
     }
     if (try ctx.gprLocation(dst) == null) try ctx.storeRaw(dst, out);

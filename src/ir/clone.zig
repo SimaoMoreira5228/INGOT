@@ -124,6 +124,7 @@ pub fn remapExtra(
         .extract_index => |index| .{ .extract_index = index },
         .insert_lane => |lane| .{ .insert_lane = lane },
         .shuffle => |mask| .{ .shuffle = try alloc.dupe(u32, mask) },
+        .vector => |info| .{ .vector = info },
         .atomic => |info| .{ .atomic = info },
         .fence => |ordering| .{ .fence = ordering },
         .prefetch => |info| .{ .prefetch = info },

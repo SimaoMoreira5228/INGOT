@@ -3,6 +3,7 @@ const ssa_finish = @import("ssa_finish.zig");
 const edit = @import("edit.zig");
 const ir = @import("mod.zig");
 const types = @import("types.zig");
+const vector_op = @import("vector_op.zig");
 
 pub const Type = types.Type;
 pub const Value = ir.Value;
@@ -633,6 +634,20 @@ pub const FunctionBuilder = struct {
         if (!x.ty.eql(elem_ty)) return error.InvalidType;
         const ops = [_]*Value{ vec, x };
         return self.emit(.insert, vec.ty, &ops, .{}, .{ .insert_lane = lane });
+    }
+
+    pub fn vectorOp(
+        self: *FunctionBuilder,
+        op: ir.VectorOp,
+        imm: u8,
+        x: *Value,
+        y: ?*Value,
+        result_ty: *const Type,
+    ) !*Value {
+        try vector_op.verify(op, imm, result_ty, x.ty, if (y) |second| second.ty else null);
+        const ops = [_]*Value{ x, y orelse x };
+        const extra: ir.Extra = .{ .vector = .{ .op = op, .imm = imm } };
+        return self.emit(.vector_op, result_ty, ops[0..op.operandCount()], .{}, extra);
     }
 
     pub fn shuffle(

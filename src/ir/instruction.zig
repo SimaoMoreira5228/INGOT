@@ -124,6 +124,7 @@ pub const Op = enum {
     ctz,
     clz,
     asm_,
+    vector_op,
 
     pub fn isTerminator(self: Op) bool {
         return switch (self) {

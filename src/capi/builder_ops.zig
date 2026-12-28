@@ -137,6 +137,22 @@ pub export fn ig_shuffle(
     return b.fb.shuffle(lhs, rhs, ty, lanes) catch null;
 }
 
+pub export fn ig_vector_op(
+    builder: ?*Builder,
+    op: c_int,
+    imm: u32,
+    a: ?*Value,
+    c: ?*Value,
+    result_ty: ?*const Type,
+) ?*Value {
+    const b = builder orelse return null;
+    const operand = a orelse return null;
+    const ty = result_ty orelse return null;
+    const kind = std.enums.fromInt(ir.VectorOp, op) orelse return null;
+    const immediate = std.math.cast(u8, imm) orelse return null;
+    return b.fb.vectorOp(kind, immediate, operand, c, ty) catch null;
+}
+
 fn ovfExport(builder: ?*Builder, op: ir.Op, a: ?*Value, c: ?*Value) ?*Value {
     const b = builder orelse return null;
     const lhs = a orelse return null;

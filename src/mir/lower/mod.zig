@@ -525,6 +525,21 @@ fn lowerInst(
                 .source_loc = v.source_loc,
             };
         },
+        .vector_op => {
+            const operands = try mapOperands(arena, v.operands, map);
+            const extra: mir.Extra = switch (v.extra) {
+                .vector => |info| .{ .vector = info },
+                else => return error.Unsupported,
+            };
+            return .{
+                .op = .vector_op,
+                .dst = dst,
+                .ty = ty,
+                .operands = operands,
+                .extra = extra,
+                .source_loc = v.source_loc,
+            };
+        },
         .shuffle => {
             const mask = switch (v.extra) {
                 .shuffle => |indices| indices,

@@ -157,6 +157,7 @@ fn eligible(v: *const Value) bool {
         .extract_index,
         .insert_lane,
         .shuffle,
+        .vector,
         .inrange,
         => true,
         else => false,
@@ -231,6 +232,11 @@ fn hashDefinition(v: *const Value) u64 {
             mix(&hash, 8);
             mix(&hash, lane);
         },
+        .vector => |info| {
+            mix(&hash, 10);
+            mix(&hash, @backingInt(info.op));
+            mix(&hash, info.imm);
+        },
         .shuffle => |mask| {
             mix(&hash, 9);
             mix(&hash, mask.len);
@@ -284,6 +290,10 @@ fn extraEqual(a: ir.Extra, b: ir.Extra) bool {
         },
         .insert_lane => |lane_a| switch (b) {
             .insert_lane => |lane_b| lane_a == lane_b,
+            else => false,
+        },
+        .vector => |info_a| switch (b) {
+            .vector => |info_b| info_a.op == info_b.op and info_a.imm == info_b.imm,
             else => false,
         },
         .shuffle => |mask_a| switch (b) {

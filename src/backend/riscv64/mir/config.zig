@@ -197,7 +197,7 @@ fn schedLookup(inst: *const mir.Inst) sched_mod.InstSchedule {
         .prefetch => .ADDI,
         .global_addr => .AUIPC,
         .call => .JALR,
-        .call_result, .asm_, .asm_result => .JALR,
+        .call_result, .asm_, .asm_result, .vector_op => .JALR,
         .check_bounds => .SLT,
         .br => .JAL,
         .brif => .BNE,

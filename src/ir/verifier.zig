@@ -429,6 +429,7 @@ fn verifyValue(func: *Function, v: *Value) Error!void {
         .splat => try vector_verify.splat(v),
         .insert => try vector_verify.insert(v),
         .shuffle => try vector_verify.shuffle(v),
+        .vector_op => try vector_verify.operation(v),
         .fadd, .fsub, .fmul, .fdiv => try vector_verify.floatBinary(v),
         .fneg, .fabs => try vector_verify.floatUnary(v),
         .popcount, .byteswap, .ctz, .clz => {

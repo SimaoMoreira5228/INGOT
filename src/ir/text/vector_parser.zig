@@ -73,6 +73,36 @@ pub fn parseInsert(
     return p.finishValue(func, block, lhs, .insert, vec_ty, &ops, flags, .{ .insert_lane = lane });
 }
 
+pub fn parseOperation(
+    p: *Parser,
+    func: *ir.Function,
+    block: *ir.Block,
+    lhs: ?[]const u8,
+    rest: []const u8,
+) Error!*ir.Value {
+    const dot = std.mem.indexOfScalar(u8, rest, '.') orelse return error.InvalidType;
+    const op = std.meta.stringToEnum(ir.VectorOp, rest[0..dot]) orelse return error.UnknownOp;
+    var ty_text = rest[dot + 1 ..];
+
+    var imm: u8 = 0;
+    if (op.immediateLimit() > 0) {
+        const second = std.mem.indexOfScalar(u8, ty_text, '.') orelse return error.InvalidType;
+        imm = parseUnsigned(u8, ty_text[0..second]) catch return error.InvalidNumber;
+        ty_text = ty_text[second + 1 ..];
+    }
+    const ty = try p.resolveType(ty_text);
+
+    var ops: [2]*ir.Value = undefined;
+    ops[0] = try p.parseOperand();
+    if (op.operandCount() == 2) {
+        _ = try p.expect(.comma);
+        ops[1] = try p.parseOperand();
+    }
+    const flags = try p.parseFlags();
+    const extra: ir.Extra = .{ .vector = .{ .op = op, .imm = imm } };
+    return p.finishValue(func, block, lhs, .vector_op, ty, ops[0..op.operandCount()], flags, extra);
+}
+
 pub fn parseShuffle(
     p: *Parser,
     func: *ir.Function,

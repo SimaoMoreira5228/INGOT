@@ -130,6 +130,11 @@ pub fn encodeExtra(
                 try writer.writeU32(lane);
             }
         },
+        .vector => |info| {
+            try writer.writeU8(20);
+            try writer.writeU8(@backingInt(info.op));
+            try writer.writeU8(info.imm);
+        },
         .atomic => |info| {
             try writer.writeU8(13);
             try writer.writeU8(@backingInt(info.ordering));
@@ -341,6 +346,11 @@ pub fn readExtra(
             return .{ .resolved = .{ .fence = ordering } };
         },
         18 => return .{ .resolved = .{ .inrange = try reader.readU32() } },
+        20 => {
+            const op = std.enums.fromInt(ir.VectorOp, try reader.readU8()) orelse return error.InvalidExtraTag;
+            const imm = try reader.readU8();
+            return .{ .resolved = .{ .vector = .{ .op = op, .imm = imm } } };
+        },
         19 => {
             const info = ir.AsmInfo{
                 .template = try reader.readString(),

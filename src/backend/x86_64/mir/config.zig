@@ -302,6 +302,7 @@ fn schedLookup(inst: *const mir.Inst) sched_mod.InstSchedule {
         .global_addr => .LEA64rip,
         .call => .CALLrel32,
         .call_result, .asm_, .asm_result => .CALLrel32,
+        .vector_op => .PSHUFD,
         .check_bounds => .CMP64rr,
         .br => .JMPrel32,
         .brif => .JCCrel32,
@@ -352,6 +353,7 @@ pub const lower_config = mir_lower.LowerConfig{
     .win64_convention = true,
     .c_vectors = true,
     .vector_compare = true,
+    .vector_ops = true,
     .inline_asm = true,
     .x87 = true,
 };

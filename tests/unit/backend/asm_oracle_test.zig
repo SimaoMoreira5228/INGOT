@@ -107,7 +107,18 @@ fn normalizeAsm(alloc: std.mem.Allocator, text: []const u8, target: Target) ![]u
     while (out.items.len != 0 and out.items[out.items.len - 1] == ' ') {
         _ = out.pop();
     }
+    if (target == .x86_64) try spellPredicate(alloc, &out);
     return out.toOwnedSlice(alloc);
+}
+
+// NOTE: llvm-mc puts the sampled predicate of `cmpps` and `cmppd` in the mnemonic.
+fn spellPredicate(alloc: std.mem.Allocator, out: *std.ArrayList(u8)) !void {
+    const prefix: usize = if (std.mem.startsWith(u8, out.items, "v")) 1 else 0;
+    for ([_][2][]const u8{ .{ "cmpltps ", "cmpps $1, " }, .{ "cmpltpd ", "cmppd $1, " } }) |alias| {
+        if (!std.mem.startsWith(u8, out.items[prefix..], alias[0])) continue;
+        try out.replaceRange(alloc, prefix, alias[0].len, alias[1]);
+        return;
+    }
 }
 
 fn verifyLlvmMc(comptime mod: type, target: Target) !void {

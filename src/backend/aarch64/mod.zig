@@ -10,6 +10,7 @@ const opt = @import("../../opt/mod.zig");
 const legalize = @import("../../opt/legalize/mod.zig");
 const vector_abi = @import("../../opt/legalize/vector_abi.zig");
 const vector_split = @import("../../opt/legalize/vector_split.zig");
+const vector_op_expand = @import("../../opt/legalize/vector_op_expand.zig");
 const vector_width = @import("../../opt/legalize/vector_width.zig");
 const vector_scalarize = @import("../../opt/legalize/vector_scalarize.zig");
 const encode = @import("aarch64_gen");
@@ -50,6 +51,7 @@ pub fn compileModule(gpa: std.mem.Allocator, module: *ir.Module, options: Compil
         .unit = targetVecUnit(),
         .unaligned_memory = true,
     });
+    try vector_op_expand.run(gpa, module, vector_op_expand.none);
     try vector_split.run(gpa, module, .baseline);
     _ = try vector_scalarize.run(gpa, module, .{ .sse = false });
     if (options.opt_level >= 2) try branch_split.run(gpa, module);

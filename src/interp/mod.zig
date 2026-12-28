@@ -6,6 +6,7 @@ const wide_mod = @import("wide.zig");
 const memory_mod = @import("memory.zig");
 const checked = @import("checked.zig");
 const vector_mod = @import("vector.zig");
+const vector_op_mod = @import("vector_op.zig");
 const x87 = @import("../opt/legalize/x87.zig");
 
 pub const wide = wide_mod;
@@ -174,6 +175,7 @@ fn evalValue(state: *State, results: []?Result, v: *ir.Value, depth: u32) Error!
         .splat => vector_mod.splat(state.alloc, results, v),
         .insert => vector_mod.insert(state.alloc, results, v),
         .shuffle => vector_mod.shuffle(state.alloc, results, v),
+        .vector_op => vector_op_mod.evaluate(state.alloc, results, v),
         .ptradd, .ref_derive => evalPtrAdd(state, results, v),
         .alloca => evalAlloca(state, results, v),
         .load => blk: {

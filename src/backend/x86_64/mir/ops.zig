@@ -9,6 +9,7 @@ const mir_float = @import("float.zig");
 const mir_x87 = @import("x87.zig");
 const mir_isel = @import("isel.zig");
 const mir_vector = @import("vector.zig");
+const mir_vector_op = @import("vector_op.zig");
 const mir_gc = @import("gc.zig");
 const mir_atomic = @import("atomic.zig");
 const mir_bit = @import("bit.zig");
@@ -210,6 +211,7 @@ pub fn emitInst(ctx: anytype, inst: mir.Inst) !void {
             }
         },
         .splat, .extract, .insert, .shuffle => try mir_vector.emitInst(ctx, inst),
+        .vector_op => try mir_vector_op.emit(ctx, inst),
         .icmp => {
             if (inst.ty.isVector()) {
                 try mir_vector.emitCompare(ctx, inst);

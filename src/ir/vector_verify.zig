@@ -1,6 +1,7 @@
 const std = @import("std");
 const ir = @import("mod.zig");
 const types = @import("types.zig");
+const vector_op = @import("vector_op.zig");
 
 const Type = types.Type;
 const Value = ir.Value;
@@ -93,6 +94,16 @@ pub fn shuffle(v: *const Value) !void {
     for (mask) |lane| {
         if (lane >= source_lanes) return error.InvalidOperand;
     }
+}
+
+pub fn operation(v: *const Value) !void {
+    const info = switch (v.extra) {
+        .vector => |extra| extra,
+        else => return error.InvalidExtra,
+    };
+    if (v.operands.len != info.op.operandCount()) return error.InvalidOperandCount;
+    const second = if (v.operands.len == 2) v.operands[1].ty else null;
+    try vector_op.verify(info.op, info.imm, v.ty, v.operands[0].ty, second);
 }
 
 pub fn icmpVector(v: *const Value) !void {

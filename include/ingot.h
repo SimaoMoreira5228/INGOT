@@ -120,6 +120,51 @@ enum {
     IG_FLAG_VOLATILE = 1u << 10
 };
 
+/* NOTE: the operations work within 128-bit halves and behave as the x86 instructions they are named for. */
+typedef enum ig_vector_opcode {
+    IG_VECTOR_ADD_SAT_S = 0,
+    IG_VECTOR_ADD_SAT_U = 1,
+    IG_VECTOR_SUB_SAT_S = 2,
+    IG_VECTOR_SUB_SAT_U = 3,
+    IG_VECTOR_MIN_S = 4,
+    IG_VECTOR_MIN_U = 5,
+    IG_VECTOR_MAX_S = 6,
+    IG_VECTOR_MAX_U = 7,
+    IG_VECTOR_AVG_U = 8,
+    IG_VECTOR_MUL_HIGH_S = 9,
+    IG_VECTOR_MUL_HIGH_U = 10,
+    IG_VECTOR_MUL_ROUND_S = 11,
+    IG_VECTOR_SIGN = 12,
+    IG_VECTOR_SHUFFLE_BYTES = 13,
+    IG_VECTOR_PERMUTE = 14,
+    IG_VECTOR_SHL_EACH = 15,
+    IG_VECTOR_LSHR_EACH = 16,
+    IG_VECTOR_ASHR_EACH = 17,
+    IG_VECTOR_FMIN = 18,
+    IG_VECTOR_FMAX = 19,
+    IG_VECTOR_ABS = 20,
+    IG_VECTOR_SQRT = 21,
+    IG_VECTOR_ROUND = 22,
+    IG_VECTOR_PACK_S = 23,
+    IG_VECTOR_PACK_U = 24,
+    IG_VECTOR_MUL_ADD_WORDS = 25,
+    IG_VECTOR_MUL_ADD_BYTES = 26,
+    IG_VECTOR_MUL_EVEN_S = 27,
+    IG_VECTOR_MUL_EVEN_U = 28,
+    IG_VECTOR_SUM_ABS_DIFF = 29,
+    IG_VECTOR_SHL_ALL = 30,
+    IG_VECTOR_LSHR_ALL = 31,
+    IG_VECTOR_ASHR_ALL = 32,
+    IG_VECTOR_EXTEND_S = 33,
+    IG_VECTOR_EXTEND_U = 34,
+    IG_VECTOR_CONVERT = 35,
+    IG_VECTOR_CONVERT_TRUNC = 36,
+    IG_VECTOR_FCOMPARE = 37,
+    IG_VECTOR_MOVE_MASK = 38,
+    IG_VECTOR_TEST_ZERO = 39,
+    IG_VECTOR_TEST_CARRY = 40
+} ig_vector_opcode;
+
 /* NOTE: a feature the target lacks fails the compilation. The JIT also needs the host to have it. */
 enum {
     IG_FEATURE_AVX2 = 1u << 0
@@ -651,6 +696,15 @@ IG_API ig_value *ig_asm(
     size_t input_count,
     const char *const *clobbers,
     size_t clobber_count);
+/* NOTE: `c` is NULL for an operation on one vector. */
+IG_API ig_value *ig_vector_op(
+    ig_builder *b,
+    ig_vector_opcode op,
+    uint32_t imm,
+    ig_value *a,
+    ig_value *c,
+    ig_type *result_type
+);
 IG_API ig_value *ig_popcount(ig_builder *b, ig_value *a);
 /* NOTE: Both give the width for zero. */
 IG_API ig_value *ig_ctz(ig_builder *b, ig_value *a);

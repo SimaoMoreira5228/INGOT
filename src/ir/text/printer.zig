@@ -383,6 +383,21 @@ pub const Printer = struct {
                 try self.print("extract.{d} ", .{index});
                 try self.writeOperand(value.operands[0]);
             },
+            .vector_op => {
+                const info = switch (value.extra) {
+                    .vector => |extra| extra,
+                    else => return error.InvalidExtra,
+                };
+                try self.print("vector.{s}.", .{@tagName(info.op)});
+                if (info.op.immediateLimit() > 0) try self.print("{d}.", .{info.imm});
+                try self.writeType(value.ty);
+                try self.write(" ");
+                for (value.operands, 0..) |operand, i| {
+                    if (i > 0) try self.write(", ");
+                    try self.writeOperand(operand);
+                }
+                try self.writeFlags(value.flags);
+            },
             .splat => {
                 try self.write("splat.");
                 try self.writeType(value.ty);
