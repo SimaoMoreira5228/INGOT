@@ -36,6 +36,11 @@ fn loadConstantVectors(temp: std.mem.Allocator, func: *ir.Function) !void {
     var changed = false;
     for (inserts.items) |root| {
         if (inner.contains(root)) continue;
+        if (repeatedScalar(root)) |scalar| {
+            try replaceWithSplat(func, root, scalar);
+            changed = true;
+            continue;
+        }
         var bytes: [max_bytes]u8 = undefined;
         const size = constantBytes(root, &bytes) orelse continue;
         const global = try constantGlobal(temp, func.module, root.ty, bytes[0..size]) orelse continue;
@@ -43,6 +48,32 @@ fn loadConstantVectors(temp: std.mem.Allocator, func: *ir.Function) !void {
         changed = true;
     }
     if (changed) try removeUnusedInserts(temp, func);
+}
+
+// NOTE: the one value a chain writes into every lane, unless it is a constant, which a load gives.
+fn repeatedScalar(root: *const Value) ?*Value {
+    const ty = root.ty;
+    if (!ty.isVector() or ty.scalable or ty.lanes > 64) return null;
+    const scalar = root.operands[1];
+    if (scalar.op == .const_int or scalar.op == .const_float) return null;
+
+    var written: u64 = 0;
+    var value = root;
+    while (value.op == .insert and value.operands[1] == scalar) : (value = value.operands[0]) {
+        written |= @as(u64, 1) << @intCast(value.extra.insert_lane % 64);
+    }
+    const all = @as(u64, std.math.maxInt(u64)) >> @intCast(64 - ty.lanes);
+    return if (written == all) scalar else null;
+}
+
+fn replaceWithSplat(func: *ir.Function, root: *Value, scalar: *Value) !void {
+    const block = root.block.?;
+    const splat = try func.newValue(.splat, root.ty, &.{scalar}, .{}, .none);
+    splat.source_loc = root.source_loc;
+    edit.insertBefore(block, root, splat);
+    func.replaceAllUses(root, splat);
+    edit.removeInstruction(block, root);
+    edit.removeValue(func, root);
 }
 
 fn constantBytes(root: *const Value, bytes: *[max_bytes]u8) ?usize {

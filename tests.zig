@@ -77,6 +77,7 @@ test {
     _ = @import("tests/unit/jit/jit_callconv_test.zig");
     _ = @import("tests/unit/jit/jit_vector_lane_test.zig");
     _ = @import("tests/unit/jit/jit_wide_vector_test.zig");
+    _ = @import("tests/unit/jit/jit_shuffle_pattern_test.zig");
     _ = @import("tests/unit/jit/jit_vector_constant_test.zig");
     _ = @import("tests/unit/jit/jit_vector_op_test.zig");
     _ = @import("tests/unit/jit/jit_switch_test.zig");

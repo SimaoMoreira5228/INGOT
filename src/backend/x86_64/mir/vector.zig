@@ -249,6 +249,8 @@ fn emitShuffleBytes(ctx: anytype, inst: mir.Inst) !void {
     const lane_bytes: usize = inst.ty.bits / 8;
     var filled = false;
 
+    if (source_size == result_size and try emitSingleShuffle(ctx, inst, lane_bytes, size)) return;
+
     for ([_]mir.VReg{ inst.operands[0], inst.operands[1] }, 0..) |operand, source| {
         for ([_]bool{ false, true }) |crossed| {
             var picks: [32]u8 = @splat(0x80);
@@ -279,6 +281,63 @@ fn emitShuffleBytes(ctx: anytype, inst: mir.Inst) !void {
     }
 
     try ctx.storeVector(dst, 0);
+}
+
+// NOTE: a byte of the result, as its offset into the two sources laid end to end.
+fn shuffledByte(indices: []const u32, lane_bytes: usize, byte: usize) usize {
+    return indices[byte / lane_bytes] * lane_bytes + byte % lane_bytes;
+}
+
+fn emitSingleShuffle(ctx: anytype, inst: mir.Inst, lane_bytes: usize, size: usize) !bool {
+    const dst = inst.dst orelse return error.MissingSlot;
+    const indices = inst.extra.shuffle;
+
+    for ([_]usize{ 1, 2, 4, 8 }) |width| {
+        for ([_]usize{ 0, 1 }) |first| {
+            for ([_]usize{ 0, 8 }) |half| {
+                const matches = for (0..size) |byte| {
+                    const group = byte % 16 / width;
+                    const source = first ^ (group & 1);
+                    const expected = source * size + byte / 16 * 16 + half + group / 2 * width + byte % width;
+                    if (shuffledByte(indices, lane_bytes, byte) != expected) break false;
+                } else true;
+                if (!matches) continue;
+
+                try ctx.loadVector(inst.operands[0], 0);
+                try ctx.loadVector(inst.operands[1], 1);
+                const even: u8 = @intCast(first);
+                try emitUnpack(ctx, width, half != 0, size == 32, even, even ^ 1);
+                try ctx.storeVector(dst, 0);
+                return true;
+            }
+        }
+    }
+
+    if (size != 32) return false;
+    var selector: u8 = 0;
+    for (0..2) |half| {
+        const start = shuffledByte(indices, lane_bytes, half * 16);
+        if (start % 16 != 0) return false;
+        for (1..16) |byte| {
+            if (shuffledByte(indices, lane_bytes, half * 16 + byte) != start + byte) return false;
+        }
+        selector |= @as(u8, @intCast(start / 16)) << @intCast(half * 4);
+    }
+    try ctx.loadVector(inst.operands[0], 0);
+    try ctx.loadVector(inst.operands[1], 1);
+    try encode.encode_VPERM2I128_256(ctx.enc, 0, 0, 1, selector);
+    try ctx.storeVector(dst, 0);
+    return true;
+}
+
+fn emitUnpack(ctx: anytype, width: usize, high: bool, ymm: bool, first: u8, second: u8) !void {
+    const args = .{ ctx.enc, 0, first, second };
+    switch (width) {
+        1 => try if (high) sized("VPUNPCKHBW", ymm, args) else sized("VPUNPCKLBW", ymm, args),
+        2 => try if (high) sized("VPUNPCKHWD", ymm, args) else sized("VPUNPCKLWD", ymm, args),
+        4 => try if (high) sized("VPUNPCKHDQ", ymm, args) else sized("VPUNPCKLDQ", ymm, args),
+        else => try if (high) sized("VPUNPCKHQDQ", ymm, args) else sized("VPUNPCKLQDQ", ymm, args),
+    }
 }
 
 // NOTE: the table is stored whole where it can be, since a wide load stalls behind narrower stores.
@@ -343,6 +402,11 @@ fn soleDefinition(ctx: anytype, vreg: mir.VReg) ?mir.Inst {
         }
     }
     return found;
+}
+
+pub fn constantOf(ctx: anytype, vreg: mir.VReg) ?u64 {
+    const scalar = soleDefinition(ctx, vreg) orelse return null;
+    return if (scalar.op == .const_int) scalar.imm else null;
 }
 
 fn constSplatAmount(ctx: anytype, vreg: mir.VReg) ?u8 {

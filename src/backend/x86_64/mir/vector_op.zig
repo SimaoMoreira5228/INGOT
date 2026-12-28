@@ -3,6 +3,7 @@ const mir = @import("../../../mir/mod.zig");
 const ir = @import("../../../ir/mod.zig");
 const types = @import("../../../ir/types.zig");
 const encode = @import("x86_64_gen");
+const vector = @import("vector.zig");
 
 const Type = types.Type;
 
@@ -123,6 +124,21 @@ fn emitBinary(ctx: anytype, op: ir.VectorOp, imm: u8, bits: u16, ymm: bool) !voi
     }
 }
 
+fn emitShiftImmediate(ctx: anytype, op: ir.VectorOp, bits: u16, ymm: bool, amount: u8) !void {
+    const wide = bits == 64;
+    switch (op) {
+        .shl_all => try if (wide) shift(ctx, "PSLLQimm", ymm, amount) else shift(ctx, "PSLLDimm", ymm, amount),
+        .lshr_all => try if (wide) shift(ctx, "PSRLQimm", ymm, amount) else shift(ctx, "PSRLDimm", ymm, amount),
+        .ashr_all => try shift(ctx, "PSRADimm", ymm, amount),
+        else => unreachable,
+    }
+}
+
+fn shift(ctx: anytype, comptime name: []const u8, ymm: bool, amount: u8) !void {
+    if (ymm) return @call(.auto, @field(encode, "encode_" ++ name ++ "_256"), .{ ctx.enc, 0, amount });
+    return @call(.auto, @field(encode, "encode_" ++ name), .{ ctx.enc, 0, amount });
+}
+
 fn emitExtend(ctx: anytype, signed: bool, from: u16, to: u16, ymm: bool) !void {
     const Form = enum { bw, bd, bq, wd, wq, dq };
     const form: Form = switch (from) {
@@ -225,6 +241,14 @@ pub fn emit(ctx: anytype, inst: mir.Inst) !void {
             }
         },
         .shl_all, .lshr_all, .ashr_all => {
+            if (from.bits >= 32 and !(info.op == .ashr_all and from.bits == 64)) {
+                if (vector.constantOf(ctx, inst.operands[1])) |amount| {
+                    // NOTE: a count past the lane gives the same result from 64 up to any 64-bit number.
+                    try ctx.loadVector(source, 0);
+                    try emitShiftImmediate(ctx, info.op, from.bits, ymm, @intCast(@min(amount, 255)));
+                    return ctx.storeVector(dst, 0);
+                }
+            }
             try ctx.loadRaw(inst.operands[1], .rax);
             try encode.encode_MOVQGprXmm64(ctx.enc, 1, .rax);
             try ctx.loadVector(source, 0);

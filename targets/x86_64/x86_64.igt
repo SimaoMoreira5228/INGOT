@@ -1701,6 +1701,51 @@ target x86_64 {
     sched: fp, lat 3
     asm: "vinserti128 {imm}, {src2}, {src1}, {dst}"
   }
+  inst VPUNPCKLBW(dst: xmm, src1: xmm, src2: xmm) {
+    encode: prefix 66 REX 0F 60 /r(dst, src2) vex(src1) ymm avx
+    sched: alu, lat 1
+    asm: "vpunpcklbw {src2}, {src1}, {dst}"
+  }
+  inst VPUNPCKLWD(dst: xmm, src1: xmm, src2: xmm) {
+    encode: prefix 66 REX 0F 61 /r(dst, src2) vex(src1) ymm avx
+    sched: alu, lat 1
+    asm: "vpunpcklwd {src2}, {src1}, {dst}"
+  }
+  inst VPUNPCKLDQ(dst: xmm, src1: xmm, src2: xmm) {
+    encode: prefix 66 REX 0F 62 /r(dst, src2) vex(src1) ymm avx
+    sched: alu, lat 1
+    asm: "vpunpckldq {src2}, {src1}, {dst}"
+  }
+  inst VPUNPCKLQDQ(dst: xmm, src1: xmm, src2: xmm) {
+    encode: prefix 66 REX 0F 6C /r(dst, src2) vex(src1) ymm avx
+    sched: alu, lat 1
+    asm: "vpunpcklqdq {src2}, {src1}, {dst}"
+  }
+  inst VPUNPCKHBW(dst: xmm, src1: xmm, src2: xmm) {
+    encode: prefix 66 REX 0F 68 /r(dst, src2) vex(src1) ymm avx
+    sched: alu, lat 1
+    asm: "vpunpckhbw {src2}, {src1}, {dst}"
+  }
+  inst VPUNPCKHWD(dst: xmm, src1: xmm, src2: xmm) {
+    encode: prefix 66 REX 0F 69 /r(dst, src2) vex(src1) ymm avx
+    sched: alu, lat 1
+    asm: "vpunpckhwd {src2}, {src1}, {dst}"
+  }
+  inst VPUNPCKHDQ(dst: xmm, src1: xmm, src2: xmm) {
+    encode: prefix 66 REX 0F 6A /r(dst, src2) vex(src1) ymm avx
+    sched: alu, lat 1
+    asm: "vpunpckhdq {src2}, {src1}, {dst}"
+  }
+  inst VPUNPCKHQDQ(dst: xmm, src1: xmm, src2: xmm) {
+    encode: prefix 66 REX 0F 6D /r(dst, src2) vex(src1) ymm avx
+    sched: alu, lat 1
+    asm: "vpunpckhqdq {src2}, {src1}, {dst}"
+  }
+  inst VPERM2I128(dst: xmm, src1: xmm, src2: xmm, imm: u8) {
+    encode: prefix 66 REX 0F 3A 46 /r(dst, src2) imm8(imm) vex(src1) l1 avx
+    sched: alu, lat 3
+    asm: "vperm2i128 {imm}, {src2}, {src1}, {dst}"
+  }
   inst VZEROUPPER() {
     encode: 0F 77 vex avx
     sched: fp, lat 3
