@@ -3,6 +3,7 @@ pub const inline_asm = @import("mir/inline_asm.zig");
 const constant_time = @import("../../analysis/constant_time.zig");
 const abi_args = @import("../../opt/legalize/abi_args.zig");
 const branch_split = @import("../../opt/passes/branch_split.zig");
+const vector_constants = @import("../../opt/passes/vector_constants.zig");
 const windows_convention = @import("../../opt/legalize/windows_convention.zig");
 const x87 = @import("../../opt/legalize/x87.zig");
 const ir = @import("../../ir/mod.zig");
@@ -103,6 +104,7 @@ pub fn compileModuleWithFunctionOptions(
         });
     }
     try x87.lowerCasts(gpa, module);
+    if (options.opt_level > 0) try vector_constants.run(gpa, module);
     try vector_op_expand.run(gpa, module, if (options.features.avx2) vector_op.nativeAvx2 else vector_op.nativeSse2);
     try vector_split.run(gpa, module, width);
     _ = try vector_scalarize.run(gpa, module, .{ .max_bits = width.bits });
