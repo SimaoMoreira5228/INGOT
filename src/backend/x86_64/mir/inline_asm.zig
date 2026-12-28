@@ -36,7 +36,8 @@ pub const Rejection = struct {
 
 const Assignment = struct {
     registers: [max_operands]encode.Reg = undefined,
-    wide: [max_operands]bool = @splat(false),
+    bits: [max_operands]u8 = @splat(32),
+    memory: [max_operands]bool = @splat(false),
     outputs: usize = 0,
     count: usize = 0,
     written: u16 = 0,
@@ -68,8 +69,13 @@ fn constrainedRegister(constraint: []const u8) Error!?encode.Reg {
             else => {},
         }
     }
-    if (std.mem.indexOfAny(u8, letters, "rqgQR") == null) return error.Unsupported;
+    if (std.mem.indexOfAny(u8, letters, "rqgQRm") == null) return error.Unsupported;
     return null;
+}
+
+// NOTE: a constraint that also allows a register is given one, and holds the value itself.
+fn isMemory(constraint: []const u8) bool {
+    return std.mem.findScalar(u8, constraint, 'm') != null and std.mem.findAny(u8, constraint, "rqgQRabcdSD") == null;
 }
 
 fn assign(info: *const ir.AsmInfo, rejection: *Rejection) Error!Assignment {
@@ -88,6 +94,13 @@ fn assign(info: *const ir.AsmInfo, rejection: *Rejection) Error!Assignment {
     }
 
     var fixed: [max_operands]?encode.Reg = @splat(null);
+    for (info.outputs) |constraint| {
+        rejection.* = .{ .what = "constraint", .text = constraint };
+        if (isMemory(constraint)) return error.Unsupported;
+    }
+    for (info.inputs, result.memory[info.outputs.len..result.count]) |constraint, *memory| {
+        memory.* = isMemory(constraint);
+    }
     for (info.outputs, 0..) |constraint, index| {
         rejection.* = .{ .what = "constraint", .text = constraint };
         fixed[index] = try constrainedRegister(constraint);
@@ -123,10 +136,10 @@ fn assign(info: *const ir.AsmInfo, rejection: *Rejection) Error!Assignment {
     return result;
 }
 
-pub fn rejected(gpa: std.mem.Allocator, info: *const ir.AsmInfo, wide: []const bool) !?Rejection {
+pub fn rejected(gpa: std.mem.Allocator, info: *const ir.AsmInfo, bits: []const u8) !?Rejection {
     var rejection = Rejection{};
     var assignment = assign(info, &rejection) catch return rejection;
-    @memcpy(assignment.wide[0..wide.len], wide);
+    @memcpy(assignment.bits[0..bits.len], bits);
 
     var enc = encode.Encoder.init(gpa);
     defer enc.deinit();
@@ -165,13 +178,13 @@ pub fn emit(ctx: anytype, inst: mir.Inst) !void {
     var rejection = Rejection{};
     var assignment = try assign(info, &rejection);
     for (inst.operands, assignment.outputs..) |input, index| {
-        assignment.wide[index] = isWide(ctx.func.vregs[input].ty);
+        assignment.bits[index] = operandBits(ctx.func.vregs[input].ty);
     }
     if (inst.dst) |dst| {
-        assignment.wide[0] = isWide(ctx.func.vregs[dst].ty);
+        assignment.bits[0] = operandBits(ctx.func.vregs[dst].ty);
     }
     for (1..@max(assignment.outputs, 1)) |index| {
-        assignment.wide[index] = assignment.wide[0];
+        assignment.bits[index] = assignment.bits[0];
     }
     for (inst.operands, 0..) |operand, index| {
         try ctx.loadRaw(operand, assignment.registers[assignment.outputs + index]);
@@ -191,8 +204,10 @@ pub fn emitResult(ctx: anytype, inst: mir.Inst) !void {
     try storeOutput(ctx, dst, inst.ty, assignment.registers[inst.imm]);
 }
 
-fn isWide(ty: mir.MirType) bool {
-    return ty.isPointer() or ty.bits == 64;
+// NOTE: the width of the register that `%N` names for a value of this type.
+pub fn operandBits(ty: anytype) u8 {
+    if (ty.isPointer() or ty.bits > 32) return 64;
+    return if (ty.bits > 16) 32 else if (ty.bits > 8) 16 else 8;
 }
 
 fn storeOutput(ctx: anytype, dst: mir.VReg, ty: mir.MirType, register: encode.Reg) !void {
@@ -222,147 +237,192 @@ fn assemble(
     rejection: *Rejection,
 ) !void {
     var statements = Statements{ .lines = std.mem.tokenizeScalar(u8, info.template, '\n') };
+    var lock = false;
     while (statements.next()) |line| {
-        var words = std.mem.tokenizeAny(u8, line, " \t\r,");
-        const mnemonic = words.next() orelse continue;
-        rejection.* = .{ .what = "instruction", .text = std.mem.trim(u8, line, " \t\r") };
+        var rest = std.mem.trim(u8, line, " \t\r");
+        rejection.* = .{ .what = "instruction", .text = rest };
+        var mnemonic = word(&rest) orelse continue;
+
+        if (std.mem.eql(u8, mnemonic, "lock") or std.mem.eql(u8, mnemonic, "rep")) {
+            if (mnemonic[0] == 'l') lock = true else try enc.code.append(enc.gpa, 0xf3);
+            mnemonic = word(&rest) orelse continue;
+        }
 
         if (std.mem.eql(u8, mnemonic, ".p2align")) {
-            const power = std.fmt.parseInt(u4, words.next() orelse return error.Unsupported, 10) catch
-                return error.Unsupported;
+            const power = std.fmt.parseInt(u4, rest, 10) catch return error.Unsupported;
             try loop_align.padTo(enc, @as(usize, 1) << power);
             continue;
         }
 
         if (std.mem.eql(u8, mnemonic, ".byte")) {
+            var bytes = std.mem.tokenizeAny(u8, rest, " \t,");
             var count: usize = 0;
-            while (words.next()) |word| : (count += 1) {
-                const byte = std.fmt.parseInt(u8, word, 0) catch return error.Unsupported;
+            while (bytes.next()) |text| : (count += 1) {
+                const byte = std.fmt.parseInt(u8, text, 0) catch return error.Unsupported;
                 try enc.code.append(enc.gpa, byte);
             }
             if (count == 0) return error.Unsupported;
             continue;
         }
 
-        const first = words.next();
-        const second = words.next();
-        if (words.next() != null) return error.Unsupported;
-
-        if (first == null) {
-            try enc.code.appendSlice(enc.gpa, bareInstruction(mnemonic) orelse return error.Unsupported);
-            continue;
-        }
-
-        if (second) |name| {
-            try emitTwoOperand(enc, mnemonic, first.?, name, assignment);
-            continue;
-        }
-
-        const push = std.mem.eql(u8, mnemonic, "pushq") or std.mem.eql(u8, mnemonic, "push");
-        const pop = std.mem.eql(u8, mnemonic, "popq") or std.mem.eql(u8, mnemonic, "pop");
-        if (!push and !pop) return error.Unsupported;
-        const number: u8 = @backingInt((try templateOperand(first.?, assignment)).register);
-        if (number >= 8) try enc.code.append(enc.gpa, 0x41);
-        try enc.code.append(enc.gpa, @as(u8, if (push) 0x50 else 0x58) + (number & 7));
+        var args: [max_arguments]Argument = undefined;
+        const count = try arguments(rest, assignment, &args);
+        try encodeStatement(enc, mnemonic, args[0..count], lock);
+        lock = false;
     }
+    if (lock) return error.Unsupported;
 }
 
-fn bareInstruction(mnemonic: []const u8) ?[]const u8 {
-    const table = [_]struct { []const u8, []const u8 }{
-        .{ "nop", &.{0x90} },
-        .{ "pause", &.{ 0xf3, 0x90 } },
-        .{ "rep", &.{0xf3} },
-        .{ "cpuid", &.{ 0x0f, 0xa2 } },
-        .{ "xgetbv", &.{ 0x0f, 0x01, 0xd0 } },
-        .{ "rdtsc", &.{ 0x0f, 0x31 } },
-        .{ "ud2", &.{ 0x0f, 0x0b } },
-        .{ "int3", &.{0xcc} },
-        .{ "mfence", &.{ 0x0f, 0xae, 0xf0 } },
-        .{ "lfence", &.{ 0x0f, 0xae, 0xe8 } },
-        .{ "sfence", &.{ 0x0f, 0xae, 0xf8 } },
-    };
-    for (table) |entry| {
-        if (std.mem.eql(u8, mnemonic, entry[0])) return entry[1];
-    }
-    return null;
+fn word(rest: *[]const u8) ?[]const u8 {
+    if (rest.len == 0) return null;
+    const end = std.mem.findAny(u8, rest.*, " \t") orelse rest.len;
+    const found = rest.*[0..end];
+    rest.* = std.mem.trimStart(u8, rest.*[end..], " \t");
+    return found;
 }
 
-const Operand = struct {
-    register: encode.Reg,
-    wide: bool,
+const max_arguments = 4;
+
+const Argument = struct {
+    value: encode.AsmArg,
+    bits: u8 = 0,
 };
 
-fn templateOperand(text: []const u8, assignment: *const Assignment) Error!Operand {
-    if (std.mem.startsWith(u8, text, "%%")) {
-        const register = namedRegister(text[2..]) orelse return error.Unsupported;
-        const names = register_names[@backingInt(register)];
-        if (std.mem.eql(u8, text[2..], names[0])) return .{ .register = register, .wide = true };
-        if (std.mem.eql(u8, text[2..], names[1])) return .{ .register = register, .wide = false };
-        return error.Unsupported;
+// NOTE: the commas inside `disp(base,index,scale)` do not part operands.
+fn arguments(text: []const u8, assignment: *const Assignment, out: *[max_arguments]Argument) Error!usize {
+    var count: usize = 0;
+    var start: usize = 0;
+    var depth: usize = 0;
+    for (0..text.len + 1) |index| {
+        const byte: u8 = if (index == text.len) ',' else text[index];
+        if (byte == '(') depth += 1;
+        if (byte == ')') depth -|= 1;
+        if (byte != ',' or depth != 0 or text.len == 0) continue;
+        if (count == out.len) return error.Unsupported;
+        out[count] = try argument(std.mem.trim(u8, text[start..index], " \t"), assignment);
+        count += 1;
+        start = index + 1;
     }
-    if (!std.mem.startsWith(u8, text, "%") or text.len < 2) return error.Unsupported;
-
-    var digits = text[1..];
-    var modifier: ?bool = null;
-    if (digits[0] == 'k' or digits[0] == 'q') {
-        modifier = digits[0] == 'q';
-        digits = digits[1..];
-    }
-    const index = std.fmt.parseInt(usize, digits, 10) catch return error.Unsupported;
-    if (index >= assignment.count) return error.Unsupported;
-    return .{ .register = assignment.registers[index], .wide = modifier orelse assignment.wide[index] };
+    return count;
 }
 
-fn emitTwoOperand(
-    enc: *encode.Encoder,
-    mnemonic: []const u8,
-    first: []const u8,
-    second: []const u8,
-    assignment: *const Assignment,
-) !void {
-    const source = try templateOperand(first, assignment);
-    const destination = try templateOperand(second, assignment);
-    const forms = [_]struct { []const u8, u8 }{
-        .{ "mov", 0x89 }, .{ "add", 0x01 }, .{ "sub", 0x29 }, .{ "and", 0x21 },
-        .{ "or", 0x09 },  .{ "xor", 0x31 }, .{ "cmp", 0x39 }, .{ "test", 0x85 },
+fn argument(text: []const u8, assignment: *const Assignment) Error!Argument {
+    if (text.len < 2) return error.Unsupported;
+    if (text[0] == '$') return .{ .value = .{ .imm = try integer(text[1..]) } };
+    if (text[text.len - 1] == ')') return .{ .value = .{ .mem = try address(text, assignment) } };
+    if (std.mem.startsWith(u8, text, "%%")) return hardRegister(text[2..]);
+    if (text[0] != '%') return error.Unsupported;
+
+    var digits = text[1..];
+    var bits: ?u8 = switch (digits[0]) {
+        'b' => 8,
+        'w' => 16,
+        'k' => 32,
+        'q' => 64,
+        else => null,
     };
-    const moves = [_]struct { []const u8, u8 }{
-        .{ "cmovb", 0x42 },  .{ "cmovae", 0x43 }, .{ "cmove", 0x44 }, .{ "cmovne", 0x45 },
-        .{ "cmovbe", 0x46 }, .{ "cmova", 0x47 },  .{ "cmovl", 0x4c }, .{ "cmovge", 0x4d },
-        .{ "cmovle", 0x4e }, .{ "cmovg", 0x4f },
-    };
-    for (moves) |entry| {
-        if (!std.mem.eql(u8, mnemonic, entry[0])) continue;
-        // NOTE: a conditional move puts its destination in the ModR/M `reg` field, unlike the others.
-        if (source.wide != destination.wide) return error.Unsupported;
-        try registerPair(enc, &.{ 0x0f, entry[1] }, destination.register, source.register, destination.wide);
-        return;
-    }
-    for (forms) |entry| {
-        if (!std.mem.startsWith(u8, mnemonic, entry[0])) continue;
-        const suffix = mnemonic[entry[0].len..];
-        const wide = if (suffix.len == 0)
-            destination.wide
-        else if (std.mem.eql(u8, suffix, "q"))
-            true
-        else if (std.mem.eql(u8, suffix, "l"))
-            false
-        else
-            continue;
-        if (suffix.len == 0 and source.wide != destination.wide) return error.Unsupported;
-        try registerPair(enc, &.{entry[1]}, source.register, destination.register, wide);
-        return;
+    if (bits != null) digits = digits[1..];
+    const index = std.fmt.parseInt(usize, digits, 10) catch return error.Unsupported;
+    if (index >= assignment.count) return error.Unsupported;
+    const register = assignment.registers[index];
+    if (assignment.memory[index]) return .{ .value = .{ .mem = .{ .base = register } } };
+    bits = bits orelse assignment.bits[index];
+    return .{ .value = .{ .reg = register }, .bits = bits.? };
+}
+
+fn hardRegister(name: []const u8) Error!Argument {
+    for (register_names, 0..) |names, id| {
+        for (names, [_]u8{ 64, 32, 16, 8 }) |candidate, bits| {
+            if (!std.mem.eql(u8, name, candidate)) continue;
+            return .{ .value = .{ .reg = @fromBackingInt(@intCast(id)) }, .bits = bits };
+        }
     }
     return error.Unsupported;
 }
 
-fn registerPair(enc: *encode.Encoder, opcode: []const u8, reg: encode.Reg, rm: encode.Reg, wide: bool) !void {
-    const high: u8 = @backingInt(reg);
-    const low: u8 = @backingInt(rm);
-    var prefix: u8 = if (wide) 0x48 else 0x40;
-    if (high >= 8) prefix |= 0x04;
-    if (low >= 8) prefix |= 0x01;
-    if (prefix != 0x40) try enc.code.append(enc.gpa, prefix);
-    try enc.code.appendSlice(enc.gpa, opcode);
-    try enc.code.append(enc.gpa, 0xc0 | ((high & 7) << 3) | (low & 7));
+fn integer(text: []const u8) Error!i64 {
+    if (std.fmt.parseInt(i64, text, 0)) |value| return value else |_| {}
+    const value = std.fmt.parseInt(u64, text, 0) catch return error.Unsupported;
+    return @bitCast(value);
+}
+
+fn address(text: []const u8, assignment: *const Assignment) Error!encode.AddrMode {
+    const open = std.mem.findScalar(u8, text, '(') orelse return error.Unsupported;
+    var parts = std.mem.splitScalar(u8, text[open + 1 .. text.len - 1], ',');
+    var result = encode.AddrMode{ .base = try addressRegister(parts.first(), assignment) };
+    if (open != 0) {
+        result.disp = std.math.cast(i32, try integer(text[0..open])) orelse return error.Unsupported;
+    }
+    if (parts.next()) |index| {
+        result.index = try addressRegister(index, assignment);
+        if (result.index == .rsp) return error.Unsupported;
+    }
+    if (parts.next()) |scale| {
+        result.scale = std.fmt.parseInt(u8, std.mem.trim(u8, scale, " "), 10) catch return error.Unsupported;
+        if (result.scale != 1 and result.scale != 2 and result.scale != 4 and result.scale != 8) {
+            return error.Unsupported;
+        }
+    }
+    if (parts.next() != null) return error.Unsupported;
+    return result;
+}
+
+fn addressRegister(text: []const u8, assignment: *const Assignment) Error!encode.Reg {
+    const found = try argument(std.mem.trim(u8, text, " "), assignment);
+    if (found.bits != 64 or found.value != .reg) return error.Unsupported;
+    return found.value.reg;
+}
+
+fn encodeStatement(enc: *encode.Encoder, mnemonic: []const u8, args: []const Argument, lock: bool) !void {
+    var values: [max_arguments]encode.AsmArg = undefined;
+    var widest: u8 = 0;
+    for (args, values[0..args.len]) |arg, *value| {
+        value.* = arg.value;
+        widest = @max(widest, arg.bits);
+    }
+    const suffix: ?u8 = switch (widest) {
+        8 => 'b',
+        16 => 'w',
+        32 => 'l',
+        64 => 'q',
+        else => null,
+    };
+
+    // NOTE: a mnemonic without a size takes it from its registers.
+    for ([_]?u8{ null, suffix }, 0..) |added, attempt| {
+        if (attempt == 1 and added == null) break;
+        for ([_]bool{ lock, false }) |locked| {
+            for (&encode.asm_forms) |*form| {
+                if (form.lock != locked or !spelled(form.mnemonic, mnemonic, added)) continue;
+                if (!fits(form.shapes, args)) continue;
+                const start = enc.code.items.len;
+                if (lock and !locked) try enc.code.append(enc.gpa, 0xf0);
+                if (form.encode(enc, values[0..args.len])) |_| return else |err| switch (err) {
+                    error.InvalidImmediate => enc.code.shrinkRetainingCapacity(start),
+                    else => return err,
+                }
+            }
+            if (!lock) break;
+        }
+    }
+    return error.Unsupported;
+}
+
+fn spelled(form: []const u8, mnemonic: []const u8, suffix: ?u8) bool {
+    const added = suffix orelse return std.mem.eql(u8, form, mnemonic);
+    return form.len == mnemonic.len + 1 and form[mnemonic.len] == added and std.mem.startsWith(u8, form, mnemonic);
+}
+
+fn fits(shapes: []const encode.AsmShape, args: []const Argument) bool {
+    if (shapes.len != args.len) return false;
+    for (shapes, args) |shape, arg| {
+        const found = switch (shape) {
+            .reg => |bits| arg.value == .reg and arg.bits == bits,
+            .mem => arg.value == .mem,
+            .imm => arg.value == .imm,
+            .cl => arg.value == .reg and arg.value.reg == .rcx and arg.bits == 8,
+        };
+        if (!found) return false;
+    }
+    return true;
 }

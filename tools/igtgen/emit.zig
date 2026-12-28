@@ -6,6 +6,7 @@ const emit_x86 = @import("emit_x86.zig");
 const emit_aarch64 = @import("emit_aarch64.zig");
 const emit_riscv64 = @import("emit_riscv64.zig");
 const emit_x86_asm = @import("emit_x86_asm.zig");
+const emit_x86_assembler = @import("emit_x86_assembler.zig");
 const emit_aarch64_asm = @import("emit_aarch64_asm.zig");
 const emit_riscv64_asm = @import("emit_riscv64_asm.zig");
 
@@ -36,6 +37,7 @@ pub fn generate(alloc: std.mem.Allocator, program: *const analyze.Program) EmitE
             try emit_x86.emitGenericEncoder(&out, program);
             try emit_x86.emitDecoder(&out, program);
             try emit_x86_asm.emit(&out, program);
+            try emit_x86_assembler.emit(&out, program);
         },
         .aarch64 => {
             try emit_aarch64.emitEncoders(&out, program);

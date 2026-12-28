@@ -69,6 +69,14 @@ const source =
     \\  %s = add.i64 %a, %b
     \\  ret %s
     \\}
+    \\func @memory(%p: ptr, %v: i64) -> i64 {
+    \\entry:
+    \\  %old = asm "movq (%1), %0; addq %2, (%1); lock; addq $1, (%1); incq (%1)" out("=&r" i64) in("r" %p, "r" %v)
+    \\  %k = const.i64 3
+    \\  %r = asm "lock; xaddq %0, %1; bswapq %0; bswap %0; shl %%cl, %0; lea -2(%0,%0,2), %0; sete %b0" out("=r" i64) in("m" %p, "c" %k, "0" %v)
+    \\  %s = add.i64 %old, %r
+    \\  ret %s
+    \\}
     \\}
 ;
 
@@ -133,6 +141,13 @@ test "inline assembly gets its registers and leaves live values alone" {
 
         const hidden: *const fn (i64) callconv(.c) i64 = @ptrCast(@alignCast(jit.lookup("hidden").?));
         try std.testing.expectEqual(@as(i64, 8), hidden(3));
+
+        var cell: i64 = 40;
+        const memory: *const fn (*i64, i64) callconv(.c) i64 = @ptrCast(@alignCast(jit.lookup("memory").?));
+        const result = memory(&cell, 5);
+        try std.testing.expectEqual(@as(i64, 52), cell);
+        // NOTE: `xaddq` leaves 47, which is shifted by 3 and tripled less 2, then `sete` clears the low byte.
+        try std.testing.expectEqual(@as(i64, 40 + ((47 << 3) * 3 - 2 & ~@as(i64, 0xff))), result);
     }
 }
 
@@ -152,6 +167,20 @@ test "a statement the backend cannot assemble is named before compiling" {
     defer ctx.deinit();
     const module = try text.parseModule(alloc, &ctx, source);
     try std.testing.expectEqual(null, try check(alloc, module, .x86_64));
+
+    var refused_ctx = try ir.Context.init(alloc);
+    defer refused_ctx.deinit();
+    const unlocked = try text.parseModule(alloc, &refused_ctx,
+        \\module @m {
+        \\func @f(%p: ptr, %v: i32) -> i32 {
+        \\entry:
+        \\  %r = asm "xaddl %0, %1" out("=r" i32) in("m" %p, "0" %v)
+        \\  ret %r
+        \\}
+        \\}
+    );
+    const unknown = (try check(alloc, unlocked, .x86_64)).?;
+    try std.testing.expect(std.mem.indexOf(u8, unknown.message(), "xaddl %0, %1") != null);
 
     const problem = (try check(alloc, module, .aarch64)).?;
     try std.testing.expectEqualStrings("add", problem.function);

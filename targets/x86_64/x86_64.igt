@@ -797,6 +797,289 @@ target x86_64 {
     pattern: (sdiv.i32 dividend divisor) unverified
     asm: "idivl {divisor}"
   }
+  inst NOT32r(reg: gpr32 = src1) {
+    encode: REX F7 /2(reg)
+    sched: alu, lat 1
+    asm: "notl {reg}"
+  }
+  inst INC32r(reg: gpr32 = src1) {
+    encode: REX FF /0(reg)
+    flags: writes [OF SF ZF PF AF]
+    sched: alu, lat 1
+    asm: "incl {reg}"
+  }
+  inst DEC32r(reg: gpr32 = src1) {
+    encode: REX FF /1(reg)
+    flags: writes [OF SF ZF PF AF]
+    sched: alu, lat 1
+    asm: "decl {reg}"
+  }
+  inst INC32m(m: base_index_scale_disp) {
+    encode: REX FF /0(m)
+    flags: writes [OF SF ZF PF AF]
+    sched: mem, lat 5
+    asm: "incl {m}"
+  }
+  inst DEC32m(m: base_index_scale_disp) {
+    encode: REX FF /1(m)
+    flags: writes [OF SF ZF PF AF]
+    sched: mem, lat 5
+    asm: "decl {m}"
+  }
+  inst ADD32mr(src: gpr32, m: base_index_scale_disp) {
+    encode: REX 01 /r(src, m)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: mem, lat 6
+    asm: "addl {src}, {m}"
+  }
+  inst ADD32mi8(m: base_index_scale_disp, imm: i32) {
+    encode: REX 83 /0(m) imm8(imm)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: mem, lat 6
+    asm: "addl {imm}, {m}"
+  }
+  inst ADD32mi(m: base_index_scale_disp, imm: i32) {
+    encode: REX 81 /0(m) imm32(imm)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: mem, lat 6
+    asm: "addl {imm}, {m}"
+  }
+  inst OR32mr(src: gpr32, m: base_index_scale_disp) {
+    encode: REX 09 /r(src, m)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: mem, lat 6
+    asm: "orl {src}, {m}"
+  }
+  inst OR32mi8(m: base_index_scale_disp, imm: i32) {
+    encode: REX 83 /1(m) imm8(imm)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: mem, lat 6
+    asm: "orl {imm}, {m}"
+  }
+  inst OR32mi(m: base_index_scale_disp, imm: i32) {
+    encode: REX 81 /1(m) imm32(imm)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: mem, lat 6
+    asm: "orl {imm}, {m}"
+  }
+  inst AND32mr(src: gpr32, m: base_index_scale_disp) {
+    encode: REX 21 /r(src, m)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: mem, lat 6
+    asm: "andl {src}, {m}"
+  }
+  inst AND32mi8(m: base_index_scale_disp, imm: i32) {
+    encode: REX 83 /4(m) imm8(imm)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: mem, lat 6
+    asm: "andl {imm}, {m}"
+  }
+  inst AND32mi(m: base_index_scale_disp, imm: i32) {
+    encode: REX 81 /4(m) imm32(imm)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: mem, lat 6
+    asm: "andl {imm}, {m}"
+  }
+  inst SUB32mr(src: gpr32, m: base_index_scale_disp) {
+    encode: REX 29 /r(src, m)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: mem, lat 6
+    asm: "subl {src}, {m}"
+  }
+  inst SUB32mi8(m: base_index_scale_disp, imm: i32) {
+    encode: REX 83 /5(m) imm8(imm)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: mem, lat 6
+    asm: "subl {imm}, {m}"
+  }
+  inst SUB32mi(m: base_index_scale_disp, imm: i32) {
+    encode: REX 81 /5(m) imm32(imm)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: mem, lat 6
+    asm: "subl {imm}, {m}"
+  }
+  inst XOR32mr(src: gpr32, m: base_index_scale_disp) {
+    encode: REX 31 /r(src, m)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: mem, lat 6
+    asm: "xorl {src}, {m}"
+  }
+  inst XOR32mi8(m: base_index_scale_disp, imm: i32) {
+    encode: REX 83 /6(m) imm8(imm)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: mem, lat 6
+    asm: "xorl {imm}, {m}"
+  }
+  inst XOR32mi(m: base_index_scale_disp, imm: i32) {
+    encode: REX 81 /6(m) imm32(imm)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: mem, lat 6
+    asm: "xorl {imm}, {m}"
+  }
+  inst MOV32mi(m: base_index_scale_disp, imm: i32) {
+    encode: REX C7 /0(m) imm32(imm)
+    sched: mem, lat 1
+    asm: "movl {imm}, {m}"
+  }
+  inst NOT64r(reg: gpr64 = src1) {
+    encode: REX.W F7 /2(reg)
+    sched: alu, lat 1
+    asm: "notq {reg}"
+  }
+  inst INC64r(reg: gpr64 = src1) {
+    encode: REX.W FF /0(reg)
+    flags: writes [OF SF ZF PF AF]
+    sched: alu, lat 1
+    asm: "incq {reg}"
+  }
+  inst DEC64r(reg: gpr64 = src1) {
+    encode: REX.W FF /1(reg)
+    flags: writes [OF SF ZF PF AF]
+    sched: alu, lat 1
+    asm: "decq {reg}"
+  }
+  inst INC64m(m: base_index_scale_disp) {
+    encode: REX.W FF /0(m)
+    flags: writes [OF SF ZF PF AF]
+    sched: mem, lat 5
+    asm: "incq {m}"
+  }
+  inst DEC64m(m: base_index_scale_disp) {
+    encode: REX.W FF /1(m)
+    flags: writes [OF SF ZF PF AF]
+    sched: mem, lat 5
+    asm: "decq {m}"
+  }
+  inst ADD64mr(src: gpr64, m: base_index_scale_disp) {
+    encode: REX.W 01 /r(src, m)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: mem, lat 6
+    asm: "addq {src}, {m}"
+  }
+  inst ADD64mi8(m: base_index_scale_disp, imm: i32) {
+    encode: REX.W 83 /0(m) imm8(imm)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: mem, lat 6
+    asm: "addq {imm}, {m}"
+  }
+  inst ADD64mi(m: base_index_scale_disp, imm: i32) {
+    encode: REX.W 81 /0(m) imm32(imm)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: mem, lat 6
+    asm: "addq {imm}, {m}"
+  }
+  inst OR64mr(src: gpr64, m: base_index_scale_disp) {
+    encode: REX.W 09 /r(src, m)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: mem, lat 6
+    asm: "orq {src}, {m}"
+  }
+  inst OR64mi8(m: base_index_scale_disp, imm: i32) {
+    encode: REX.W 83 /1(m) imm8(imm)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: mem, lat 6
+    asm: "orq {imm}, {m}"
+  }
+  inst OR64mi(m: base_index_scale_disp, imm: i32) {
+    encode: REX.W 81 /1(m) imm32(imm)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: mem, lat 6
+    asm: "orq {imm}, {m}"
+  }
+  inst AND64mr(src: gpr64, m: base_index_scale_disp) {
+    encode: REX.W 21 /r(src, m)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: mem, lat 6
+    asm: "andq {src}, {m}"
+  }
+  inst AND64mi8(m: base_index_scale_disp, imm: i32) {
+    encode: REX.W 83 /4(m) imm8(imm)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: mem, lat 6
+    asm: "andq {imm}, {m}"
+  }
+  inst AND64mi(m: base_index_scale_disp, imm: i32) {
+    encode: REX.W 81 /4(m) imm32(imm)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: mem, lat 6
+    asm: "andq {imm}, {m}"
+  }
+  inst SUB64mr(src: gpr64, m: base_index_scale_disp) {
+    encode: REX.W 29 /r(src, m)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: mem, lat 6
+    asm: "subq {src}, {m}"
+  }
+  inst SUB64mi8(m: base_index_scale_disp, imm: i32) {
+    encode: REX.W 83 /5(m) imm8(imm)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: mem, lat 6
+    asm: "subq {imm}, {m}"
+  }
+  inst SUB64mi(m: base_index_scale_disp, imm: i32) {
+    encode: REX.W 81 /5(m) imm32(imm)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: mem, lat 6
+    asm: "subq {imm}, {m}"
+  }
+  inst XOR64mr(src: gpr64, m: base_index_scale_disp) {
+    encode: REX.W 31 /r(src, m)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: mem, lat 6
+    asm: "xorq {src}, {m}"
+  }
+  inst XOR64mi8(m: base_index_scale_disp, imm: i32) {
+    encode: REX.W 83 /6(m) imm8(imm)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: mem, lat 6
+    asm: "xorq {imm}, {m}"
+  }
+  inst XOR64mi(m: base_index_scale_disp, imm: i32) {
+    encode: REX.W 81 /6(m) imm32(imm)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: mem, lat 6
+    asm: "xorq {imm}, {m}"
+  }
+  inst MOV64mi(m: base_index_scale_disp, imm: i32) {
+    encode: REX.W C7 /0(m) imm32(imm)
+    sched: mem, lat 1
+    asm: "movq {imm}, {m}"
+  }
+  inst MOV64ri32(dst: gpr64, imm: i32) {
+    encode: REX.W C7 /0(dst) imm32(imm)
+    sched: alu, lat 1
+    asm: "movq {imm}, {dst}"
+  }
+  inst SYSCALL() {
+    encode: REX 0F 05
+    sched: alu, lat 1
+    asm: "syscall"
+  }
+  inst PAUSE() {
+    encode: prefix F3 90
+    sched: alu, lat 1
+    asm: "pause"
+  }
+  inst CPUID() {
+    encode: 0F A2
+    sched: alu, lat 1
+    asm: "cpuid"
+  }
+  inst RDTSC() {
+    encode: 0F 31
+    sched: alu, lat 1
+    asm: "rdtsc"
+  }
+  inst XGETBV() {
+    encode: 0F 01 D0
+    sched: alu, lat 1
+    asm: "xgetbv"
+  }
+  inst INT3() {
+    encode: CC
+    sched: alu, lat 1
+    asm: "int3"
+  }
   inst CQO() {
     encode: REX.W 99
     flags: reads [RAX], writes [RDX]

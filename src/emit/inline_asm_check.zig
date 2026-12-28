@@ -43,7 +43,7 @@ fn refuse(gpa: std.mem.Allocator, value: *const ir.Value, arch: emit.Arch, probl
     }
 
     const info = value.extra.asm_;
-    var wide: [max_operands]bool = @splat(false);
+    var bits: [max_operands]u8 = @splat(32);
     const count = info.outputs.len + info.inputs.len;
     if (count > max_operands) {
         problem.describe("inline asm takes at most {d} operands", .{max_operands});
@@ -52,14 +52,14 @@ fn refuse(gpa: std.mem.Allocator, value: *const ir.Value, arch: emit.Arch, probl
     for (0..info.outputs.len) |index| {
         const ty = if (value.ty.isTuple()) value.ty.elems[index] else value.ty;
         if (!fitsRegister(ty)) return refuseType(problem);
-        wide[index] = ty.isPointer() or ty.bits == 64;
+        bits[index] = x86_codegen.inline_asm.operandBits(ty);
     }
     for (value.operands, info.outputs.len..) |input, index| {
         if (!fitsRegister(input.ty)) return refuseType(problem);
-        wide[index] = input.ty.isPointer() or input.ty.bits == 64;
+        bits[index] = x86_codegen.inline_asm.operandBits(input.ty);
     }
 
-    const rejection = try x86_codegen.inline_asm.rejected(gpa, info, wide[0..count]) orelse return false;
+    const rejection = try x86_codegen.inline_asm.rejected(gpa, info, bits[0..count]) orelse return false;
     if (rejection.text.len == 0) {
         problem.describe("unsupported inline asm {s}", .{rejection.what});
     } else {
