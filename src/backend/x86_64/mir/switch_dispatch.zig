@@ -1,9 +1,10 @@
 const std = @import("std");
 const encode = @import("x86_64_gen");
+const mir_config = @import("config.zig");
 const jump_table = @import("../../../mir/jump_table.zig");
 
 // NOTE: `rcx` may hold a value, so it is parked in a vector register nothing is allocated to.
-const rcx_save: u8 = 7;
+const rcx_save = mir_config.park_fpr;
 
 fn parkRcx(ctx: anytype, parks: bool) !void {
     if (parks) try encode.encode_MOVQGprXmm64(ctx.enc, rcx_save, .rcx);

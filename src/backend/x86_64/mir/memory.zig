@@ -67,7 +67,7 @@ fn usesRax(addr: AddrOperand) bool {
 }
 
 fn emitStoreBorrowing(ctx: anytype, addr: AddrOperand, value: mir.VReg, ty: mir.MirType) !void {
-    const save: u8 = 7;
+    const save = mir_config.park_fpr;
     const borrowed: encode.Reg = for ([_]encode.Reg{ .rdx, .rcx, .r8 }) |reg| {
         if (reg != addr.base and (addr.index == null or reg != addr.index.?)) break reg;
     } else unreachable;

@@ -49,6 +49,12 @@ fn withoutRbp(comptime pool: []const u8) [pool.len - 1]u8 {
 
 pub const fpr_pool = [_]u8{ 8, 9, 10, 11, 12, 13, 14, 15 };
 
+// NOTE: `xmm0` and `xmm1` are the scratch registers of the emitters, and `park_fpr` holds a general
+// register while one of them borrows it.
+pub const first_leaf_fpr = 2;
+pub const park_fpr = 7;
+pub const leaf_fpr_pool = [_]u8{ 2, 3, 4, 5, 6 } ++ fpr_pool;
+
 pub const callee_gprs = [_]u8{
     @backingInt(encode.Reg.rbx),
     @backingInt(encode.Reg.rbp),

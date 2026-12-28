@@ -50,6 +50,22 @@ fn hasAssignedCall(func: *const mir.Function) bool {
     return false;
 }
 
+// NOTE: without calls only the parameters hold the argument registers, so the ones above them are free.
+fn firstFreeVector(func: *const mir.Function) ?usize {
+    for (func.blocks) |block| {
+        for (block.insts) |inst| {
+            if (inst.op == .call or inst.op == .asm_) return null;
+        }
+    }
+
+    var params: usize = 0;
+    for (func.params) |param| {
+        const ty = func.vregs[param].ty;
+        if (ty.isFloat() or ty.isVector()) params += 1;
+    }
+    return std.math.clamp(params, mir_config.first_leaf_fpr, mir_config.park_fpr);
+}
+
 const Fixup = struct {
     patch: usize,
     label: u32,
@@ -726,6 +742,11 @@ pub fn compileFunction(
         registers.gpr_pool = registers.leaf_gpr_pool;
         registers.gpr_caller_count = registers.leaf_gpr_caller_count;
         registers.scratch_pool = &mir_config.scratch_pool;
+
+        if (firstFreeVector(mir_func)) |first| {
+            registers.fpr_pool = mir_config.leaf_fpr_pool[first - mir_config.first_leaf_fpr ..];
+            registers.fpr_caller_count = registers.fpr_pool.len;
+        }
     }
     var alloc = try regalloc.allocateWithOptions(
         arena,
