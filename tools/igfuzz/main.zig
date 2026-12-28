@@ -20,6 +20,7 @@ const CommandResult = struct {
     success: bool,
     stdout: []u8,
     stderr: []u8,
+    compile_failed: bool = false,
 
     fn deinit(self: CommandResult, alloc: Allocator) void {
         alloc.free(self.stdout);
@@ -33,6 +34,8 @@ const RunContext = struct {
     ingot: []const u8,
     temp_dir: Io.Dir,
     case_path: []const u8,
+    object_path: []const u8,
+    compile_failed: bool = false,
     opt_level: u8 = 0,
     defined_mismatch: bool = false,
     cross_target: ?cross.Cross = null,
@@ -141,6 +144,16 @@ fn runDiffCommand(ctx: *RunContext, level: u8) !CommandResult {
     }
     var opt_buffer: [8]u8 = undefined;
     const opt_flag = try std.fmt.bufPrint(&opt_buffer, "-O{d}", .{level});
+    // NOTE: `diff` compiles without debug info, which takes other paths through the optimizer.
+    const compiled = try std.process.run(ctx.gpa, ctx.io, .{
+        .argv = &.{ ctx.ingot, "compile", "-g", opt_flag, ctx.case_path, "-o", ctx.object_path },
+    });
+    if (!compiled.term.success()) {
+        return .{ .success = false, .stdout = compiled.stdout, .stderr = compiled.stderr, .compile_failed = true };
+    }
+    ctx.gpa.free(compiled.stdout);
+    ctx.gpa.free(compiled.stderr);
+
     const result = try std.process.run(ctx.gpa, ctx.io, .{
         .argv = &.{ ctx.ingot, "diff", opt_flag, ctx.case_path },
     });
@@ -171,6 +184,8 @@ fn stillFails(alloc: Allocator, text: []const u8, ctx: *RunContext) anyerror!boo
     if (!try verifyText(ctx, text)) return false;
     const result = try runDiffCommand(ctx, ctx.opt_level);
     defer result.deinit(ctx.gpa);
+    // NOTE: a reduction must not trade a compiler crash for a module `diff` rejects.
+    if (ctx.compile_failed) return result.compile_failed;
     if (ctx.defined_mismatch) return std.mem.indexOf(u8, result.stderr, defined_result) != null;
     return !result.success;
 }
@@ -190,6 +205,7 @@ fn failSeed(
         .{ seed, level, result.stderr },
     );
     ctx.opt_level = level;
+    ctx.compile_failed = result.compile_failed;
     ctx.defined_mismatch = std.mem.indexOf(u8, result.stderr, defined_result) != null;
     try ctx.temp_dir.writeFile(ctx.io, .{ .sub_path = "original.ig", .data = text });
     const reduced = try reducer.reduce(alloc, text, ctx, stillFails);
@@ -236,6 +252,7 @@ fn run(init: std.process.Init) !void {
         .ingot = options.ingot,
         .temp_dir = temp_dir,
         .case_path = case_path,
+        .object_path = try std.fs.path.join(arena, &.{ root_path, "case.o" }),
     };
 
     if (options.target) |target| {
