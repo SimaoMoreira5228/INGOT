@@ -1734,6 +1734,111 @@ target x86_64 {
     sched: alu, lat 3
     asm: "maxpd {src2}, {dst}"
   }
+  inst PSHUFB(dst: xmm = src1, src2: xmm) {
+    encode: prefix 66 REX 0F 38 00 /r(dst, src2)
+    sched: alu, lat 1
+    asm: "pshufb {src2}, {dst}"
+  }
+  inst PSIGNB(dst: xmm = src1, src2: xmm) {
+    encode: prefix 66 REX 0F 38 08 /r(dst, src2)
+    sched: alu, lat 1
+    asm: "psignb {src2}, {dst}"
+  }
+  inst PSIGNW(dst: xmm = src1, src2: xmm) {
+    encode: prefix 66 REX 0F 38 09 /r(dst, src2)
+    sched: alu, lat 1
+    asm: "psignw {src2}, {dst}"
+  }
+  inst PSIGND(dst: xmm = src1, src2: xmm) {
+    encode: prefix 66 REX 0F 38 0A /r(dst, src2)
+    sched: alu, lat 1
+    asm: "psignd {src2}, {dst}"
+  }
+  inst PMULHRSW(dst: xmm = src1, src2: xmm) {
+    encode: prefix 66 REX 0F 38 0B /r(dst, src2)
+    sched: alu, lat 1
+    asm: "pmulhrsw {src2}, {dst}"
+  }
+  inst PMADDUBSW(dst: xmm = src1, src2: xmm) {
+    encode: prefix 66 REX 0F 38 04 /r(dst, src2)
+    sched: alu, lat 1
+    asm: "pmaddubsw {src2}, {dst}"
+  }
+  inst PMINSB(dst: xmm = src1, src2: xmm) {
+    encode: prefix 66 REX 0F 38 38 /r(dst, src2)
+    sched: alu, lat 1
+    asm: "pminsb {src2}, {dst}"
+  }
+  inst PMINSD(dst: xmm = src1, src2: xmm) {
+    encode: prefix 66 REX 0F 38 39 /r(dst, src2)
+    sched: alu, lat 1
+    asm: "pminsd {src2}, {dst}"
+  }
+  inst PMINUW(dst: xmm = src1, src2: xmm) {
+    encode: prefix 66 REX 0F 38 3A /r(dst, src2)
+    sched: alu, lat 1
+    asm: "pminuw {src2}, {dst}"
+  }
+  inst PMINUD(dst: xmm = src1, src2: xmm) {
+    encode: prefix 66 REX 0F 38 3B /r(dst, src2)
+    sched: alu, lat 1
+    asm: "pminud {src2}, {dst}"
+  }
+  inst PMAXSB(dst: xmm = src1, src2: xmm) {
+    encode: prefix 66 REX 0F 38 3C /r(dst, src2)
+    sched: alu, lat 1
+    asm: "pmaxsb {src2}, {dst}"
+  }
+  inst PMAXSD(dst: xmm = src1, src2: xmm) {
+    encode: prefix 66 REX 0F 38 3D /r(dst, src2)
+    sched: alu, lat 1
+    asm: "pmaxsd {src2}, {dst}"
+  }
+  inst PMAXUW(dst: xmm = src1, src2: xmm) {
+    encode: prefix 66 REX 0F 38 3E /r(dst, src2)
+    sched: alu, lat 1
+    asm: "pmaxuw {src2}, {dst}"
+  }
+  inst PMAXUD(dst: xmm = src1, src2: xmm) {
+    encode: prefix 66 REX 0F 38 3F /r(dst, src2)
+    sched: alu, lat 1
+    asm: "pmaxud {src2}, {dst}"
+  }
+  inst PACKUSDW(dst: xmm = src1, src2: xmm) {
+    encode: prefix 66 REX 0F 38 2B /r(dst, src2)
+    sched: alu, lat 1
+    asm: "packusdw {src2}, {dst}"
+  }
+  inst PMULDQ(dst: xmm = src1, src2: xmm) {
+    encode: prefix 66 REX 0F 38 28 /r(dst, src2)
+    sched: alu, lat 1
+    asm: "pmuldq {src2}, {dst}"
+  }
+  inst PABSB(dst: xmm, src: xmm) {
+    encode: prefix 66 REX 0F 38 1C /r(dst, src)
+    sched: alu, lat 1
+    asm: "pabsb {src}, {dst}"
+  }
+  inst PABSW(dst: xmm, src: xmm) {
+    encode: prefix 66 REX 0F 38 1D /r(dst, src)
+    sched: alu, lat 1
+    asm: "pabsw {src}, {dst}"
+  }
+  inst PABSD(dst: xmm, src: xmm) {
+    encode: prefix 66 REX 0F 38 1E /r(dst, src)
+    sched: alu, lat 1
+    asm: "pabsd {src}, {dst}"
+  }
+  inst ROUNDPS(dst: xmm, src: xmm, imm: u8) {
+    encode: prefix 66 REX 0F 3A 08 /r(dst, src) imm8(imm)
+    sched: alu, lat 6
+    asm: "roundps {imm}, {src}, {dst}"
+  }
+  inst ROUNDPD(dst: xmm, src: xmm, imm: u8) {
+    encode: prefix 66 REX 0F 3A 09 /r(dst, src) imm8(imm)
+    sched: alu, lat 6
+    asm: "roundpd {imm}, {src}, {dst}"
+  }
   inst PCLMULQDQ(dst: xmm = src1, src2: xmm, imm: u8) {
     encode: prefix 66 REX 0F 3A 44 /r(dst, src2) imm8(imm) vex(dst) ymm
     sched: alu, lat 7

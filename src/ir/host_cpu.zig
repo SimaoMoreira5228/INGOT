@@ -22,6 +22,14 @@ fn cpuid(leaf: u32) Registers {
     return .{ .eax = eax, .ebx = ebx, .ecx = ecx };
 }
 
+pub fn hasSsse3() bool {
+    return builtin.cpu.arch == .x86_64 and cpuid(1).ecx & (1 << 9) != 0;
+}
+
+pub fn hasSse41() bool {
+    return builtin.cpu.arch == .x86_64 and cpuid(1).ecx & (1 << 19) != 0;
+}
+
 // NOTE: the OS must also save the upper halves, which `XCR0` reports once `OSXSAVE` is set.
 pub fn hasAvx2() bool {
     if (builtin.cpu.arch != .x86_64) return false;

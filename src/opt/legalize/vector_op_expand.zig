@@ -9,25 +9,32 @@ const Value = ir.Value;
 
 pub const Error = error{Unsupported} || std.mem.Allocator.Error;
 
-pub const Native = *const fn (op: ir.VectorOp, operand: *const Type, result: *const Type) bool;
+pub const Native = *const fn (features: ir.TargetFeatures, op: ir.VectorOp, operand: *const Type, result: *const Type) bool;
 
-pub fn none(_: ir.VectorOp, _: *const Type, _: *const Type) bool {
+pub fn none(_: ir.TargetFeatures, _: ir.VectorOp, _: *const Type, _: *const Type) bool {
     return false;
 }
 
-pub fn run(gpa: std.mem.Allocator, module: *ir.Module, native: Native, avx2_native: Native) Error!void {
+pub fn run(
+    gpa: std.mem.Allocator,
+    module: *ir.Module,
+    module_features: ir.TargetFeatures,
+    native: Native,
+    avx2_native: Native,
+) Error!void {
     for (module.functions.items) |func| {
         var arena_state = std.heap.ArenaAllocator.init(gpa);
         defer arena_state.deinit();
         const arena = arena_state.allocator();
+        const features: ir.TargetFeatures = @bitCast(module_features.bits() | func.features.bits());
+        const supported = if (features.avx2) avx2_native else native;
 
         var work: std.ArrayList(*Value) = .empty;
         for (func.blocks.items) |block| {
             var next = block.first;
             while (next) |value| : (next = value.next) {
                 if (value.op != .vector_op) continue;
-                const supported = if (func.features.avx2) avx2_native else native;
-                if (supported(value.extra.vector.op, value.operands[0].ty, value.ty)) continue;
+                if (supported(features, value.extra.vector.op, value.operands[0].ty, value.ty)) continue;
                 try work.append(arena, value);
             }
         }
@@ -42,7 +49,8 @@ pub fn run(gpa: std.mem.Allocator, module: *ir.Module, native: Native, avx2_nati
                 .b = forwards.resolve(value.operands[value.operands.len - 1]),
                 .op = value.extra.vector.op,
                 .imm = value.extra.vector.imm,
-                .supported = if (func.features.avx2) avx2_native else native,
+                .supported = supported,
+                .features = features,
             };
             try forwards.put(arena, value, try expansion.expand());
         }
@@ -60,6 +68,7 @@ const Expansion = struct {
     op: ir.VectorOp,
     imm: u8,
     supported: Native,
+    features: ir.TargetFeatures,
 
     fn emit(self: *Expansion, op: ir.Op, ty: *const Type, operands: []const *Value, extra: ir.Extra) Error!*Value {
         const made = try self.cursor.emit(op, ty, operands, extra);
@@ -121,7 +130,7 @@ const Expansion = struct {
             // NOTE: a processor with the narrow instruction need not have the wide one.
             .clmul => if (self.value.ty.lanes == 4) {
                 const half = self.cursor.ctx().typeVector(2, self.value.ty.elem.?, false) catch return error.Unsupported;
-                if (self.supported(.clmul, half, half)) return self.carrylessHalves(half);
+                if (self.supported(self.features, .clmul, half, half)) return self.carrylessHalves(half);
             },
             else => {},
         }

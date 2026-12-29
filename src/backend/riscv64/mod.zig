@@ -48,7 +48,7 @@ pub fn compileModule(gpa: std.mem.Allocator, module: *ir.Module, options: Compil
         .unit = targetVecUnit(),
         .optimize_size = options.optimize_size,
     });
-    try vector_op_expand.run(gpa, module, vector_op_expand.none, vector_op_expand.none);
+    try vector_op_expand.run(gpa, module, .{}, vector_op_expand.none, vector_op_expand.none);
     try vector_split.run(gpa, module, .scalar);
     _ = try legalize.legalizeModule(gpa, module, .{
         .legal_widths = mir_config.lower_config.int_widths,

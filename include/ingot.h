@@ -169,7 +169,9 @@ typedef enum ig_vector_opcode {
 
 /* NOTE: a feature the target lacks fails the compilation. The JIT also needs the host to have it. */
 enum {
-    IG_FEATURE_AVX2 = 1u << 0
+    IG_FEATURE_AVX2 = 1u << 0,
+    IG_FEATURE_SSSE3 = 1u << 1,
+    IG_FEATURE_SSE41 = 1u << 2
 };
 
 typedef struct ig_options {

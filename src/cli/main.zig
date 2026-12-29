@@ -100,7 +100,7 @@ fn printUsage(io: Io) !void {
         \\    rdi output requires an x86_64 target
         \\    --pic builds ELF objects for shared libraries
         \\    hardening defaults: --no-hardening, --no-cet, --no-bti, --no-pac, --no-stack-protector, --no-stack-clash; enable: --init-locals=zero, --clear-call-clobbered
-        \\    target features, x86_64 only: --features=avx2|native (also taken by run, diff and explain)
+        \\    target features, x86_64 only: --features=ssse3|sse4.1|avx2|native (also taken by run, diff and explain)
         \\    plans: --plan=fixed|baseline|balanced|speed|size|interactive, --max-work-credits=N, --max-resident-bytes=N
         \\  check-ct <file.ig|.igb>
         \\  encode <file.ig> -o <out.igb>

@@ -7,7 +7,7 @@ const vector = @import("vector.zig");
 
 const Type = types.Type;
 
-pub fn nativeAvx2(op: ir.VectorOp, operand: *const Type, result: *const Type) bool {
+pub fn nativeAvx2(_: ir.TargetFeatures, op: ir.VectorOp, operand: *const Type, result: *const Type) bool {
     for ([_]*const Type{ operand, result }) |ty| {
         if (ty.isVector() and ty.totalBits() != 128 and ty.totalBits() != 256) return false;
     }
@@ -15,17 +15,20 @@ pub fn nativeAvx2(op: ir.VectorOp, operand: *const Type, result: *const Type) bo
     return op != .permute or operand.totalBits() == 256;
 }
 
-pub fn nativeSse2(op: ir.VectorOp, operand: *const Type, result: *const Type) bool {
+pub fn nativeSse(features: ir.TargetFeatures, op: ir.VectorOp, operand: *const Type, result: *const Type) bool {
     if (operand.totalBits() != 128) return false;
     if (result.isVector() and result.totalBits() != 128) return false;
     const bits = operand.elem.?.bits;
+    const has = features.closed();
     return switch (op) {
         .add_sat_s, .add_sat_u, .sub_sat_s, .sub_sat_u, .avg_u, .mul_high_s, .mul_high_u => true,
-        .min_s, .max_s => bits == 16,
-        .min_u, .max_u => bits == 8,
+        .min_s, .max_s => bits == 16 or has.sse41,
+        .min_u, .max_u => bits == 8 or has.sse41,
+        .shuffle_bytes, .abs, .sign, .mul_round_s, .mul_add_bytes => has.ssse3,
+        .mul_even_s, .round => has.sse41,
         .fmin, .fmax, .sqrt, .move_mask => true,
         .pack_s, .clmul => true,
-        .pack_u => bits == 16,
+        .pack_u => bits == 16 or has.sse41,
         .mul_add_words, .mul_even_u, .sum_abs_diff, .shl_all, .lshr_all, .ashr_all => true,
         .convert, .convert_trunc => bits == 32 and result.elem.?.bits == 32,
         // NOTE: the legacy `cmpps` takes only the first eight predicates, so comparisons are expanded.
@@ -45,6 +48,17 @@ fn pair(ctx: anytype, comptime name: []const u8, ymm: bool, dst: u8, src: u8) !v
 fn triple(ctx: anytype, comptime name: []const u8, ymm: bool, dst: u8, first: u8, second: u8) !void {
     if (ymm) return @call(.auto, @field(encode, "encode_" ++ name ++ "_256"), .{ ctx.enc, dst, first, second });
     return @call(.auto, @field(encode, "encode_" ++ name), .{ ctx.enc, dst, first, second });
+}
+
+// NOTE: the three-operand form under VEX, else the legacy one, which overwrites its first operand.
+fn either(ctx: anytype, comptime name: []const u8, ymm: bool, out: u8, first: u8, second: u8) !void {
+    if (ctx.enc.vex) return triple(ctx, "V" ++ name, ymm, out, first, second);
+    return @call(.auto, @field(encode, "encode_" ++ name), .{ ctx.enc, out, second });
+}
+
+fn unary(ctx: anytype, comptime name: []const u8, ymm: bool, out: u8, held: u8) !void {
+    if (ctx.enc.vex) return pair(ctx, "V" ++ name, ymm, out, held);
+    return @call(.auto, @field(encode, "encode_" ++ name), .{ ctx.enc, out, held });
 }
 
 fn both(ctx: anytype, comptime name: []const u8, ymm: bool, out: u8, first: u8, second: anytype) !void {
@@ -81,38 +95,38 @@ fn emitBinary(
         .avg_u => try if (byte) both(ctx, "PAVGB", ymm, out, first, other) else both(ctx, "PAVGW", ymm, out, first, other),
         .mul_high_s => try both(ctx, "PMULHW", ymm, out, first, other),
         .mul_high_u => try both(ctx, "PMULHUW", ymm, out, first, other),
-        .mul_round_s => try triple(ctx, "VPMULHRSW", ymm, out, first, other),
+        .mul_round_s => try either(ctx, "PMULHRSW", ymm, out, first, other),
         .min_s => if (word)
             try both(ctx, "PMINSW", ymm, out, first, other)
         else if (byte)
-            try triple(ctx, "VPMINSB", ymm, out, first, other)
+            try either(ctx, "PMINSB", ymm, out, first, other)
         else
-            try triple(ctx, "VPMINSD", ymm, out, first, other),
+            try either(ctx, "PMINSD", ymm, out, first, other),
         .max_s => if (word)
             try both(ctx, "PMAXSW", ymm, out, first, other)
         else if (byte)
-            try triple(ctx, "VPMAXSB", ymm, out, first, other)
+            try either(ctx, "PMAXSB", ymm, out, first, other)
         else
-            try triple(ctx, "VPMAXSD", ymm, out, first, other),
+            try either(ctx, "PMAXSD", ymm, out, first, other),
         .min_u => if (byte)
             try both(ctx, "PMINUB", ymm, out, first, other)
         else if (word)
-            try triple(ctx, "VPMINUW", ymm, out, first, other)
+            try either(ctx, "PMINUW", ymm, out, first, other)
         else
-            try triple(ctx, "VPMINUD", ymm, out, first, other),
+            try either(ctx, "PMINUD", ymm, out, first, other),
         .max_u => if (byte)
             try both(ctx, "PMAXUB", ymm, out, first, other)
         else if (word)
-            try triple(ctx, "VPMAXUW", ymm, out, first, other)
+            try either(ctx, "PMAXUW", ymm, out, first, other)
         else
-            try triple(ctx, "VPMAXUD", ymm, out, first, other),
+            try either(ctx, "PMAXUD", ymm, out, first, other),
         .sign => if (byte)
-            try triple(ctx, "VPSIGNB", ymm, out, first, other)
+            try either(ctx, "PSIGNB", ymm, out, first, other)
         else if (word)
-            try triple(ctx, "VPSIGNW", ymm, out, first, other)
+            try either(ctx, "PSIGNW", ymm, out, first, other)
         else
-            try triple(ctx, "VPSIGND", ymm, out, first, other),
-        .shuffle_bytes => try triple(ctx, "VPSHUFB", ymm, out, first, other),
+            try either(ctx, "PSIGND", ymm, out, first, other),
+        .shuffle_bytes => try either(ctx, "PSHUFB", ymm, out, first, other),
         // NOTE: an immediate of zero takes the low lane of each operand.
         .clmul => try both(ctx, "PCLMULQDQ", ymm, out, first, .{ other, @as(u8, 0) }),
         .permute => try triple(ctx, "VPERMD", ymm, out, other, first),
@@ -127,10 +141,10 @@ fn emitBinary(
             try if (bits == 32) both(ctx, "CMPPS", false, out, first, .{ other, imm }) else both(ctx, "CMPPD", false, out, first, .{ other, imm });
         },
         .pack_s => try if (word) both(ctx, "PACKSSWB", ymm, out, first, other) else both(ctx, "PACKSSDW", ymm, out, first, other),
-        .pack_u => try if (word) both(ctx, "PACKUSWB", ymm, out, first, other) else triple(ctx, "VPACKUSDW", ymm, out, first, other),
+        .pack_u => try if (word) both(ctx, "PACKUSWB", ymm, out, first, other) else either(ctx, "PACKUSDW", ymm, out, first, other),
         .mul_add_words => try both(ctx, "PMADDWD", ymm, out, first, other),
-        .mul_add_bytes => try triple(ctx, "VPMADDUBSW", ymm, out, first, other),
-        .mul_even_s => try triple(ctx, "VPMULDQ", ymm, out, first, other),
+        .mul_add_bytes => try either(ctx, "PMADDUBSW", ymm, out, first, other),
+        .mul_even_s => try either(ctx, "PMULDQ", ymm, out, first, other),
         .mul_even_u => try both(ctx, "PMULUDQ", ymm, out, first, other),
         .sum_abs_diff => try both(ctx, "PSADBW", ymm, out, first, other),
         .shl_all => try if (word)
@@ -285,9 +299,9 @@ pub fn emit(ctx: anytype, inst: mir.Inst) !void {
             const held = try vector.inputRegister(ctx, source, 1);
             switch (info.op) {
                 .abs => try switch (from.bits) {
-                    8 => pair(ctx, "VPABSB", ymm, out, held),
-                    16 => pair(ctx, "VPABSW", ymm, out, held),
-                    else => pair(ctx, "VPABSD", ymm, out, held),
+                    8 => unary(ctx, "PABSB", ymm, out, held),
+                    16 => unary(ctx, "PABSW", ymm, out, held),
+                    else => unary(ctx, "PABSD", ymm, out, held),
                 },
                 .sqrt => try if (from.bits == 32)
                     pair(ctx, "SQRTPS", ymm, out, held)
@@ -298,6 +312,11 @@ pub fn emit(ctx: anytype, inst: mir.Inst) !void {
                         encode.encode_VROUNDPS_256(ctx.enc, out, held, info.imm)
                     else
                         encode.encode_VROUNDPD_256(ctx.enc, out, held, info.imm);
+                } else if (!ctx.enc.vex) {
+                    try if (from.bits == 32)
+                        encode.encode_ROUNDPS(ctx.enc, out, held, info.imm)
+                    else
+                        encode.encode_ROUNDPD(ctx.enc, out, held, info.imm);
                 } else {
                     try if (from.bits == 32)
                         encode.encode_VROUNDPS(ctx.enc, out, held, info.imm)

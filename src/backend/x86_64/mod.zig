@@ -109,8 +109,7 @@ pub fn compileModuleWithFunctionOptions(
     }
     try x87.lowerCasts(gpa, module);
     if (options.opt_level > 0) try vector_constants.run(gpa, module);
-    const native: vector_op_expand.Native = if (options.features.avx2) vector_op.nativeAvx2 else vector_op.nativeSse2;
-    try vector_op_expand.run(gpa, module, native, vector_op.nativeAvx2);
+    try vector_op_expand.run(gpa, module, options.features, vector_op.nativeSse, vector_op.nativeAvx2);
     try vector_split.run(gpa, module, width);
     _ = try vector_scalarize.run(gpa, module, .{ .max_bits = width.bits });
     if (options.opt_level >= 2) try branch_split.run(gpa, module);

@@ -54,7 +54,7 @@ pub fn compileModule(gpa: std.mem.Allocator, module: *ir.Module, options: Compil
         .optimize_size = options.optimize_size,
     });
     if (options.opt_level > 0) try vector_constants.run(gpa, module);
-    try vector_op_expand.run(gpa, module, vector_op_expand.none, vector_op_expand.none);
+    try vector_op_expand.run(gpa, module, .{}, vector_op_expand.none, vector_op_expand.none);
     try vector_split.run(gpa, module, .baseline);
     _ = try vector_scalarize.run(gpa, module, .{ .sse = false });
     if (options.opt_level >= 2) try branch_split.run(gpa, module);

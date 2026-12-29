@@ -490,15 +490,26 @@ pub const Linkage = enum(u8) {
 // NOTE: the C API passes these bits as they are and the cache keys hash them; append only.
 pub const TargetFeatures = packed struct(u32) {
     avx2: bool = false,
-    reserved: u31 = 0,
+    ssse3: bool = false,
+    sse41: bool = false,
+    reserved: u29 = 0,
 
     pub fn availableOn(self: TargetFeatures, arch: anytype) bool {
         if (self.reserved != 0) return false;
-        return arch == .x86_64 or !self.avx2;
+        return arch == .x86_64 or self.bits() == 0;
+    }
+
+    // NOTE: with the features each one implies.
+    pub fn closed(self: TargetFeatures) TargetFeatures {
+        var found = self;
+        found.sse41 = found.sse41 or found.avx2;
+        found.ssse3 = found.ssse3 or found.sse41;
+        return found;
     }
 
     pub fn contains(self: TargetFeatures, other: TargetFeatures) bool {
-        return self.bits() & other.bits() == other.bits();
+        const needed = other.closed().bits();
+        return self.closed().bits() & needed == needed;
     }
 
     pub fn bits(self: TargetFeatures) u32 {
@@ -506,19 +517,20 @@ pub const TargetFeatures = packed struct(u32) {
     }
 
     pub fn host() TargetFeatures {
-        return .{ .avx2 = host_cpu.hasAvx2() };
+        return .{ .avx2 = host_cpu.hasAvx2(), .ssse3 = host_cpu.hasSsse3(), .sse41 = host_cpu.hasSse41() };
     }
 
     pub fn applyFlag(self: *TargetFeatures, arg: []const u8) bool {
         if (std.mem.eql(u8, arg, "--features=native")) {
             self.* = host();
-            return true;
-        }
-        if (std.mem.eql(u8, arg, "--features=avx2")) {
+        } else if (std.mem.eql(u8, arg, "--features=avx2")) {
             self.avx2 = true;
-            return true;
-        }
-        return false;
+        } else if (std.mem.eql(u8, arg, "--features=sse4.1")) {
+            self.sse41 = true;
+        } else if (std.mem.eql(u8, arg, "--features=ssse3")) {
+            self.ssse3 = true;
+        } else return false;
+        return true;
     }
 };
 

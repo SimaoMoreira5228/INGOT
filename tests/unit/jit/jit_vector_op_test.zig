@@ -283,6 +283,8 @@ fn check(total: u32) !void {
     var builds: std.ArrayList(Build) = .empty;
     try builds.append(arena, .{ .features = .{}, .level = 0 });
     try builds.append(arena, .{ .features = .{}, .level = 2 });
+    if (host_cpu.hasSsse3()) try builds.append(arena, .{ .features = .{ .ssse3 = true }, .level = 2 });
+    if (host_cpu.hasSse41()) try builds.append(arena, .{ .features = .{ .sse41 = true }, .level = 2 });
     if (host_cpu.hasAvx2()) {
         try builds.append(arena, .{ .features = .{ .avx2 = true }, .level = 0 });
         try builds.append(arena, .{ .features = .{ .avx2 = true }, .level = 2 });
@@ -328,10 +330,10 @@ fn check(total: u32) !void {
                 kernel(&a, &b, &actual);
                 const size = instance.result.bytes;
                 std.testing.expectEqualSlices(u8, expected[0..size], actual[0..size]) catch |err| {
-                    std.debug.print("{s} at -O{d}, avx2 {}: a={x} b={x}\n", .{
+                    std.debug.print("{s} at -O{d}, features {d}: a={x} b={x}\n", .{
                         instance.name,
                         build.level,
-                        build.features.avx2,
+                        build.features.bits(),
                         a[0..instance.operand.bytes],
                         b[0..instance.operand.bytes],
                     });
