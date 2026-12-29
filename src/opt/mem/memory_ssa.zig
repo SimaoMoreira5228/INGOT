@@ -267,15 +267,42 @@ fn scanRange(start: ?*Value, stop: ?*Value, func: *const ir.Function, access: Ac
     return null;
 }
 
-fn scanBlock(block: *Block, stop: ?*Value, func: *const ir.Function, access: Access) ?*Value {
-    return scanRange(block.first, stop, func, access);
-}
-
+// NOTE: remembers facts about blocks, so it is valid only while no edge or writing instruction changes.
 pub const Paths = struct {
     gpa: std.mem.Allocator,
     visited: std.ArrayList(bool) = .empty,
     reaches: std.ArrayList(bool) = .empty,
     queue: std.ArrayList(*Block) = .empty,
+    cyclic: std.ArrayList(?bool) = .empty,
+    writes: std.ArrayList(?bool) = .empty,
+
+    fn remembered(self: *Paths, facts: *std.ArrayList(?bool), id: usize) !*?bool {
+        if (id >= facts.items.len) try facts.appendNTimes(self.gpa, null, id + 1 - facts.items.len);
+        return &facts.items[id];
+    }
+
+    // NOTE: whether any instruction of the block could clobber some access.
+    fn mayWrite(self: *Paths, block: *const Block) !bool {
+        const known = try self.remembered(&self.writes, block.id);
+        if (known.*) |answer| return answer;
+        var current = block.first;
+        const answer = while (current) |instruction| : (current = instruction.next) {
+            switch (instruction.op) {
+                .load => if (isVolatile(instruction)) break true,
+                .store, .call, .gc_load_ref, .gc_store_ref, .safepoint_poll => break true,
+                .alloca, .param, .global_addr, .ptradd, .br, .brif, .ret, .unreachable_, .trap => {},
+                .check_bounds, .check_null, .prefetch => {},
+                else => if (!instruction.op.isPure()) break true,
+            }
+        } else false;
+        known.* = answer;
+        return answer;
+    }
+
+    fn scanBlock(self: *Paths, block: *Block, stop: ?*Value, func: *const ir.Function, access: Access) !bool {
+        if (!try self.mayWrite(block)) return false;
+        return scanRange(block.first, stop, func, access) != null;
+    }
 
     fn cleared(self: *Paths, flags: *std.ArrayList(bool), count: usize) ![]bool {
         try flags.resize(self.gpa, count);
@@ -292,6 +319,13 @@ pub const Paths = struct {
     }
 
     fn canReachSelf(self: *Paths, func: *const ir.Function, block: *Block) !bool {
+        if ((try self.remembered(&self.cyclic, block.id)).*) |answer| return answer;
+        const answer = try self.findCycle(func, block);
+        (try self.remembered(&self.cyclic, block.id)).* = answer;
+        return answer;
+    }
+
+    fn findCycle(self: *Paths, func: *const ir.Function, block: *Block) !bool {
         const count: usize = @intCast(func.next_block_id);
         if (block.id >= count) return false;
         const visited = try self.cleared(&self.visited, count);
@@ -325,7 +359,7 @@ pub const Paths = struct {
 
         if (start_after) |after| {
             if (try self.canReachSelf(func, start_block)) {
-                if (scanBlock(start_block, null, func, access) != null) return true;
+                if (try self.scanBlock(start_block, null, func, access)) return true;
             } else {
                 if (scanRange(after.next, null, func, access) != null) return true;
             }
@@ -357,7 +391,7 @@ pub const Paths = struct {
             if (block.id >= count or visited[block.id] or !reaches[block.id]) continue;
             visited[block.id] = true;
             const stop = if (block == target_block and !target_loops) target_before else null;
-            if (scanBlock(block, stop, func, access) != null) return true;
+            if (try self.scanBlock(block, stop, func, access)) return true;
             try self.appendSuccessors(block);
         }
         return false;
