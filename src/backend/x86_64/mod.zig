@@ -53,6 +53,25 @@ fn targetVecUnit(features: @FieldType(CompileOptions, "features")) ?*const vec_u
     return encode.findVecUnit(if (features.avx2) "avx2" else "sse");
 }
 
+// NOTE: the target-aware passes on the IR, which code generation runs before it lowers anything further.
+pub fn optimize(
+    gpa: std.mem.Allocator,
+    module: *ir.Module,
+    options: CompileOptions,
+    budget: ?*opt.budget.Budget,
+    ledger: ?*opt.budget.Ledger,
+) !void {
+    try opt.optimizeModuleWithOptions(gpa, module, options.opt_level, .{
+        .unit = targetVecUnit(options.features),
+        .avx2_unit = targetVecUnit(.{ .avx2 = true }),
+        .features = options.features,
+        .unaligned_memory = true,
+        .optimize_size = options.optimize_size,
+        .budget = budget,
+        .ledger = ledger,
+    });
+}
+
 pub fn compileModule(gpa: std.mem.Allocator, module: *ir.Module, options: CompileOptions) Error!CompiledModule {
     return compileModuleWithFragments(gpa, module, options, null);
 }
@@ -88,25 +107,7 @@ pub fn compileModuleWithFunctionOptions(
     module.lowered_for_windows = windows;
     if (windows) try windows_convention.useWindowsConvention(module);
     try abi_args.lowerModule(module, .x86_64);
-    if (function_options.budget) |active_budget| {
-        try opt.optimizeModuleWithOptions(gpa, module, options.opt_level, .{
-            .unit = targetVecUnit(options.features),
-            .avx2_unit = targetVecUnit(.{ .avx2 = true }),
-            .features = options.features,
-            .unaligned_memory = true,
-            .optimize_size = options.optimize_size,
-            .budget = active_budget,
-            .ledger = function_options.ledger,
-        });
-    } else {
-        try opt.optimizeModuleWithOptions(gpa, module, options.opt_level, .{
-            .unit = targetVecUnit(options.features),
-            .avx2_unit = targetVecUnit(.{ .avx2 = true }),
-            .features = options.features,
-            .unaligned_memory = true,
-            .optimize_size = options.optimize_size,
-        });
-    }
+    try optimize(gpa, module, options, function_options.budget, function_options.ledger);
     try x87.lowerCasts(gpa, module);
     if (options.opt_level > 0) try vector_constants.run(gpa, module);
     try vector_op_expand.run(gpa, module, options.features, vector_op.nativeSse, vector_op.nativeAvx2);

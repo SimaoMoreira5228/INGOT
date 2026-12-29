@@ -123,6 +123,14 @@ pub export fn ig_compile_object(
     return .ok;
 }
 
+pub export fn ig_module_optimize(module: ?*Module, target: ?*Target, options: ?*const Options) Status {
+    const m = module orelse return .invalid_argument;
+    const t = target orelse return .invalid_argument;
+    if (t.ctx != m.ctx) return .invalid_argument;
+    object.optimizeForArch(m.ctx.gpa, m, mapOptions(options), t.arch, t.format) catch |err| return statusFromError(err);
+    return .ok;
+}
+
 pub export fn ig_module_print(module: ?*Module, out_data: ?*?[*]u8, out_size: ?*usize) Status {
     const m = module orelse return .invalid_argument;
     const data_ptr = out_data orelse return .invalid_argument;

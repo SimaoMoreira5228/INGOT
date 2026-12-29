@@ -1,5 +1,6 @@
 const std = @import("std");
 const ir = @import("../ir/mod.zig");
+const verifier = @import("../ir/verifier.zig");
 const x86_codegen = @import("../backend/x86_64/mod.zig");
 const aarch64_codegen = @import("../backend/aarch64/mod.zig");
 const riscv64_codegen = @import("../backend/riscv64/mod.zig");
@@ -242,6 +243,24 @@ pub fn emitObjectBytesForArchFormatCachedWithFunctionOptions(
         else => {},
     };
     return bytes;
+}
+
+// NOTE: leaves the module as code generation would see it before lowering it to the target.
+pub fn optimizeForArch(
+    gpa: std.mem.Allocator,
+    module: *ir.Module,
+    options: CompileOptions,
+    arch: Arch,
+    format: ObjectFormat,
+) !void {
+    try validateTarget(options, arch, format);
+    try verifier.verifyModule(gpa, module);
+    const effective = effectiveOptions(options, format);
+    switch (arch) {
+        .x86_64 => try x86_codegen.optimize(gpa, module, effective, null, null),
+        .aarch64 => try aarch64_codegen.optimize(gpa, module, effective),
+        .riscv64 => try riscv64_codegen.optimize(gpa, module, effective),
+    }
 }
 
 pub fn emitObjectBytesForArchFormat(

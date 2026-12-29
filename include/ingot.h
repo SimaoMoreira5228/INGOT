@@ -762,6 +762,9 @@ IG_API ig_status ig_compile_object(
     const char *path
 );
 /* NOTE: Release the text with ig_free. */
+/* Runs the IR passes that compiling for `target` with `options` would run first, changing `module`
+ * in place. */
+IG_API ig_status ig_module_optimize(ig_module *module, ig_target *target, const ig_options *options);
 IG_API ig_status ig_module_print(ig_module *module, char **out_data, size_t *out_size);
 IG_API ig_status ig_compile_object_mem(
     ig_module *module,
