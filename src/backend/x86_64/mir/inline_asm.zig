@@ -286,6 +286,8 @@ const max_arguments = 4;
 const Argument = struct {
     value: encode.AsmArg,
     bits: u8 = 0,
+    // NOTE: a memory operand addressed by 32 bit registers, which takes a prefix.
+    short_address: bool = false,
 };
 
 // NOTE: the commas inside `disp(base,index,scale)` do not part operands.
@@ -309,7 +311,7 @@ fn arguments(text: []const u8, assignment: *const Assignment, out: *[max_argumen
 fn argument(text: []const u8, assignment: *const Assignment) Error!Argument {
     if (text.len < 2) return error.Unsupported;
     if (text[0] == '$') return .{ .value = .{ .imm = try integer(text[1..]) } };
-    if (text[text.len - 1] == ')') return .{ .value = .{ .mem = try address(text, assignment) } };
+    if (text[text.len - 1] == ')') return address(text, assignment);
     if (std.mem.startsWith(u8, text, "%%")) return hardRegister(text[2..]);
     if (text[0] != '%') return error.Unsupported;
 
@@ -346,16 +348,18 @@ fn integer(text: []const u8) Error!i64 {
     return @bitCast(value);
 }
 
-fn address(text: []const u8, assignment: *const Assignment) Error!encode.AddrMode {
+fn address(text: []const u8, assignment: *const Assignment) Error!Argument {
     const open = std.mem.findScalar(u8, text, '(') orelse return error.Unsupported;
     var parts = std.mem.splitScalar(u8, text[open + 1 .. text.len - 1], ',');
-    var result = encode.AddrMode{ .base = try addressRegister(parts.first(), assignment) };
+    const base = try addressRegister(parts.first(), assignment);
+    var result = encode.AddrMode{ .base = base.value.reg };
     if (open != 0) {
         result.disp = std.math.cast(i32, try integer(text[0..open])) orelse return error.Unsupported;
     }
-    if (parts.next()) |index| {
-        result.index = try addressRegister(index, assignment);
-        if (result.index == .rsp) return error.Unsupported;
+    if (parts.next()) |written| {
+        const index = try addressRegister(written, assignment);
+        if (index.bits != base.bits or index.value.reg == .rsp) return error.Unsupported;
+        result.index = index.value.reg;
     }
     if (parts.next()) |scale| {
         result.scale = std.fmt.parseInt(u8, std.mem.trim(u8, scale, " "), 10) catch return error.Unsupported;
@@ -364,20 +368,22 @@ fn address(text: []const u8, assignment: *const Assignment) Error!encode.AddrMod
         }
     }
     if (parts.next() != null) return error.Unsupported;
-    return result;
+    return .{ .value = .{ .mem = result }, .short_address = base.bits == 32 };
 }
 
-fn addressRegister(text: []const u8, assignment: *const Assignment) Error!encode.Reg {
+fn addressRegister(text: []const u8, assignment: *const Assignment) Error!Argument {
     const found = try argument(std.mem.trim(u8, text, " "), assignment);
-    if (found.bits != 64 or found.value != .reg) return error.Unsupported;
-    return found.value.reg;
+    if (found.value != .reg or (found.bits != 64 and found.bits != 32)) return error.Unsupported;
+    return found;
 }
 
 fn encodeStatement(enc: *encode.Encoder, mnemonic: []const u8, args: []const Argument, lock: bool) !void {
     var values: [max_arguments]encode.AsmArg = undefined;
     var widest: u8 = 0;
+    var short_address = false;
     for (args, values[0..args.len]) |arg, *value| {
         value.* = arg.value;
+        short_address = short_address or arg.short_address;
         widest = @max(widest, arg.bits);
     }
     const suffix: ?u8 = switch (widest) {
@@ -396,6 +402,7 @@ fn encodeStatement(enc: *encode.Encoder, mnemonic: []const u8, args: []const Arg
                 if (form.lock != locked or !spelled(form.mnemonic, mnemonic, added)) continue;
                 if (!fits(form.shapes, args)) continue;
                 const start = enc.code.items.len;
+                if (short_address) try enc.code.append(enc.gpa, 0x67);
                 if (lock and !locked) try enc.code.append(enc.gpa, 0xf0);
                 if (form.encode(enc, values[0..args.len])) |_| return else |err| switch (err) {
                     error.InvalidImmediate => enc.code.shrinkRetainingCapacity(start),
