@@ -24,6 +24,8 @@ const Candidate = struct {
     branch_term: *Value,
     condition: *Value,
     outside_edge: *Edge,
+    entered_from: *Block,
+    header: *Block,
 };
 
 const ClonePair = struct {
@@ -81,6 +83,10 @@ fn unswitchOnce(temp: std.mem.Allocator, func: *Function) !bool {
     for (loops.loops, escapes) |*loop, escape| {
         if (escape.any()) continue;
         const candidate = matchCandidate(func, loop, &dom, blocks_by_id) orelse continue;
+        if (decidedBefore(candidate, &dom, blocks_by_id)) |taken| {
+            try decide(func, candidate, taken);
+            return true;
+        }
         if (!try cloneLoopVersions(temp, func, loop, candidate, blocks_by_id)) continue;
         try edit.rebuildPreds(func);
         return true;
@@ -176,9 +182,53 @@ fn matchCandidate(
             .branch_term = term,
             .condition = condition,
             .outside_edge = outside,
+            .entered_from = source_block,
+            .header = header,
         };
     }
     return null;
+}
+
+// NOTE: the way an earlier branch on the same condition went on every path into the loop.
+fn decidedBefore(candidate: Candidate, dom: *const Dominators, blocks_by_id: []const ?*Block) ?bool {
+    const entered_from = candidate.entered_from;
+    var block = entered_from;
+    while (true) {
+        if (branchOn(block, candidate.condition)) |info| {
+            const then_block = info.then_edge.block;
+            const else_block = info.else_edge.block;
+            if (then_block != else_block) {
+                if (block == entered_from) return then_block == candidate.header;
+                if (then_block.preds.items.len == 1 and dom.dominates(then_block, entered_from)) return true;
+                if (else_block.preds.items.len == 1 and dom.dominates(else_block, entered_from)) return false;
+            }
+        }
+        const id = dom.immediateDominatorId(block) orelse return null;
+        if (id == block.id or id >= blocks_by_id.len) return null;
+        block = blocks_by_id[id] orelse return null;
+    }
+}
+
+fn branchOn(block: *const Block, condition: *const Value) ?ir.BrIfInfo {
+    const term = block.last orelse return null;
+    if (term.op != .brif or term.operands.len != 1 or term.operands[0] != condition) return null;
+    return switch (term.extra) {
+        .brif => |info| info,
+        else => null,
+    };
+}
+
+fn decide(func: *Function, candidate: Candidate, taken: bool) !void {
+    const ty = candidate.condition.ty;
+    const value: i128 = @intFromBool(taken);
+    const bytes = ir.intConstFromI128(func.module.ctx.alloc, ty, value) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => unreachable,
+    };
+    const constant = try func.newValue(.const_int, ty, &.{}, .{}, .{ .int_const = bytes });
+    constant.source_loc = candidate.branch_term.source_loc;
+    edit.insertBefore(candidate.branch_block, candidate.branch_term, constant);
+    candidate.branch_term.operands[0] = constant;
 }
 
 fn isSafeSpeculative(value: *const Value, loop: *const Loop, depth: usize) bool {

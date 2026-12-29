@@ -5,6 +5,7 @@ const verifier = @import("../../../../src/ir/verifier.zig");
 const interp = @import("../../../../src/interp/mod.zig");
 const jit_mod = @import("../../../../src/jit/mod.zig");
 const optimize = @import("../../../../src/opt/mod.zig");
+const unswitch = @import("../../../../src/opt/loop/unswitch.zig");
 
 const alloc = std.testing.allocator;
 
@@ -292,4 +293,82 @@ test "unswitch is gated to O2 and above" {
     const printed = try text.printModule(alloc, module);
     defer alloc.free(printed);
     try std.testing.expect(std.mem.indexOf(u8, printed, "__ingot_unswitch_guard") == null);
+}
+
+fn unswitched(input: []const u8) !bool {
+    var ctx = try ir.Context.init(alloc);
+    defer ctx.deinit();
+    const module = try parseModule(&ctx, input);
+    var arena: std.heap.ArenaAllocator = .init(alloc);
+    defer arena.deinit();
+    _ = try unswitch.unswitchLoops(arena.allocator(), module.findFunction("guarded").?);
+    try verifier.verifyModule(alloc, module);
+    const printed = try text.printModule(alloc, module);
+    defer alloc.free(printed);
+    return std.mem.indexOf(u8, printed, "__ingot_unswitch") != null;
+}
+
+const guarded_source =
+    \\func @guarded(%n: i64) -> i64 {
+    \\entry:
+    \\  %z = const.i64 0
+    \\  %positive = icmp.sgt.i64 %n, %z
+    \\  brif %positive, enter, none
+    \\none:
+    \\  ret %z
+    \\enter:
+    \\  br loop(%n, %z)
+    \\loop(%i: i64, %acc: i64):
+    \\  %more = icmp.sgt.i64 %i, %z
+    \\  brif %more, body, exit(%acc)
+    \\body:
+    \\  brif %positive, taken, never
+    \\taken:
+    \\  %v = add.i64 %acc, %i
+    \\  br join(%v)
+    \\never:
+    \\  %w = sub.i64 %acc, %i
+    \\  br join(%w)
+    \\join(%res: i64):
+    \\  %one = const.i64 1
+    \\  %next = sub.i64 %i, %one
+    \\  br loop(%next, %res)
+    \\exit(%r: i64):
+    \\  ret %r
+    \\}
+;
+
+const open_source =
+    \\func @guarded(%n: i64) -> i64 {
+    \\entry:
+    \\  %z = const.i64 0
+    \\  %positive = icmp.sgt.i64 %n, %z
+    \\  brif %positive, enter, enter
+    \\none:
+    \\  ret %z
+    \\enter:
+    \\  br loop(%n, %z)
+    \\loop(%i: i64, %acc: i64):
+    \\  %more = icmp.sgt.i64 %i, %z
+    \\  brif %more, body, exit(%acc)
+    \\body:
+    \\  brif %positive, taken, never
+    \\taken:
+    \\  %v = add.i64 %acc, %i
+    \\  br join(%v)
+    \\never:
+    \\  %w = sub.i64 %acc, %i
+    \\  br join(%w)
+    \\join(%res: i64):
+    \\  %one = const.i64 1
+    \\  %next = sub.i64 %i, %one
+    \\  br loop(%next, %res)
+    \\exit(%r: i64):
+    \\  ret %r
+    \\}
+;
+
+test "a condition already decided on the way into a loop is not unswitched" {
+    try std.testing.expect(try unswitched(open_source));
+    try std.testing.expect(!try unswitched(guarded_source));
 }
