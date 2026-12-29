@@ -117,6 +117,7 @@ pub const Op = enum {
     stack_save,
     stack_restore,
     fence,
+    frame_address,
 
     // NOTE: append only, since the binary format stores operations by number.
     umulh,
@@ -165,6 +166,7 @@ pub const Op = enum {
             .va_arg,
             .stack_save,
             .stack_restore,
+            .frame_address,
             .prefetch,
             .asm_,
             => false,

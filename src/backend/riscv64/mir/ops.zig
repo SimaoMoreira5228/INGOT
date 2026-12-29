@@ -576,6 +576,7 @@ pub fn emitInst(ctx: anytype, inst: mir.Inst) !void {
         .alloca_dynamic => try mir_memory.emitDynamicAlloca(ctx, inst),
         .stack_save => try ctx.storeRaw(inst.dst orelse return error.MissingSlot, R.sp),
         .stack_restore => try ctx.loadRaw(inst.operands[0], R.sp),
+        .frame_address => try ctx.storeRaw(inst.dst orelse return error.MissingSlot, R.s0),
         .va_area => try mir_memory.emitVaArea(ctx, inst),
         .prefetch => {},
         .load => try mir_memory.emitLoad(ctx, inst),

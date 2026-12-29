@@ -198,7 +198,7 @@ fn evalValue(state: *State, results: []?Result, v: *ir.Value, depth: u32) Error!
         .atomic_rmw => evalAtomicRmw(state, results, v),
         .atomic_cmpxchg => evalAtomicCmpxchg(state, results, v),
         .fence => val.makeResult(v.ty, 0, false),
-        .stack_save, .stack_restore, .prefetch => val.makeResult(v.ty, 0, false),
+        .stack_save, .stack_restore, .frame_address, .prefetch => val.makeResult(v.ty, 0, false),
         .safepoint_poll => val.makeResult(v.ty, 0, false),
         .global_addr => evalGlobalAddr(state, v),
         .br, .brif, .switch_, .ret, .trap, .unreachable_ => error.InvalidOperand,

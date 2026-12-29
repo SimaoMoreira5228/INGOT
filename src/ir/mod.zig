@@ -315,6 +315,16 @@ pub const Function = struct {
     next_value_id: u32 = 0,
     next_block_id: u32 = 0,
 
+    pub fn takesFrameAddress(self: *const Function) bool {
+        for (self.blocks.items) |block| {
+            var current = block.first;
+            while (current) |value| : (current = value.next) {
+                if (value.op == .frame_address) return true;
+            }
+        }
+        return false;
+    }
+
     pub fn newValue(
         self: *Function,
         op: Op,

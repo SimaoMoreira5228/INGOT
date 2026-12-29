@@ -152,6 +152,7 @@ pub const Op = enum {
     alloca_dynamic,
     stack_save,
     stack_restore,
+    frame_address,
     prefetch,
     // NOTE: the result is the first output; an `asm_result` follows for each further one.
     asm_,

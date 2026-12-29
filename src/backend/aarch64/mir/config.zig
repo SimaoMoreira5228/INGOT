@@ -190,6 +190,7 @@ fn schedLookup(inst: *const mir.Inst) sched_mod.InstSchedule {
         .alloca => .ADD64ri,
         .alloca_dynamic => .SUB64rr,
         .stack_save => .ADD64ri,
+        .frame_address => .ADD64ri,
         .stack_restore => .ADD64ri,
         .prefetch => .PRFM_PLDL1KEEP,
         .global_addr => .ADRP,

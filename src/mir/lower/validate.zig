@@ -158,6 +158,7 @@ pub fn valueSupported(v: *const Value, config: *const LowerConfig) bool {
     switch (v.op) {
         .va_area => return v.operands.len == 0 and v.ty.isPtr(),
         .stack_save => return v.operands.len == 0 and v.ty.isPtr(),
+        .frame_address => return v.operands.len == 0 and v.ty.isPtr(),
         .stack_restore => return v.operands.len == 1 and v.operands[0].ty.isPtr(),
         .prefetch => return v.operands.len == 1 and v.operands[0].ty.isPtr() and v.extra == .prefetch,
         .param => {

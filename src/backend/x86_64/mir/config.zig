@@ -224,6 +224,7 @@ fn schedLookup(inst: *const mir.Inst) sched_mod.InstSchedule {
         .va_area => .LEA64rm,
         .alloca_dynamic => .SUB64rr,
         .stack_save => .MOV64rr,
+        .frame_address => .MOV64rr,
         .stack_restore => .MOV64rr,
         .mov, .freeze => if (vector)
             .MOVDQUrr

@@ -673,7 +673,7 @@ fn verifyValue(func: *Function, v: *Value) Error!void {
                 }
             }
         },
-        .stack_save => {
+        .stack_save, .frame_address => {
             try expectOperands(v, 0);
             if (!v.ty.isPtr()) return error.InvalidOperand;
         },

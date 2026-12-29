@@ -526,6 +526,10 @@ pub fn emitInst(ctx: anytype, inst: mir.Inst) !void {
         .ptradd, .ref_derive => try emitPtrAdd(ctx, inst),
         .alloca => try mir_memory.emitAlloca(ctx, inst),
         .alloca_dynamic => try mir_memory.emitDynamicAlloca(ctx, inst),
+        .frame_address => {
+            try encode.encode_ADD64ri(ctx.enc, R.x16, R.x29, 0);
+            try ctx.storeRaw(inst.dst orelse return error.MissingSlot, R.x16);
+        },
         .stack_save => {
             try encode.encode_ADD64ri(ctx.enc, R.x16, R.sp, 0);
             try ctx.storeRaw(inst.dst orelse return error.MissingSlot, R.x16);

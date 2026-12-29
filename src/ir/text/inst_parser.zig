@@ -223,6 +223,10 @@ fn parseInstructionBody(
         const saved_ty = try p.ctx.typePtr(0);
         return p.finishValue(func, block, lhs, .stack_save, saved_ty, &.{}, .{}, .none);
     }
+    if (eq(root, "frame_address")) {
+        const address_ty = try p.ctx.typePtr(0);
+        return p.finishValue(func, block, lhs, .frame_address, address_ty, &.{}, .{}, .none);
+    }
     if (eq(root, "stack_restore")) {
         const saved = try p.parseOperand();
         const void_ty = try p.ctx.typeVoid();

@@ -629,6 +629,8 @@ IG_API ig_status ig_value_set_alias_scope(ig_value *access, uint32_t scope, ig_s
 IG_API ig_status ig_func_set_variadic(ig_func *func);
 /* NOTE: ig_stack_restore frees all stack taken since the ig_stack_save that gave `saved`. */
 IG_API ig_value *ig_stack_save(ig_builder *b);
+/* NOTE: the frame pointer of the function, which keeps one for this. */
+IG_API ig_value *ig_frame_address(ig_builder *b);
 IG_API ig_status ig_stack_restore(ig_builder *b, ig_value *saved);
 /* NOTE: locality runs from 0 (not worth caching) to 3 (keep in every cache level). */
 IG_API ig_status ig_prefetch(ig_builder *b, ig_value *ptr, int write, unsigned locality);

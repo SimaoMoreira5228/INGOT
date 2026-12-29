@@ -125,6 +125,11 @@ pub export fn ig_stack_save(builder: ?*capi.Builder) ?*ir.Value {
     return b.fb.stackSave() catch null;
 }
 
+pub export fn ig_frame_address(builder: ?*capi.Builder) ?*ir.Value {
+    const b = builder orelse return null;
+    return b.fb.frameAddress() catch null;
+}
+
 pub export fn ig_value_set_inrange(address: ?*ir.Value, bytes: u32) Status {
     const value = address orelse return .invalid_argument;
     if (value.op != .ptradd or bytes == 0) return .invalid_argument;

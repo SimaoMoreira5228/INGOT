@@ -476,9 +476,12 @@ pub fn compileFunction(
     recorder: debug_info.Recorder,
     opt_level: u8,
     target_config: *const mir_target.Config,
-    hardening: ct.HardeningOptions,
+    requested: ct.HardeningOptions,
     pic: bool,
 ) Error!FunctionInfo {
+    var hardening = requested;
+    // NOTE: the frame address is read from the frame pointer.
+    if (func.takesFrameAddress()) hardening.keep_frame_pointer = true;
     const conventions = try conventions_emit.analyze(arena, func);
     var lower_config = mir_config.lower_config;
     lower_config.pic = pic;

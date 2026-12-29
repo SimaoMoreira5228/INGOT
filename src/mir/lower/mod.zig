@@ -41,6 +41,7 @@ fn mirOpFor(op: ir.Op) ?mir.Op {
         .va_area => .va_area,
         .stack_save => .stack_save,
         .stack_restore => .stack_restore,
+        .frame_address => .frame_address,
         .prefetch => .prefetch,
         .sub => .sub,
         .mul => .mul,

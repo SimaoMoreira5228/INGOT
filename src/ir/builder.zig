@@ -481,6 +481,12 @@ pub const FunctionBuilder = struct {
         return self.emit(.stack_save, ptr_ty, &.{}, .{}, .none);
     }
 
+    // NOTE: the value the frame pointer holds in this function, or in the one it was inlined into.
+    pub fn frameAddress(self: *FunctionBuilder) !*Value {
+        const ptr_ty = try self.func.module.ctx.typePtr(0);
+        return self.emit(.frame_address, ptr_ty, &.{}, .{}, .none);
+    }
+
     pub fn stackRestore(self: *FunctionBuilder, saved: *Value) !*Value {
         const void_ty = try self.func.module.ctx.typeVoid();
         return self.emit(.stack_restore, void_ty, &.{saved}, .{}, .none);

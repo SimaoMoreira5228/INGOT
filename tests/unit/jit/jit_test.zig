@@ -654,3 +654,30 @@ test "i128 shifts by a constant and products of extended halves are right" {
     try std.testing.expectEqual(@as(u64, @truncate(full)), product(lo, hi, 0));
     try std.testing.expectEqual(@as(u64, @truncate(full >> 64)), product(lo, hi, 1));
 }
+
+test "a frame address lies just above the locals of its own frame" {
+    var ctx = try ir.Context.init(std.testing.allocator);
+    defer ctx.deinit();
+    const module = try text.parseModule(std.testing.allocator, &ctx,
+        \\func @gap() -> i64 {
+        \\entry:
+        \\  %one = const.i64 1
+        \\  %local = alloca.i64 %one, align 8
+        \\  %zero = const.i64 0
+        \\  store.i64 %local, %zero
+        \\  %frame = frame_address.ptr
+        \\  %high = bitcast.i64 %frame
+        \\  %low = bitcast.i64 %local
+        \\  %gap = sub.i64 %high, %low
+        \\  ret %gap
+        \\}
+        \\
+    );
+    var jit = Jit.init(std.testing.allocator);
+    defer jit.deinit();
+    try jit.addModule(module, .{});
+    const Fn = *const fn () callconv(.c) i64;
+    const gap: Fn = @ptrCast(@alignCast(jit.lookup("gap") orelse return error.TestUnexpectedResult));
+    const distance = gap();
+    try std.testing.expect(distance > 0 and distance <= 64);
+}

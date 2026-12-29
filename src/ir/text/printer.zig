@@ -579,6 +579,7 @@ pub const Printer = struct {
             },
             .call => try call_printer_mod.writeCall(self, value),
             .stack_save => try self.write("stack_save.ptr"),
+            .frame_address => try self.write("frame_address.ptr"),
             .prefetch => {
                 const info = value.extra.prefetch;
                 try self.write(if (info.write) "prefetch.write." else "prefetch.read.");

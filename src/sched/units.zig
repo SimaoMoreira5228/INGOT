@@ -56,6 +56,7 @@ fn isEffectful(op: mir.Op) bool {
         .alloca_dynamic,
         .stack_save,
         .stack_restore,
+        .frame_address,
         .prefetch,
         .asm_,
         .asm_result,

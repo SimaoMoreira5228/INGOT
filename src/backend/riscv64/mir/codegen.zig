@@ -485,9 +485,12 @@ pub fn compileFunction(
     recorder: debug_info.Recorder,
     opt_level: u8,
     target_config: *const mir_target.Config,
-    hardening: ct.HardeningOptions,
+    requested: ct.HardeningOptions,
     pic: bool,
 ) Error!FunctionInfo {
+    var hardening = requested;
+    // NOTE: the frame address is read from the frame pointer.
+    if (func.takesFrameAddress()) hardening.keep_frame_pointer = true;
     var custom_conv: ?abi.Convention = null;
     if (func.cc == .custom) {
         custom_conv = abi.resolve(arena, func.module, func.cc) catch |err| switch (err) {
