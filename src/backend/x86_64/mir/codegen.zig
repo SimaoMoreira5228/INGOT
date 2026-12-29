@@ -611,6 +611,18 @@ pub const Emitter = struct {
                             terminated = true;
                             break;
                         }
+                        if (compare_branch.findSelect(block.insts, index)) |position| {
+                            const select = block.insts[position];
+                            if (!select.ty.isX87() and !select.ty.isWide()) {
+                                const cond = try mir_ops.emitIcmpFlags(self, inst);
+                                for (block.insts[index + 1 .. position]) |constant| {
+                                    try mir_ops.emitConstKeepingFlags(self, constant);
+                                }
+                                try mir_ops.emitSelect(self, select, cond);
+                                index = position + 1;
+                                continue;
+                            }
+                        }
                     }
                 }
             }

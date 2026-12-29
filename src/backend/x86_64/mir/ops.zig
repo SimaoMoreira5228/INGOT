@@ -1,6 +1,7 @@
 const std = @import("std");
 const mir = @import("../../../mir/mod.zig");
 const narrow = @import("../../../mir/narrow.zig");
+const branch_emit = @import("branch.zig");
 const encode = @import("x86_64_gen");
 const mir_memory = @import("memory.zig");
 const inline_asm = @import("inline_asm.zig");
@@ -255,7 +256,7 @@ pub fn emitInst(ctx: anytype, inst: mir.Inst) !void {
         .select => if (inst.ty.isX87()) {
             try mir_x87.emitSelect(ctx, inst);
         } else {
-            try emitSelect(ctx, inst);
+            try emitSelect(ctx, inst, null);
         },
         .ptradd, .ref_derive => try emitPtrAdd(ctx, inst),
         .alloca => try mir_memory.emitAlloca(ctx, inst),
@@ -633,30 +634,33 @@ fn emitIntBinary(ctx: anytype, inst: mir.Inst) !void {
     try ctx.storeRaw(dst, .rax);
 }
 
-fn emitSelect(ctx: anytype, inst: mir.Inst) !void {
+// NOTE: `flags` holds the condition when the compare before this left it in the flags.
+pub fn emitSelect(ctx: anytype, inst: mir.Inst, flags: ?encode.Condition) !void {
     const dst = inst.dst orelse return error.MissingSlot;
     const cond = inst.operands[0];
     const if_true = inst.operands[1];
     const if_false = inst.operands[2];
     const expected: []const encode.InstId = if (inst.ty.bits == 32) &.{.CMOV32rr} else &.{.CMOV64rr};
     const id = try mir_isel.requireSelect(inst.ty.bits, expected);
-    _ = try mir_isel.requireInst(.TEST64rr);
 
     const dreg = try ctx.gprLocation(dst);
     const out = dreg orelse .rax;
     // NOTE: test the condition first; the following moves leave the flags alone.
-    const test_reg = (try ctx.gprLocation(cond)) orelse blk: {
-        try ctx.loadRaw(cond, .rax);
-        break :blk .rax;
-    };
-    try encode.encode_TEST64rr(ctx.enc, test_reg, test_reg);
+    if (flags == null) {
+        _ = try mir_isel.requireInst(.TEST64rr);
+        const test_reg = (try ctx.gprLocation(cond)) orelse blk: {
+            try ctx.loadRaw(cond, .rax);
+            break :blk .rax;
+        };
+        try encode.encode_TEST64rr(ctx.enc, test_reg, test_reg);
+    }
 
     var source = if_true;
-    var condition: encode.Condition = .ne;
+    var condition = flags orelse encode.Condition.ne;
     const true_reg = try ctx.gprLocation(if_true);
     if (true_reg != null and true_reg.? == out) {
         source = if_false;
-        condition = .e;
+        condition = branch_emit.invertCondition(condition);
     } else {
         try ctx.loadRaw(if_false, out);
     }
