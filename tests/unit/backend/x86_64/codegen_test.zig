@@ -536,3 +536,32 @@ test "branches take the long form only when the short one does not reach" {
         try std.testing.expectEqual(case.long, hasLongJcc(compiled.text));
     }
 }
+
+test "a signed 32-bit compare with a small constant compares the register as it is" {
+    var ctx = try ir.Context.init(std.testing.allocator);
+    defer ctx.deinit();
+    const mod = try text_mod.parseModule(std.testing.allocator, &ctx,
+        \\func @below(%x: i32) -> i32 {
+        \\entry:
+        \\  %limit = const.i32 -5
+        \\  %c = icmp.slt.i32 %x, %limit
+        \\  %r = zext.i32 %c
+        \\  ret %r
+        \\}
+    );
+    const compiled = try codegen.compileModule(std.testing.allocator, mod, .{});
+    defer {
+        std.testing.allocator.free(compiled.text);
+        std.testing.allocator.free(compiled.functions);
+        std.testing.allocator.free(compiled.relocs);
+        std.testing.allocator.free(compiled.data);
+        std.testing.allocator.free(compiled.globals);
+        std.testing.allocator.free(compiled.traps);
+    }
+    var found = false;
+    for (compiled.text[0 .. compiled.text.len - 2], 0..) |opcode, at| {
+        const names_cmp = compiled.text[at + 1] & 0xF8 == 0xF8;
+        if (opcode == 0x83 and names_cmp and compiled.text[at + 2] == 0xFB) found = true;
+    }
+    try std.testing.expect(found);
+}

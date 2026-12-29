@@ -458,6 +458,12 @@ target x86_64 {
     pattern: (icmp.eq.i32 lhs rhs) unverified
     asm: "cmpl {rhs}, {lhs}"
   }
+  inst TEST32rr(lhs: gpr32, rhs: gpr32) {
+    encode: REX 85 /r(rhs, lhs)
+    flags: writes [CF OF SF ZF PF]
+    sched: alu, lat 1
+    asm: "testl {rhs}, {lhs}"
+  }
   inst TEST64rr(lhs: gpr64, rhs: gpr64) {
     encode: REX.W 85 /r(rhs, lhs)
     flags: writes [CF OF SF ZF PF]
@@ -689,6 +695,24 @@ target x86_64 {
     pattern: (xor.i64 src1 imm)
     semantics: (xor.i64 src1 (sext.i32.i64 imm))
     asm: "xorq {imm}, {dst}"
+  }
+  inst CMP32ri8(lhs: gpr32, imm: i32) {
+    encode: REX 83 /7(lhs) imm8(imm)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: alu, lat 1
+    asm: "cmpl {imm}, {lhs}"
+  }
+  inst CMP32ri32(lhs: gpr32, imm: i32) {
+    encode: REX 81 /7(lhs) imm32(imm)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: alu, lat 1
+    asm: "cmpl {imm}, {lhs}"
+  }
+  inst CMP64ri8(lhs: gpr64, imm: i32) {
+    encode: REX.W 83 /7(lhs) imm8(imm)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: alu, lat 1
+    asm: "cmpq {imm}, {lhs}"
   }
   inst CMP64ri32(lhs: gpr64, imm: i32) {
     encode: REX.W 81 /7(lhs) imm32(imm)

@@ -1,3 +1,4 @@
+const std = @import("std");
 const mir = @import("../../../mir/mod.zig");
 const encode = @import("x86_64_gen");
 const mir_isel = @import("isel.zig");
@@ -5,8 +6,15 @@ const ops = @import("ops.zig");
 const imm32Of = ops.imm32Of;
 
 // NOTE: `test` of a register with itself sets the flags a compare with zero would, and is shorter.
-fn compareImmediate(ctx: anytype, reg: encode.Reg, imm: i32) !void {
+fn compareImmediate(ctx: anytype, reg: encode.Reg, imm: i32, bits: u16) !void {
+    const short = std.math.cast(i8, imm) != null;
+    if (bits == 32) {
+        if (imm == 0) return encode.encode_TEST32rr(ctx.enc, reg, reg);
+        if (short) return encode.encode_CMP32ri8(ctx.enc, reg, imm);
+        return encode.encode_CMP32ri32(ctx.enc, reg, imm);
+    }
     if (imm == 0) return encode.encode_TEST64rr(ctx.enc, reg, reg);
+    if (short) return encode.encode_CMP64ri8(ctx.enc, reg, imm);
     try encode.encode_CMP64ri32(ctx.enc, reg, imm);
 }
 
@@ -22,16 +30,14 @@ pub fn emitIcmpFlags(ctx: anytype, inst: mir.Inst) !encode.Condition {
 
     if (inst.imm_operand == .rhs) {
         _ = try mir_isel.requirePattern(.icmp, 64, pred, &.{.CMP64ri32});
-        if (narrow_signed) {
-            try ctx.loadRaw(lhs, .rax);
-            try ctx.signExtend64(.rax, lhs_ty.bits);
-            try compareImmediate(ctx, .rax, imm32Of(inst.imm));
-        } else if (try ctx.gprLocation(lhs)) |lreg| {
-            try compareImmediate(ctx, lreg, imm32Of(inst.imm));
-        } else {
-            try ctx.loadRaw(lhs, .rax);
-            try compareImmediate(ctx, .rax, imm32Of(inst.imm));
-        }
+        // NOTE: a 32-bit compare reads the sign itself; narrower values have to be extended first.
+        const bits: u16 = if (narrow_signed and lhs_ty.bits == 32) 32 else 64;
+        const extends = narrow_signed and lhs_ty.bits != 32;
+        const held = if (extends) null else try ctx.gprLocation(lhs);
+        const reg = held orelse encode.Reg.rax;
+        if (held == null) try ctx.loadRaw(lhs, .rax);
+        if (extends) try ctx.signExtend64(.rax, lhs_ty.bits);
+        try compareImmediate(ctx, reg, imm32Of(inst.imm), bits);
     } else {
         _ = try mir_isel.requirePattern(.icmp, 64, pred, &.{.CMP64rr});
         const rhs = inst.operands[1];
