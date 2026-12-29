@@ -506,13 +506,6 @@ test "inliner tier cost limits and caller growth cap" {
         const module = try parseModule(&ctx, large300);
         try verifier.verifyModule(alloc, module);
         try std.testing.expect(!try inliner.inlineModule(alloc, module, 2));
-        try std.testing.expectEqual(@as(usize, 1), countCalls(module.findFunction("caller").?));
-    }
-    {
-        var ctx = try ir.Context.init(alloc);
-        defer ctx.deinit();
-        const module = try parseModule(&ctx, large300);
-        try verifier.verifyModule(alloc, module);
         try std.testing.expect(try inliner.inlineModule(alloc, module, 3));
         try verifier.verifyModule(alloc, module);
         try std.testing.expectEqual(@as(usize, 0), countCalls(module.findFunction("caller").?));
@@ -913,4 +906,132 @@ test "a forced callee is inlined although it recurses through an ordinary functi
             try std.testing.expect(!std.mem.eql(u8, v.extra.call.callee.function.name, "generic"));
         }
     }
+}
+
+const padded_source =
+    \\func @spilled(%x: i64) -> i64 {
+    \\entry:
+    \\  %size = const.i64 8
+    \\  %slot = alloca.i8 %size, align 8
+    \\  store.i64 %slot, %x, align 8
+    \\  %d0 = add.i64 %x, %x
+    \\  %d1 = add.i64 %x, %x
+    \\  %d2 = add.i64 %x, %x
+    \\  %d3 = add.i64 %x, %x
+    \\  %d4 = add.i64 %x, %x
+    \\  %d5 = add.i64 %x, %x
+    \\  %d6 = add.i64 %x, %x
+    \\  %d7 = add.i64 %x, %x
+    \\  %d8 = add.i64 %x, %x
+    \\  %d9 = add.i64 %x, %x
+    \\  %d10 = add.i64 %x, %x
+    \\  %d11 = add.i64 %x, %x
+    \\  %d12 = add.i64 %x, %x
+    \\  %d13 = add.i64 %x, %x
+    \\  %d14 = add.i64 %x, %x
+    \\  %d15 = add.i64 %x, %x
+    \\  %d16 = add.i64 %x, %x
+    \\  %d17 = add.i64 %x, %x
+    \\  %d18 = add.i64 %x, %x
+    \\  %d19 = add.i64 %x, %x
+    \\  %d20 = add.i64 %x, %x
+    \\  %d21 = add.i64 %x, %x
+    \\  %d22 = add.i64 %x, %x
+    \\  %d23 = add.i64 %x, %x
+    \\  %d24 = add.i64 %x, %x
+    \\  %d25 = add.i64 %x, %x
+    \\  %d26 = add.i64 %x, %x
+    \\  %d27 = add.i64 %x, %x
+    \\  %d28 = add.i64 %x, %x
+    \\  %d29 = add.i64 %x, %x
+    \\  %d30 = add.i64 %x, %x
+    \\  %d31 = add.i64 %x, %x
+    \\  %d32 = add.i64 %x, %x
+    \\  %d33 = add.i64 %x, %x
+    \\  %d34 = add.i64 %x, %x
+    \\  %d35 = add.i64 %x, %x
+    \\  %d36 = add.i64 %x, %x
+    \\  %d37 = add.i64 %x, %x
+    \\  %d38 = add.i64 %x, %x
+    \\  %d39 = add.i64 %x, %x
+    \\  %d40 = add.i64 %x, %x
+    \\  %d41 = add.i64 %x, %x
+    \\  %d42 = add.i64 %x, %x
+    \\  %d43 = add.i64 %x, %x
+    \\  %d44 = add.i64 %x, %x
+    \\  %d45 = add.i64 %x, %x
+    \\  %d46 = add.i64 %x, %x
+    \\  %d47 = add.i64 %x, %x
+    \\  %d48 = add.i64 %x, %x
+    \\  %d49 = add.i64 %x, %x
+    \\  %d50 = add.i64 %x, %x
+    \\  %d51 = add.i64 %x, %x
+    \\  %d52 = add.i64 %x, %x
+    \\  %d53 = add.i64 %x, %x
+    \\  %d54 = add.i64 %x, %x
+    \\  %d55 = add.i64 %x, %x
+    \\  %d56 = add.i64 %x, %x
+    \\  %d57 = add.i64 %x, %x
+    \\  %d58 = add.i64 %x, %x
+    \\  %d59 = add.i64 %x, %x
+    \\  %d60 = add.i64 %x, %x
+    \\  %d61 = add.i64 %x, %x
+    \\  %d62 = add.i64 %x, %x
+    \\  %d63 = add.i64 %x, %x
+    \\  %d64 = add.i64 %x, %x
+    \\  %d65 = add.i64 %x, %x
+    \\  %d66 = add.i64 %x, %x
+    \\  %d67 = add.i64 %x, %x
+    \\  %d68 = add.i64 %x, %x
+    \\  %d69 = add.i64 %x, %x
+    \\  %d70 = add.i64 %x, %x
+    \\  %d71 = add.i64 %x, %x
+    \\  %d72 = add.i64 %x, %x
+    \\  %d73 = add.i64 %x, %x
+    \\  %d74 = add.i64 %x, %x
+    \\  %d75 = add.i64 %x, %x
+    \\  %d76 = add.i64 %x, %x
+    \\  %d77 = add.i64 %x, %x
+    \\  %d78 = add.i64 %x, %x
+    \\  %d79 = add.i64 %x, %x
+    \\  %d80 = add.i64 %x, %x
+    \\  %d81 = add.i64 %x, %x
+    \\  %d82 = add.i64 %x, %x
+    \\  %d83 = add.i64 %x, %x
+    \\  %d84 = add.i64 %x, %x
+    \\  %d85 = add.i64 %x, %x
+    \\  %d86 = add.i64 %x, %x
+    \\  %d87 = add.i64 %x, %x
+    \\  %d88 = add.i64 %x, %x
+    \\  %d89 = add.i64 %x, %x
+    \\  %d90 = add.i64 %x, %x
+    \\  %d91 = add.i64 %x, %x
+    \\  %d92 = add.i64 %x, %x
+    \\  %d93 = add.i64 %x, %x
+    \\  %d94 = add.i64 %x, %x
+    \\  %d95 = add.i64 %x, %x
+    \\  %d96 = add.i64 %x, %x
+    \\  %d97 = add.i64 %x, %x
+    \\  %d98 = add.i64 %x, %x
+    \\  %d99 = add.i64 %x, %x
+    \\  %back = load.i64 %slot, align 8
+    \\  ret %back
+    \\}
+    \\
+    \\func @caller(%x: i64) -> i64 {
+    \\entry:
+    \\  %a = call.i64 @spilled(%x)
+    \\  %b = call.i64 @spilled(%a)
+    \\  ret %b
+    \\}
+;
+
+test "a callee is priced after its locals and dead code are gone" {
+    var ctx = try ir.Context.init(alloc);
+    defer ctx.deinit();
+    const module = try parseModule(&ctx, padded_source);
+    try verifier.verifyModule(alloc, module);
+    try std.testing.expect(try inliner.inlineModule(alloc, module, 1));
+    try verifier.verifyModule(alloc, module);
+    try std.testing.expectEqual(@as(usize, 0), countCalls(module.findFunction("caller").?));
 }

@@ -5,6 +5,10 @@ const ir_clone = @import("../../ir/clone.zig");
 const remarks = @import("../../diagnostics/mod.zig");
 const inline_remarks = @import("inline_remarks.zig");
 const mem2reg = @import("../mem/mem2reg.zig");
+const sroa = @import("../mem/sroa.zig");
+const cfg = @import("cfg.zig");
+const const_fold = @import("const_fold.zig");
+const dce = @import("dce.zig");
 
 const Allocator = std.mem.Allocator;
 const Value = ir.Value;
@@ -119,6 +123,10 @@ pub fn inlineModuleWithRemarks(
     return run.changed;
 }
 
+fn ErrorSet(comptime function: anytype) type {
+    return @typeInfo(@typeInfo(@TypeOf(function)).@"fn".return_type.?).error_union.error_set;
+}
+
 const Run = struct {
     temp: Allocator,
     module: *Module,
@@ -129,7 +137,8 @@ const Run = struct {
     changed: bool = false,
 
     // NOTE: named, since a function that calls itself cannot have its error set inferred.
-    const Error = @typeInfo(@typeInfo(@TypeOf(inlineFunctionCalls)).@"fn".return_type.?).error_union.error_set;
+    const Error = ErrorSet(inlineFunctionCalls) || ErrorSet(sroa.splitAggregates) || ErrorSet(mem2reg.promoteScalarAllocas) ||
+        ErrorSet(const_fold.foldConstants) || ErrorSet(cfg.removeUnreachable) || ErrorSet(dce.deadCodeElimination);
 
     fn visit(self: *Run, func_index: u32) Error!void {
         if (self.visited[func_index]) return;
@@ -158,6 +167,17 @@ const Run = struct {
             try self.inlineInto(caller, func_index);
             self.changed = true;
         }
+        try self.tidy(caller);
+    }
+
+    // NOTE: callers price this function by its instructions, so dead ones must not count.
+    fn tidy(self: *Run, func: *Function) !void {
+        if (func.entry == null) return;
+        _ = try sroa.splitAggregates(self.temp, func);
+        _ = try mem2reg.promoteScalarAllocas(self.temp, func);
+        _ = try const_fold.foldConstants(self.temp, func);
+        _ = try cfg.removeUnreachable(self.temp, func);
+        _ = try dce.deadCodeElimination(self.temp, func);
     }
 
     fn forced(self: *const Run, func_index: u32) bool {
@@ -226,10 +246,10 @@ fn matchesSignature(result: *const ir.Type, arguments: []const *Value, callee: *
 
 fn limitsFor(opt_level: u8) InlineLimits {
     if (opt_level <= 1) {
-        return .{ .callee_cost_limit = 20, .caller_growth_limit = 256, .caller_growth_factor = 2 };
+        return .{ .callee_cost_limit = 35, .caller_growth_limit = 256, .caller_growth_factor = 2 };
     }
     if (opt_level == 2) {
-        return .{ .callee_cost_limit = 120, .caller_growth_limit = 1024, .caller_growth_factor = 4 };
+        return .{ .callee_cost_limit = 80, .caller_growth_limit = 1024, .caller_growth_factor = 4 };
     }
     return .{ .callee_cost_limit = 480, .caller_growth_limit = 4096, .caller_growth_factor = 4 };
 }
