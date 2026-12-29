@@ -50,3 +50,37 @@ test "a switch dispatched through a jump table picks the right case" {
         try std.testing.expectEqual(expected, pick(x, a, b));
     }
 }
+
+test "a switch with an unreachable default picks the right case at both ends" {
+    var ctx = try ir.Context.init(alloc);
+    defer ctx.deinit();
+    const module = try text.parseModule(alloc, &ctx,
+        \\func @pick(%x: i64) -> i64 {
+        \\entry:
+        \\  switch %x, never, 3 one, 4 two, 5 three, 6 one, 7 two, 8 three, 9 one, 10 two
+        \\one:
+        \\  %a = const.i64 11
+        \\  ret %a
+        \\two:
+        \\  %b = const.i64 22
+        \\  ret %b
+        \\three:
+        \\  %c = const.i64 33
+        \\  ret %c
+        \\never:
+        \\  unreachable
+        \\}
+        \\
+    );
+
+    var jit = Jit.init(alloc);
+    defer jit.deinit();
+    try jit.addModule(module, .{});
+    const Pick = *const fn (i64) callconv(.c) i64;
+    const pick: Pick = @ptrCast(@alignCast(jit.lookup("pick") orelse return error.TestUnexpectedResult));
+
+    const expected = [_]i64{ 11, 22, 33, 11, 22, 33, 11, 22 };
+    for (expected, 3..) |want, x| {
+        try std.testing.expectEqual(want, pick(@intCast(x)));
+    }
+}

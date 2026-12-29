@@ -121,11 +121,9 @@ const Analysis = struct {
         try pending.append(self.arena, root);
         var low: u64 = std.math.maxInt(u64);
         var high: u64 = 0;
-        var cases: usize = 0;
         while (pending.pop()) |current| {
             low = @min(low, current.constant);
             high = @max(high, current.constant);
-            if (current.pred == .eq or current.pred == .ne) cases += 1;
             for ([2]u32{ current.info.then_edge.target, current.info.else_edge.target }) |target| {
                 const child = self.interior(target, root.selector) orelse continue;
                 const entry = try tree.getOrPut(self.arena, target);
@@ -134,16 +132,24 @@ const Analysis = struct {
                 try pending.append(self.arena, child);
             }
         }
-        if (cases < min_cases) return null;
+        // NOTE: without a default, range checks settle many cases that no equality names.
+        const exits = tree.count() + 2;
+        if (exits < min_cases) return null;
         if (!try self.constantsStayInside(root_index, tree.keys())) return null;
-        if (high - low >= max_entries or high - low >= cases * max_entries_per_case) return null;
+        if (high - low >= max_entries or high - low >= exits * max_entries_per_case) return null;
 
         const bits = self.func.vregs[root.selector].ty.bits;
         var leaves: std.ArrayList(mir.Edge) = .empty;
         const below = if (low > 0) walk(root, &tree, low - 1) else null;
         const above = if (high < mask(bits)) walk(root, &tree, high + 1) else null;
-        const fallback = below orelse above orelse return null;
-        if (below != null and above != null and !sameEdge(below.?, above.?)) return null;
+        var fallback = below orelse above orelse return null;
+        // NOTE: a switch with no default goes to different cases past its two ends. A table that
+        // starts at zero has only one end, so it still needs a single fallback.
+        if (below != null and above != null and !sameEdge(below.?, above.?)) {
+            if (high >= max_entries or high >= exits * max_entries_per_case) return null;
+            fallback = above.?;
+            low = 0;
+        }
         try leaves.append(self.arena, fallback);
 
         const entries = try self.arena.alloc(u32, @intCast(high - low + 1));
