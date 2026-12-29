@@ -58,6 +58,14 @@ fn roundEven(number: f64) f64 {
     return std.math.copysign(result, number);
 }
 
+fn carrylessProduct(x: u64, y: u64) u128 {
+    var product: u128 = 0;
+    for (0..64) |bit| {
+        if (y >> @intCast(bit) & 1 != 0) product ^= @as(u128, x) << @intCast(bit);
+    }
+    return product;
+}
+
 fn rounded(number: f64, mode: u8) f64 {
     if (!std.math.isFinite(number)) return number;
     return switch (mode) {
@@ -113,6 +121,7 @@ fn lane(info: ir.VectorExtra, a: Lanes, b: Lanes, out_bits: u16, out_lanes: usiz
         .mul_high_u => truncate((a.unsigned(i) * b.unsigned(i)) >> 16),
         .mul_round_s => truncate(((a.signed(i) * b.signed(i) >> 14) + 1) >> 1),
         .sign => truncate(if (b.signed(i) < 0) -a.signed(i) else if (b.signed(i) == 0) 0 else a.signed(i)),
+        .clmul => @truncate(carrylessProduct(a.raw(i & ~@as(usize, 1)), b.raw(i & ~@as(usize, 1))) >> @intCast(64 * (i & 1))),
         .shuffle_bytes => if (b.raw(i) & 0x80 != 0) 0 else a.raw((i & ~@as(usize, 15)) + (b.raw(i) & 15)),
         .permute => a.raw(b.raw(i) & (out_lanes - 1)),
         .shl_each => if (b.raw(i) >= bits) 0 else a.raw(i) << @intCast(b.raw(i)),

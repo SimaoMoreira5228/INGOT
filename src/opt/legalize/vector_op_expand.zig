@@ -42,6 +42,7 @@ pub fn run(gpa: std.mem.Allocator, module: *ir.Module, native: Native, avx2_nati
                 .b = forwards.resolve(value.operands[value.operands.len - 1]),
                 .op = value.extra.vector.op,
                 .imm = value.extra.vector.imm,
+                .supported = if (func.features.avx2) avx2_native else native,
             };
             try forwards.put(arena, value, try expansion.expand());
         }
@@ -58,6 +59,7 @@ const Expansion = struct {
     b: *Value,
     op: ir.VectorOp,
     imm: u8,
+    supported: Native,
 
     fn emit(self: *Expansion, op: ir.Op, ty: *const Type, operands: []const *Value, extra: ir.Extra) Error!*Value {
         const made = try self.cursor.emit(op, ty, operands, extra);
@@ -116,6 +118,11 @@ const Expansion = struct {
         switch (self.op) {
             .move_mask => return self.moveMask(),
             .test_zero, .test_carry => return self.testBits(),
+            // NOTE: a processor with the narrow instruction need not have the wide one.
+            .clmul => if (self.value.ty.lanes == 4) {
+                const half = self.cursor.ctx().typeVector(2, self.value.ty.elem.?, false) catch return error.Unsupported;
+                if (self.supported(.clmul, half, half)) return self.carrylessHalves(half);
+            },
             else => {},
         }
 
@@ -217,6 +224,41 @@ const Expansion = struct {
             product = try self.binary(.lshr, product, try self.number(ty, 16));
         }
         return self.cast(.trunc, product, try self.int(16));
+    }
+
+    // NOTE: shifts and xors, one step for each bit of the second factor.
+    fn carryless(self: *Expansion, index: usize) Error!*Value {
+        const x = try self.lane(self.a, index & ~@as(usize, 1));
+        const y = try self.lane(self.b, index & ~@as(usize, 1));
+        const upper = index & 1 != 0;
+        const zero = try self.number(x.ty, 0);
+        var product = zero;
+        for (@intFromBool(upper)..64) |bit| {
+            const chosen = try self.binary(.and_, try self.binary(.lshr, y, try self.number(y.ty, bit)), try self.number(y.ty, 1));
+            const mask = try self.binary(.sub, zero, chosen);
+            const moved = if (upper)
+                try self.binary(.lshr, x, try self.number(x.ty, 64 - bit))
+            else
+                try self.binary(.shl, x, try self.number(x.ty, bit));
+            product = try self.binary(.xor, product, try self.binary(.and_, moved, mask));
+        }
+        return product;
+    }
+
+    fn carrylessHalves(self: *Expansion, half: *const Type) Error!*Value {
+        var products: [2]*Value = undefined;
+        for (&products, 0..) |*product, side| {
+            const picked: []const u32 = if (side == 0) &.{ 0, 1 } else &.{ 2, 3 };
+            const a = try self.shuffled(half, self.a, self.a, picked);
+            const b = try self.shuffled(half, self.b, self.b, picked);
+            product.* = try self.emit(.vector_op, half, &.{ a, b }, .{ .vector = .{ .op = .clmul, .imm = 0 } });
+        }
+        return self.shuffled(self.value.ty, products[0], products[1], &.{ 0, 1, 2, 3 });
+    }
+
+    fn shuffled(self: *Expansion, ty: *const Type, a: *Value, b: *Value, picked: []const u32) Error!*Value {
+        const lanes = try self.cursor.ctx().alloc.dupe(u32, picked);
+        return self.emit(.shuffle, ty, &.{ a, b }, .{ .shuffle = lanes });
     }
 
     fn signOf(self: *Expansion, index: usize) Error!*Value {
@@ -371,6 +413,7 @@ const Expansion = struct {
                 const cleared = try self.compare(.icmp, .slt, chosen, zero);
                 return self.pick(cleared, zero, taken);
             },
+            .clmul => return self.carryless(index),
             .permute => {
                 const chosen = try self.lane(self.b, index);
                 const mask = try self.number(chosen.ty, self.value.ty.lanes - 1);

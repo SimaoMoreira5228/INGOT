@@ -48,6 +48,8 @@ pub const VectorOp = enum(u8) {
     move_mask,
     test_zero,
     test_carry,
+    // NOTE: each 128-bit half holds the carry-less product of the two operands' low lanes.
+    clmul,
 
     pub fn operandCount(self: VectorOp) usize {
         return switch (self) {
@@ -114,6 +116,7 @@ pub fn verify(op: VectorOp, imm: u8, result: *const Type, a: *const Type, b: ?*c
         .min_s, .min_u, .max_s, .max_u, .abs, .sign => isInt(elem, &.{ 8, 16, 32 }),
         .mul_high_s, .mul_high_u, .mul_round_s => isInt(elem, &.{16}),
         .shuffle_bytes => isInt(elem, &.{8}),
+        .clmul => isInt(elem, &.{64}),
         .permute => isInt(elem, &.{32}),
         .shl_each, .lshr_each => isInt(elem, &.{ 32, 64 }),
         .ashr_each => isInt(elem, &.{32}),

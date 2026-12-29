@@ -11,6 +11,7 @@ pub fn nativeAvx2(op: ir.VectorOp, operand: *const Type, result: *const Type) bo
     for ([_]*const Type{ operand, result }) |ty| {
         if (ty.isVector() and ty.totalBits() != 128 and ty.totalBits() != 256) return false;
     }
+    if (op == .clmul) return operand.totalBits() == 128;
     return op != .permute or operand.totalBits() == 256;
 }
 
@@ -23,7 +24,7 @@ pub fn nativeSse2(op: ir.VectorOp, operand: *const Type, result: *const Type) bo
         .min_s, .max_s => bits == 16,
         .min_u, .max_u => bits == 8,
         .fmin, .fmax, .sqrt, .move_mask => true,
-        .pack_s => true,
+        .pack_s, .clmul => true,
         .pack_u => bits == 16,
         .mul_add_words, .mul_even_u, .sum_abs_diff, .shl_all, .lshr_all, .ashr_all => true,
         .convert, .convert_trunc => bits == 32 and result.elem.?.bits == 32,
@@ -112,6 +113,8 @@ fn emitBinary(
         else
             try triple(ctx, "VPSIGND", ymm, out, first, other),
         .shuffle_bytes => try triple(ctx, "VPSHUFB", ymm, out, first, other),
+        // NOTE: an immediate of zero takes the low lane of each operand.
+        .clmul => try both(ctx, "PCLMULQDQ", ymm, out, first, .{ other, @as(u8, 0) }),
         .permute => try triple(ctx, "VPERMD", ymm, out, other, first),
         .shl_each => try if (bits == 32) triple(ctx, "VPSLLVD", ymm, out, first, other) else triple(ctx, "VPSLLVQ", ymm, out, first, other),
         .lshr_each => try if (bits == 32) triple(ctx, "VPSRLVD", ymm, out, first, other) else triple(ctx, "VPSRLVQ", ymm, out, first, other),

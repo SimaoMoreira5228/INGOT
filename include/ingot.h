@@ -162,7 +162,9 @@ typedef enum ig_vector_opcode {
     IG_VECTOR_FCOMPARE = 37,
     IG_VECTOR_MOVE_MASK = 38,
     IG_VECTOR_TEST_ZERO = 39,
-    IG_VECTOR_TEST_CARRY = 40
+    IG_VECTOR_TEST_CARRY = 40,
+    /* NOTE: each 128-bit half holds the carry-less product of the two operands' low 64-bit lanes. */
+    IG_VECTOR_CLMUL = 41
 } ig_vector_opcode;
 
 /* NOTE: a feature the target lacks fails the compilation. The JIT also needs the host to have it. */

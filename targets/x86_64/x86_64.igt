@@ -1734,6 +1734,11 @@ target x86_64 {
     sched: alu, lat 3
     asm: "maxpd {src2}, {dst}"
   }
+  inst PCLMULQDQ(dst: xmm = src1, src2: xmm, imm: u8) {
+    encode: prefix 66 REX 0F 3A 44 /r(dst, src2) imm8(imm) vex(dst) ymm
+    sched: alu, lat 7
+    asm: "pclmulqdq {imm}, {src2}, {dst}"
+  }
   inst CMPPS(dst: xmm = src1, src2: xmm, imm: u8) {
     encode: REX 0F C2 /r(dst, src2) imm8(imm) vex(dst) ymm
     sched: alu, lat 3

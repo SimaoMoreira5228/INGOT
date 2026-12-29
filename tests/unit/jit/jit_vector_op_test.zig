@@ -37,6 +37,7 @@ const cases = [_]Case{
     .{ .op = .max_u, .lanes = &up_to_words },
     .{ .op = .abs, .lanes = &up_to_words },
     .{ .op = .sign, .lanes = &up_to_words },
+    .{ .op = .clmul, .lanes = &.{.i64} },
     .{ .op = .mul_high_s, .lanes = &.{.i16} },
     .{ .op = .mul_high_u, .lanes = &.{.i16} },
     .{ .op = .mul_round_s, .lanes = &.{.i16} },
