@@ -547,3 +547,109 @@ test "session compiles functions in parallel with manifest-guided fragment impor
     try std.testing.expectEqual(@as(usize, 2), cache.stats.misses);
     try std.testing.expect(cache.stats.writes >= 3);
 }
+
+// NOTE: holds back the body of a parsed function, to hand it over when it is asked for.
+const HeldBody = struct {
+    func: *ir.Function,
+    blocks: @FieldType(ir.Function, "blocks"),
+    entry: @FieldType(ir.Function, "entry"),
+    values: @FieldType(ir.Function, "values"),
+
+    fn take(self: *HeldBody, module: *ir.Module, name: []const u8) void {
+        const func = module.findFunction(name).?;
+        self.* = .{ .func = func, .blocks = func.blocks, .entry = func.entry, .values = func.values };
+        func.values = func.params;
+        func.blocks = .empty;
+        func.entry = null;
+        func.lazy = true;
+        module.body_provider = .{ .context = self, .materialize = materialize };
+    }
+
+    fn materialize(context: *anyopaque, func: *ir.Function) anyerror!void {
+        const self: *HeldBody = @ptrCast(@alignCast(context));
+        std.debug.assert(func == self.func);
+        func.blocks = self.blocks;
+        func.entry = self.entry;
+        func.values = self.values;
+    }
+};
+
+test "an incremental session sees a change inside a lazy body" {
+    var ctx = try ir.Context.init(alloc);
+    defer ctx.deinit();
+
+    const before = try text.parseModule(alloc, &ctx,
+        \\func @value(%x: i64) -> i64 {
+        \\entry:
+        \\  %a = add.i64 %x, %x
+        \\  ret %a
+        \\}
+        \\
+    );
+    const after = try text.parseModule(alloc, &ctx,
+        \\func @value(%x: i64) -> i64 {
+        \\entry:
+        \\  %a = sub.i64 %x, %x
+        \\  ret %a
+        \\}
+        \\
+    );
+    var old_body: HeldBody = undefined;
+    old_body.take(before, "value");
+    var new_body: HeldBody = undefined;
+    new_body.take(after, "value");
+
+    var old_session = session_mod.Session.init(alloc, .{ .max_workers = 1 });
+    defer old_session.deinit();
+    try old_session.addModule(before);
+    var old_manifest = try old_session.manifest(.{});
+    defer old_manifest.deinit();
+
+    var new_session = session_mod.Session.init(alloc, .{ .max_workers = 1 });
+    defer new_session.deinit();
+    try new_session.addModule(after);
+    var changes = try new_session.invalidate(&old_manifest, .{});
+    defer changes.deinit();
+
+    try std.testing.expect(changes.moduleInvalid(0));
+}
+
+test "an incremental session reuses an unchanged lazy body" {
+    var ctx = try ir.Context.init(alloc);
+    defer ctx.deinit();
+
+    const before = try text.parseModule(alloc, &ctx,
+        \\func @value(%x: i64) -> i64 {
+        \\entry:
+        \\  %a = add.i64 %x, %x
+        \\  ret %a
+        \\}
+        \\
+    );
+    const after = try text.parseModule(alloc, &ctx,
+        \\func @value(%x: i64) -> i64 {
+        \\entry:
+        \\  %a = add.i64 %x, %x
+        \\  ret %a
+        \\}
+        \\
+    );
+    var old_body: HeldBody = undefined;
+    old_body.take(before, "value");
+    var new_body: HeldBody = undefined;
+    new_body.take(after, "value");
+
+    var old_session = session_mod.Session.init(alloc, .{ .max_workers = 1 });
+    defer old_session.deinit();
+    try old_session.addModule(before);
+    var old_manifest = try old_session.manifest(.{});
+    defer old_manifest.deinit();
+
+    var new_session = session_mod.Session.init(alloc, .{ .max_workers = 1 });
+    defer new_session.deinit();
+    try new_session.addModule(after);
+    var changes = try new_session.invalidate(&old_manifest, .{});
+    defer changes.deinit();
+
+    try std.testing.expect(!changes.moduleInvalid(0));
+}

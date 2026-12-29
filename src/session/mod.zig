@@ -1,6 +1,7 @@
 const std = @import("std");
 const ir = @import("../ir/mod.zig");
 const object = @import("../emit/mod.zig");
+const lazy = @import("../ir/lazy.zig");
 const summary = @import("../summary/mod.zig");
 const manifest_mod = @import("../manifest/mod.zig");
 const import_mod = @import("../import/mod.zig");
@@ -135,6 +136,13 @@ pub const Session = struct {
 
     pub fn summarize(self: *Session) Error!summary.Index {
         if (self.cancelled.load(.acquire)) return error.Cancelled;
+        // NOTE: a body not yet provided would hash like any other, and a changed one would be reused.
+        for (self.modules.items) |module| {
+            lazy.materializeNeeded(self.gpa, module) catch |err| switch (err) {
+                error.OutOfMemory => return error.OutOfMemory,
+                else => return error.CompileFailed,
+            };
+        }
         return summary.Index.build(self.gpa, self.modules.items) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
         };
