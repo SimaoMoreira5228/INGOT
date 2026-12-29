@@ -875,3 +875,42 @@ test "a function pointer passed into inlined code is called directly and inlined
     const result = try evalInt(&ctx, module, "main", &.{7});
     try std.testing.expectEqual(21, result.bits);
 }
+
+test "a forced callee is inlined although it recurses through an ordinary function" {
+    var ctx = try ir.Context.init(alloc);
+    defer ctx.deinit();
+    const module = try parseModule(&ctx,
+        \\func @wrapper(%n: i64) -> i64 {
+        \\entry:
+        \\  %deep = const.i64 1
+        \\  %r = call.i64 @generic(%n, %deep)
+        \\  ret %r
+        \\}
+        \\func @generic(%n: i64, %mode: i64) -> i64 inline(always) {
+        \\entry:
+        \\  %zero = const.i64 0
+        \\  %again = icmp.eq.i64 %mode, %zero
+        \\  brif %again, recurse, stop
+        \\recurse:
+        \\  %r = call.i64 @wrapper(%n)
+        \\  ret %r
+        \\stop:
+        \\  ret %n
+        \\}
+        \\func @top(%n: i64) -> i64 {
+        \\entry:
+        \\  %deep = const.i64 0
+        \\  %r = call.i64 @generic(%n, %deep)
+        \\  ret %r
+        \\}
+        \\
+    );
+
+    try std.testing.expect(try inliner.inlineModule(alloc, module, 2));
+    for (module.functions.items) |func| {
+        for (func.values.items) |v| {
+            if (v.block == null or v.op != .call) continue;
+            try std.testing.expect(!std.mem.eql(u8, v.extra.call.callee.function.name, "generic"));
+        }
+    }
+}

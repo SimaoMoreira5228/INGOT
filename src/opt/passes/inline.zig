@@ -141,6 +141,8 @@ const Run = struct {
             while (cur) |v| : (cur = v.next) {
                 if (v.op != .call or v.extra != .call or v.extra.call.callee != .function) continue;
                 const callee = self.graph.func_index.get(v.extra.call.callee.function) orelse continue;
+                // NOTE: a forced callee must be finished before the rest of its cycle copies it.
+                if (self.graph.scc_of[callee] == self.graph.scc_of[func_index] and !self.forced(callee)) continue;
                 try self.visit(callee);
             }
         }
@@ -156,6 +158,10 @@ const Run = struct {
             try self.inlineInto(caller, func_index);
             self.changed = true;
         }
+    }
+
+    fn forced(self: *const Run, func_index: u32) bool {
+        return self.module.functions.items[func_index].inlining == .always and self.graph.callee_allowed[func_index];
     }
 
     fn inlineInto(self: *Run, caller: *Function, func_index: u32) Error!void {
@@ -305,7 +311,8 @@ fn buildCallGraph(temp: Allocator, module: *Module) !CallGraph {
 
     const callee_allowed = try temp.alloc(bool, count);
     for (functions, 0..) |func, i| {
-        callee_allowed[i] = calleeAllowed(func) and !recursive[i];
+        callee_allowed[i] = calleeAllowed(func) and
+            (!recursive[i] or (func.inlining == .always and !try expandsForever(temp, functions, edges, @intCast(i))));
     }
 
     return .{
@@ -316,6 +323,29 @@ fn buildCallGraph(temp: Allocator, module: *Module) !CallGraph {
         .callee_allowed = callee_allowed,
         .recursive = recursive,
     };
+}
+
+// NOTE: recursion through a function that is not forced inline stops at that function, so only a
+// cycle of forced ones would expand without end.
+fn expandsForever(
+    temp: Allocator,
+    functions: []const *Function,
+    edges: []const std.ArrayList(u32),
+    start: u32,
+) !bool {
+    const seen = try temp.alloc(bool, functions.len);
+    @memset(seen, false);
+    var pending: std.ArrayList(u32) = .empty;
+    try pending.append(temp, start);
+    while (pending.pop()) |from| {
+        for (edges[from].items) |target| {
+            if (target == start) return true;
+            if (seen[target] or functions[target].inlining != .always) continue;
+            seen[target] = true;
+            try pending.append(temp, target);
+        }
+    }
+    return false;
 }
 
 const CalleeReject = enum {
@@ -489,7 +519,8 @@ fn maybeInlineCall(
         try reporter.missedRecursionSelf(label, loc);
         return false;
     }
-    if (graph.scc_of[callee_index] == graph.scc_of[caller_index]) {
+    const same_cycle = graph.scc_of[callee_index] == graph.scc_of[caller_index];
+    if (same_cycle and !(callee.inlining == .always and graph.callee_allowed[callee_index])) {
         try reporter.missedRecursionMutual(label, loc);
         return false;
     }
