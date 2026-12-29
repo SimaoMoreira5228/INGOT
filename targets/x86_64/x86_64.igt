@@ -1154,6 +1154,19 @@ target x86_64 {
     pattern: (call disp) unverified
     asm: "callq {disp:raw}"
   }
+  inst JMPrel8(disp: i8) {
+    encode: EB imm8(disp)
+    sched: control, lat 1
+    pattern: (br disp) unverified
+    asm: "jmp {disp:raw}"
+  }
+  inst JCCrel8(cc: cond, disp: i8) {
+    encode: 70+cond cc imm8(disp)
+    flags: reads [CF OF SF ZF PF AF]
+    sched: control, lat 1
+    pattern: (brif cc disp) unverified
+    asm: "j{cc} {disp:raw}"
+  }
   inst JMPrel32(disp: i32) {
     encode: E9 imm32(disp)
     sched: control, lat 1

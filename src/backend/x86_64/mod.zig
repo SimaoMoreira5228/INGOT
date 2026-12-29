@@ -209,6 +209,7 @@ pub fn compileModuleWithFunctionOptions(
                             &relocs,
                             &traps,
                             &stackmap_sites,
+                            options.optimize_size,
                             func,
                             &fragment,
                         );
@@ -231,6 +232,7 @@ pub fn compileModuleWithFunctionOptions(
                 &stackmap_sites,
                 recorder,
                 options.opt_level,
+                options.optimize_size,
                 options.hardening,
                 options.pic,
             );
@@ -332,10 +334,11 @@ fn appendFragment(
     relocs: *std.ArrayList(Reloc),
     traps: *std.ArrayList(TrapInfo),
     stackmap_sites: *std.ArrayList(runtime_stackmap.Site),
+    optimize_size: bool,
     func: *const Function,
     fragment: *const fragments_mod.Fragment,
 ) Error!FunctionInfo {
-    try encode.padTo(enc, 16);
+    if (!optimize_size) try encode.padTo(enc, 16);
     const base_offset = std.math.cast(u32, enc.len()) orelse return error.OutputTooLarge;
     const end = std.math.add(usize, enc.len(), fragment.code.len) catch return error.OutputTooLarge;
     if (end > std.math.maxInt(u32)) return error.OutputTooLarge;
@@ -467,6 +470,7 @@ fn runParallelTaskInner(
         &stackmap_sites,
         recorder,
         options.opt_level,
+        options.optimize_size,
         options.hardening,
         options.pic,
     );
@@ -594,6 +598,7 @@ fn compileFunctionsParallel(
             relocs,
             traps,
             stackmap_sites,
+            options.optimize_size,
             func,
             &fragment,
         );
@@ -676,6 +681,7 @@ fn compileFunction(
     stackmap_sites: *std.ArrayList(runtime_stackmap.Site),
     recorder: debug_info.Recorder,
     opt_level: u8,
+    optimize_size: bool,
     hardening: ct.HardeningOptions,
     pic: bool,
 ) Error!FunctionInfo {
@@ -690,6 +696,7 @@ fn compileFunction(
         stackmap_sites,
         recorder,
         opt_level,
+        optimize_size,
         &mir_config.target_config,
         hardening,
         pic,

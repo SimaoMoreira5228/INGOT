@@ -244,6 +244,10 @@ pub const SharedReturn = struct {
 const jump_bytes = 5;
 
 fn jumpBack(ctx: anytype, target: usize) !void {
+    const short_end = ctx.enc.len() + 2;
+    if (std.math.cast(i8, @as(i64, @intCast(target)) - @as(i64, @intCast(short_end)))) |disp| {
+        return encode.encode_JMPrel8(ctx.enc, disp);
+    }
     try encode.encode_JMPrel32(ctx.enc, 0);
     const end = ctx.enc.len();
     const back: i32 = -(std.math.cast(i32, end - target) orelse return error.OutputTooLarge);

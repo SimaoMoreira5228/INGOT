@@ -5,6 +5,7 @@ const ct = @import("../types.zig");
 const encode = @import("x86_64_gen");
 const inline_asm = @import("inline_asm.zig");
 const loop_align = @import("loop_align.zig");
+const jump_reach = @import("jump_reach.zig");
 const mir_config = @import("config.zig");
 const mir_ops = @import("ops.zig");
 const compare_branch = @import("../../../mir/compare_branch.zig");
@@ -71,6 +72,8 @@ const Fixup = struct {
     patch: usize,
     label: u32,
     base: ?usize = null,
+    // NOTE: set only for a one-byte displacement.
+    short_jump: ?usize = null,
 };
 
 const frame_register = mir_config.regFromId(mir_config.callee_gprs[mir_config.callee_gprs.len - 1]) catch unreachable;
@@ -82,12 +85,14 @@ pub const Emitter = struct {
     relocs: *std.ArrayList(ct.Reloc),
     traps: *std.ArrayList(ct.TrapInfo),
     func: *const mir.Function,
+    optimize_size: bool,
     alloc: *const regalloc.Alloc,
     frame: FrameInfo,
     plan: shrink.Plan,
     start: usize,
     labels: std.ArrayList(usize),
     fixups: std.ArrayList(Fixup),
+    reach: *jump_reach.Reach,
     switches: jump_table.Plan = undefined,
     use_counts: []const u32,
     unread: std.DynamicBitSetUnmanaged = .{},
@@ -394,10 +399,14 @@ pub const Emitter = struct {
     }
 
     pub fn emitJmp(self: *Emitter, label: u32) Error!void {
-        _ = try mir_isel.requireOpName("br", 1, &.{.JMPrel32});
-        try encode.encode_JMPrel32(self.enc, 0);
-        const patch = self.enc.len() - 4;
-        try self.fixups.append(self.arena, .{ .patch = patch, .label = label });
+        const jump = try self.reach.take(self.arena);
+        if (jump.far) {
+            _ = try mir_isel.requireOpName("br", 1, &.{.JMPrel32});
+            try encode.encode_JMPrel32(self.enc, 0);
+            return self.addFixup(self.enc.len() - 4, label, null);
+        }
+        try encode.encode_JMPrel8(self.enc, 0);
+        try self.fixups.append(self.arena, .{ .patch = self.enc.len() - 1, .label = label, .short_jump = jump.index });
     }
 
     pub fn addFixup(self: *Emitter, patch: usize, label: u32, base: ?usize) Error!void {
@@ -405,28 +414,40 @@ pub const Emitter = struct {
     }
 
     pub fn emitJcc(self: *Emitter, cond: encode.Condition, label: u32) Error!void {
-        _ = try mir_isel.requireOpName("brif", 2, &.{.JCCrel32});
-        try encode.encode_JCCrel32(self.enc, cond, 0);
-        const patch = self.enc.len() - 4;
-        try self.fixups.append(self.arena, .{ .patch = patch, .label = label });
+        const jump = try self.reach.take(self.arena);
+        if (jump.far) {
+            _ = try mir_isel.requireOpName("brif", 2, &.{.JCCrel32});
+            try encode.encode_JCCrel32(self.enc, cond, 0);
+            return self.addFixup(self.enc.len() - 4, label, null);
+        }
+        try encode.encode_JCCrel8(self.enc, cond, 0);
+        try self.fixups.append(self.arena, .{ .patch = self.enc.len() - 1, .label = label, .short_jump = jump.index });
     }
 
-    fn resolveFixups(self: *Emitter) Error!void {
+    // NOTE: false if some jump did not reach, in which case the code has to be emitted again.
+    fn resolveFixups(self: *Emitter) Error!bool {
         for (self.labels.items) |target| {
             if (target == ct.no_label) return error.UnboundLabel;
         }
+        var reached = true;
         for (self.fixups.items) |fixup| {
             if (fixup.label >= self.labels.items.len) return error.UnboundLabel;
-            const target = self.labels.items[fixup.label];
+            const target_i64: i64 = @intCast(self.labels.items[fixup.label]);
             const patch_i64: i64 = @intCast(fixup.patch);
-            const target_i64: i64 = @intCast(target);
-            const origin: i64 = if (fixup.base) |base| @intCast(base) else patch_i64 + 4;
-            const disp = target_i64 - origin;
-            if (disp < std.math.minInt(i32) or disp > std.math.maxInt(i32)) {
-                return error.OutputTooLarge;
+            if (fixup.short_jump) |jump| {
+                if (std.math.cast(i8, target_i64 - (patch_i64 + 1))) |disp| {
+                    self.enc.code.items[fixup.patch] = @bitCast(disp);
+                } else {
+                    self.reach.widen(jump);
+                    reached = false;
+                }
+                continue;
             }
-            encode.patchRel32(self.enc, fixup.patch, @intCast(disp));
+            const origin: i64 = if (fixup.base) |base| @intCast(base) else patch_i64 + 4;
+            const disp = std.math.cast(i32, target_i64 - origin) orelse return error.OutputTooLarge;
+            encode.patchRel32(self.enc, fixup.patch, disp);
         }
+        return reached;
     }
 
     pub fn emitEdgeCopies(self: *Emitter, edge: mir.Edge) Error!void {
@@ -674,7 +695,7 @@ pub const Emitter = struct {
         const order = threading.order;
         const loop_headers = try loop_align.smallLoopHeaders(self.arena, self.func, order, threading.targets);
         for (order, 0..) |block_index, order_index| {
-            if (loop_headers[block_index]) try loop_align.padToLine(self.enc);
+            if (loop_headers[block_index] and !self.optimize_size) try loop_align.padToLine(self.enc);
             self.fallthrough_block = if (order_index + 1 < order.len) order[order_index + 1] else null;
             try self.emitBlock(block_index);
         }
@@ -716,6 +737,7 @@ pub fn compileFunction(
     stackmap_sites: *std.ArrayList(runtime_stackmap.Site),
     recorder: debug_info.Recorder,
     opt_level: u8,
+    optimize_size: bool,
     target_config: *const mir_target.Config,
     requested: ct.HardeningOptions,
     pic: bool,
@@ -837,54 +859,71 @@ pub fn compileFunction(
     else
         try shrink.analyze(arena, mir_func, &alloc, &frame, target_config);
 
-    try encode.padTo(enc, 16);
+    if (!optimize_size) try encode.padTo(enc, 16);
     const start = enc.len();
     if (start > std.math.maxInt(u32)) return error.OutputTooLarge;
 
-    var self = Emitter{
-        .gpa = gpa,
-        .arena = arena,
-        .enc = enc,
-        .uses_ymm = hasYmm(mir_func),
-        .relocs = relocs,
-        .traps = traps,
-        .pic = pic,
-        .func = mir_func,
-        .alloc = &alloc,
-        .frame = frame,
-        .plan = plan,
-        .start = start,
-        .labels = .empty,
-        .fixups = .empty,
-        .use_counts = use_counts,
-        .recorder = recorder,
-        .stackmap = .{
+    var reach = jump_reach.Reach{};
+    const reloc_count = relocs.items.len;
+    const trap_count = traps.items.len;
+    const site_count = stackmap_sites.items.len;
+    const line_count = if (recorder.lines) |lines| lines.items.len else 0;
+    var self: Emitter = undefined;
+    while (true) {
+        self = .{
             .gpa = gpa,
-            .sites = stackmap_sites,
-            .frame_size = frame.frame_size,
-            .enabled = mir_func.gc_strategy != null,
-        },
-        .root_sites = root_sites,
-        .hardening = hardening,
-        .guard = guard,
-        .conventions = conventions,
-        .base = if (dynamic) frame_register else .rsp,
-        .return_type = func.ret_type,
-    };
-    for (mir_func.blocks) |_| {
-        try self.labels.append(arena, ct.no_label);
-    }
+            .arena = arena,
+            .enc = enc,
+            .uses_ymm = hasYmm(mir_func),
+            .relocs = relocs,
+            .traps = traps,
+            .pic = pic,
+            .func = mir_func,
+            .optimize_size = optimize_size,
+            .alloc = &alloc,
+            .frame = frame,
+            .plan = plan,
+            .start = start,
+            .labels = .empty,
+            .fixups = .empty,
+            .reach = &reach,
+            .use_counts = use_counts,
+            .recorder = recorder,
+            .stackmap = .{
+                .gpa = gpa,
+                .sites = stackmap_sites,
+                .frame_size = frame.frame_size,
+                .enabled = mir_func.gc_strategy != null,
+            },
+            .root_sites = root_sites,
+            .hardening = hardening,
+            .guard = guard,
+            .conventions = conventions,
+            .base = if (dynamic) frame_register else .rsp,
+            .return_type = func.ret_type,
+        };
+        for (mir_func.blocks) |_| {
+            try self.labels.append(arena, ct.no_label);
+        }
 
-    // NOTE: a debugger goes past the frame setup only when the function starts with a line of its own.
-    if (func.debug) |described| {
-        var declared = described.loc;
-        declared.prologue = true;
-        try self.recorder.record(enc.len(), declared);
+        // NOTE: a debugger goes past the frame setup only when the function starts with a line of its own.
+        if (func.debug) |described| {
+            var declared = described.loc;
+            declared.prologue = true;
+            try self.recorder.record(enc.len(), declared);
+        }
+        try frame_emit.emitPrologue(&self);
+        self.prologue_end = enc.len() - start;
+        try self.emitBlocks();
+        if (try self.resolveFixups()) break;
+
+        reach.rewind();
+        enc.code.shrinkRetainingCapacity(start);
+        relocs.shrinkRetainingCapacity(reloc_count);
+        traps.shrinkRetainingCapacity(trap_count);
+        stackmap_sites.shrinkRetainingCapacity(site_count);
+        if (recorder.lines) |lines| lines.shrinkRetainingCapacity(line_count);
     }
-    try frame_emit.emitPrologue(&self);
-    self.prologue_end = enc.len() - start;
-    try self.emitBlocks();
-    try self.resolveFixups();
 
     const end = enc.len();
     const size = end - start;

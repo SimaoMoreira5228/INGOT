@@ -171,6 +171,21 @@ test "compile direct and external call relocations" {
     try std.testing.expectEqualStrings("caller", compiled.functions[1].name);
     try std.testing.expectEqualStrings("extern_caller", compiled.functions[2].name);
 
+    const small = try codegen.compileModule(std.testing.allocator, mod, .{ .optimize_size = true });
+    defer {
+        std.testing.allocator.free(small.text);
+        std.testing.allocator.free(small.functions);
+        std.testing.allocator.free(small.relocs);
+        std.testing.allocator.free(small.data);
+        std.testing.allocator.free(small.globals);
+        std.testing.allocator.free(small.traps);
+    }
+    var end: u32 = 0;
+    for (small.functions) |func| {
+        try std.testing.expectEqual(end, func.offset);
+        end = func.offset + func.size;
+    }
+
     const expected_symbols = [_][]const u8{ "helper", "external_fn" };
     try std.testing.expectEqual(expected_symbols.len, compiled.relocs.len);
     for (compiled.relocs, expected_symbols) |reloc, symbol| {
@@ -470,4 +485,54 @@ test "encoder emits direct and indirect jump bytes" {
 
     const expected = [_]u8{ 0xE9, 7, 0, 0, 0, 0xFF, 0xE0, 0x41, 0xFF, 0xE3 };
     try std.testing.expectEqualSlices(u8, &expected, enc.code.items);
+}
+
+// NOTE: the near-jump opcodes, which the short forms replace.
+fn hasLongJcc(code: []const u8) bool {
+    for (code[0 .. code.len - 1], code[1..]) |first, second| {
+        if (first == 0x0F and second & 0xF0 == 0x80) return true;
+    }
+    return false;
+}
+
+fn guardedStores(comptime count: usize) []const u8 {
+    const stores = comptime joined: {
+        var text: []const u8 = "";
+        for (0..count) |_| text = text ++ "  store.i64 %slot, %x, align 8, volatile\n";
+        break :joined text;
+    };
+    return "global @slot: i64 = 0\n\n" ++
+        "func @guarded(%x: i64) -> i64 {\n" ++
+        "entry:\n" ++
+        "  %slot = global.addr @slot\n" ++
+        "  %z = const.i64 0\n" ++
+        "  %c = icmp.eq.i64 %x, %z\n" ++
+        "  brif %c, out, work\n" ++
+        "work:\n" ++ stores ++
+        "  br out\n" ++
+        "out:\n" ++
+        "  ret %x\n" ++
+        "}\n";
+}
+
+test "branches take the long form only when the short one does not reach" {
+    const cases = [_]struct { source: []const u8, long: bool }{
+        .{ .source = guardedStores(2), .long = false },
+        .{ .source = guardedStores(100), .long = true },
+    };
+    for (cases) |case| {
+        var ctx = try ir.Context.init(std.testing.allocator);
+        defer ctx.deinit();
+        const mod = try text_mod.parseModule(std.testing.allocator, &ctx, case.source);
+        const compiled = try codegen.compileModule(std.testing.allocator, mod, .{});
+        defer {
+            std.testing.allocator.free(compiled.text);
+            std.testing.allocator.free(compiled.functions);
+            std.testing.allocator.free(compiled.relocs);
+            std.testing.allocator.free(compiled.data);
+            std.testing.allocator.free(compiled.globals);
+            std.testing.allocator.free(compiled.traps);
+        }
+        try std.testing.expectEqual(case.long, hasLongJcc(compiled.text));
+    }
 }

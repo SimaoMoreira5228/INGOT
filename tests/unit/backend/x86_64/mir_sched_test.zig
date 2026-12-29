@@ -306,6 +306,7 @@ fn compileText(
         &stackmap_sites,
         recorder,
         opt_level,
+        false,
         target_config,
         .{},
         false,
