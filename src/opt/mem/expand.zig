@@ -12,7 +12,7 @@ const max_chunks: usize = max_bytes / 8 + 3;
 const Kind = enum { copy, set };
 
 // NOTE: needs unaligned access; all loads precede the first store, so overlapping operands work.
-pub fn expandMemoryCalls(temp: std.mem.Allocator, func: *Function) error{OutOfMemory}!bool {
+pub fn expandMemoryCalls(temp: std.mem.Allocator, func: *Function, vectors: bool) error{OutOfMemory}!bool {
     var changed = false;
     var forwards: ir.Forwarding = .{};
     defer forwards.deinit(temp);
@@ -21,7 +21,7 @@ pub fn expandMemoryCalls(temp: std.mem.Allocator, func: *Function) error{OutOfMe
         while (cur) |v| {
             cur = v.next;
             forwards.resolveSlots(v.operands);
-            const expanded = expandCall(temp, func, &forwards, block, v) catch |err| switch (err) {
+            const expanded = expandCall(temp, func, &forwards, block, v, vectors) catch |err| switch (err) {
                 error.OutOfMemory => return error.OutOfMemory,
                 else => unreachable,
             };
@@ -33,7 +33,14 @@ pub fn expandMemoryCalls(temp: std.mem.Allocator, func: *Function) error{OutOfMe
     return changed;
 }
 
-fn expandCall(temp: std.mem.Allocator, func: *Function, forwards: *ir.Forwarding, block: *Block, call: *Value) !bool {
+fn expandCall(
+    temp: std.mem.Allocator,
+    func: *Function,
+    forwards: *ir.Forwarding,
+    block: *Block,
+    call: *Value,
+    vectors: bool,
+) !bool {
     if (call.op != .call or call.extra != .call) return false;
     const info = call.extra.call;
     if (info.tail or !info.cc.isC() or call.secret or call.frame_state.len != 0) return false;
@@ -68,11 +75,16 @@ fn expandCall(temp: std.mem.Allocator, func: *Function, forwards: *ir.Forwarding
     var sizes: [max_chunks]u32 = undefined;
     var count: usize = 0;
     var offset: u64 = 0;
+    // NOTE: fields of a local are forwarded through copies of their own size, which a vector would hide.
+    const wide = vectors and kind == .copy and !isLocal(destination) and !isLocal(source);
     while (offset < length) : (count += 1) {
         const rest = length - offset;
-        const size: u32 = if (rest >= 8) 8 else if (rest >= 4) 4 else if (rest >= 2) 2 else 1;
+        const size: u32 = if (wide and rest >= 16) 16 else if (rest >= 8) 8 else if (rest >= 4) 4 else if (rest >= 2) 2 else 1;
         sizes[count] = size;
-        const ty = try context.typeInt(size * 8);
+        const ty = if (size == 16)
+            try context.typeVector(2, try context.typeInt(64), false)
+        else
+            try context.typeInt(size * 8);
         values[count] = switch (kind) {
             .copy => try emitter.emit(.load, ty, &.{try emitter.address(source, offset)}, .{ .memory = .{} }),
             .set => try emitter.pattern(source, ty),
@@ -125,6 +137,12 @@ const Emitter = struct {
         return self.emit(.mul, ty, &.{ wide, try self.number(ty, 0x0101010101010101) }, .none);
     }
 };
+
+fn isLocal(pointer: *const Value) bool {
+    var base = pointer;
+    while (base.op == .ptradd) base = base.operands[0];
+    return base.op == .alloca;
+}
 
 fn constant(v: *const Value) ?u64 {
     if (v.op != .const_int) return null;

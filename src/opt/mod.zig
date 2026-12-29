@@ -365,7 +365,7 @@ fn optimizeFunctionWithPlan(
 
         if (!chargeStage(active_budget, features, .mem2reg, &skipped)) break;
         if (options.unaligned_memory) {
-            const expanded = try mem.expand.expandMemoryCalls(scratch(&arena_state), func);
+            const expanded = try mem.expand.expandMemoryCalls(scratch(&arena_state), func, options.unit != null);
             changed = changed or expanded;
             const merged = try mem.merge.mergeAccesses(scratch(&arena_state), func);
             changed = changed or merged;

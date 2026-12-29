@@ -1,4 +1,5 @@
 const std = @import("std");
+const encode = @import("x86_64_gen");
 const ir = @import("../../../../src/ir/mod.zig");
 const text = @import("../../../../src/ir/text/mod.zig");
 const verifier = @import("../../../../src/ir/verifier.zig");
@@ -263,4 +264,31 @@ test "an array updated as vectors and read as its elements leaves memory" {
     try jit.addModule(module, .{ .opt_level = 2 });
     const run: *const fn (i64, i64) callconv(.c) i64 = @ptrCast(@alignCast(jit.lookup("f").?));
     try std.testing.expectEqual(2434, run(1, 2));
+}
+
+test "a copy between pointers moves sixteen bytes at a time" {
+    var ctx = try ir.Context.init(alloc);
+    defer ctx.deinit();
+    const module = try text.parseModule(alloc, &ctx,
+        \\func @copy(%to: ptr, %from: ptr) -> void {
+        \\entry:
+        \\  %n = const.i64 40
+        \\  call.void @memcpy(%to, %from, %n)
+        \\  ret
+        \\}
+    );
+    const options = optimize.Options{ .unaligned_memory = true, .unit = encode.findVecUnit("sse") };
+    try optimize.optimizeModuleWithOptions(alloc, module, 2, options);
+    try verifier.verifyModule(alloc, module);
+
+    var wide: usize = 0;
+    const func = module.findFunction("copy").?;
+    for (func.blocks.items) |block| {
+        var current = block.first;
+        while (current) |value| : (current = value.next) {
+            wide += @intFromBool(value.op == .load and value.ty.kind == .vector);
+        }
+    }
+    try std.testing.expectEqual(@as(usize, 2), wide);
+    try std.testing.expectEqual(@as(usize, 3), countOp(func, .load));
 }
