@@ -85,6 +85,18 @@ fn addDepth(v: *ir.Value) usize {
     return 1 + @max(left, right);
 }
 
+// NOTE: a rewritten sum leaves its old nodes behind until dead code is removed, so only the needed count.
+fn countNeededAdds(
+    arena: std.mem.Allocator,
+    seen: *std.AutoHashMapUnmanaged(*ir.Value, void),
+    value: *ir.Value,
+) !usize {
+    if ((try seen.getOrPut(arena, value)).found_existing) return 0;
+    var count: usize = @intFromBool(value.op == .add);
+    for (value.operands) |operand| count += try countNeededAdds(arena, seen, operand);
+    return count;
+}
+
 const source =
     \\func @add_const(%x: i64) -> i64 {
     \\entry:
@@ -450,4 +462,30 @@ test "reassociation bounds shared expression DAG expansion" {
         &.{123456789},
     };
     try expectSameInt(&orig_ctx, orig, &opt_ctx, opt, "shared_dag", 64, &arg_sets);
+}
+
+test "reassociate leaves a sum that has other users in one piece" {
+    var ctx = try ir.Context.init(alloc);
+    defer ctx.deinit();
+    const module = try parseModule(&ctx,
+        \\func @running_sum(%a: i32, %b: i32, %c: i32, %d: i32) -> i32 {
+        \\entry:
+        \\  %first = add.i32 %a, %b
+        \\  %mixed = xor.i32 %first, %d
+        \\  %second = add.i32 %first, %c
+        \\  %third = add.i32 %second, %mixed
+        \\  ret %third
+        \\}
+        \\
+    );
+    const func = module.findFunction("running_sum").?;
+
+    var arena = std.heap.ArenaAllocator.init(alloc);
+    defer arena.deinit();
+    _ = try reassociate.reassociate(arena.allocator(), func);
+    try verifier.verifyModule(alloc, module);
+
+    var seen: std.AutoHashMapUnmanaged(*ir.Value, void) = .empty;
+    const result = retOperand(func).?;
+    try std.testing.expectEqual(@as(usize, 3), try countNeededAdds(arena.allocator(), &seen, result));
 }

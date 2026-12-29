@@ -42,6 +42,7 @@ pub fn reassociate(temp: std.mem.Allocator, func: *ir.Function) !bool {
                 if (operand.id >= value_count) continue;
                 if (!isAssocNode(operand)) continue;
                 if (operand.op != v.op or operand.ty != v.ty) continue;
+                if (uses[operand.id] != 1) continue;
                 child[operand.id] = true;
             }
         }
@@ -59,7 +60,7 @@ pub fn reassociate(temp: std.mem.Allocator, func: *ir.Function) !bool {
         while (cur) |v| {
             const next = v.next;
             if (v.id < value_count and isAssocNode(v) and !child[v.id] and uses[v.id] != 0) {
-                if (try reassociateRoot(temp, func, &index, block, v, ranks)) changed = true;
+                if (try reassociateRoot(temp, func, &index, uses, block, v, ranks)) changed = true;
             }
             cur = next;
         }
@@ -85,6 +86,13 @@ fn isAssocNode(v: *const Value) bool {
     if (v.operands.len != 2) return false;
     if (!v.operands[0].ty.eql(v.ty) or !v.operands[1].ty.eql(v.ty)) return false;
     return true;
+}
+
+// NOTE: a sum with other users is still computed, so spelling out its terms again only adds work, unless
+// one of them is a constant that folds with another.
+fn dissolves(v: *const Value, uses: []const u32) bool {
+    if (v.id < uses.len and uses[v.id] == 1) return true;
+    return v.operands[0].op == .const_int or v.operands[1].op == .const_int;
 }
 
 fn countUses(uses: []u32, v: *Value) void {
@@ -113,6 +121,7 @@ fn reassociateRoot(
     temp: std.mem.Allocator,
     func: *ir.Function,
     index: *ir.UseIndex,
+    uses: []const u32,
     block: *Block,
     root: *Value,
     ranks: []u32,
@@ -141,7 +150,7 @@ fn reassociateRoot(
             try consts.append(temp, v);
             continue;
         }
-        if (v.block == block and isAssocNode(v) and v.op == op and v.ty == ty) {
+        if (v.block == block and isAssocNode(v) and v.op == op and v.ty == ty and dissolves(v, uses)) {
             try stack.append(temp, v.operands[1]);
             try stack.append(temp, v.operands[0]);
             continue;
