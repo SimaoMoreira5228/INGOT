@@ -94,37 +94,87 @@ pub fn mulHilo(l: anytype, x: *Value, y: *Value, loc: ?ir.SourceLoc) Error![2]*V
     return .{ low, high };
 }
 
+fn isZeroLimb(v: *const Value) bool {
+    return v.op == .const_int and !v.secret and ir.intConstToU64(v.extra.int_const) == 0;
+}
+
 pub fn wideMul(l: anytype, a: []*Value, b: []*Value, bits: u16, loc: ?ir.SourceLoc) Error![]*Value {
     const limb_ty = try l.limbType();
-    const i1_ty = try l.intType(1);
     const k = l.wideSlotCount(bits);
     const out = try l.alloc.alloc(*Value, k);
-    for (out, 0..) |*slot, i| {
-        _ = i;
-        slot.* = try l.emitConstInt(limb_ty, 0, loc);
-    }
+    for (out) |*slot| slot.* = try l.emitConstInt(limb_ty, 0, loc);
     for (0..k) |i| {
         var carry: ?*Value = null;
-        var j: usize = 0;
-        while (j < k - i) : (j += 1) {
+        for (0..k - i) |j| {
             const index = i + j;
-            const product = try mulHilo(l, a[i], b[j], loc);
-            const s1 = try l.emit(.add, limb_ty, &.{ out[index], product[0] }, .{}, .none, loc, false);
-            const c1 = try l.emit(.icmp, i1_ty, &.{ s1, out[index] }, .{}, .{ .cmp = .ult }, loc, false);
-            const c1_num = try boolToLimb(l, c1, loc);
-            var sum = s1;
-            var c2_num: *Value = try l.emitConstInt(limb_ty, 0, loc);
-            if (carry) |cin| {
-                sum = try l.emit(.add, limb_ty, &.{ s1, cin }, .{}, .none, loc, false);
-                const c2 = try l.emit(.icmp, i1_ty, &.{ sum, s1 }, .{}, .{ .cmp = .ult }, loc, false);
-                c2_num = try boolToLimb(l, c2, loc);
+            // NOTE: nothing reads the high half or the carry out of the top limb.
+            const top = index == k - 1;
+            var terms: [2]?*Value = .{ null, carry };
+            carry = null;
+            // NOTE: a zero extended operand has zero high limbs.
+            if (!isZeroLimb(a[i]) and !isZeroLimb(b[j])) {
+                terms[0] = try l.emit(.mul, limb_ty, &.{ a[i], b[j] }, .{}, .none, loc, false);
+                if (!top) carry = try l.emit(.umulh, limb_ty, &.{ a[i], b[j] }, .{}, .none, loc, false);
             }
-            out[index] = sum;
-            const carry1 = try l.emit(.add, limb_ty, &.{ product[1], c1_num }, .{}, .none, loc, false);
-            carry = try l.emit(.add, limb_ty, &.{ carry1, c2_num }, .{}, .none, loc, false);
+            for (terms) |found| {
+                const term = found orelse continue;
+                if (isZeroLimb(out[index])) {
+                    out[index] = term;
+                    continue;
+                }
+                const sum = try l.emit(.add, limb_ty, &.{ out[index], term }, .{}, .none, loc, false);
+                if (!top) {
+                    const over = try l.emit(.icmp, try l.intType(1), &.{ sum, out[index] }, .{}, .{ .cmp = .ult }, loc, false);
+                    const one = try boolToLimb(l, over, loc);
+                    carry = if (carry) |c| try l.emit(.add, limb_ty, &.{ c, one }, .{}, .none, loc, false) else one;
+                }
+                out[index] = sum;
+            }
         }
     }
     return wideMaskTop(l, out, bits, loc);
+}
+
+// NOTE: a known amount picks its source limbs here, with no select per limb at run time.
+fn wideShiftConstant(l: anytype, op: ir.Op, source: []*Value, sign_fill: *Value, amount: u64, loc: ?ir.SourceLoc) Error![]*Value {
+    const limb_ty = try l.limbType();
+    const k = source.len;
+    const word: usize = @intCast(@min(amount / 64, k));
+    const bit = amount % 64;
+    const out = try l.alloc.alloc(*Value, k);
+    for (out, 0..) |*slot, i| {
+        const near: ?usize = if (op == .shl)
+            (if (i >= word) i - word else null)
+        else
+            (if (i + word < k) i + word else null);
+        const main = if (near) |n| source[n] else sign_fill;
+        if (bit == 0) {
+            slot.* = main;
+            continue;
+        }
+        const far: ?*Value = if (op == .shl)
+            (if (i > word) source[i - word - 1] else null)
+        else if (i + word + 1 < k)
+            source[i + word + 1]
+        else if (op == .ashr)
+            sign_fill
+        else
+            null;
+        const main_op: ir.Op = if (op == .shl) .shl else .lshr;
+        const far_op: ir.Op = if (op == .shl) .lshr else .shl;
+        var value: ?*Value = null;
+        if (!isZeroLimb(main)) {
+            value = try l.emit(main_op, limb_ty, &.{ main, try l.limbConst(bit, loc) }, .{}, .none, loc, false);
+        }
+        if (far) |other| {
+            if (!isZeroLimb(other)) {
+                const moved = try l.emit(far_op, limb_ty, &.{ other, try l.limbConst(64 - bit, loc) }, .{}, .none, loc, false);
+                value = if (value) |v| try l.emit(.or_, limb_ty, &.{ v, moved }, .{}, .none, loc, false) else moved;
+            }
+        }
+        slot.* = value orelse try l.emitConstInt(limb_ty, 0, loc);
+    }
+    return out;
 }
 
 pub fn wideBitwise(l: anytype, op: ir.Op, a: []*Value, b: []*Value, bits: u16, loc: ?ir.SourceLoc) Error![]*Value {
@@ -178,6 +228,13 @@ pub fn wideShift(l: anytype, op: ir.Op, a: []*Value, shift_limbs: []*Value, bits
         }
     }
 
+    if (sh.op == .const_int and !sh.secret) {
+        if (ir.intConstToU64(sh.extra.int_const)) |amount| {
+            const fill = if (op == .ashr) sign_fill else zero;
+            return wideMaskTop(l, try wideShiftConstant(l, op, source, fill, amount, loc), bits, loc);
+        }
+    }
+
     const out = try l.alloc.alloc(*Value, k);
     for (0..k) |i| {
         var acc: *Value = if (op == .ashr) sign_fill else zero;
@@ -227,7 +284,6 @@ pub fn wideShift(l: anytype, op: ir.Op, a: []*Value, shift_limbs: []*Value, bits
         }
         out[i] = acc;
     }
-    if (op == .ashr) return wideMaskTop(l, out, bits, loc);
     return wideMaskTop(l, out, bits, loc);
 }
 

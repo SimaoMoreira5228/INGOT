@@ -1,6 +1,7 @@
 const std = @import("std");
 const ir = @import("../../../src/ir/mod.zig");
 const types = @import("../../../src/ir/types.zig");
+const text = @import("../../../src/ir/text/mod.zig");
 const builder_mod = @import("../../../src/ir/builder.zig");
 const jit_mod = @import("../../../src/jit/mod.zig");
 
@@ -576,4 +577,80 @@ test "jit i1 arithmetic, shifts, division, and signed comparison" {
 
     const const_fn = try lookupFunction(*const fn () callconv(.c) i64, &jit, "i1_const");
     try std.testing.expectEqual(@as(i64, 1), const_fn());
+}
+
+test "i128 shifts by a constant and products of extended halves are right" {
+    const amounts = [_]u7{ 0, 1, 63, 64, 65, 127 };
+    var source: std.ArrayList(u8) = .empty;
+    defer source.deinit(std.testing.allocator);
+    for (amounts) |amount| {
+        for ([_][]const u8{ "shl", "lshr", "ashr" }) |op| {
+            try source.print(std.testing.allocator,
+                \\func @{s}{d}(%lo: i64, %hi: i64, %half: i64) -> i64 {{
+                \\entry:
+                \\  %a = zext.i128 %lo
+                \\  %b = zext.i128 %hi
+                \\  %up = const.i128 64
+                \\  %c = shl.i128 %b, %up
+                \\  %v = or.i128 %a, %c
+                \\  %by = const.i128 {d}
+                \\  %r = {s}.i128 %v, %by
+                \\  %down = lshr.i128 %r, %up
+                \\  %low = trunc.i64 %r
+                \\  %high = trunc.i64 %down
+                \\  %take = trunc.i1 %half
+                \\  %out = select %take, %high, %low
+                \\  ret %out
+                \\}}
+                \\
+            , .{ op, amount, amount, op });
+        }
+    }
+    try source.appendSlice(std.testing.allocator,
+        \\func @product(%x: i64, %y: i64, %half: i64) -> i64 {
+        \\entry:
+        \\  %a = zext.i128 %x
+        \\  %b = zext.i128 %y
+        \\  %p = mul.i128 %a, %b
+        \\  %up = const.i128 64
+        \\  %down = lshr.i128 %p, %up
+        \\  %low = trunc.i64 %p
+        \\  %high = trunc.i64 %down
+        \\  %take = trunc.i1 %half
+        \\  %out = select %take, %high, %low
+        \\  ret %out
+        \\}
+        \\
+    );
+
+    var ctx = try ir.Context.init(std.testing.allocator);
+    defer ctx.deinit();
+    const module = try text.parseModule(std.testing.allocator, &ctx, source.items);
+    var jit = Jit.init(std.testing.allocator);
+    defer jit.deinit();
+    try jit.addModule(module, .{});
+    const Fn = *const fn (u64, u64, u64) callconv(.c) u64;
+
+    const lo: u64 = 0x8123456789abcdef;
+    const hi: u64 = 0xfedcba9876543210;
+    const value = @as(u128, hi) << 64 | lo;
+    inline for (amounts) |amount| {
+        const expected = [_]struct { []const u8, u128 }{
+            .{ "shl", value << amount },
+            .{ "lshr", value >> amount },
+            .{ "ashr", @bitCast(@as(i128, @bitCast(value)) >> amount) },
+        };
+        for (expected) |case| {
+            var name: [16]u8 = undefined;
+            const symbol = try std.fmt.bufPrint(&name, "{s}{d}", .{ case[0], amount });
+            const run: Fn = @ptrCast(@alignCast(jit.lookup(symbol) orelse return error.TestUnexpectedResult));
+            try std.testing.expectEqual(@as(u64, @truncate(case[1])), run(lo, hi, 0));
+            try std.testing.expectEqual(@as(u64, @truncate(case[1] >> 64)), run(lo, hi, 1));
+        }
+    }
+
+    const product: Fn = @ptrCast(@alignCast(jit.lookup("product") orelse return error.TestUnexpectedResult));
+    const full = @as(u128, lo) * hi;
+    try std.testing.expectEqual(@as(u64, @truncate(full)), product(lo, hi, 0));
+    try std.testing.expectEqual(@as(u64, @truncate(full >> 64)), product(lo, hi, 1));
 }
