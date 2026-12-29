@@ -186,6 +186,20 @@ target x86_64 {
     semantics: (sext.i16.i64 src)
     asm: "movswq {src}, {dst}"
   }
+  inst MOVSX32r8(dst: gpr32, src: gpr8) {
+    encode: REX 0F BE /r(dst, src)
+    sched: alu, lat 1
+    pattern: (sext.i8.i32 src)
+    semantics: (sext.i8.i32 src)
+    asm: "movsbl {src}, {dst}"
+  }
+  inst MOVSX32r16(dst: gpr32, src: gpr16) {
+    encode: REX 0F BF /r(dst, src)
+    sched: alu, lat 1
+    pattern: (sext.i16.i32 src)
+    semantics: (sext.i16.i32 src)
+    asm: "movswl {src}, {dst}"
+  }
   inst MOVSXD64(dst: gpr64, src: gpr32) {
     encode: REX.W 63 /r(dst, src)
     sched: alu, lat 1

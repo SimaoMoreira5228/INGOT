@@ -101,6 +101,9 @@ pub fn emitIntCast(ctx: anytype, inst: mir.Inst) !void {
     const src_ty = ctx.func.vregs[src].ty;
     const src_bits = src_ty.bits;
     const dst_bits = inst.ty.bits;
+    if (inst.op == .sext and dst_bits == 32 and (src_bits == 8 or src_bits == 16)) {
+        return emitSignExtend32(ctx, dst, src, src_bits);
+    }
     const expected: []const encode.InstId = switch (inst.op) {
         .sext => switch (src_bits) {
             1 => &.{.SHL64ri8},
@@ -151,6 +154,23 @@ pub fn emitIntCast(ctx: anytype, inst: mir.Inst) !void {
         try ctx.canonicalizeRax(inst.ty.bits);
     }
     try ctx.storeRaw(dst, .rax);
+}
+
+// NOTE: writing the 32-bit register clears the upper half, which is how narrow values are kept.
+fn emitSignExtend32(ctx: anytype, dst: mir.VReg, src: mir.VReg, src_bits: u16) !void {
+    const source = (try ctx.gprLocation(src)) orelse blk: {
+        try ctx.loadRaw(src, .rax);
+        break :blk .rax;
+    };
+    const out = (try ctx.gprLocation(dst)) orelse .rax;
+    if (src_bits == 8) {
+        _ = try mir_isel.requireCast(.sext, 8, 32, &.{.MOVSX32r8});
+        try encode.encode_MOVSX32r8(ctx.enc, out, source);
+    } else {
+        _ = try mir_isel.requireCast(.sext, 16, 32, &.{.MOVSX32r16});
+        try encode.encode_MOVSX32r16(ctx.enc, out, source);
+    }
+    if (try ctx.gprLocation(dst) == null) try ctx.storeRaw(dst, .rax);
 }
 
 pub fn emitBitcast(ctx: anytype, inst: mir.Inst) !void {

@@ -163,7 +163,8 @@ pub fn requireCast(
                 return expectId(id, expected);
             }
             if (src_bits != 8 and src_bits != 16 and src_bits != 32) return error.Unsupported;
-            const found = pattern_table.selectX86Cast(.sext, src_bits, 64, &matches);
+            const widened: u16 = if (dst_bits == 32 and src_bits < 32) 32 else 64;
+            const found = pattern_table.selectX86Cast(.sext, src_bits, widened, &matches);
             if (found.len == 0) return error.Unsupported;
             const id = contains(found, expected) orelse return error.Unsupported;
             return requireInst(id);
