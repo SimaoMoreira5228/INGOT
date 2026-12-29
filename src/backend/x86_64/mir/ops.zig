@@ -293,16 +293,18 @@ fn emitMove(ctx: anytype, inst: mir.Inst) !void {
             try ctx.loadFloat(src, xdst);
             return;
         }
-        try ctx.loadFloat(src, 0);
-        try ctx.storeXmm(dst, 0);
+        const held = try ctx.xmmLocation(src);
+        if (held == null) try ctx.loadFloat(src, 0);
+        try ctx.storeXmm(dst, held orelse 0);
         return;
     }
     if (try ctx.gprLocation(dst)) |dreg| {
         try ctx.loadRaw(src, dreg);
         return;
     }
-    try ctx.loadRaw(src, .rax);
-    try ctx.storeRaw(dst, .rax);
+    const held = try ctx.gprLocation(src);
+    if (held == null) try ctx.loadRaw(src, .rax);
+    try ctx.storeRaw(dst, held orelse .rax);
 }
 
 pub fn emitConstKeepingFlags(ctx: anytype, inst: mir.Inst) !void {
