@@ -15,6 +15,7 @@ const Options = struct {
     keep: bool = false,
     target: ?cross.Target = null,
     features: ?[]const u8 = null,
+    jobs: ?u32 = null,
 };
 
 const CommandResult = struct {
@@ -57,7 +58,7 @@ pub fn main(init: std.process.Init) !void {
 
 fn usage() void {
     std.debug.print(
-        \\usage: igfuzz --ingot <path> [--iterations N] [--seed S] [--opt O0..O3] [--verbose] [--keep] [--target aarch64|riscv64] [--features=avx2]
+        \\usage: igfuzz --ingot <path> [--iterations N] [--seed S] [--opt O0..O3] [--verbose] [--keep] [--jobs N] [--target aarch64|riscv64] [--features=avx2]
         \\
     , .{});
 }
@@ -96,6 +97,10 @@ fn parseOptions(args: []const []const u8) !Options {
             index += 1;
             if (index >= args.len) return error.MissingSeed;
             options.seed = try std.fmt.parseInt(u64, args[index], 10);
+        } else if (std.mem.eql(u8, arg, "--jobs")) {
+            index += 1;
+            if (index >= args.len) return error.MissingJobs;
+            options.jobs = try std.fmt.parseInt(u32, args[index], 10);
         } else if (std.mem.eql(u8, arg, "--opt")) {
             index += 1;
             if (index >= args.len) return error.MissingOptLevel;
@@ -244,6 +249,46 @@ fn run(init: std.process.Init) !void {
         },
     };
 
+    var shared = Shared{ .gpa = gpa, .io = io, .options = options };
+    const jobs = @min(options.jobs orelse @as(u32, @intCast(std.Thread.getCpuCount() catch 1)), options.iterations);
+    const threads = try arena.alloc(std.Thread, jobs -| 1);
+    var spawned: usize = 0;
+    for (threads) |*thread| {
+        thread.* = std.Thread.spawn(.{}, work, .{&shared}) catch break;
+        spawned += 1;
+    }
+    work(&shared);
+    for (threads[0..spawned]) |thread| thread.join();
+
+    if (shared.failure) |failure| return failure;
+    try printSummary(io, options.iterations, options.seed);
+}
+
+const Shared = struct {
+    gpa: Allocator,
+    io: Io,
+    options: Options,
+    next: std.atomic.Value(u32) = .init(0),
+    // NOTE: set by the first worker to fail, which alone reports and reduces.
+    failed: std.atomic.Value(bool) = .init(false),
+    failure: ?anyerror = null,
+};
+
+fn work(shared: *Shared) void {
+    fuzz(shared) catch |err| {
+        if (err != error.FuzzMismatch and shared.failed.swap(true, .acq_rel)) return;
+        shared.failure = err;
+    };
+}
+
+fn fuzz(shared: *Shared) !void {
+    const gpa = shared.gpa;
+    const io = shared.io;
+    const options = shared.options;
+    var arena_state: std.heap.ArenaAllocator = .init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
     var nonce: [8]u8 = undefined;
     io.random(&nonce);
     const nonce_hex = std.fmt.bytesToHex(nonce, .lower);
@@ -287,18 +332,22 @@ fn run(init: std.process.Init) !void {
         level_count = 1;
     }
 
-    var iteration: u32 = 0;
-    while (iteration < options.iterations) : (iteration += 1) {
+    var scratch: std.heap.ArenaAllocator = .init(gpa);
+    defer scratch.deinit();
+    while (!shared.failed.load(.acquire)) {
+        const iteration = shared.next.fetchAdd(1, .monotonic);
+        if (iteration >= options.iterations) break;
+        _ = scratch.reset(.retain_capacity);
         const seed = options.seed +% @as(u64, iteration);
-        const text = try generator.generate(arena, seed, .{
+        const text = try generator.generate(scratch.allocator(), seed, .{
             .win64 = options.target == null,
         });
         for (levels[0..level_count]) |level| {
             const result = try runDiffAtLevel(&ctx, text, level);
             defer result.deinit(gpa);
-            if (!result.success) {
-                try failSeed(arena, &ctx, options, seed, level, text, result, root_path);
-            }
+            if (result.success) continue;
+            if (shared.failed.swap(true, .acq_rel)) return;
+            try failSeed(scratch.allocator(), &ctx, options, seed, level, text, result, root_path);
         }
         if (options.verbose) {
             std.debug.print("igfuzz: seed {d} passed\n", .{seed});
@@ -308,5 +357,4 @@ fn run(init: std.process.Init) !void {
     if (options.keep) {
         std.debug.print("igfuzz: kept files in {s}\n", .{root_path});
     }
-    try printSummary(io, options.iterations, options.seed);
 }
