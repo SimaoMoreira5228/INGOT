@@ -179,7 +179,7 @@ fn fixedPlan(opt_level: u8) budget_mod.Plan {
         .loop_vector = opt_level >= 3,
         .scalar_loop = opt_level >= 2,
         .unroll = opt_level > 0,
-        .runtime_unroll = opt_level >= 2,
+        .runtime_unroll = opt_level >= 3,
         .rotate = opt_level >= 2,
         .slp = opt_level >= 3,
         .tail_recursion = opt_level >= 2,

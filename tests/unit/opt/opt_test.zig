@@ -833,7 +833,7 @@ test "optimizing for size does not unroll a loop with an unknown trip count" {
         var ctx = try ir.Context.init(alloc);
         defer ctx.deinit();
         const module = try parseModule(&ctx, unknown_trip_source);
-        try optimize.optimizeModuleWithOptions(alloc, module, 2, .{ .optimize_size = optimize_size });
+        try optimize.optimizeModuleWithOptions(alloc, module, 3, .{ .optimize_size = optimize_size });
         try verifier.verifyModule(alloc, module);
         count.* = countOp(module.findFunction("total").?, .load);
     }

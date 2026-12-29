@@ -165,47 +165,42 @@ const opt_source =
     \\}
 ;
 
-test "runtime unroll is enabled only at O2 and stays idempotent" {
+test "runtime unroll is enabled only at O3 and stays idempotent" {
     var orig_ctx = try ir.Context.init(alloc);
     defer orig_ctx.deinit();
-    var o1_ctx = try ir.Context.init(alloc);
-    defer o1_ctx.deinit();
     var o2_ctx = try ir.Context.init(alloc);
     defer o2_ctx.deinit();
+    var o3_ctx = try ir.Context.init(alloc);
+    defer o3_ctx.deinit();
 
     const orig = try parseModule(&orig_ctx, opt_source);
-    const o1 = try parseModule(&o1_ctx, opt_source);
     const o2 = try parseModule(&o2_ctx, opt_source);
-    try optimize.optimizeModule(alloc, o1, 1);
+    const o3 = try parseModule(&o3_ctx, opt_source);
     try optimize.optimizeModule(alloc, o2, 2);
-    try verifier.verifyModule(alloc, o1);
+    try optimize.optimizeModule(alloc, o3, 3);
     try verifier.verifyModule(alloc, o2);
+    try verifier.verifyModule(alloc, o3);
 
     var arena_state = std.heap.ArenaAllocator.init(alloc);
     defer arena_state.deinit();
     const temp = arena_state.allocator();
 
-    const small_o1 = o1.findFunction("small_sum").?;
-    var small_loops = try loops_mod.Loops.compute(temp, small_o1);
+    const small_o2 = o2.findFunction("small_sum").?;
+    var small_loops = try loops_mod.Loops.compute(temp, small_o2);
     defer small_loops.deinit();
     try std.testing.expectEqual(@as(usize, 0), small_loops.loops.len);
 
-    const small_o2 = o2.findFunction("small_sum").?;
-    var small_loops_o2 = try loops_mod.Loops.compute(temp, small_o2);
-    defer small_loops_o2.deinit();
-    try std.testing.expectEqual(@as(usize, 0), small_loops_o2.loops.len);
-
-    const dynamic_o1 = o1.findFunction("dynamic_sum").?;
-    try std.testing.expectEqual(@as(usize, 0), countMarkedBlocks(dynamic_o1));
-    var loops_o1 = try loops_mod.Loops.compute(temp, dynamic_o1);
-    defer loops_o1.deinit();
-    try std.testing.expectEqual(@as(usize, 1), loops_o1.loops.len);
-
     const dynamic_o2 = o2.findFunction("dynamic_sum").?;
-    try std.testing.expect(countMarkedBlocks(dynamic_o2) >= 2);
+    try std.testing.expectEqual(@as(usize, 0), countMarkedBlocks(dynamic_o2));
     var loops_o2 = try loops_mod.Loops.compute(temp, dynamic_o2);
     defer loops_o2.deinit();
-    try std.testing.expectEqual(@as(usize, 2), loops_o2.loops.len);
+    try std.testing.expectEqual(@as(usize, 1), loops_o2.loops.len);
+
+    const dynamic_o3 = o3.findFunction("dynamic_sum").?;
+    try std.testing.expect(countMarkedBlocks(dynamic_o3) >= 2);
+    var loops_o3 = try loops_mod.Loops.compute(temp, dynamic_o3);
+    defer loops_o3.deinit();
+    try std.testing.expectEqual(@as(usize, 2), loops_o3.loops.len);
 
     const arg_sets = [_][]const i64{
         &.{-3},
@@ -226,32 +221,32 @@ test "runtime unroll is enabled only at O2 and stays idempotent" {
         &.{ 2, 2 },
         &.{ 2, 5 },
     };
-    try expectSameCalls(&orig_ctx, orig, &o1_ctx, o1, "small_sum", &no_args);
     try expectSameCalls(&orig_ctx, orig, &o2_ctx, o2, "small_sum", &no_args);
-    try expectSameCalls(&orig_ctx, orig, &o1_ctx, o1, "dynamic_sum", &arg_sets);
+    try expectSameCalls(&orig_ctx, orig, &o3_ctx, o3, "small_sum", &no_args);
     try expectSameCalls(&orig_ctx, orig, &o2_ctx, o2, "dynamic_sum", &arg_sets);
-    try expectSameCalls(&orig_ctx, orig, &o2_ctx, o2, "down", &down_args);
+    try expectSameCalls(&orig_ctx, orig, &o3_ctx, o3, "dynamic_sum", &arg_sets);
+    try expectSameCalls(&orig_ctx, orig, &o3_ctx, o3, "down", &down_args);
+    try expectSameCalls(&orig_ctx, orig, &o3_ctx, o3, "continue_false", &arg_sets);
+    try expectSameCalls(&orig_ctx, orig, &o3_ctx, o3, "step_two", &arg_sets);
+    try expectSameCalls(&orig_ctx, orig, &o3_ctx, o3, "down_add_neg", &down_args);
     try expectSameCalls(&orig_ctx, orig, &o2_ctx, o2, "continue_false", &arg_sets);
     try expectSameCalls(&orig_ctx, orig, &o2_ctx, o2, "step_two", &arg_sets);
     try expectSameCalls(&orig_ctx, orig, &o2_ctx, o2, "down_add_neg", &down_args);
-    try expectSameCalls(&orig_ctx, orig, &o1_ctx, o1, "continue_false", &arg_sets);
-    try expectSameCalls(&orig_ctx, orig, &o1_ctx, o1, "step_two", &arg_sets);
-    try expectSameCalls(&orig_ctx, orig, &o1_ctx, o1, "down_add_neg", &down_args);
 
-    const block_count = dynamic_o2.blocks.items.len;
-    const markers = countMarkedBlocks(dynamic_o2);
-    const repeated = try runtime_unroll.runtimeUnrollLoops(temp, dynamic_o2);
+    const block_count = dynamic_o3.blocks.items.len;
+    const markers = countMarkedBlocks(dynamic_o3);
+    const repeated = try runtime_unroll.runtimeUnrollLoops(temp, dynamic_o3);
     try std.testing.expect(!repeated);
-    try std.testing.expectEqual(block_count, dynamic_o2.blocks.items.len);
-    try std.testing.expectEqual(markers, countMarkedBlocks(dynamic_o2));
+    try std.testing.expectEqual(block_count, dynamic_o3.blocks.items.len);
+    try std.testing.expectEqual(markers, countMarkedBlocks(dynamic_o3));
 
-    try optimize.optimizeModule(alloc, o2, 2);
-    try verifier.verifyModule(alloc, o2);
-    try std.testing.expectEqual(markers, countMarkedBlocks(o2.findFunction("dynamic_sum").?));
-    var loops_again = try loops_mod.Loops.compute(temp, o2.findFunction("dynamic_sum").?);
+    try optimize.optimizeModule(alloc, o3, 3);
+    try verifier.verifyModule(alloc, o3);
+    try std.testing.expectEqual(markers, countMarkedBlocks(o3.findFunction("dynamic_sum").?));
+    var loops_again = try loops_mod.Loops.compute(temp, o3.findFunction("dynamic_sum").?);
     defer loops_again.deinit();
     try std.testing.expectEqual(@as(usize, 2), loops_again.loops.len);
-    try expectSameCalls(&orig_ctx, orig, &o2_ctx, o2, "dynamic_sum", &arg_sets);
+    try expectSameCalls(&orig_ctx, orig, &o3_ctx, o3, "dynamic_sum", &arg_sets);
 }
 
 test "runtime unroll preserves source locations on cloned instructions" {
