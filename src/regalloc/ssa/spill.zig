@@ -132,24 +132,10 @@ fn addWeightedInst(
     }
 }
 
-fn isRematDef(func: *const mir.Function, analysis: *const ssa_flow.Analysis, vreg: usize) bool {
-    const def = analysis.defs[vreg];
-    if (def.kind != .inst) return false;
-    if (def.block >= func.blocks.len) return false;
-    const insts = func.blocks[def.block].insts;
-    if (def.index >= insts.len) return false;
-    const inst = insts[def.index];
-    if (!aliasing.isRematOp(inst.op)) return false;
-    if (inst.operands.len != 0 or inst.addr_index != null) return false;
-    return true;
-}
-
 fn computeCosts(
     arena: std.mem.Allocator,
     func: *const mir.Function,
     analysis: *const ssa_flow.Analysis,
-    opt_level: u8,
-    prefer_remat_spill: bool,
 ) ![]u64 {
     const vcount = analysis.vcount;
     const weights = try arena.alloc(u64, vcount);
@@ -166,15 +152,7 @@ fn computeCosts(
         const start = analysis.start_pos[v];
         const finish = analysis.end_pos[v];
         const span: u64 = if (finish >= start) @as(u64, finish - start) + 1 else 1;
-        var cost = (weights[v] *| 1024) / span;
-        if (opt_level >= 2 and isRematDef(func, analysis, v)) {
-            if (prefer_remat_spill) {
-                cost /= 16;
-            } else {
-                cost *|= 16;
-            }
-        }
-        costs[v] = cost;
+        costs[v] = (weights[v] *| 1024) / span;
     }
     return costs;
 }
@@ -404,8 +382,6 @@ pub fn reducePressure(
     func: *const mir.Function,
     analysis: *const ssa_flow.Analysis,
     config: *const target.Config,
-    opt_level: u8,
-    prefer_remat_spill: bool,
     forced: ?[]const bool,
 ) ![]bool {
     const vcount = analysis.vcount;
@@ -430,7 +406,7 @@ pub fn reducePressure(
             .live = try mir_flow.LiveSet.init(arena, vcount),
             .spilled = spilled,
             .is_fpr = is_fpr,
-            .costs = try computeCosts(arena, func, analysis, opt_level, prefer_remat_spill),
+            .costs = try computeCosts(arena, func, analysis),
         },
     };
 

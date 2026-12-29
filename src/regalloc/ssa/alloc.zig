@@ -3,7 +3,7 @@ const mir = @import("../../mir/mod.zig");
 const target = @import("../../mir/target.zig");
 const ssa_flow = @import("flow.zig");
 const ssa_spill = @import("spill.zig");
-const ssa_rewrite = @import("rewrite.zig");
+const ssa_min_spill = @import("min_spill.zig");
 const ssa_color = @import("color.zig");
 
 pub const Location = union(enum) {
@@ -42,23 +42,7 @@ pub fn tryAllocate(
     forced: ?[]const bool,
 ) !?Alloc {
     const initial = (try ssa_flow.analyze(arena, func)) orelse return null;
-    const initial_spilled = try ssa_spill.reducePressure(
-        arena,
-        func,
-        &initial,
-        config,
-        opt_level,
-        true,
-        forced,
-    );
-
-    const initial_vcount = initial.vcount;
-    const removed = try arena.alloc(bool, initial_vcount);
-    @memset(removed, false);
-    if (opt_level >= 2) {
-        try ssa_rewrite.rematerialize(arena, func, &initial, initial_spilled, removed, forced);
-    }
-    try ssa_rewrite.split(arena, func, &initial, initial_spilled, removed, forced);
+    const on_stack = try ssa_min_spill.insertReloads(arena, func, &initial, config, opt_level, forced);
 
     const final_analysis = (try ssa_flow.analyze(arena, func)) orelse return null;
     const final_spilled = try ssa_spill.reducePressure(
@@ -66,15 +50,8 @@ pub fn tryAllocate(
         func,
         &final_analysis,
         config,
-        opt_level,
-        false,
-        forced,
+        on_stack,
     );
-    if (forced) |flags| {
-        for (0..@min(final_analysis.vcount, flags.len)) |v| {
-            if (flags[v]) final_spilled[v] = true;
-        }
-    }
     const result = try ssa_color.color(arena, func, &final_analysis, final_spilled, config);
     return result;
 }

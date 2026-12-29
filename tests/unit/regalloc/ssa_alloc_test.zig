@@ -290,6 +290,16 @@ test "ssa allocator falls back to linear scan for non-ssa mir" {
     try std.testing.expect(alloc.locations[0] != .unused);
 }
 
+// NOTE: no register survives the call, so the parameter is read back from the stack.
+fn expectReadFromSlotAfterCall(func: *const mir.Function, alloc: *const regalloc.Alloc) !void {
+    for (func.blocks[0].insts) |inst| {
+        if (inst.op != .add and inst.op != .fadd) continue;
+        try std.testing.expectEqual(regalloc.Location.slot, alloc.locations[inst.operands[0]]);
+        return;
+    }
+    return error.MissingAdd;
+}
+
 test "ssa allocator keeps call-crossing values in callee registers or slots" {
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();
@@ -367,7 +377,7 @@ test "ssa allocator keeps call-crossing values in callee registers or slots" {
         &no_callee_fpr_config,
         .{ .opt_level = 1 },
     );
-    try std.testing.expectEqual(regalloc.Location.slot, falloc.locations[0]);
+    try expectReadFromSlotAfterCall(&ffunc, &falloc);
     try validateSsaAlloc(arena, &ffunc, &falloc, &no_callee_fpr_config);
 }
 
@@ -657,7 +667,7 @@ test "ssa allocator spills vectors into aligned frame slots" {
         &vector_config,
         .{ .opt_level = 1 },
     );
-    try std.testing.expectEqual(regalloc.Location.slot, call_alloc.locations[0]);
+    try expectReadFromSlotAfterCall(&call_func, &call_alloc);
     try validateSsaAlloc(arena, &call_func, &call_alloc, &vector_config);
 }
 

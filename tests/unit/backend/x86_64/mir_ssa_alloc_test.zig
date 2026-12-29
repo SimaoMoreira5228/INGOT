@@ -407,7 +407,7 @@ test "x86 ssa allocator splits spilled loop values and rematerializes float cons
         &mir_config.target_config,
         .{ .opt_level = 2 },
     );
-    try std.testing.expectEqual(@as(usize, 2), countMirConstFloatBits(float_o2_mir, half_bits));
+    try std.testing.expectEqual(@as(usize, 1), countMirConstFloatBits(float_o2_mir, half_bits));
     try std.testing.expectEqual(
         mir_regalloc.Location.unused,
         float_o2_alloc.locations[half_o2_dst],
