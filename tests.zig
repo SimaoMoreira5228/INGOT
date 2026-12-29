@@ -83,6 +83,7 @@ test {
     _ = @import("tests/unit/jit/jit_vector_spill_test.zig");
     _ = @import("tests/unit/jit/jit_vector_op_test.zig");
     _ = @import("tests/unit/jit/jit_switch_test.zig");
+    _ = @import("tests/unit/jit/jit_merge_test.zig");
     _ = @import("tests/unit/jit/jit_dynamic_stack_test.zig");
     _ = @import("tests/unit/jit/jit_shared_condition_test.zig");
     _ = @import("tests/unit/jit/jit_struct_test.zig");

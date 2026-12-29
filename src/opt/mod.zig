@@ -367,6 +367,8 @@ fn optimizeFunctionWithPlan(
         if (options.unaligned_memory) {
             const expanded = try mem.expand.expandMemoryCalls(scratch(&arena_state), func);
             changed = changed or expanded;
+            const merged = try mem.merge.mergeAccesses(scratch(&arena_state), func);
+            changed = changed or merged;
         }
         const split = try mem.sroa.splitAggregates(scratch(&arena_state), func);
         changed = changed or split;

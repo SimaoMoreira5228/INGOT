@@ -1,4 +1,5 @@
 pub const expand = @import("expand.zig");
+pub const merge = @import("merge.zig");
 pub const load_pre = @import("load_pre.zig");
 pub const mem2reg = @import("mem2reg.zig");
 pub const memory = @import("memory.zig");
