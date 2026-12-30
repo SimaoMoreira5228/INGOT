@@ -251,7 +251,8 @@ fn limitsFor(opt_level: u8) InlineLimits {
     if (opt_level == 2) {
         return .{ .callee_cost_limit = 80, .caller_growth_limit = 1024, .caller_growth_factor = 4 };
     }
-    return .{ .callee_cost_limit = 480, .caller_growth_limit = 4096, .caller_growth_factor = 4 };
+    // NOTE: a function already past the limit, an interpreter loop say, gets slower if it grows further.
+    return .{ .callee_cost_limit = 480, .caller_growth_limit = 4096, .caller_growth_factor = 1 };
 }
 
 fn buildCallGraph(temp: Allocator, module: *Module) !CallGraph {
