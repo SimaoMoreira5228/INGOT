@@ -82,6 +82,7 @@ test {
     _ = @import("tests/unit/jit/jit_vector_constant_test.zig");
     _ = @import("tests/unit/jit/jit_vector_spill_test.zig");
     _ = @import("tests/unit/jit/jit_vector_op_test.zig");
+    _ = @import("tests/unit/jit/jit_memory_operand_test.zig");
     _ = @import("tests/unit/jit/jit_switch_test.zig");
     _ = @import("tests/unit/jit/jit_merge_test.zig");
     _ = @import("tests/unit/jit/jit_dynamic_stack_test.zig");

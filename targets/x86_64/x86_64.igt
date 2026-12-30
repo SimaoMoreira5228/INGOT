@@ -696,6 +696,36 @@ target x86_64 {
     semantics: (xor.i64 src1 (sext.i32.i64 imm))
     asm: "xorq {imm}, {dst}"
   }
+  inst CMP8mi(m: base_index_scale_disp, imm: i8) {
+    encode: REX 80 /7(m) imm8(imm)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: load, lat 5
+    asm: "cmpb {imm}, {m}"
+  }
+  inst CMP32mi8(m: base_index_scale_disp, imm: i32) {
+    encode: REX 83 /7(m) imm8(imm)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: load, lat 5
+    asm: "cmpl {imm}, {m}"
+  }
+  inst CMP32mi(m: base_index_scale_disp, imm: i32) {
+    encode: REX 81 /7(m) imm32(imm)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: load, lat 5
+    asm: "cmpl {imm}, {m}"
+  }
+  inst CMP64mi8(m: base_index_scale_disp, imm: i32) {
+    encode: REX.W 83 /7(m) imm8(imm)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: load, lat 5
+    asm: "cmpq {imm}, {m}"
+  }
+  inst CMP64mi(m: base_index_scale_disp, imm: i32) {
+    encode: REX.W 81 /7(m) imm32(imm)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: load, lat 5
+    asm: "cmpq {imm}, {m}"
+  }
   inst CMP32ri8(lhs: gpr32, imm: i32) {
     encode: REX 83 /7(lhs) imm8(imm)
     flags: writes [CF OF SF ZF PF AF]

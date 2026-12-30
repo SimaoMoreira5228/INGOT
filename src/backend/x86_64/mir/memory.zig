@@ -11,7 +11,7 @@ const hardening = @import("../hardening.zig");
 const AddrOperand = encode.AddrMode;
 
 // NOTE: must use no scratch register but `rax`.
-fn resolveAddress(ctx: anytype, inst: mir.Inst, base_vreg: ?mir.VReg) !AddrOperand {
+pub fn resolveAddress(ctx: anytype, inst: mir.Inst, base_vreg: ?mir.VReg) !AddrOperand {
     var base: ?encode.Reg = null;
     var base_slot: ?mir.VReg = null;
     var disp: i32 = inst.addr_disp;
