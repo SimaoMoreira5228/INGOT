@@ -520,8 +520,7 @@ test "inliner emits applied and missed remarks with reasons" {
     try expectContains(output, "legality: callee contains a tail call");
     try expectContains(output, "# @custom_caller -> @custom_callee was not inlined:");
     try expectContains(output, "legality: calling convention weird is not c");
-    try expectContains(output, "# @tuple_caller -> @pair was not inlined:");
-    try expectContains(output, "legality: tuple-return callees are not inlined");
+    try expectContains(output, "# @tuple_caller -> @pair was inlined:");
     try expectContains(output, "# @secret_caller -> @secret_callee was not inlined:");
     try expectContains(output, "legality: callee uses secret values");
     try expectContains(output, "# @secret_site_caller -> @add1 was not inlined:");

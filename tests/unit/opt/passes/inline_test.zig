@@ -541,7 +541,7 @@ test "inliner tier cost limits and caller growth cap" {
     }
 }
 
-test "inliner skips tail custom callconv tuple secret frame_state indirect and symbol calls" {
+test "inliner skips tail custom callconv secret frame_state indirect and symbol calls" {
     const source =
         \\extern @ext: i64
         \\callconv @weird on x86_64 {
@@ -634,7 +634,6 @@ test "inliner skips tail custom callconv tuple secret frame_state indirect and s
         "tail_site",
         "tail_wrapper",
         "custom_caller",
-        "tuple_caller",
         "secret_caller",
         "secret_site_caller",
         "frame_caller",
@@ -645,6 +644,40 @@ test "inliner skips tail custom callconv tuple secret frame_state indirect and s
         try std.testing.expectEqual(@as(usize, 1), countCalls(module.findFunction(name).?));
     }
     try std.testing.expectEqual(@as(usize, 1), countCalls(module.findFunction("callee_with_tail").?));
+}
+
+test "inliner hands each field of a tuple return to its reader" {
+    const source =
+        \\func @ordered(%x: i64, %y: i64) -> (i64, i64) {
+        \\entry:
+        \\  %c = icmp.slt.i64 %x, %y
+        \\  brif %c, low, high
+        \\low:
+        \\  ret %x, %y
+        \\high:
+        \\  ret %y, %x
+        \\}
+        \\func @caller(%x: i64, %y: i64) -> i64 {
+        \\entry:
+        \\  %low, %high = call @ordered(%x, %y)
+        \\  %back_low, %back_high = call @ordered(%high, %low)
+        \\  %a = sub.i64 %back_high, %back_low
+        \\  %r = mul.i64 %a, %high
+        \\  ret %r
+        \\}
+    ;
+    var ctx = try ir.Context.init(alloc);
+    defer ctx.deinit();
+    const module = try parseModule(&ctx, source);
+    try optimizeAt(module, 2);
+    try std.testing.expectEqual(@as(usize, 0), countCalls(module.findFunction("caller").?));
+    for ([_][2]i64{ .{ 3, 10 }, .{ 10, 3 }, .{ 5, 5 } }) |pair| {
+        const result = try evalInt(&ctx, module, "caller", &pair);
+        defer result.deinit(alloc);
+        const low = @min(pair[0], pair[1]);
+        const high = @max(pair[0], pair[1]);
+        try std.testing.expectEqual(@as(u128, @intCast((high - low) * high)), result.bits);
+    }
 }
 
 test "inliner handles callees without return paths" {

@@ -19,7 +19,7 @@ pub fn expandSelfRecursion(temp: std.mem.Allocator, func: *Function) !bool {
     var changed = false;
 
     var sites: std.ArrayList(*Value) = .empty;
-    var forwards: ir.Forwarding = .{};
+    var results: inliner.Results = .{};
     while (total_cost + body_cost <= max_expanded_cost) {
         sites.clearRetainingCapacity();
         try collectSelfCalls(temp, func, &sites);
@@ -31,16 +31,14 @@ pub fn expandSelfRecursion(temp: std.mem.Allocator, func: *Function) !bool {
 
         for (sites.items) |call| {
             if (total_cost + body_cost > max_expanded_cost) break;
-            try inliner.performInline(temp, func, call, snapshot.?, &forwards);
+            try inliner.performInline(temp, func, call, snapshot.?, &results);
             total_cost += body_cost;
             changed = true;
         }
     }
 
     if (!changed) return false;
-    forwards.apply(func);
-    try edit.rebuildPreds(func);
-    edit.compactValues(func);
+    try results.apply(temp, func);
     return true;
 }
 

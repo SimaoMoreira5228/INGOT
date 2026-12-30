@@ -159,15 +159,6 @@ pub const Reporter = struct {
         );
     }
 
-    pub fn missedTupleReturn(self: *const Reporter, label: []const u8, loc: ?ir.SourceLoc) !void {
-        try self.missed(
-            label,
-            "legality: tuple-return callees are not inlined",
-            "return a single value or split the callee",
-            loc,
-        );
-    }
-
     pub fn missedEntryShape(self: *const Reporter, label: []const u8, loc: ?ir.SourceLoc) !void {
         try self.missed(
             label,

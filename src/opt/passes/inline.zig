@@ -370,7 +370,6 @@ fn expandsForever(
 
 const CalleeReject = enum {
     calling_convention,
-    tuple_return,
     entry_shape,
     secret,
     frame_state,
@@ -379,7 +378,6 @@ const CalleeReject = enum {
 
 fn calleeRejectReason(func: *const Function) ?CalleeReject {
     if (!func.cc.isC()) return .calling_convention;
-    if (func.ret_type.isTuple()) return .tuple_return;
     const entry = func.entry orelse return .entry_shape;
     if (func.blocks.items.len == 0) return .entry_shape;
     if (entry.params.items.len != 0) return .entry_shape;
@@ -402,7 +400,6 @@ pub fn calleeAllowed(func: *const Function) bool {
     if (func.gc_strategy != null) return false;
     if (func.linkage == .weak or func.variadic or func.inlining == .never) return false;
     if (!func.cc.isC()) return false;
-    if (func.ret_type.isTuple()) return false;
     const entry = func.entry orelse return false;
     if (func.blocks.items.len == 0) return false;
     if (entry.params.items.len != 0) return false;
@@ -454,7 +451,7 @@ fn inlineFunctionCalls(
     var caller_limits = limits;
     caller_limits.caller_growth_limit = @max(limits.caller_growth_limit, caller_cost *| limits.caller_growth_factor);
     var changed = false;
-    var forwards: ir.Forwarding = .{};
+    var results: Results = .{};
     for (sites.items) |call| {
         if (call.block == null) continue;
         if (!try maybeInlineCall(
@@ -466,15 +463,13 @@ fn inlineFunctionCalls(
             caller_limits,
             &caller_cost,
             &reporter,
-            &forwards,
+            &results,
         )) continue;
         changed = true;
     }
 
     if (!changed) return false;
-    forwards.apply(caller);
-    try edit.rebuildPreds(caller);
-    edit.compactValues(caller);
+    try results.apply(temp, caller);
     return true;
 }
 
@@ -487,7 +482,7 @@ fn maybeInlineCall(
     limits: InlineLimits,
     caller_cost: *u64,
     reporter: *const inline_remarks.Reporter,
-    forwards: *ir.Forwarding,
+    results: *Results,
 ) !bool {
     if (call.block == null) return false;
     if (call.next == null) return false;
@@ -572,7 +567,6 @@ fn maybeInlineCall(
                     inline_remarks.callingConventionName(callee.cc),
                     loc,
                 ),
-                .tuple_return => try reporter.missedTupleReturn(label, loc),
                 .entry_shape => try reporter.missedEntryShape(label, loc),
                 .secret => try reporter.missedSecretCallee(label, loc),
                 .frame_state => try reporter.missedFrameStateCallee(label, loc),
@@ -605,7 +599,7 @@ fn maybeInlineCall(
         return false;
     }
 
-    try performInline(temp, caller, call, callee, forwards);
+    try performInline(temp, caller, call, callee, results);
     try reporter.applied(label, stats.cost, stats.blocks, stats.values, loc);
     caller_cost.* = saturatingAdd(u64, caller_cost.*, stats.cost);
     return true;
@@ -658,13 +652,37 @@ fn calleeLabel(temp: Allocator, callee: ir.Callee) ![]const u8 {
     };
 }
 
-// NOTE: the caller must redirect the uses of `call` through `forwards`.
+pub const Results = struct {
+    forwards: ir.Forwarding = .{},
+    // NOTE: a call returning several values is only ever read field by field.
+    fields: std.AutoHashMapUnmanaged(*Value, []const *Value) = .empty,
+
+    pub fn apply(self: *Results, temp: Allocator, func: *Function) !void {
+        if (self.fields.count() > 0) {
+            for (func.blocks.items) |block| {
+                var next = block.first;
+                while (next) |value| {
+                    next = value.next;
+                    if (value.op != .extract) continue;
+                    const fields = self.fields.get(value.operands[0]) orelse continue;
+                    try self.forwards.put(temp, value, fields[value.extra.extract_index]);
+                    edit.removeInstruction(block, value);
+                }
+            }
+        }
+        self.forwards.apply(func);
+        try edit.rebuildPreds(func);
+        edit.compactValues(func);
+    }
+};
+
+// NOTE: the caller must `apply` the results once it has inlined every site.
 pub fn performInline(
     temp: Allocator,
     caller: *Function,
     call: *Value,
     callee: *Function,
-    forwards: *ir.Forwarding,
+    results: *Results,
 ) !void {
     const module_alloc = caller.module.ctx.alloc;
     const call_block = call.block.?;
@@ -673,10 +691,16 @@ pub fn performInline(
 
     const cont_name = try continuationName(temp, site, callee.name);
     const cont = try caller.createBlock(cont_name);
-    var result_param: ?*Value = null;
-    if (!callee.ret_type.isVoid()) {
-        const param_name = try std.fmt.allocPrint(temp, "inline{d}.ret", .{site});
-        result_param = try cont.addParam(callee.ret_type, param_name);
+    const result_types: []const *const ir.Type = if (callee.ret_type.isTuple())
+        callee.ret_type.elems
+    else if (callee.ret_type.isVoid())
+        &.{}
+    else
+        &.{callee.ret_type};
+    const result_params = try temp.alloc(*Value, result_types.len);
+    for (result_types, result_params, 0..) |ty, *param, index| {
+        const param_name = try std.fmt.allocPrint(temp, "inline{d}.ret{d}", .{ site, index });
+        param.* = try cont.addParam(ty, param_name);
     }
 
     var block_map = std.AutoHashMap(*Block, *Block).init(temp);
@@ -727,7 +751,7 @@ pub fn performInline(
         while (cur) |old_v| : (cur = old_v.next) {
             const new_v = value_map.get(old_v).?;
             if (old_v.op == .ret) {
-                try convertReturnToBranch(module_alloc, new_v, old_v, &value_map, cont, callee.ret_type.isVoid());
+                try convertReturnToBranch(module_alloc, new_v, old_v, &value_map, cont);
             } else {
                 if (old_v.operands.len > 0) {
                     const ops = try module_alloc.alloc(*Value, old_v.operands.len);
@@ -787,8 +811,10 @@ pub fn performInline(
     call.next = null;
     call.block = null;
 
-    if (result_param) |param| {
-        try forwards.put(temp, call, param);
+    if (callee.ret_type.isTuple()) {
+        try results.fields.put(temp, call, result_params);
+    } else if (result_params.len == 1) {
+        try results.forwards.put(temp, call, result_params[0]);
     }
 
     const branch = try caller.newValue(
@@ -829,18 +855,9 @@ fn convertReturnToBranch(
     old_v: *Value,
     value_map: *std.AutoHashMap(*Value, *Value),
     cont: *Block,
-    is_void: bool,
 ) !void {
-    var args: []?*Value = &.{};
-    if (is_void) {
-        std.debug.assert(old_v.operands.len == 0);
-    } else {
-        std.debug.assert(old_v.operands.len == 1);
-        const mapped = value_map.get(old_v.operands[0]).?;
-        const edge_args = try alloc.alloc(?*Value, 1);
-        edge_args[0] = mapped;
-        args = edge_args;
-    }
+    const args = try alloc.alloc(?*Value, old_v.operands.len);
+    for (old_v.operands, args) |operand, *arg| arg.* = value_map.get(operand).?;
 
     new_v.op = .br;
     new_v.operands = &.{};
