@@ -143,13 +143,17 @@ pub fn emitCall(ctx: anytype, inst: mir.Inst) !void {
         .float => try ctx.storeXmm(dst, 0),
         .vector => try ctx.storeVector(dst, 0),
         .x87 => try mir_x87.popCallResult(ctx, dst),
-        .int => {
-            try ctx.canonicalizeRax(inst.ty.bits);
-            try ctx.storeRaw(dst, .rax);
-        },
-        .ptr, .ref => try ctx.storeRaw(dst, .rax),
+        .int, .ptr, .ref => try storeResult(ctx, dst, inst.ty),
         else => return error.Unsupported,
     }
+}
+
+fn storeResult(ctx: anytype, dst: mir.VReg, ty: mir.MirType) !void {
+    if (ctx.use_counts[dst] == 0) return;
+    const bits: u16 = if (ty.isPointer()) 64 else ty.bits;
+    if (try ctx.gprLocation(dst)) |reg| return ctx.zeroExtend(reg, .rax, bits);
+    try ctx.canonicalizeRax(bits);
+    try ctx.storeRaw(dst, .rax);
 }
 
 fn emitTailJump(ctx: anytype, target: mir.CallTarget, indirect: encode.Reg) !void {

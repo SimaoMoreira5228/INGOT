@@ -321,7 +321,7 @@ pub const Emitter = struct {
         if (self.uses_ymm and !passes_ymm) try encode.encode_VZEROUPPER(self.enc);
     }
 
-    fn zeroExtend(self: *Emitter, reg: encode.Reg, source: encode.Reg, bits: u16) Error!void {
+    pub fn zeroExtend(self: *Emitter, reg: encode.Reg, source: encode.Reg, bits: u16) Error!void {
         switch (bits) {
             1 => {
                 _ = try mir_isel.requirePattern(.and_, 32, null, &.{.AND32ri8});
