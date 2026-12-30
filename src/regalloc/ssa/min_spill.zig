@@ -9,6 +9,7 @@ const ssa_flow = @import("flow.zig");
 const ssa_next_use = @import("next_use.zig");
 const ssa_rewrite = @import("rewrite.zig");
 const ssa_spill = @import("spill.zig");
+const Placement = @import("store_placement.zig").Placement;
 
 const never = ssa_next_use.never;
 const none: mir.VReg = std.math.maxInt(mir.VReg);
@@ -417,6 +418,17 @@ const Spiller = struct {
         try self.leave();
     }
 
+    fn appendStoreAtDefinition(
+        self: *Spiller,
+        placement: Placement,
+        value: mir.VReg,
+        source_loc: ?ir.SourceLoc,
+        out: *std.ArrayList(mir.Inst),
+    ) !void {
+        if (value < placement.moved.len and placement.moved[value]) return;
+        try self.appendStore(value, source_loc, out);
+    }
+
     fn appendStore(self: *Spiller, value: mir.VReg, source_loc: ?ir.SourceLoc, out: *std.ArrayList(mir.Inst)) !void {
         if (value >= self.home.len or self.home[value] == none) return;
         const ty = self.vregs.items[value].ty;
@@ -494,20 +506,22 @@ const Spiller = struct {
 
     // NOTE: each value read from the stack is written there once, right after its definition.
     fn insertStores(self: *Spiller, read: []const bool) !void {
+        const placement = try Placement.compute(self.arena, self.func, self.analysis, self.home, self.vregs.items.len);
         for (self.func.blocks, 0..) |*block, block_index| {
             var rebuilt: std.ArrayList(mir.Inst) = .empty;
             try rebuilt.ensureTotalCapacity(self.arena, block.insts.len);
             if (block_index == self.func.entry) {
-                for (self.func.params) |param| try self.appendStore(param, null, &rebuilt);
+                for (self.func.params) |param| try self.appendStoreAtDefinition(placement, param, null, &rebuilt);
             }
-            for (block.params) |param| try self.appendStore(param, null, &rebuilt);
+            for (block.params) |param| try self.appendStoreAtDefinition(placement, param, null, &rebuilt);
+            for (placement.moved_to[block_index].items) |value| try self.appendStore(value, null, &rebuilt);
 
             var defined: std.ArrayList(mir.Inst) = .empty;
             for (block.insts, 0..) |inst, index| {
                 const unneeded = if (inst.dst) |dst| self.isUnreadConstant(dst, read) else false;
                 if (!unneeded) {
                     try rebuilt.append(self.arena, inst);
-                    if (inst.dst) |dst| try self.appendStore(dst, inst.source_loc, &defined);
+                    if (inst.dst) |dst| try self.appendStoreAtDefinition(placement, dst, inst.source_loc, &defined);
                 }
 
                 // NOTE: further results are read from registers the instruction left behind.
