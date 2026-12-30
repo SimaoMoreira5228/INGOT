@@ -53,6 +53,8 @@ pub fn mapOptions(options: ?*const Options) object.CompileOptions {
             .init_locals_zero = opts.init_locals_zero != 0,
             .clear_call_clobbered = opts.clear_call_clobbered != 0,
             .keep_frame_pointer = opts.keep_frame_pointer != 0,
+            .stack_protector = opts.no_stack_protector == 0,
+            .cet = opts.no_cet == 0,
         },
         .features = @bitCast(opts.features),
         .optimize_size = opts.optimize_size != 0,
