@@ -13,6 +13,8 @@ pub const Role = union(enum) {
     reads: u32,
     // NOTE: a store that applies an operation to memory in place.
     updates: Update,
+    // NOTE: a compare with zero of the `and` at this index of the block.
+    tests: u32,
 };
 
 pub const Update = struct {
@@ -194,7 +196,7 @@ fn absorb(ctx: anytype, insts: []const mir.Inst, roles: []Role, index: u32, limi
 }
 
 // NOTE: `limit` excludes the instructions another emitter writes as one, such as a jump table.
-pub fn plan(ctx: anytype, insts: []const mir.Inst, limit: usize) ![]const Role {
+pub fn plan(ctx: anytype, insts: []const mir.Inst, limit: usize) ![]Role {
     const roles = try ctx.arena.alloc(Role, insts.len);
     @memset(roles, .normal);
     if (ctx.func.gc_strategy != null) return roles;

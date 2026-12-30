@@ -10,11 +10,13 @@ const mir_config = @import("config.zig");
 const mir_ops = @import("ops.zig");
 const compare_branch = @import("../../../mir/compare_branch.zig");
 const memory_operand = @import("memory_operand.zig");
+const bit_test = @import("bit_test.zig");
 const mir_isel = @import("isel.zig");
 const mir_vector_op = @import("vector_op.zig");
 const vector_move = @import("vector_move.zig");
 const mir_lower = @import("../../../mir/lower/mod.zig");
 const mir_opt = @import("../../../mir/opt/mod.zig");
+const early_return = @import("../../../mir/opt/early_return.zig");
 const mir_sched = @import("../../../sched/mod.zig");
 const mir_target = @import("../../../mir/target.zig");
 const regalloc = @import("../../../regalloc/mod.zig");
@@ -98,6 +100,8 @@ pub const Emitter = struct {
     use_counts: []const u32,
     // NOTE: the load that the instruction being emitted reads straight from memory.
     folded: ?mir.Inst = null,
+    // NOTE: the `and` whose flags the compare being emitted takes without keeping the result.
+    tested: ?mir.Inst = null,
     unread: std.DynamicBitSetUnmanaged = .{},
     recorder: debug_info.Recorder,
     location: ir.SourceLoc = .{},
@@ -625,6 +629,7 @@ pub const Emitter = struct {
 
         const whole_instructions = block.insts.len - if (self.switches.tables[block_index] != null) @as(usize, 2) else 0;
         const roles = try memory_operand.plan(self, block.insts, whole_instructions);
+        try bit_test.plan(self, block.insts, whole_instructions, roles);
         var terminated = false;
         var index: usize = 0;
         while (index < block.insts.len) {
@@ -640,6 +645,7 @@ pub const Emitter = struct {
             const inst = block.insts[index];
             try self.recordLine(inst.source_loc);
             self.folded = null;
+            self.tested = null;
             switch (roles[index]) {
                 .normal => {},
                 .absorbed => {
@@ -659,6 +665,7 @@ pub const Emitter = struct {
                     }
                     self.folded = block.insts[load];
                 },
+                .tests => |mask| self.tested = block.insts[mask],
             }
             if (inst.op.isTerminator()) {
                 try self.emitTerminator(inst);
@@ -675,7 +682,7 @@ pub const Emitter = struct {
                             };
                             const cond = try mir_ops.emitIcmpFlags(self, inst);
                             for (block.insts[index + 1 .. position]) |constant| {
-                                try mir_ops.emitConstKeepingFlags(self, constant);
+                                try mir_ops.emitKeepingFlags(self, constant);
                             }
                             try branch_emit.emitFusedBranch(self, cond, info);
                             terminated = true;
@@ -686,7 +693,7 @@ pub const Emitter = struct {
                             if (!select.ty.isX87() and !select.ty.isWide()) {
                                 const cond = try mir_ops.emitIcmpFlags(self, inst);
                                 for (block.insts[index + 1 .. position]) |constant| {
-                                    try mir_ops.emitConstKeepingFlags(self, constant);
+                                    try mir_ops.emitKeepingFlags(self, constant);
                                 }
                                 try mir_ops.emitSelect(self, select, cond);
                                 index = position + 1;
@@ -805,6 +812,10 @@ pub fn compileFunction(
             const sched_config = mir_sched.Config.fromTarget(target_config);
             _ = try mir_sched.schedulePre(arena, mir_func, model, sched_config);
         }
+    }
+    if (opt_level >= 1) {
+        try early_return.isolate(arena, mir_func);
+        try compare_branch.sink(arena, mir_func);
     }
     const stackmap_pre = try mir_stackmap.analyzeForAlloc(arena, mir_func);
     const want_canary = hardening.stack_protector and hardening_mod.mirNeedsCanary(mir_func);

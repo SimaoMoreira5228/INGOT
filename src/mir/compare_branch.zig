@@ -1,4 +1,37 @@
+const std = @import("std");
 const mir = @import("mod.zig");
+const mir_analysis = @import("analysis.zig");
+
+// NOTE: brings each compare next to the branch or select that reads it, and the `and` it compares with
+// zero next to the compare, so that the flags can pass from one to the other.
+pub fn sink(arena: std.mem.Allocator, func: *mir.Function) !void {
+    const uses = try mir_analysis.computeUseCounts(arena, func);
+    for (func.blocks) |block| {
+        var index = block.insts.len;
+        while (index > 0) {
+            index -= 1;
+            const user = block.insts[index];
+            const wanted: mir.Op = switch (user.op) {
+                .brif, .select => .icmp,
+                .icmp => .and_,
+                else => continue,
+            };
+            if (user.operands.len == 0 or uses[user.operands[0]] != 1) continue;
+            const from = definitionOf(block.insts[0..index], user.operands[0]) orelse continue;
+            if (block.insts[from].op != wanted) continue;
+            std.mem.rotate(mir.Inst, block.insts[from..index], 1);
+        }
+    }
+}
+
+fn definitionOf(insts: []const mir.Inst, vreg: mir.VReg) ?usize {
+    var index = insts.len;
+    while (index > 0) {
+        index -= 1;
+        if (insts[index].dst == vreg) return index;
+    }
+    return null;
+}
 
 // NOTE: constants may sit between a compare and its user, and must then be emitted without touching the flags.
 pub fn find(insts: []const mir.Inst, index: usize) ?usize {
@@ -14,7 +47,8 @@ fn findUser(insts: []const mir.Inst, index: usize, user: mir.Op) ?usize {
     const dst = compare.dst orelse return null;
 
     for (insts[index + 1 ..], index + 1..) |inst, position| {
-        if (inst.isCheapToRebuild()) continue;
+        // NOTE: a spill or a reload between the two leaves the flags as they are.
+        if (inst.isCheapToRebuild() or inst.op == .mov) continue;
         if (inst.op != user or inst.operands.len == 0 or inst.operands[0] != dst) return null;
         return position;
     }

@@ -464,6 +464,12 @@ target x86_64 {
     sched: alu, lat 1
     asm: "testl {rhs}, {lhs}"
   }
+  inst TEST32ri(lhs: gpr32, imm: i32) {
+    encode: REX F7 /0(lhs) imm32(imm)
+    flags: writes [CF OF SF ZF PF]
+    sched: alu, lat 1
+    asm: "testl {imm}, {lhs}"
+  }
   inst TEST64rr(lhs: gpr64, rhs: gpr64) {
     encode: REX.W 85 /r(rhs, lhs)
     flags: writes [CF OF SF ZF PF]

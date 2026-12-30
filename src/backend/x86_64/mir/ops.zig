@@ -308,7 +308,8 @@ fn emitMove(ctx: anytype, inst: mir.Inst) !void {
     try ctx.storeRaw(dst, held orelse .rax);
 }
 
-pub fn emitConstKeepingFlags(ctx: anytype, inst: mir.Inst) !void {
+pub fn emitKeepingFlags(ctx: anytype, inst: mir.Inst) !void {
+    if (inst.op == .mov) return emitInst(ctx, inst);
     if (inst.op == .global_addr) return mir_memory.emitGlobalAddr(ctx, inst);
     if (inst.imm != 0) return emitConstInt(ctx, inst);
 

@@ -89,7 +89,8 @@ fn paramsHoistable(
             .fpr => |id| {
                 if (containsId(config.callee_fprs, id)) return false;
             },
-            .slot, .unused => return false,
+            .slot => return false,
+            .unused => {},
         }
     }
     return true;

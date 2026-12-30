@@ -4,6 +4,7 @@ const encode = @import("x86_64_gen");
 const mir_isel = @import("isel.zig");
 const ops = @import("ops.zig");
 const memory_operand = @import("memory_operand.zig");
+const bit_test = @import("bit_test.zig");
 const imm32Of = ops.imm32Of;
 
 // NOTE: `test` of a register with itself sets the flags a compare with zero would, and is shorter.
@@ -24,6 +25,7 @@ pub fn emitIcmpFlags(ctx: anytype, inst: mir.Inst) !encode.Condition {
         .cmp => |p| p,
         else => return error.Unsupported,
     };
+    if (ctx.tested) |mask| return bit_test.emit(ctx, inst, mask);
     if (ctx.folded) |load| {
         if (std.mem.findScalar(mir.VReg, inst.operands, load.dst.?) != null) {
             return memory_operand.emitCompare(ctx, inst, load);
