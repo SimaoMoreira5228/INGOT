@@ -5,6 +5,7 @@ const verifier = @import("../../../../src/ir/verifier.zig");
 const interp = @import("../../../../src/interp/mod.zig");
 const optimize = @import("../../../../src/opt/mod.zig");
 const rewrite = @import("../../../../src/opt/passes/rewrite.zig");
+const dce = @import("../../../../src/opt/passes/dce.zig");
 const jit_mod = @import("../../../../src/jit/mod.zig");
 
 const alloc = std.testing.allocator;
@@ -534,4 +535,202 @@ test "rewriteFunction is idempotent on canonical forms" {
     try std.testing.expect(!first);
     const second = try rewrite.rewriteFunction(alloc, func);
     try std.testing.expect(!second);
+}
+
+const selected_flags =
+    \\func @f_eq_1_0_1(%x: i32, %a: i32, %b: i32) -> i32 {
+    \\entry:
+    \\  %limit = const.i32 7
+    \\  %t = const.i8 1
+    \\  %f = const.i8 0
+    \\  %k = const.i8 1
+    \\  %c = icmp.slt.i32 %x, %limit
+    \\  %flag = select %c, %t, %f
+    \\  %again = icmp.eq.i8 %flag, %k
+    \\  %r = select %again, %a, %b
+    \\  ret %r
+    \\}
+    \\
+    \\func @f_eq_1_0_0(%x: i32, %a: i32, %b: i32) -> i32 {
+    \\entry:
+    \\  %limit = const.i32 7
+    \\  %t = const.i8 1
+    \\  %f = const.i8 0
+    \\  %k = const.i8 0
+    \\  %c = icmp.slt.i32 %x, %limit
+    \\  %flag = select %c, %t, %f
+    \\  %again = icmp.eq.i8 %flag, %k
+    \\  %r = select %again, %a, %b
+    \\  ret %r
+    \\}
+    \\
+    \\func @f_eq_0_1_0(%x: i32, %a: i32, %b: i32) -> i32 {
+    \\entry:
+    \\  %limit = const.i32 7
+    \\  %t = const.i8 0
+    \\  %f = const.i8 1
+    \\  %k = const.i8 0
+    \\  %c = icmp.slt.i32 %x, %limit
+    \\  %flag = select %c, %t, %f
+    \\  %again = icmp.eq.i8 %flag, %k
+    \\  %r = select %again, %a, %b
+    \\  ret %r
+    \\}
+    \\
+    \\func @f_eq_0_1_1(%x: i32, %a: i32, %b: i32) -> i32 {
+    \\entry:
+    \\  %limit = const.i32 7
+    \\  %t = const.i8 0
+    \\  %f = const.i8 1
+    \\  %k = const.i8 1
+    \\  %c = icmp.slt.i32 %x, %limit
+    \\  %flag = select %c, %t, %f
+    \\  %again = icmp.eq.i8 %flag, %k
+    \\  %r = select %again, %a, %b
+    \\  ret %r
+    \\}
+    \\
+    \\func @f_eq_5_9_5(%x: i32, %a: i32, %b: i32) -> i32 {
+    \\entry:
+    \\  %limit = const.i32 7
+    \\  %t = const.i8 5
+    \\  %f = const.i8 9
+    \\  %k = const.i8 5
+    \\  %c = icmp.slt.i32 %x, %limit
+    \\  %flag = select %c, %t, %f
+    \\  %again = icmp.eq.i8 %flag, %k
+    \\  %r = select %again, %a, %b
+    \\  ret %r
+    \\}
+    \\
+    \\func @f_eq_5_9_9(%x: i32, %a: i32, %b: i32) -> i32 {
+    \\entry:
+    \\  %limit = const.i32 7
+    \\  %t = const.i8 5
+    \\  %f = const.i8 9
+    \\  %k = const.i8 9
+    \\  %c = icmp.slt.i32 %x, %limit
+    \\  %flag = select %c, %t, %f
+    \\  %again = icmp.eq.i8 %flag, %k
+    \\  %r = select %again, %a, %b
+    \\  ret %r
+    \\}
+    \\
+    \\func @f_ne_1_0_1(%x: i32, %a: i32, %b: i32) -> i32 {
+    \\entry:
+    \\  %limit = const.i32 7
+    \\  %t = const.i8 1
+    \\  %f = const.i8 0
+    \\  %k = const.i8 1
+    \\  %c = icmp.slt.i32 %x, %limit
+    \\  %flag = select %c, %t, %f
+    \\  %again = icmp.ne.i8 %flag, %k
+    \\  %r = select %again, %a, %b
+    \\  ret %r
+    \\}
+    \\
+    \\func @f_ne_1_0_0(%x: i32, %a: i32, %b: i32) -> i32 {
+    \\entry:
+    \\  %limit = const.i32 7
+    \\  %t = const.i8 1
+    \\  %f = const.i8 0
+    \\  %k = const.i8 0
+    \\  %c = icmp.slt.i32 %x, %limit
+    \\  %flag = select %c, %t, %f
+    \\  %again = icmp.ne.i8 %flag, %k
+    \\  %r = select %again, %a, %b
+    \\  ret %r
+    \\}
+    \\
+    \\func @f_ne_0_1_0(%x: i32, %a: i32, %b: i32) -> i32 {
+    \\entry:
+    \\  %limit = const.i32 7
+    \\  %t = const.i8 0
+    \\  %f = const.i8 1
+    \\  %k = const.i8 0
+    \\  %c = icmp.slt.i32 %x, %limit
+    \\  %flag = select %c, %t, %f
+    \\  %again = icmp.ne.i8 %flag, %k
+    \\  %r = select %again, %a, %b
+    \\  ret %r
+    \\}
+    \\
+    \\func @f_ne_0_1_1(%x: i32, %a: i32, %b: i32) -> i32 {
+    \\entry:
+    \\  %limit = const.i32 7
+    \\  %t = const.i8 0
+    \\  %f = const.i8 1
+    \\  %k = const.i8 1
+    \\  %c = icmp.slt.i32 %x, %limit
+    \\  %flag = select %c, %t, %f
+    \\  %again = icmp.ne.i8 %flag, %k
+    \\  %r = select %again, %a, %b
+    \\  ret %r
+    \\}
+    \\
+    \\func @f_ne_5_9_5(%x: i32, %a: i32, %b: i32) -> i32 {
+    \\entry:
+    \\  %limit = const.i32 7
+    \\  %t = const.i8 5
+    \\  %f = const.i8 9
+    \\  %k = const.i8 5
+    \\  %c = icmp.slt.i32 %x, %limit
+    \\  %flag = select %c, %t, %f
+    \\  %again = icmp.ne.i8 %flag, %k
+    \\  %r = select %again, %a, %b
+    \\  ret %r
+    \\}
+    \\
+    \\func @f_ne_5_9_9(%x: i32, %a: i32, %b: i32) -> i32 {
+    \\entry:
+    \\  %limit = const.i32 7
+    \\  %t = const.i8 5
+    \\  %f = const.i8 9
+    \\  %k = const.i8 9
+    \\  %c = icmp.slt.i32 %x, %limit
+    \\  %flag = select %c, %t, %f
+    \\  %again = icmp.ne.i8 %flag, %k
+    \\  %r = select %again, %a, %b
+    \\  ret %r
+    \\}
+;
+
+test "comparing a flag selected from two constants reads the condition itself" {
+    var orig_ctx = try ir.Context.init(alloc);
+    defer orig_ctx.deinit();
+    var opt_ctx = try ir.Context.init(alloc);
+    defer opt_ctx.deinit();
+    const orig = try parseModule(&orig_ctx, selected_flags);
+    const opt = try parseModule(&opt_ctx, selected_flags);
+    for ([_][]const u8{
+        "f_eq_1_0_1",
+        "f_eq_1_0_0",
+        "f_eq_0_1_0",
+        "f_eq_0_1_1",
+        "f_eq_5_9_5",
+        "f_eq_5_9_9",
+        "f_ne_1_0_1",
+        "f_ne_1_0_0",
+        "f_ne_0_1_0",
+        "f_ne_0_1_1",
+        "f_ne_5_9_5",
+        "f_ne_5_9_9",
+    }) |name| {
+        var arena: std.heap.ArenaAllocator = .init(alloc);
+        defer arena.deinit();
+        const func = opt.findFunction(name).?;
+        _ = try rewrite.rewriteFunction(arena.allocator(), func);
+        // NOTE: a negated flag becomes the opposite compare, which leaves the first one unused.
+        _ = try dce.deadCodeElimination(arena.allocator(), func);
+        try verifier.verifyModule(alloc, opt);
+        try std.testing.expectEqual(@as(usize, 1), countCmp(func, .slt) + countCmp(func, .sge));
+        try std.testing.expectEqual(@as(usize, 0), countCmp(func, .eq) + countCmp(func, .ne));
+        for ([_]i128{ 3, 7, -2 }) |x| {
+            const before = try evalInt(&orig_ctx, orig, name, 32, &.{ x, 100, 200 });
+            defer before.deinit(alloc);
+            const after = try evalInt(&opt_ctx, opt, name, 32, &.{ x, 100, 200 });
+            defer after.deinit(alloc);
+            try std.testing.expectEqual(before.bits, after.bits);
+        }
+    }
 }

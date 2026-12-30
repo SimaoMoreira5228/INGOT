@@ -178,6 +178,23 @@ fn truthTest(v: *const Value) ?TruthTest {
     return .{ .truth = truth, .negated = v.extra.cmp == .eq };
 }
 
+// NOTE: a flag written as one of two constants and then compared says no more than the condition did.
+fn selectedTest(v: *const Value) ?TruthTest {
+    if (v.op != .icmp or v.extra != .cmp or v.operands.len != 2 or v.ty.isVector()) return null;
+    if (v.extra.cmp != .eq and v.extra.cmp != .ne) return null;
+    const chosen = v.operands[0];
+    if (chosen.op != .select or chosen.operands.len != 3) return null;
+    const constant = v.operands[1];
+    const arms = chosen.operands[1..3];
+    for ([_]*const Value{ arms[0], arms[1], constant }) |value| {
+        if (value.op != .const_int or value.extra != .int_const) return null;
+    }
+    const when_true = std.mem.eql(u8, arms[0].extra.int_const, constant.extra.int_const);
+    const when_false = std.mem.eql(u8, arms[1].extra.int_const, constant.extra.int_const);
+    if (when_true == when_false) return null;
+    return .{ .truth = chosen.operands[0], .negated = when_true != (v.extra.cmp == .eq) };
+}
+
 fn narrowCompare(func: *ir.Function, block: *ir.Block, v: *Value) !bool {
     if (v.op != .icmp or v.extra != .cmp or v.operands.len != 2 or v.ty.isVector()) return false;
     const extended = v.operands[0];
@@ -243,7 +260,7 @@ pub fn rewriteFunction(temp: std.mem.Allocator, func: *ir.Function) !bool {
             if (canRewrite(v)) {
                 var replacement: ?*Value = null;
                 if (try narrowCompare(func, block, v)) changed = true;
-                if (truthTest(v)) |found| {
+                if (truthTest(v) orelse selectedTest(v)) |found| {
                     if (!found.negated) {
                         replacement = found.truth;
                     } else if (found.truth.op == .icmp) {
