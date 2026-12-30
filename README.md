@@ -47,20 +47,20 @@ The fair way to ask is to compile real C with it (that's what [Crucible](https:/
 
 | Program | Run speed | Code size | Compile time |
 |---|---:|---:|---:|
-| BLAKE3, SIMD | 1.11 | 1.75x | 0.71x |
-| xxHash | 0.95 to 1.03 | 1.22x | 0.18x |
-| miniz | 0.88 | 1.94x | 0.24x |
-| cJSON | 0.87 | 1.74x | 0.13x |
-| BLAKE3, portable | 0.84 | 1.51x | 0.30x |
-| zlib | 0.72 to 0.76 | 1.77x | 0.22x |
-| yyjson | 0.71 | 1.79x | 0.48x |
-| zstd | 0.66 to 0.69 | 1.40x | 0.22x |
-| lz4 | 0.56 to 0.83 | 1.31x | 0.20x |
-| SQLite | 0.63 | 1.53x | 0.19x |
-| Lua | 0.57 | 1.70x | 0.20x |
-| CoreMark | 0.53 | 1.47x | 0.25x |
+| BLAKE3, SIMD | 1.05 | 2.07x | 0.30x |
+| xxHash | 0.92 to 1.05 | 1.65x | 0.25x |
+| miniz | 0.88 | 1.75x | 0.24x |
+| cJSON | 0.87 | 1.44x | 0.18x |
+| BLAKE3, portable | 0.85 | 1.95x | 0.32x |
+| zlib | 0.71 to 0.83 | 1.63x | 0.25x |
+| yyjson | 0.72 | 1.67x | 0.43x |
+| Lua | 0.68 | 1.48x | 0.21x |
+| zstd | 0.64 to 0.71 | 1.26x | 0.20x |
+| lz4 | 0.63 to 0.80 | 1.38x | 0.20x |
+| SQLite | 0.64 | 1.30x | 0.18x |
+| CoreMark | 0.55 | 1.35x | 0.26x |
 
-So compiling is usually four or five times quicker. The code it makes is slower and bigger, sometimes a little, sometimes a lot. Lua and CoreMark hurt. Register allocation is a big part of that, and it's being worked on.
+So compiling is usually three to five times quicker. The code it makes is slower and bigger, sometimes a little, sometimes a lot. CoreMark hurts the most. Register allocation is a big part of that, and it's being worked on.
 
 These are from one old Haswell Xeon. Yours will differ.
 
