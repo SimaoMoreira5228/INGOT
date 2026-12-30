@@ -83,6 +83,33 @@ fn removeUndemandedMasks(temp: std.mem.Allocator, func: *Function) !bool {
     return apply(func, &replacements);
 }
 
+// NOTE: a value known to be 0 or 1 is tested against zero, which needs no compare with a constant.
+fn testBooleansAgainstZero(func: *Function) !bool {
+    var changed = false;
+    for (func.blocks.items) |block| {
+        var current = block.first;
+        while (current) |value| : (current = value.next) {
+            if (value.op != .icmp or value.extra != .cmp or value.ty.isVector()) continue;
+            if (value.extra.cmp != .eq and value.extra.cmp != .ne) continue;
+            const tested = value.operands[0];
+            if (!tested.ty.isInt() or tested.ty.bits < 2 or tested.ty.bits > 64) continue;
+            if (known_bits.constantOf(value.operands[1]) != 1) continue;
+            const upper = known_bits.widthMask(tested.ty.bits) & ~@as(u64, 1);
+            if (upper & ~known_bits.knownZeros(func, tested) != 0) continue;
+
+            const bytes = try func.module.ctx.alloc.alloc(u8, value.operands[1].extra.int_const.len);
+            @memset(bytes, 0);
+            const zero = try func.newValue(.const_int, tested.ty, &.{}, .{}, .{ .int_const = bytes });
+            zero.source_loc = value.source_loc;
+            edit.insertBefore(block, value, zero);
+            value.operands[1] = zero;
+            value.extra = .{ .cmp = if (value.extra.cmp == .eq) .ne else .eq };
+            changed = true;
+        }
+    }
+    return changed;
+}
+
 // NOTE: two rounds, because one must not remove a mask the other counted on.
 pub fn removeRedundantMasks(temp: std.mem.Allocator, func: *Function) !bool {
     if (func.entry == null) return false;
@@ -90,5 +117,6 @@ pub fn removeRedundantMasks(temp: std.mem.Allocator, func: *Function) !bool {
 
     const known = try removeKnownZeroMasks(temp, func);
     const undemanded = try removeUndemandedMasks(temp, func);
-    return known or undemanded;
+    const booleans = try testBooleansAgainstZero(func);
+    return known or undemanded or booleans;
 }

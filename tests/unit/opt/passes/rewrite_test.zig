@@ -778,3 +778,40 @@ test "an arithmetic shift keeps the upper bits clear only of a value with a clea
         }
     }
 }
+
+const boolean_compares =
+    \\func @of_a_bit(%x: i32) -> i32 {
+    \\entry:
+    \\  %one = const.i32 1
+    \\  %bit = and.i32 %x, %one
+    \\  %set = icmp.eq.i32 %bit, %one
+    \\  %r = zext.i32 %set
+    \\  ret %r
+    \\}
+    \\func @of_a_word(%x: i32) -> i32 {
+    \\entry:
+    \\  %one = const.i32 1
+    \\  %set = icmp.eq.i32 %x, %one
+    \\  %r = zext.i32 %set
+    \\  ret %r
+    \\}
+;
+
+test "only a value that is 0 or 1 is compared with zero instead of one" {
+    var orig_ctx = try ir.Context.init(alloc);
+    defer orig_ctx.deinit();
+    var opt_ctx = try ir.Context.init(alloc);
+    defer opt_ctx.deinit();
+    const orig = try parseModule(&orig_ctx, boolean_compares);
+    const opt = try parseModule(&opt_ctx, boolean_compares);
+    try optimizeChecked(opt);
+    for ([_][]const u8{ "of_a_bit", "of_a_word" }) |name| {
+        for ([_]i128{ 0, 1, 2, 3, -1 }) |x| {
+            const before = try evalInt(&orig_ctx, orig, name, 32, &.{x});
+            defer before.deinit(alloc);
+            const after = try evalInt(&opt_ctx, opt, name, 32, &.{x});
+            defer after.deinit(alloc);
+            try std.testing.expectEqual(before.bits, after.bits);
+        }
+    }
+}
