@@ -309,6 +309,7 @@ fn emitMove(ctx: anytype, inst: mir.Inst) !void {
 }
 
 pub fn emitConstKeepingFlags(ctx: anytype, inst: mir.Inst) !void {
+    if (inst.op == .global_addr) return mir_memory.emitGlobalAddr(ctx, inst);
     if (inst.imm != 0) return emitConstInt(ctx, inst);
 
     const dst = inst.dst orelse return error.MissingSlot;

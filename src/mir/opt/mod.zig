@@ -3,6 +3,7 @@ const mir = @import("../mod.zig");
 const mir_cfg = @import("../cfg.zig");
 const opt_cleanup = @import("cleanup.zig");
 const opt_rotate = @import("rotate.zig");
+const opt_rematerialize = @import("rematerialize.zig");
 
 pub const Config = struct {
     immediate_bits: u16,
@@ -681,4 +682,5 @@ pub fn optimize(arena: std.mem.Allocator, func: *mir.Function, config: *const Co
     for (func.blocks, 0..) |*block, block_index| {
         block.insts = final_lists[block_index].items;
     }
+    try opt_rematerialize.run(arena, func);
 }

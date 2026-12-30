@@ -269,6 +269,15 @@ pub const Inst = struct {
     source_loc: ?ir.SourceLoc = null,
     arg_places: []const ir.ArgPlace = &.{},
 
+    // NOTE: a value that one instruction rebuilds without touching the flags or calling anything.
+    pub fn isCheapToRebuild(self: *const Inst) bool {
+        return switch (self.op) {
+            .const_int, .const_null => true,
+            .global_addr => self.extra == .symbol or self.extra == .got_symbol,
+            else => false,
+        };
+    }
+
     pub fn isSafepoint(self: *const Inst) bool {
         return self.op.isCallLike() and !self.nogc;
     }

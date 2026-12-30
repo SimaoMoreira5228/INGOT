@@ -14,13 +14,9 @@ fn findUser(insts: []const mir.Inst, index: usize, user: mir.Op) ?usize {
     const dst = compare.dst orelse return null;
 
     for (insts[index + 1 ..], index + 1..) |inst, position| {
-        switch (inst.op) {
-            .const_int, .const_null => continue,
-            else => {
-                if (inst.op != user or inst.operands.len == 0 or inst.operands[0] != dst) return null;
-                return position;
-            },
-        }
+        if (inst.isCheapToRebuild()) continue;
+        if (inst.op != user or inst.operands.len == 0 or inst.operands[0] != dst) return null;
+        return position;
     }
 
     return null;
