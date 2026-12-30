@@ -49,7 +49,7 @@ const Query = struct {
             .and_ => self.operand(value, 0, depth) | self.operand(value, 1, depth),
             .or_, .xor => self.operand(value, 0, depth) & self.operand(value, 1, depth),
             .select => self.operand(value, 1, depth) & self.operand(value, 2, depth),
-            .shl, .lshr => self.shifted(value, depth),
+            .shl, .lshr, .ashr => self.shifted(value, depth),
             .zext => self.extended(value, depth, false),
             .sext => self.extended(value, depth, true),
             .trunc => self.operand(value, 0, depth) & mask,
@@ -71,12 +71,14 @@ const Query = struct {
     fn shifted(self: *Query, value: *const Value, depth: u32) u64 {
         const bits = value.ty.bits;
         const known = self.operand(value, 0, depth);
+        // NOTE: an arithmetic shift of a value with a clear sign bit is a logical one.
+        if (value.op == .ashr and leadingZeros(known, bits) == 0) return 0;
         const amount = constantOf(value.operands[1]) orelse {
-            return if (value.op == .lshr) highZeros(leadingZeros(known, bits), bits) else 0;
+            return if (value.op == .shl) 0 else highZeros(leadingZeros(known, bits), bits);
         };
         if (amount >= bits) return 0;
         const count: u6 = @intCast(amount);
-        if (value.op == .lshr) return (known >> count) | highZeros(@intCast(amount), bits);
+        if (value.op != .shl) return (known >> count) | highZeros(@intCast(amount), bits);
         return ((known << count) | widthMask(@intCast(amount))) & widthMask(bits);
     }
 

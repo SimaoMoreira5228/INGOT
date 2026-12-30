@@ -734,3 +734,47 @@ test "comparing a flag selected from two constants reads the condition itself" {
         }
     }
 }
+
+const shifted_halves =
+    \\func @from_unsigned(%x: i32) -> i32 {
+    \\entry:
+    \\  %one = const.i32 1
+    \\  %low = trunc.i16 %x
+    \\  %wide = zext.i32 %low
+    \\  %half = ashr.i32 %wide, %one
+    \\  %cut = trunc.i16 %half
+    \\  %r = zext.i32 %cut
+    \\  ret %r
+    \\}
+    \\func @from_signed(%x: i32) -> i32 {
+    \\entry:
+    \\  %one = const.i32 1
+    \\  %low = trunc.i16 %x
+    \\  %wide = sext.i32 %low
+    \\  %half = ashr.i32 %wide, %one
+    \\  %cut = trunc.i16 %half
+    \\  %r = zext.i32 %cut
+    \\  ret %r
+    \\}
+;
+
+test "an arithmetic shift keeps the upper bits clear only of a value with a clear sign" {
+    var orig_ctx = try ir.Context.init(alloc);
+    defer orig_ctx.deinit();
+    var opt_ctx = try ir.Context.init(alloc);
+    defer opt_ctx.deinit();
+    const orig = try parseModule(&orig_ctx, shifted_halves);
+    const opt = try parseModule(&opt_ctx, shifted_halves);
+    try optimizeChecked(opt);
+    try std.testing.expectEqual(@as(usize, 1), countOp(opt.findFunction("from_unsigned").?, .zext));
+    try std.testing.expectEqual(@as(usize, 1), countOp(opt.findFunction("from_signed").?, .zext));
+    for ([_][]const u8{ "from_unsigned", "from_signed" }) |name| {
+        for ([_]i128{ 0, 1, 0x7fff, 0x8000, 0xffff, -1, 0x12345 }) |x| {
+            const before = try evalInt(&orig_ctx, orig, name, 32, &.{x});
+            defer before.deinit(alloc);
+            const after = try evalInt(&opt_ctx, opt, name, 32, &.{x});
+            defer after.deinit(alloc);
+            try std.testing.expectEqual(before.bits, after.bits);
+        }
+    }
+}
