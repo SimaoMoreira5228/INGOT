@@ -305,6 +305,7 @@ fn compileText(
         &traps,
         &stackmap_sites,
         recorder,
+        null,
         opt_level,
         false,
         target_config,
