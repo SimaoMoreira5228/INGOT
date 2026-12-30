@@ -40,6 +40,16 @@ const Candidate = struct {
     }
 };
 
+// NOTE: a walk can ban more values than the last, so the walks are cut off here.
+const max_rewalks = 4;
+
+const Header = struct {
+    block: u32,
+    held: []const Held,
+
+    const Kept = struct { block: u32, value: mir.VReg };
+};
+
 const Spiller = struct {
     arena: std.mem.Allocator,
     func: *mir.Function,
@@ -60,6 +70,9 @@ const Spiller = struct {
     positions: []std.ArrayList(u32),
     touched: std.ArrayList(mir.VReg) = .empty,
     exits: []?[]const Held,
+    headers: std.ArrayList(Header) = .empty,
+    // NOTE: values a loop header may not keep in a register, found by an earlier walk.
+    banned: std.AutoHashMapUnmanaged(Header.Kept, void) = .empty,
     block: u32 = 0,
 
     fn isForced(self: *const Spiller, vreg: mir.VReg) bool {
@@ -185,6 +198,7 @@ const Spiller = struct {
                 }
                 const distance = self.next.fromEntry(self.block, entry.value);
                 if (has_unseen and distance >= ssa_next_use.loop_exit_penalty) continue;
+                if (has_unseen and self.banned.contains(.{ .block = self.block, .value = entry.value })) continue;
                 const class = @intFromBool(self.isFpr(entry.value));
                 try candidates[class].append(self.arena, .{ .held = entry, .distance = distance });
             }
@@ -239,6 +253,7 @@ const Spiller = struct {
             if (std.sort.binarySearch(Held, exit, value, Held.order) != null) continue;
             const distance = self.next.fromEntry(self.block, value);
             if (distance >= ssa_next_use.loop_exit_penalty) continue;
+            if (self.banned.contains(.{ .block = self.block, .value = value })) continue;
             const class = @intFromBool(self.isFpr(value));
             const unnamed = Held{ .value = value, .name = none };
             try candidates[class].append(self.arena, .{ .held = unnamed, .distance = distance });
@@ -319,10 +334,46 @@ const Spiller = struct {
         }
     }
 
+    // NOTE: what a loop header keeps, other than its own parameters, which each iteration defines again.
+    fn noteHeader(self: *Spiller, predecessors: []const u32) !void {
+        for (predecessors) |predecessor| {
+            if (self.exits[predecessor] != null or !self.analysis.dominates(self.block, predecessor)) continue;
+            var kept: std.ArrayList(Held) = .empty;
+            const params = self.func.blocks[self.block].params;
+            for (self.resident.items.items) |value| {
+                if (std.mem.indexOfScalar(mir.VReg, params, value) != null) continue;
+                try kept.append(self.arena, .{ .value = value, .name = self.name[value] });
+            }
+            try self.headers.append(self.arena, .{ .block = self.block, .held = kept.items });
+            return;
+        }
+    }
+
+    // NOTE: a register a header keeps but the back edge has lost stays live around the whole loop,
+    // unknown to the walk, so such a value is not to be kept there at all.
+    fn banLost(self: *Spiller, predecessors: []const []u32) !bool {
+        var found = false;
+        for (self.headers.items) |header| {
+            for (header.held) |kept| {
+                for (predecessors[header.block]) |predecessor| {
+                    if (!self.analysis.dominates(header.block, predecessor)) continue;
+                    const exit = self.exits[predecessor] orelse continue;
+                    const at = std.sort.binarySearch(Held, exit, kept.value, Held.order);
+                    if (at != null and exit[at.?].name == kept.name) continue;
+                    try self.banned.put(self.arena, .{ .block = header.block, .value = kept.value }, {});
+                    found = true;
+                    break;
+                }
+            }
+        }
+        return found;
+    }
+
     fn walk(self: *Spiller, predecessors: []const u32) !void {
         const current = &self.func.blocks[self.block];
         try self.collectPositions();
         try self.enter(predecessors);
+        try self.noteHeader(predecessors);
 
         var rebuilt: std.ArrayList(mir.Inst) = .empty;
         try rebuilt.ensureTotalCapacity(self.arena, current.insts.len);
@@ -574,9 +625,20 @@ pub fn insertReloads(
     for (func.blocks, successors) |*block, *out| out.* = ssa_cfg.successorsOf(block);
     const predecessors = try ssa_cfg.buildPredecessors(arena, func.blocks.len, successors);
 
-    for (analysis.rpo) |block| {
-        spiller.block = block;
-        try spiller.walk(predecessors[block]);
+    const original = try arena.dupe(mir.Block, func.blocks);
+    var rewalks: u8 = 0;
+    while (true) : (rewalks += 1) {
+        for (analysis.rpo) |block| {
+            spiller.block = block;
+            try spiller.walk(predecessors[block]);
+        }
+        if (rewalks == max_rewalks or !try spiller.banLost(predecessors)) break;
+        @memcpy(func.blocks, original);
+        spiller.vregs.shrinkRetainingCapacity(vcount);
+        func.vregs = spiller.vregs.items;
+        @memset(spiller.home, none);
+        @memset(spiller.exits, null);
+        spiller.headers.clearRetainingCapacity();
     }
     try spiller.foldSingleReads(vcount);
     const read = try spiller.registerReads();

@@ -802,3 +802,52 @@ test "ssa allocator gives a spilled copy the slot of its source" {
     }
     try std.testing.expect(shared > 0);
 }
+
+// NOTE: four registers, five values from before the loop and four more made inside it.
+test "ssa allocator keeps nothing in a loop header that the back edge has lost" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    const vregs = try arena.alloc(mir.VRegInfo, 17);
+    for (vregs) |*info| info.* = .{ .ty = i64Type() };
+    vregs[0].param = .function;
+
+    var entry: std.ArrayList(mir.Inst) = .empty;
+    for (1..6) |dst| {
+        try entry.append(arena, .{ .op = .add, .dst = @intCast(dst), .ty = i64Type(), .operands = try ops(arena, &.{ 0, 0 }) });
+    }
+    try entry.append(arena, .{ .op = .br, .ty = .{}, .extra = .{ .edge = .{ .target = 1, .args = try ops(arena, &.{0}) } } });
+
+    const adds = [_][3]mir.VReg{
+        .{ 7, 6, 1 },   .{ 8, 7, 2 },   .{ 9, 7, 7 },    .{ 10, 7, 9 },
+        .{ 11, 7, 10 }, .{ 12, 8, 9 },  .{ 13, 12, 10 }, .{ 14, 13, 11 },
+        .{ 15, 14, 7 }, .{ 16, 15, 3 },
+    };
+    var body: std.ArrayList(mir.Inst) = .empty;
+    for (adds) |add| {
+        try body.append(arena, .{ .op = .add, .dst = add[0], .ty = i64Type(), .operands = try ops(arena, add[1..3]) });
+    }
+    try body.append(arena, .{
+        .op = .brif,
+        .ty = .{},
+        .operands = try ops(arena, &.{16}),
+        .extra = .{ .brif = .{
+            .then_edge = .{ .target = 1, .args = try ops(arena, &.{16}) },
+            .else_edge = .{ .target = 2, .args = &.{} },
+        } },
+    });
+
+    const exit = try arena.dupe(mir.Inst, &.{
+        .{ .op = .ret, .ty = .{}, .operands = try ops(arena, &.{4}) },
+    });
+
+    const blocks = try arena.alloc(mir.Block, 3);
+    blocks[0] = .{ .params = &.{}, .insts = entry.items };
+    blocks[1] = .{ .params = try ops(arena, &.{6}), .insts = body.items };
+    blocks[2] = .{ .params = &.{}, .insts = exit };
+    var func = mir.Function{ .name = "loop", .ret_ty = i64Type(), .params = try ops(arena, &.{0}), .vregs = vregs, .blocks = blocks, .entry = 0 };
+
+    const alloc = try regalloc.allocateWithOptions(arena, &func, &small_config, .{ .opt_level = 2 });
+    try std.testing.expectEqual(@as(u32, 0), alloc.late_spills);
+}

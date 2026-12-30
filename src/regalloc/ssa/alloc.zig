@@ -32,6 +32,8 @@ pub const Alloc = struct {
     callee_used: []bool,
     callee_fpr_used: []bool,
     representative: []mir.VReg,
+    // NOTE: values the MIN spiller left too many of in registers, so spilled for the whole function.
+    late_spills: u32 = 0,
 };
 
 pub fn tryAllocate(
@@ -52,6 +54,10 @@ pub fn tryAllocate(
         config,
         on_stack,
     );
-    const result = try ssa_color.color(arena, func, &final_analysis, final_spilled, config);
+    var result = try ssa_color.color(arena, func, &final_analysis, final_spilled, config);
+    for (final_spilled, 0..) |spilled, vreg| {
+        const already = vreg < on_stack.len and on_stack[vreg];
+        result.late_spills += @intFromBool(spilled and !already);
+    }
     return result;
 }
