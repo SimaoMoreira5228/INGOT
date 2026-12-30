@@ -141,7 +141,10 @@ pub fn build(b: *std.Build) void {
         .root_module = shared_mod,
     });
     shared_lib.installHeader(b.path("include/ingot.h"), "ingot.h");
-    b.installArtifact(shared_lib);
+    // NOTE: each artifact compiles the whole compiler again, so a build that needs one can leave out the rest.
+    if (b.option(bool, "shared", "Install the shared library (default: true)") orelse true) {
+        b.installArtifact(shared_lib);
+    }
 
     const cli_lib_mod = b.createModule(.{
         .root_source_file = b.path("src/lib.zig"),
@@ -163,7 +166,9 @@ pub fn build(b: *std.Build) void {
         .name = "ingot",
         .root_module = cli_mod,
     });
-    b.installArtifact(cli);
+    if (b.option(bool, "cli", "Install the command-line tool (default: true)") orelse true) {
+        b.installArtifact(cli);
+    }
 
     const test_imports = rule_imports ++ [_]std.Build.Module.Import{
         .{ .name = "igrc_smt", .module = igrc_smt_mod },
