@@ -42,6 +42,7 @@ pub const Placement = struct {
         arena: std.mem.Allocator,
         func: *const mir.Function,
         analysis: *const ssa_flow.Analysis,
+        origins: []const u32,
         home: []const mir.VReg,
         vreg_count: usize,
     ) !Placement {
@@ -62,7 +63,7 @@ pub const Placement = struct {
         var reads = Reads{ .analysis = analysis, .owner = owner, .common = try arena.alloc(u32, home.len) };
         @memset(reads.common, no_block);
         for (func.blocks, 0..) |block, block_index| {
-            reads.block = @intCast(block_index);
+            reads.block = origins[block_index];
             for (block.insts) |inst| try mir_flow.visitUses(inst, .{}, &reads);
         }
 

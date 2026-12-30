@@ -10,6 +10,7 @@ const ssa_next_use = @import("next_use.zig");
 const ssa_rewrite = @import("rewrite.zig");
 const ssa_spill = @import("spill.zig");
 const Placement = @import("store_placement.zig").Placement;
+const Edges = @import("edges.zig").Edges;
 
 const never = ssa_next_use.never;
 const none: mir.VReg = std.math.maxInt(mir.VReg);
@@ -34,8 +35,11 @@ const Held = struct {
 const Candidate = struct {
     held: Held,
     distance: u32,
+    // NOTE: some path into the block would have to reload it.
+    partial: bool = false,
 
     fn nearer(_: void, a: Candidate, b: Candidate) bool {
+        if (a.partial != b.partial) return b.partial;
         if (a.distance != b.distance) return a.distance < b.distance;
         return a.held.value < b.held.value;
     }
@@ -71,6 +75,7 @@ const Spiller = struct {
     positions: []std.ArrayList(u32),
     touched: std.ArrayList(mir.VReg) = .empty,
     exits: []?[]const Held,
+    edges: Edges,
     headers: std.ArrayList(Header) = .empty,
     // NOTE: values a loop header may not keep in a register, found by an earlier walk.
     banned: std.AutoHashMapUnmanaged(Header.Kept, void) = .empty,
@@ -188,7 +193,10 @@ const Spiller = struct {
 
         // NOTE: entered at two places, a loop may be reached without passing the reload that names a value.
         var candidates: [2]std.ArrayList(Candidate) = .{ .empty, .empty };
-        if (first_seen) |exit| {
+        const is_join = !has_unseen and predecessors.len > 1 and self.hasDistinctEdges(predecessors);
+        if (is_join) {
+            try self.collectMergeable(predecessors, &candidates);
+        } else if (first_seen) |exit| {
             inherit: for (exit) |entry| {
                 if (!mir_flow.BlockFlow.contains(flow.live_in, entry.value)) continue;
                 if (!reducible and entry.name != entry.value) continue;
@@ -209,7 +217,7 @@ const Spiller = struct {
         if (preheader) |from| try self.collectLoopReloads(from, &candidates);
 
         var room = [2]usize{ self.pools.gpr.len, self.pools.fpr.len };
-        if (has_unseen) {
+        if (has_unseen or is_join) {
             for (self.func.blocks[self.block].params) |param| {
                 if (self.isTracked(param)) room[@intFromBool(self.isFpr(param))] -|= 1;
             }
@@ -218,6 +226,7 @@ const Spiller = struct {
             std.mem.sort(Candidate, list.items, {}, Candidate.nearer);
             for (list.items[0..@min(free, list.items.len)]) |candidate| {
                 var name = candidate.held.name;
+                if (name == none and is_join) name = try self.merge(predecessors, candidate.held.value);
                 if (name == none) name = try self.reloadAtEndOf(preheader.?, candidate.held.value);
                 try self.hold(candidate.held.value, name);
             }
@@ -231,6 +240,71 @@ const Spiller = struct {
                 if (self.isTracked(param)) try self.hold(param, param);
             }
         }
+    }
+
+    // NOTE: a predecessor that reaches this block both ways may pass different arguments each way.
+    fn hasDistinctEdges(self: *const Spiller, predecessors: []const u32) bool {
+        for (predecessors) |predecessor| {
+            const insts = self.func.blocks[predecessor].insts;
+            switch (insts[insts.len - 1].extra) {
+                .brif => |info| if (info.then_edge.target == info.else_edge.target) return false,
+                .edge => {},
+                else => return false,
+            }
+        }
+        return true;
+    }
+
+    // NOTE: a value some path holds is worth a register, and one that every path holds comes first.
+    // No name means that the paths disagree or that some have to reload it.
+    fn collectMergeable(self: *Spiller, predecessors: []const u32, candidates: *[2]std.ArrayList(Candidate)) !void {
+        for (self.analysis.live[self.block].live_in) |value| {
+            if (!self.isTracked(value)) continue;
+
+            var holding: usize = 0;
+            var agreed: ?mir.VReg = null;
+            var differs = false;
+            for (predecessors) |predecessor| {
+                const name = self.heldAtExit(predecessor, value) orelse continue;
+                holding += 1;
+                differs = differs or (agreed != null and agreed.? != name);
+                agreed = name;
+            }
+            if (holding == 0) continue;
+
+            const distance = self.next.fromEntry(self.block, value);
+            const partial = holding != predecessors.len;
+            const used_here = distance < self.func.blocks[self.block].insts.len;
+            // NOTE: reloading for a value only carried through cost more than it saved.
+            if (partial and !(used_here and holding * 2 >= predecessors.len)) continue;
+
+            const name = if (partial or differs) none else agreed.?;
+            const class = @intFromBool(self.isFpr(value));
+            const held_value = Held{ .value = value, .name = name };
+            try candidates[class].append(self.arena, .{ .held = held_value, .distance = distance, .partial = partial });
+        }
+    }
+
+    fn heldAtExit(self: *const Spiller, block: u32, value: mir.VReg) ?mir.VReg {
+        const exit = self.exits[block].?;
+        const at = std.sort.binarySearch(Held, exit, value, Held.order) orelse return null;
+        return exit[at].name;
+    }
+
+    fn merge(self: *Spiller, predecessors: []const u32, value: mir.VReg) !mir.VReg {
+        const merged = try self.newVReg(value);
+        try self.edges.addParam(self.block, merged);
+
+        for (predecessors, 0..) |predecessor, position| {
+            if (std.mem.indexOfScalar(u32, predecessors[0..position], predecessor) != null) continue;
+            if (self.heldAtExit(predecessor, value)) |name| {
+                try self.edges.pass(predecessor, self.block, name);
+                continue;
+            }
+            const source = try self.edges.own(predecessor, self.block);
+            try self.edges.pass(predecessor, self.block, try self.reloadAtEndOf(source, value));
+        }
+        return merged;
     }
 
     // NOTE: the one block that enters a loop from outside and goes nowhere else.
@@ -371,10 +445,10 @@ const Spiller = struct {
     }
 
     fn walk(self: *Spiller, predecessors: []const u32) !void {
-        const current = &self.func.blocks[self.block];
         try self.collectPositions();
         try self.enter(predecessors);
         try self.noteHeader(predecessors);
+        const current = &self.func.blocks[self.block];
 
         var rebuilt: std.ArrayList(mir.Inst) = .empty;
         try rebuilt.ensureTotalCapacity(self.arena, current.insts.len);
@@ -506,7 +580,8 @@ const Spiller = struct {
 
     // NOTE: each value read from the stack is written there once, right after its definition.
     fn insertStores(self: *Spiller, read: []const bool) !void {
-        const placement = try Placement.compute(self.arena, self.func, self.analysis, self.home, self.vregs.items.len);
+        const origins = try self.edges.origins();
+        const placement = try Placement.compute(self.arena, self.func, self.analysis, origins, self.home, self.vregs.items.len);
         for (self.func.blocks, 0..) |*block, block_index| {
             var rebuilt: std.ArrayList(mir.Inst) = .empty;
             try rebuilt.ensureTotalCapacity(self.arena, block.insts.len);
@@ -620,6 +695,7 @@ pub fn insertReloads(
         .config = config,
         .pools = try ssa_spill.classPools(arena, func, config),
         .forced = forced,
+        .edges = .{ .arena = arena, .func = func },
         .resident = try mir_flow.LiveSet.init(arena, vcount),
         .name = try arena.alloc(mir.VReg, vcount),
         .home = try arena.alloc(mir.VReg, vcount),
@@ -647,7 +723,8 @@ pub fn insertReloads(
             try spiller.walk(predecessors[block]);
         }
         if (rewalks == max_rewalks or !try spiller.banLost(predecessors)) break;
-        @memcpy(func.blocks, original);
+        func.blocks = try arena.dupe(mir.Block, original);
+        spiller.edges.splits.clearRetainingCapacity();
         spiller.vregs.shrinkRetainingCapacity(vcount);
         func.vregs = spiller.vregs.items;
         @memset(spiller.home, none);
