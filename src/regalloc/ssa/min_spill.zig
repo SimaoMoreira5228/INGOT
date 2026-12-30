@@ -9,8 +9,10 @@ const ssa_flow = @import("flow.zig");
 const ssa_next_use = @import("next_use.zig");
 const ssa_rewrite = @import("rewrite.zig");
 const ssa_spill = @import("spill.zig");
+const SpillCause = @import("alloc.zig").SpillCause;
 const Placement = @import("store_placement.zig").Placement;
 const Edges = @import("edges.zig").Edges;
+const Causes = @import("causes.zig").Causes;
 
 const never = ssa_next_use.never;
 const none: mir.VReg = std.math.maxInt(mir.VReg);
@@ -76,6 +78,7 @@ const Spiller = struct {
     touched: std.ArrayList(mir.VReg) = .empty,
     exits: []?[]const Held,
     edges: Edges,
+    causes: Causes,
     headers: std.ArrayList(Header) = .empty,
     // NOTE: values a loop header may not keep in a register, found by an earlier walk.
     banned: std.AutoHashMapUnmanaged(Header.Kept, void) = .empty,
@@ -100,6 +103,7 @@ const Spiller = struct {
         const info = mir.VRegInfo{ .ty = self.vregs.items[of].ty, .def_block = self.block, .param = .none };
         try self.vregs.append(self.arena, info);
         self.func.vregs = self.vregs.items;
+        try self.causes.inherit(of);
         return @intCast(fresh);
     }
 
@@ -151,11 +155,12 @@ const Spiller = struct {
         return count;
     }
 
-    fn limit(self: *Spiller, fpr: bool, capacity: usize, index: u32, pinned: []const mir.VReg) void {
+    fn limit(self: *Spiller, fpr: bool, capacity: usize, index: u32, pinned: []const mir.VReg, cause: SpillCause) void {
         var count = self.held(fpr);
         while (count > capacity) : (count -= 1) {
             const victim = self.farthest(fpr, index, pinned) orelse return;
             self.resident.remove(victim.value);
+            self.causes.lose(victim.value, cause);
         }
     }
 
@@ -235,10 +240,48 @@ const Spiller = struct {
         for (self.func.blocks[self.block].params) |param| {
             if (self.isTracked(param)) try self.hold(param, param);
         }
+        if (self.causes.wanted()) self.classifyMissing(predecessors, has_unseen);
         if (is_entry) {
             for (self.func.params) |param| {
                 if (self.isTracked(param)) try self.hold(param, param);
             }
+        }
+    }
+
+    // NOTE: says why each value that is live here did not arrive in a register.
+    fn classifyMissing(self: *Spiller, predecessors: []const u32, has_unseen: bool) void {
+        for (self.analysis.live[self.block].live_in) |value| {
+            if (!self.isTracked(value) or self.resident.has(value)) continue;
+
+            var holding: usize = 0;
+            var seen: usize = 0;
+            var agreed: ?mir.VReg = null;
+            var differs = false;
+            for (predecessors) |predecessor| {
+                if (self.exits[predecessor] == null) continue;
+                seen += 1;
+                const name = self.heldAtExit(predecessor, value) orelse continue;
+                holding += 1;
+                differs = differs or (agreed != null and agreed.? != name);
+                agreed = name;
+            }
+            if (holding == 0) continue;
+
+            const distance = self.next.fromEntry(self.block, value);
+            const cause: SpillCause = if (holding != seen)
+                .dropped_at_join
+            else if (differs)
+                .names_differ
+            else if (has_unseen and distance >= ssa_next_use.loop_exit_penalty)
+                .used_after_loop
+            else if (has_unseen and self.banned.contains(.{ .block = self.block, .value = value }))
+                .lost_in_loop
+            else
+                .loop_entry_full;
+            self.causes.lose(value, cause);
+        }
+        for (self.func.blocks[self.block].params) |param| {
+            if (self.isTracked(param) and !self.resident.has(param)) self.causes.lose(param, .block_parameter);
         }
     }
 
@@ -396,7 +439,7 @@ const Spiller = struct {
             if (worthwhile or self.constant[value] != null) {
                 const fresh = try self.reload(value, inst.source_loc, out);
                 try self.hold(value, fresh);
-                self.limit(fpr, capacity, index, operands);
+                self.limit(fpr, capacity, index, operands, .pressure);
                 self.renamed[value] = fresh;
             } else {
                 self.renamed[value] = try self.homeOf(value);
@@ -464,8 +507,8 @@ const Spiller = struct {
             operands.clearRetainingCapacity();
             var sink = OperandSink{ .spiller = self, .operands = &operands };
             try mir_flow.visitUses(inst, .{}, &sink);
-            self.limit(false, gprs, index -| 1, operands.items);
-            self.limit(true, fprs, index -| 1, operands.items);
+            self.limit(false, gprs, index -| 1, operands.items, .pressure);
+            self.limit(true, fprs, index -| 1, operands.items, .pressure);
             try self.readOperands(&inst, index, operands.items, &rebuilt);
 
             for (operands.items) |value| {
@@ -475,15 +518,15 @@ const Spiller = struct {
             if (inst.dst) |dst| {
                 if (self.isTracked(dst) and self.distanceAfter(dst, index) != never) {
                     const fpr = self.isFpr(dst);
-                    self.limit(fpr, (if (fpr) fprs else gprs) -| 1, index, &.{});
+                    self.limit(fpr, (if (fpr) fprs else gprs) -| 1, index, &.{}, .pressure);
                     try self.hold(dst, dst);
                 }
             }
 
             if (inst.op == .call) {
                 const produced: []const mir.VReg = if (inst.dst) |dst| &.{dst} else &.{};
-                self.limit(false, self.pools.gpr_callee, index, produced);
-                self.limit(true, self.pools.fpr_callee, index, produced);
+                self.limit(false, self.pools.gpr_callee, index, produced, .call);
+                self.limit(true, self.pools.fpr_callee, index, produced, .call);
             }
             try rebuilt.append(self.arena, inst);
         }
@@ -685,6 +728,7 @@ pub fn insertReloads(
     config: *const target.Config,
     opt_level: u8,
     forced: ?[]const bool,
+    causes: ?*std.ArrayList(SpillCause),
 ) ![]bool {
     const vcount = analysis.vcount;
     var spiller = Spiller{
@@ -696,6 +740,7 @@ pub fn insertReloads(
         .pools = try ssa_spill.classPools(arena, func, config),
         .forced = forced,
         .edges = .{ .arena = arena, .func = func },
+        .causes = try Causes.init(arena, causes, vcount),
         .resident = try mir_flow.LiveSet.init(arena, vcount),
         .name = try arena.alloc(mir.VReg, vcount),
         .home = try arena.alloc(mir.VReg, vcount),
@@ -726,6 +771,7 @@ pub fn insertReloads(
         func.blocks = try arena.dupe(mir.Block, original);
         spiller.edges.splits.clearRetainingCapacity();
         spiller.vregs.shrinkRetainingCapacity(vcount);
+        spiller.causes.restart();
         func.vregs = spiller.vregs.items;
         @memset(spiller.home, none);
         @memset(spiller.exits, null);
@@ -735,6 +781,7 @@ pub fn insertReloads(
     const read = try spiller.registerReads();
     const own_slot = try spiller.dropUnreadRegisters(read);
     try spiller.insertStores(read);
+    for (own_slot) |value| spiller.causes.keep(value);
 
     const on_stack = try arena.alloc(bool, func.vregs.len);
     @memset(on_stack, false);

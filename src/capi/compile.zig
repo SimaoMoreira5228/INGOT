@@ -6,6 +6,7 @@ const object = @import("../emit/mod.zig");
 const jit_mod = @import("../jit/mod.zig");
 const cache_mod = @import("../cache/mod.zig");
 const core = @import("mod.zig");
+const reporting = @import("report.zig");
 
 const Module = ir.Module;
 const Context = ir.Context;
@@ -41,6 +42,10 @@ const CacheHandle = struct {
     ctx: *Context,
     gpa: std.mem.Allocator,
 };
+
+fn reportPath(options: ?*const Options) ?[*:0]const u8 {
+    return if (options) |given| given.codegen_report else null;
+}
 
 pub fn mapOptions(options: ?*const Options) object.CompileOptions {
     const opts = options orelse return .{};
@@ -116,7 +121,7 @@ pub export fn ig_compile_object(
     const p = path orelse return .invalid_argument;
     const path_span = std.mem.span(p);
 
-    const bytes = object.emitObjectBytesForArchFormat(m.ctx.gpa, m, mapOptions(options), t.arch, t.format) catch |err| return statusFromError(err);
+    const bytes = reporting.emitObject(m.ctx.gpa, m, mapOptions(options), t.arch, t.format, reportPath(options)) catch |err| return statusFromError(err);
     defer m.ctx.gpa.free(bytes);
 
     var threaded: std.Io.Threaded = .init_single_threaded;
@@ -156,7 +161,7 @@ pub export fn ig_compile_object_mem(
     const data_ptr = out_data orelse return .invalid_argument;
     const size_ptr = out_size orelse return .invalid_argument;
 
-    const bytes = object.emitObjectBytesForArchFormat(std.heap.c_allocator, m, mapOptions(options), t.arch, t.format) catch |err| return statusFromError(err);
+    const bytes = reporting.emitObject(std.heap.c_allocator, m, mapOptions(options), t.arch, t.format, reportPath(options)) catch |err| return statusFromError(err);
     data_ptr.* = bytes.ptr;
     size_ptr.* = bytes.len;
     return .ok;

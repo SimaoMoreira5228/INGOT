@@ -10,6 +10,7 @@ const frame_emit = @import("frame_emit.zig");
 const mir_x87 = @import("x87.zig");
 const conventions = @import("conventions.zig");
 
+const report_emit = @import("report.zig");
 const parallel = @import("parallel.zig");
 
 const int_arg_regs = [_]encode.Reg{ .rdi, .rsi, .rdx, .rcx, .r8, .r9 };
@@ -106,6 +107,7 @@ pub fn emitCall(ctx: anytype, inst: mir.Inst) !void {
             },
         }
     }
+    try report_emit.note(ctx, .register_copy, "argument", parallel.copies(moves[0..move_count]));
     try parallel.emit(ctx.enc, moves[0..move_count]);
     for (loads[0..load_count]) |load| try ctx.loadRaw(load.vreg, load.reg);
 
@@ -254,6 +256,7 @@ pub fn storeParams(ctx: anytype) !void {
         }
     }
 
+    try report_emit.note(ctx, .register_copy, "parameter", parallel.copies(moves[0..move_count]));
     try parallel.emit(ctx.enc, moves[0..move_count]);
     var narrow = arg_places.Assigner.init(&mir_config.target_config);
     for (ctx.func.params, 0..) |vreg, i| {
@@ -384,5 +387,6 @@ pub fn emitCallResult(ctx: anytype, inst: mir.Inst) !void {
 
     const reg: encode.Reg = if (index == 0) .rax else .rdx;
     try ctx.canonicalizeReg(reg, inst.ty.bits);
+    try report_emit.note(ctx, .register_copy, "result", @intFromBool(try ctx.isElsewhere(dst, reg)));
     try ctx.storeRaw(dst, reg);
 }

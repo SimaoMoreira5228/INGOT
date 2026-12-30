@@ -9,11 +9,13 @@ const ssa_alloc = ssa.alloc;
 
 pub const Location = ssa_alloc.Location;
 pub const Entry = ssa_alloc.Entry;
+pub const SpillCause = ssa_alloc.SpillCause;
 pub const Alloc = ssa_alloc.Alloc;
 
 pub const Options = struct {
     opt_level: u8 = 0,
     force_slots: ?[]const bool = null,
+    explain: bool = false,
 };
 
 const BlockLayout = struct {
@@ -434,7 +436,7 @@ pub fn allocateWithOptions(
 ) !Alloc {
     const forced = try forceX87Slots(arena, func, options.force_slots);
     if (options.opt_level >= 1) {
-        if (try ssa_alloc.tryAllocate(arena, func, config, options.opt_level, forced)) |alloc| {
+        if (try ssa_alloc.tryAllocate(arena, func, config, options.opt_level, forced, options.explain)) |alloc| {
             return alloc;
         }
     }

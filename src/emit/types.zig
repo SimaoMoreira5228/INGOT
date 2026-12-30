@@ -91,6 +91,7 @@ pub const HardeningOptions = struct {
 };
 
 pub const TargetFeatures = ir.TargetFeatures;
+pub const CodegenReport = @import("../diagnostics/codegen_report.zig").Report;
 
 pub const CompileOptions = struct {
     opt_level: u8 = 0,
@@ -100,6 +101,8 @@ pub const CompileOptions = struct {
     pic: bool = false,
     hardening: HardeningOptions = .{},
     features: TargetFeatures = .{},
+    // NOTE: x86-64 only. Compiles functions one at a time and past the fragment cache, to see all of them.
+    report: ?*CodegenReport = null,
 };
 
 pub const SavedReg = struct {

@@ -24,9 +24,15 @@ pub const Remark = struct {
     source_loc: ?ir.SourceLoc = null,
 };
 
+pub const codegen_report = @import("codegen_report.zig");
+pub const hotspots = @import("hotspots.zig");
+
+pub const Limit = enum { readable, unlimited };
+
 pub const Recorder = struct {
     alloc: std.mem.Allocator,
     remarks: std.ArrayList(Remark) = .empty,
+    limit: Limit = .readable,
 
     pub fn init(alloc: std.mem.Allocator) Recorder {
         return .{ .alloc = alloc };
@@ -173,11 +179,8 @@ pub const Recorder = struct {
             self.alloc.free(message);
             return;
         }
-        if (self.remarks.items.len >= max_remarks) {
-            self.alloc.free(message);
-            return;
-        }
-        if (self.countFor(pass, function) >= max_per_function_pass) {
+        const full = self.remarks.items.len >= max_remarks or self.countFor(pass, function) >= max_per_function_pass;
+        if (self.limit == .readable and full) {
             self.alloc.free(message);
             return;
         }

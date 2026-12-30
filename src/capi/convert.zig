@@ -85,6 +85,7 @@ pub const Options = extern struct {
     optimize_size: i32 = 0,
     no_stack_protector: i32 = 0,
     no_cet: i32 = 0,
+    codegen_report: ?[*:0]const u8 = null,
 };
 
 pub fn statusFromError(err: anyerror) Status {

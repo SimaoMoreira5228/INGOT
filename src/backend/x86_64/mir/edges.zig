@@ -2,6 +2,7 @@ const mir = @import("../../../mir/mod.zig");
 const edges = @import("../../../mir/edges.zig");
 const encode = @import("x86_64_gen");
 const mir_config = @import("config.zig");
+const report_emit = @import("report.zig");
 const vector_move = @import("vector_move.zig");
 
 const LocRef = edges.LocRef;
@@ -115,6 +116,7 @@ pub fn emitEdgeCopies(ctx: anytype, edge: mir.Edge) !void {
         ctx.frame.temp_disp,
         edge,
     );
+    try report_emit.edge(ctx, edge);
     for (moves) |move| {
         try emitLocMove(ctx, move.src, move.dst, move.ty);
     }

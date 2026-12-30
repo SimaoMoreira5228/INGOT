@@ -33,6 +33,7 @@ pub const ObjectFormat = object_types.ObjectFormat;
 pub const HardeningOptions = object_types.HardeningOptions;
 pub const TargetFeatures = object_types.TargetFeatures;
 pub const CompileOptions = object_types.CompileOptions;
+pub const CodegenReport = object_types.CodegenReport;
 pub const CompiledModule = object_types.CompiledModule;
 pub const FunctionInfo = object_types.FunctionInfo;
 pub const RelocKind = object_types.RelocKind;

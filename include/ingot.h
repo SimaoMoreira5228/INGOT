@@ -185,6 +185,9 @@ typedef struct ig_options {
     int32_t optimize_size;
     int32_t no_stack_protector;
     int32_t no_cet;
+    /* When set, ig_compile_object and ig_compile_object_mem append to this file what code generation
+     * did and why, for `ingot explain --codegen`. x86-64 only. */
+    const char *codegen_report;
 } ig_options;
 
 IG_API const char *ig_status_string(ig_status status);

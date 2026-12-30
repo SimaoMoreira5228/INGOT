@@ -39,6 +39,8 @@ const ir_escape = @import("../../../ir/escape.zig");
 const arg_places = @import("../../../mir/arg_places.zig");
 const mir_convention = @import("../../../mir/convention.zig");
 const branch_emit = @import("branch.zig");
+const report_emit = @import("report.zig");
+const codegen_report = @import("../../../diagnostics/codegen_report.zig");
 
 const Error = ct.Error;
 const FunctionInfo = ct.FunctionInfo;
@@ -104,6 +106,7 @@ pub const Emitter = struct {
     tested: ?mir.Inst = null,
     unread: std.DynamicBitSetUnmanaged = .{},
     recorder: debug_info.Recorder,
+    report: ?*codegen_report.Report = null,
     location: ir.SourceLoc = .{},
     pic: bool = false,
     stackmap: runtime_stackmap.Builder,
@@ -114,6 +117,8 @@ pub const Emitter = struct {
     conventions: conventions_emit.Conventions,
     return_type: *const ir.Type,
     current_block: u32 = 0,
+    // NOTE: null while the parameters are taken.
+    current_op: ?mir.Op = null,
     prologue_end: usize = 0,
     shared_return: ?frame_emit.SharedReturn = null,
     marks: unwind_mod.PrologueMarks = .{},
@@ -168,6 +173,14 @@ pub const Emitter = struct {
         return switch (location) {
             .fpr => |xmm| xmm,
             else => null,
+        };
+    }
+
+    // NOTE: whether moving `vreg` to or from `reg` takes a register move.
+    pub fn isElsewhere(self: *const Emitter, vreg: mir.VReg, reg: encode.Reg) Error!bool {
+        return switch (try self.locationOf(vreg)) {
+            .gpr => |id| try mir_config.regFromId(id) != reg,
+            else => false,
         };
     }
 
@@ -338,6 +351,8 @@ pub const Emitter = struct {
             },
             32 => {
                 _ = try mir_isel.requireInst(.MOV32rr);
+                // NOTE: clears the upper half of a register that keeps its value.
+                if (source == reg) try report_emit.note(self, .extension, if (self.current_op) |op| @tagName(op) else "parameter", 1);
                 try encode.encode_MOV32rr(self.enc, reg, source);
             },
             64 => if (source != reg) try encode.encode_MOV64rr(self.enc, reg, source),
@@ -667,6 +682,8 @@ pub const Emitter = struct {
                 },
                 .tests => |mask| self.tested = block.insts[mask],
             }
+            self.current_op = inst.op;
+            try report_emit.instruction(self, inst);
             if (inst.op.isTerminator()) {
                 try self.emitTerminator(inst);
                 terminated = true;
@@ -792,6 +809,7 @@ pub fn compileFunction(
     traps: *std.ArrayList(ct.TrapInfo),
     stackmap_sites: *std.ArrayList(runtime_stackmap.Site),
     recorder: debug_info.Recorder,
+    report: ?*codegen_report.Report,
     opt_level: u8,
     optimize_size: bool,
     target_config: *const mir_target.Config,
@@ -853,7 +871,7 @@ pub fn compileFunction(
         arena,
         mir_func,
         &registers,
-        .{ .opt_level = opt_level, .force_slots = stackmap_pre.forced },
+        .{ .opt_level = opt_level, .force_slots = stackmap_pre.forced, .explain = report != null },
     );
     if (dynamic) {
         const used = try arena.alloc(bool, target_config.callee_gprs.len);
@@ -949,6 +967,7 @@ pub fn compileFunction(
             .reach = &reach,
             .use_counts = use_counts,
             .recorder = recorder,
+            .report = report,
             .stackmap = .{
                 .gpa = gpa,
                 .sites = stackmap_sites,
@@ -978,6 +997,7 @@ pub fn compileFunction(
         if (try self.resolveFixups()) break;
 
         reach.rewind();
+        if (report) |sites| sites.restart();
         enc.code.shrinkRetainingCapacity(start);
         relocs.shrinkRetainingCapacity(reloc_count);
         traps.shrinkRetainingCapacity(trap_count);
@@ -988,6 +1008,7 @@ pub fn compileFunction(
     const end = enc.len();
     const size = end - start;
     if (size > std.math.maxInt(u32)) return error.OutputTooLarge;
+    if (report) |sites| try sites.finish(func.name, size);
     const realigned = conventions.realignment() != null;
     const linked = frame_emit.linksFrame(&self);
     var unwind = try unwind_mod.buildMirUnwind(&alloc, frame.frame_size, self.prologue_end, linked, realigned);

@@ -1,4 +1,5 @@
 const std = @import("std");
+const report_emit = @import("report.zig");
 const mir = @import("../../../mir/mod.zig");
 const encode = @import("x86_64_gen");
 const mir_config = @import("config.zig");
@@ -213,6 +214,8 @@ pub fn emitRet(ctx: anytype, inst: mir.Inst) !void {
             .x87 => try mir_x87.pushReturn(ctx, value),
             .int, .ptr, .ref => {
                 if (int_count >= int_return_regs.len) return error.Unsupported;
+                const misplaced = try ctx.isElsewhere(value, int_return_regs[int_count]);
+                try report_emit.note(ctx, .register_copy, "return_value", @intFromBool(misplaced));
                 try ctx.loadRaw(value, int_return_regs[int_count]);
                 keep_gprs |= hardening.registerBit(int_return_regs[int_count]);
                 int_count += 1;

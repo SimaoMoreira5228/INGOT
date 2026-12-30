@@ -108,6 +108,10 @@ fn printUsage(io: Io) !void {
         \\  dump <file.ig|.igb>
         \\  explain --why-not <vectorized|inlined|allocated> [-O0|-O1|-O2|-O3] [--target t] <file.ig|.igb> [selector]
         \\    selector: @func[:loop.N] or @caller -> @callee
+        \\  explain --codegen <report> [--profile <callgrind.out>] [function]
+        \\    ranks what `compile --codegen-report=` or crucible's `-fcodegen-report=` recorded: stack accesses
+        \\    and copies by cause, calls not inlined and the hottest functions. The profile must be from
+        \\    `valgrind --tool=callgrind --dump-instr=yes`.
         \\  version
         \\
     );
@@ -296,6 +300,8 @@ fn cmdDump(init: std.process.Init, args: []const []const u8) !void {
 fn cmdExplain(init: std.process.Init, args: []const []const u8) !void {
     var input: ?[]const u8 = null;
     var why_not: ?[]const u8 = null;
+    var report_path: ?[]const u8 = null;
+    var profile_path: ?[]const u8 = null;
     var opt_level: u8 = 3;
     var target: []const u8 = "x86_64-linux";
     var features: object.TargetFeatures = .{};
@@ -309,6 +315,14 @@ fn cmdExplain(init: std.process.Init, args: []const []const u8) !void {
             i += 1;
             if (i >= args.len) return error.MissingWhyNot;
             why_not = args[i];
+        } else if (std.mem.eql(u8, arg, "--codegen")) {
+            i += 1;
+            if (i >= args.len) return error.MissingInput;
+            report_path = args[i];
+        } else if (std.mem.eql(u8, arg, "--profile")) {
+            i += 1;
+            if (i >= args.len) return error.MissingInput;
+            profile_path = args[i];
         } else if (std.mem.eql(u8, arg, "--target")) {
             i += 1;
             if (i >= args.len) return error.MissingTarget;
@@ -324,6 +338,8 @@ fn cmdExplain(init: std.process.Init, args: []const []const u8) !void {
         }
     }
 
+    // NOTE: with a report the first name is the function to look into.
+    if (report_path) |path| return explainCodegen(init, path, profile_path, input);
     const kind = why_not orelse return error.MissingWhyNot;
     if (!ingot.remarks.isValidWhyNot(kind)) return error.InvalidWhyNot;
     const path = input orelse return error.MissingInput;
@@ -353,6 +369,25 @@ fn cmdExplain(init: std.process.Init, args: []const []const u8) !void {
     const output = try ingot.remarks.formatExplain(init.gpa, recorder.remarks.items, kind, selector);
     defer init.gpa.free(output);
     try writeStdout(init.io, output);
+}
+
+fn explainCodegen(
+    init: std.process.Init,
+    report_path: []const u8,
+    profile_path: ?[]const u8,
+    function: ?[]const u8,
+) !void {
+    var arena_state = std.heap.ArenaAllocator.init(init.gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    const limit: Io.Limit = .limited(1024 * 1024 * 1024);
+    const report = try Io.Dir.cwd().readFileAlloc(init.io, report_path, arena, limit);
+    const profile = if (profile_path) |path|
+        try Io.Dir.cwd().readFileAlloc(init.io, path, arena, limit)
+    else
+        null;
+    try writeStdout(init.io, try ingot.remarks.hotspots.format(arena, report, profile, function));
 }
 
 fn remarkLateSpills(
@@ -402,6 +437,7 @@ fn cmdCompile(init: std.process.Init, args: []const []const u8) !void {
     var hardening: object.HardeningOptions = .{};
     var features: object.TargetFeatures = .{};
     var cache_directory: ?[]const u8 = null;
+    var report_path: ?[]const u8 = null;
     const default_limits = ingot.opt.budget.Limits{};
     var plan_contract: ?ingot.opt.budget.Contract = null;
     var max_work_credits: u64 = default_limits.max_work_credits;
@@ -456,6 +492,8 @@ fn cmdCompile(init: std.process.Init, args: []const []const u8) !void {
             debug_info = true;
         } else if (std.mem.eql(u8, arg, "--pic")) {
             pic = true;
+        } else if (std.mem.startsWith(u8, arg, "--codegen-report=")) {
+            report_path = arg["--codegen-report=".len..];
         } else if (std.mem.startsWith(u8, arg, "--plan=")) {
             const value = arg["--plan=".len..];
             if (std.mem.eql(u8, value, "fixed")) {
@@ -520,7 +558,10 @@ fn cmdCompile(init: std.process.Init, args: []const []const u8) !void {
         null;
     defer if (cache_state) |*cache| cache.deinit();
 
+    var report = object.CodegenReport.init(init.gpa);
+    defer report.deinit();
     const compile_options = object.CompileOptions{
+        .report = if (report_path == null) null else &report,
         .opt_level = opt_level,
         .optimize_size = optimize_size,
         .debug_info = need_debug,
@@ -554,6 +595,9 @@ fn cmdCompile(init: std.process.Init, args: []const []const u8) !void {
     );
     defer init.gpa.free(bytes);
     try Io.Dir.cwd().writeFile(init.io, .{ .sub_path = out_path, .data = bytes });
+    if (report_path) |path| {
+        try Io.Dir.cwd().writeFile(init.io, .{ .sub_path = path, .data = try report.serialize() });
+    }
 }
 
 fn cmdInterp(init: std.process.Init, args: []const []const u8, allow_jit: bool) !void {

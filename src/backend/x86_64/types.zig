@@ -8,6 +8,7 @@ const Type = types.Type;
 
 pub const HardeningOptions = object_types.HardeningOptions;
 pub const CompileOptions = object_types.CompileOptions;
+pub const CodegenReport = object_types.CodegenReport;
 pub const FunctionInfo = object_types.FunctionInfo;
 pub const RelocKind = object_types.RelocKind;
 pub const Reloc = object_types.Reloc;

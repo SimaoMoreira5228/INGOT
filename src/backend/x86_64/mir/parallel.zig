@@ -5,6 +5,12 @@ pub const Move = struct {
     src: encode.Reg,
 };
 
+pub fn copies(moves: []const Move) usize {
+    var count: usize = 0;
+    for (moves) |move| count += @intFromBool(move.dst != move.src);
+    return count;
+}
+
 // NOTE: moves happen as if at once; `rax` breaks cycles, so it may not appear in a move.
 pub fn emit(enc: *encode.Encoder, moves: []Move) !void {
     var pending = moves.len;

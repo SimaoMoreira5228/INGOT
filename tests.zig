@@ -38,6 +38,7 @@ test {
     _ = @import("tests/unit/cache/bounded_cache_test.zig");
     _ = @import("tests/unit/cache/content_cache_test.zig");
     _ = @import("tests/unit/diagnostics/remarks_test.zig");
+    _ = @import("tests/unit/diagnostics/hotspots_test.zig");
     _ = @import("tests/unit/emit/code_section_test.zig");
     _ = @import("tests/unit/emit/aarch64_test.zig");
     _ = @import("tests/unit/emit/gnu_property_test.zig");

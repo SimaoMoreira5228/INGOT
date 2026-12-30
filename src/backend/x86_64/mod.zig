@@ -67,6 +67,7 @@ pub fn optimize(
         .features = options.features,
         .unaligned_memory = true,
         .optimize_size = options.optimize_size,
+        .remarks = if (options.report) |report| &report.recorder else null,
         .budget = budget,
         .ledger = ledger,
     });
@@ -92,7 +93,7 @@ pub fn compileModuleWithFunctionOptions(
     function_options: FunctionCompileOptions,
 ) Error!CompiledModule {
     if (!options.features.availableOn(.x86_64)) return error.UnsupportedTargetFeature;
-    const fragment_cache = function_options.fragments;
+    const fragment_cache = if (options.report == null) function_options.fragments else null;
     try verifier.verifyModule(gpa, module);
     try constant_time.enforce(gpa, module);
     const windows = options.hardening.runtime == .windows;
@@ -163,7 +164,7 @@ pub fn compileModuleWithFunctionOptions(
         gpa.destroy(holder);
     };
 
-    if (function_options.workers > 1 and !options.debug_info and module.functions.items.len > 1) {
+    if (function_options.workers > 1 and !options.debug_info and options.report == null and module.functions.items.len > 1) {
         try compileFunctionsParallel(
             gpa,
             module,
@@ -231,6 +232,7 @@ pub fn compileModuleWithFunctionOptions(
                 &traps,
                 &stackmap_sites,
                 recorder,
+                options.report,
                 options.opt_level,
                 options.optimize_size,
                 options.hardening,
@@ -469,6 +471,7 @@ fn runParallelTaskInner(
         &traps,
         &stackmap_sites,
         recorder,
+        null,
         options.opt_level,
         options.optimize_size,
         options.hardening,
@@ -680,6 +683,7 @@ fn compileFunction(
     traps: *std.ArrayList(TrapInfo),
     stackmap_sites: *std.ArrayList(runtime_stackmap.Site),
     recorder: debug_info.Recorder,
+    report: ?*ct.CodegenReport,
     opt_level: u8,
     optimize_size: bool,
     hardening: ct.HardeningOptions,
@@ -695,6 +699,7 @@ fn compileFunction(
         traps,
         stackmap_sites,
         recorder,
+        report,
         opt_level,
         optimize_size,
         &mir_config.target_config,
