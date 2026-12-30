@@ -314,56 +314,79 @@ pub const Emitter = struct {
         if (self.uses_ymm and !passes_ymm) try encode.encode_VZEROUPPER(self.enc);
     }
 
-    pub fn canonicalizeReg(self: *Emitter, reg: encode.Reg, bits: u16) Error!void {
+    fn zeroExtend(self: *Emitter, reg: encode.Reg, source: encode.Reg, bits: u16) Error!void {
         switch (bits) {
             1 => {
                 _ = try mir_isel.requirePattern(.and_, 32, null, &.{.AND32ri8});
+                if (source != reg) try encode.encode_MOV64rr(self.enc, reg, source);
                 try encode.encode_AND32ri8(self.enc, reg, 1);
             },
             8 => {
                 _ = try mir_isel.requireCast(.zext, 8, 32, &.{.MOVZX32r8});
-                try encode.encode_MOVZX32r8(self.enc, reg, reg);
+                try encode.encode_MOVZX32r8(self.enc, reg, source);
             },
             16 => {
                 _ = try mir_isel.requireCast(.zext, 16, 32, &.{.MOVZX32r16});
-                try encode.encode_MOVZX32r16(self.enc, reg, reg);
+                try encode.encode_MOVZX32r16(self.enc, reg, source);
             },
             32 => {
                 _ = try mir_isel.requireInst(.MOV32rr);
-                try encode.encode_MOV32rr(self.enc, reg, reg);
+                try encode.encode_MOV32rr(self.enc, reg, source);
             },
-            64 => {},
+            64 => if (source != reg) try encode.encode_MOV64rr(self.enc, reg, source),
             else => return error.Unsupported,
         }
+    }
+
+    pub fn canonicalizeReg(self: *Emitter, reg: encode.Reg, bits: u16) Error!void {
+        try self.zeroExtend(reg, reg, bits);
     }
 
     pub fn canonicalizeRax(self: *Emitter, bits: u16) Error!void {
         try self.canonicalizeReg(.rax, bits);
     }
 
-    pub fn signExtend64(self: *Emitter, reg: encode.Reg, bits: u16) Error!void {
+    fn signExtendFrom(self: *Emitter, reg: encode.Reg, source: encode.Reg, bits: u16) Error!void {
         switch (bits) {
             1 => {
                 _ = try mir_isel.requirePattern(.shl, 64, null, &.{.SHL64ri8});
+                if (source != reg) try encode.encode_MOV64rr(self.enc, reg, source);
                 try encode.encode_SHL64ri8(self.enc, reg, 63);
                 _ = try mir_isel.requirePattern(.ashr, 64, null, &.{.SAR64ri8});
                 try encode.encode_SAR64ri8(self.enc, reg, 63);
             },
             8 => {
                 _ = try mir_isel.requireCast(.sext, 8, 64, &.{.MOVSX64r8});
-                try encode.encode_MOVSX64r8(self.enc, reg, reg);
+                try encode.encode_MOVSX64r8(self.enc, reg, source);
             },
             16 => {
                 _ = try mir_isel.requireCast(.sext, 16, 64, &.{.MOVSX64r16});
-                try encode.encode_MOVSX64r16(self.enc, reg, reg);
+                try encode.encode_MOVSX64r16(self.enc, reg, source);
             },
             32 => {
                 _ = try mir_isel.requireCast(.sext, 32, 64, &.{.MOVSXD64});
-                try encode.encode_MOVSXD64(self.enc, reg, reg);
+                try encode.encode_MOVSXD64(self.enc, reg, source);
             },
-            64 => {},
+            64 => if (source != reg) try encode.encode_MOV64rr(self.enc, reg, source),
             else => return error.Unsupported,
         }
+    }
+
+    pub fn signExtend64(self: *Emitter, reg: encode.Reg, bits: u16) Error!void {
+        try self.signExtendFrom(reg, reg, bits);
+    }
+
+    // NOTE: a value already in a register is extended from there, saving the copy.
+    pub fn loadSigned(self: *Emitter, vreg: mir.VReg, dst: encode.Reg, bits: u16) Error!void {
+        if (try self.gprLocation(vreg)) |source| return self.signExtendFrom(dst, source, bits);
+        try self.loadRaw(vreg, dst);
+        try self.signExtend64(dst, bits);
+    }
+
+    pub fn loadCanonical(self: *Emitter, vreg: mir.VReg, dst: encode.Reg, bits: u16) Error!void {
+        if (try self.gprLocation(vreg)) |source| return self.zeroExtend(dst, source, bits);
+        try self.loadRaw(vreg, dst);
+        try self.canonicalizeReg(dst, bits);
     }
 
     pub fn newLabel(self: *Emitter) Error!u32 {

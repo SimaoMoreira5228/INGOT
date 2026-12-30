@@ -687,18 +687,6 @@ pub fn emitSelect(ctx: anytype, inst: mir.Inst, flags: ?encode.Condition) !void 
     if (dreg == null) try ctx.storeRaw(dst, out);
 }
 
-fn emitWidened(ctx: anytype, reg: encode.Reg, vreg: mir.VReg, bits: u16) !void {
-    if (bits == 32) {
-        if (try ctx.gprLocation(vreg)) |source| {
-            _ = try mir_isel.requireCast(.sext, 32, 64, &.{.MOVSXD64});
-            try encode.encode_MOVSXD64(ctx.enc, reg, source);
-            return;
-        }
-    }
-    try ctx.loadRaw(vreg, reg);
-    try ctx.signExtend64(reg, bits);
-}
-
 fn emitPtrAdd(ctx: anytype, inst: mir.Inst) !void {
     const dst = inst.dst orelse return error.MissingSlot;
     const base = inst.operands[0];
@@ -759,10 +747,10 @@ fn emitPtrAdd(ctx: anytype, inst: mir.Inst) !void {
         }
     } else if (breg != null and breg.? == out) {
         // NOTE: the offset is widened aside, since the sum overwrites the base.
-        try emitWidened(ctx, .rax, offset, offset_ty.bits);
+        try ctx.loadSigned(offset, .rax, offset_ty.bits);
         try encode.encode_ADD64rr(ctx.enc, out, .rax);
     } else {
-        try emitWidened(ctx, out, offset, offset_ty.bits);
+        try ctx.loadSigned(offset, out, offset_ty.bits);
         try emitBinOpWith(ctx, .add, out, base, 64);
     }
     if (dreg == null) try ctx.storeRaw(dst, out);

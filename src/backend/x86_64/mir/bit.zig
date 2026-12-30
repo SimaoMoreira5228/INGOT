@@ -17,8 +17,7 @@ fn emitPopcount(ctx: anytype, inst: mir.Inst) !void {
     const bits = inst.ty.bits;
     if (inst.operands.len != 1) return error.Unsupported;
     if (bits != 8 and bits != 16 and bits != 32 and bits != 64) return error.Unsupported;
-    try ctx.loadRaw(inst.operands[0], .rax);
-    try ctx.canonicalizeReg(.rax, bits);
+    try ctx.loadCanonical(inst.operands[0], .rax, bits);
 
     _ = try mir_isel.requireInst(.IMUL64rr);
     try encode.encode_MOV64rr(ctx.enc, .rdx, .rax);
@@ -52,8 +51,7 @@ fn emitCountZeros(ctx: anytype, inst: mir.Inst) !void {
     const bits = inst.ty.bits;
     if (inst.operands.len != 1) return error.Unsupported;
     if (bits != 8 and bits != 16 and bits != 32 and bits != 64) return error.Unsupported;
-    try ctx.loadRaw(inst.operands[0], .rax);
-    try ctx.canonicalizeReg(.rax, bits);
+    try ctx.loadCanonical(inst.operands[0], .rax, bits);
 
     if (inst.op == .ctz) {
         if (bits < 32) {
@@ -90,8 +88,7 @@ fn emitByteswap(ctx: anytype, inst: mir.Inst) !void {
     const source = inst.operands[0];
 
     const out_reg: encode.Reg = (try ctx.gprLocation(dst)) orelse .rax;
-    try ctx.loadRaw(source, out_reg);
-    try ctx.canonicalizeReg(out_reg, bits);
+    try ctx.loadCanonical(source, out_reg, bits);
     switch (bits) {
         8 => {},
         16 => {

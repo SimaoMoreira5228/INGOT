@@ -35,17 +35,18 @@ pub fn emitIcmpFlags(ctx: anytype, inst: mir.Inst) !encode.Condition {
         const extends = narrow_signed and lhs_ty.bits != 32;
         const held = if (extends) null else try ctx.gprLocation(lhs);
         const reg = held orelse encode.Reg.rax;
-        if (held == null) try ctx.loadRaw(lhs, .rax);
-        if (extends) try ctx.signExtend64(.rax, lhs_ty.bits);
+        if (extends) {
+            try ctx.loadSigned(lhs, .rax, lhs_ty.bits);
+        } else if (held == null) {
+            try ctx.loadRaw(lhs, .rax);
+        }
         try compareImmediate(ctx, reg, imm32Of(inst.imm), bits);
     } else {
         _ = try mir_isel.requirePattern(.icmp, 64, pred, &.{.CMP64rr});
         const rhs = inst.operands[1];
         if (narrow_signed and lhs_ty.bits < 32) {
-            try ctx.loadRaw(lhs, .rax);
-            try ctx.loadRaw(rhs, .rcx);
-            try ctx.signExtend64(.rax, lhs_ty.bits);
-            try ctx.signExtend64(.rcx, lhs_ty.bits);
+            try ctx.loadSigned(lhs, .rax, lhs_ty.bits);
+            try ctx.loadSigned(rhs, .rcx, lhs_ty.bits);
             try encode.encode_CMP64rr(ctx.enc, .rax, .rcx);
         } else {
             const lreg = (try ctx.gprLocation(lhs)) orelse blk: {
@@ -137,32 +138,18 @@ pub fn emitIntCast(ctx: anytype, inst: mir.Inst) !void {
     };
     _ = try mir_isel.requireCast(inst.op, src_bits, dst_bits, expected);
 
-    if (try ctx.gprLocation(dst)) |dreg| {
-        try ctx.loadRaw(src, dreg);
-        switch (inst.op) {
-            .sext => try ctx.signExtend64(dreg, src_ty.bits),
-            .zext, .trunc => {},
-            else => return error.Unsupported,
-        }
-        if (inst.op != .zext) {
-            try ctx.canonicalizeReg(dreg, inst.ty.bits);
-        }
-        return;
-    }
-
-    try ctx.loadRaw(src, .rax);
+    const out = (try ctx.gprLocation(dst)) orelse .rax;
     switch (inst.op) {
-        .sext => try ctx.signExtend64(.rax, src_ty.bits),
-        .zext, .trunc => {},
+        .sext => try ctx.loadSigned(src, out, src_bits),
+        .zext => try ctx.loadRaw(src, out),
+        .trunc => try ctx.loadCanonical(src, out, dst_bits),
         else => return error.Unsupported,
     }
-    if (inst.op != .zext) {
-        try ctx.canonicalizeRax(inst.ty.bits);
-    }
-    try ctx.storeRaw(dst, .rax);
+    // NOTE: the sign bits above a narrow result are cleared again.
+    if (inst.op == .sext) try ctx.canonicalizeReg(out, dst_bits);
+    if (try ctx.gprLocation(dst) == null) try ctx.storeRaw(dst, .rax);
 }
 
-// NOTE: writing the 32-bit register clears the upper half, which is how narrow values are kept.
 fn emitSignExtend32(ctx: anytype, dst: mir.VReg, src: mir.VReg, src_bits: u16) !void {
     const source = (try ctx.gprLocation(src)) orelse blk: {
         try ctx.loadRaw(src, .rax);
