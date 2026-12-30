@@ -9,6 +9,7 @@ pub const Action = enum {
 pub const pass_vectorize_loop = "vectorize-loop";
 pub const pass_vectorize_slp = "vectorize-slp";
 pub const pass_inline = "inline";
+pub const pass_regalloc = "regalloc";
 
 pub const max_remarks: usize = 2048;
 pub const max_per_function_pass: usize = 256;
@@ -242,6 +243,8 @@ fn optionalEql(a: ?[]const u8, b: ?[]const u8) bool {
 pub fn isValidWhyNot(kind: []const u8) bool {
     if (std.mem.eql(u8, kind, "vectorized")) return true;
     if (std.mem.eql(u8, kind, "inlined")) return true;
+    if (std.mem.eql(u8, kind, "allocated")) return true;
+    if (std.mem.eql(u8, kind, pass_regalloc)) return true;
     if (std.mem.eql(u8, kind, pass_vectorize_loop)) return true;
     if (std.mem.eql(u8, kind, pass_vectorize_slp)) return true;
     if (std.mem.eql(u8, kind, pass_inline)) return true;
@@ -255,6 +258,9 @@ pub fn passMatchesWhyNot(pass: []const u8, kind: []const u8) bool {
     }
     if (std.mem.eql(u8, kind, "inlined")) {
         return std.mem.eql(u8, pass, pass_inline);
+    }
+    if (std.mem.eql(u8, kind, "allocated")) {
+        return std.mem.eql(u8, pass, pass_regalloc);
     }
     return std.mem.eql(u8, pass, kind);
 }

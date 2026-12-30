@@ -96,7 +96,7 @@ pub fn compileModuleForArchWithFunctionOptions(
     };
 }
 
-fn freeCompiled(gpa: std.mem.Allocator, compiled: CompiledModule) void {
+pub fn freeCompiled(gpa: std.mem.Allocator, compiled: CompiledModule) void {
     gpa.free(compiled.text);
     gpa.free(compiled.functions);
     gpa.free(compiled.relocs);

@@ -958,5 +958,6 @@ pub fn compileFunction(
         .offset = @intCast(start),
         .size = @intCast(size),
         .unwind = unwind,
+        .late_spills = alloc.late_spills,
     };
 }

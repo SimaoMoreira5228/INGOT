@@ -106,7 +106,7 @@ fn printUsage(io: Io) !void {
         \\  encode <file.ig> -o <out.igb>
         \\  from-qbe <file.ssa> -o <out.ig|out.igb>
         \\  dump <file.ig|.igb>
-        \\  explain --why-not <vectorized|inlined> [-O0|-O1|-O2|-O3] [--target t] <file.ig|.igb> [selector]
+        \\  explain --why-not <vectorized|inlined|allocated> [-O0|-O1|-O2|-O3] [--target t] <file.ig|.igb> [selector]
         \\    selector: @func[:loop.N] or @caller -> @callee
         \\  version
         \\
@@ -339,15 +339,41 @@ fn cmdExplain(init: std.process.Init, args: []const []const u8) !void {
 
     var recorder = ingot.remarks.Recorder.init(init.gpa);
     defer recorder.deinit();
-    try ingot.opt.optimizeModuleWithOptions(init.gpa, module, opt_level, .{
-        .unit = unit,
-        .remarks = &recorder,
-        .features = features,
-    });
+    if (ingot.remarks.passMatchesWhyNot(ingot.remarks.pass_regalloc, kind)) {
+        if (!std.mem.startsWith(u8, target, "x86_64")) return error.UnsupportedTarget;
+        try remarkLateSpills(init.gpa, module, .{ .opt_level = opt_level, .features = features }, &recorder);
+    } else {
+        try ingot.opt.optimizeModuleWithOptions(init.gpa, module, opt_level, .{
+            .unit = unit,
+            .remarks = &recorder,
+            .features = features,
+        });
+    }
 
     const output = try ingot.remarks.formatExplain(init.gpa, recorder.remarks.items, kind, selector);
     defer init.gpa.free(output);
     try writeStdout(init.io, output);
+}
+
+fn remarkLateSpills(
+    gpa: std.mem.Allocator,
+    module: *ir.Module,
+    options: object.CompileOptions,
+    recorder: *ingot.remarks.Recorder,
+) !void {
+    const compiled = try object.compileModuleForArch(gpa, module, options, .x86_64);
+    defer object.freeCompiled(gpa, compiled);
+    for (compiled.functions) |function| {
+        if (function.late_spills == 0) continue;
+        var message: [96]u8 = undefined;
+        try recorder.addMissed(
+            ingot.remarks.pass_regalloc,
+            function.name,
+            "registers",
+            try std.fmt.bufPrint(&message, "{d} values spilled for the whole function", .{function.late_spills}),
+            "the MIN spiller left more values in registers than there are",
+        );
+    }
 }
 
 fn explainVecUnit(target: []const u8, features: object.TargetFeatures) !?*const ingot.encode.VecUnitDesc {

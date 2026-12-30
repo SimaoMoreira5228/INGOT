@@ -143,6 +143,9 @@ pub const FunctionInfo = struct {
     offset: u32,
     size: u32,
     unwind: UnwindInfo = .{},
+    // NOTE: values the register allocator had to keep on the stack everywhere, having underestimated
+    // the pressure. A function read back from the fragment cache reports none.
+    late_spills: u32 = 0,
 };
 
 pub const DebugLine = struct {

@@ -153,3 +153,9 @@ test "formatExplain is deterministic" {
     try std.testing.expect(std.mem.indexOf(u8, first, "loop.2") != null);
     try std.testing.expect(std.mem.indexOf(u8, first, "loop.4") != null);
 }
+
+test "why-not allocated selects the register allocator's remarks" {
+    try std.testing.expect(remarks.isValidWhyNot("allocated"));
+    try std.testing.expect(remarks.passMatchesWhyNot(remarks.pass_regalloc, "allocated"));
+    try std.testing.expect(!remarks.passMatchesWhyNot(remarks.pass_inline, "allocated"));
+}
