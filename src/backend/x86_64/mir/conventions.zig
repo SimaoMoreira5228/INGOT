@@ -470,8 +470,11 @@ pub fn emitCustomReturn(ctx: anytype, inst: mir.Inst, own: abi.Convention) !void
             .void => return error.Unsupported,
             .gpr => |reg| {
                 if (own.isPreservedGpr(reg)) return error.Unsupported;
-                try ctx.loadRaw(value, reg);
-                if (ctx.func.ret_ty.kind == .int) try ctx.canonicalizeReg(reg, ctx.func.ret_ty.bits);
+                if (ctx.func.ret_ty.kind == .int) {
+                    try ctx.loadCanonical(value, reg, ctx.func.ret_ty.bits);
+                } else {
+                    try ctx.loadRaw(value, reg);
+                }
                 preserve_gpr = reg;
             },
             .xmm => |xmm| {

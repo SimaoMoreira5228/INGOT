@@ -23,11 +23,12 @@ fn holdsValue(ctx: anytype, reg: encode.Reg) bool {
 
 // NOTE: leaves the selector, zero extended and rebased, in `rax`.
 fn loadIndex(ctx: anytype, table: jump_table.Table, parks: bool) !void {
-    try ctx.loadRaw(table.selector, .rax);
-    if (table.bits < 32) {
-        try encode.encode_AND32ri32(ctx.enc, .rax, @intCast((@as(u32, 1) << @intCast(table.bits)) - 1));
-    } else if (table.bits == 32) {
-        try encode.encode_MOV32rr(ctx.enc, .rax, .rax);
+    switch (table.bits) {
+        8, 16, 32, 64 => try ctx.loadCanonical(table.selector, .rax, table.bits),
+        else => {
+            try ctx.loadRaw(table.selector, .rax);
+            if (table.bits < 32) try encode.encode_AND32ri32(ctx.enc, .rax, @intCast((@as(u32, 1) << @intCast(table.bits)) - 1));
+        },
     }
     if (table.low == 0) return;
     if (table.low <= std.math.maxInt(i32)) {
