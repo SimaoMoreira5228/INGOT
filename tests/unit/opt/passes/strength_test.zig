@@ -339,6 +339,67 @@ test "strength derives loop multipliers from induction variables" {
     try expectSameCalls(&orig_ctx, orig, &opt_ctx, opt, "multi", &mul_args);
 }
 
+const extended_source =
+    \\module @extended {
+    \\func @cannot_wrap(%n: i64) -> i64 {
+    \\entry:
+    \\  %limit = trunc.i32 %n
+    \\  %start = const.i32 0
+    \\  %z = const.i64 0
+    \\  br loop(%start, %z)
+    \\loop(%i: i32, %acc: i64):
+    \\  %wide = sext.i64 %i
+    \\  %offset = mul.i64 %wide, 3200
+    \\  %acc2 = add.i64 %acc, %offset
+    \\  %i2 = add.i32 %i, 1, nsw
+    \\  %more = icmp.slt.i32 %i2, %limit
+    \\  brif %more, loop(%i2, %acc2), done(%acc2)
+    \\done(%r: i64):
+    \\  ret %r
+    \\}
+    \\func @may_wrap(%n: i64) -> i64 {
+    \\entry:
+    \\  %limit = trunc.i8 %n
+    \\  %start = const.i8 120
+    \\  %z = const.i64 0
+    \\  br loop(%start, %z)
+    \\loop(%i: i8, %acc: i64):
+    \\  %wide = sext.i64 %i
+    \\  %offset = mul.i64 %wide, 3200
+    \\  %acc2 = add.i64 %acc, %offset
+    \\  %i2 = add.i8 %i, 1
+    \\  %more = icmp.ne.i8 %i2, %limit
+    \\  brif %more, loop(%i2, %acc2), done(%acc2)
+    \\done(%r: i64):
+    \\  ret %r
+    \\}
+    \\}
+;
+
+test "strength steps a sign extended induction variable's product only when it cannot wrap" {
+    var orig_ctx = try ir.Context.init(alloc);
+    defer orig_ctx.deinit();
+    var opt_ctx = try ir.Context.init(alloc);
+    defer opt_ctx.deinit();
+
+    const orig = try parseModule(&orig_ctx, extended_source);
+    const opt = try parseModule(&opt_ctx, extended_source);
+    try verifier.verifyModule(alloc, opt);
+
+    var arena_state = std.heap.ArenaAllocator.init(alloc);
+    defer arena_state.deinit();
+    const temp = arena_state.allocator();
+
+    const stepped = opt.findFunction("cannot_wrap").?;
+    try std.testing.expect(try strength.reduceStrength(temp, stepped));
+    try std.testing.expect(!try strength.reduceStrength(temp, opt.findFunction("may_wrap").?));
+    try verifier.verifyModule(alloc, opt);
+    try std.testing.expectEqual(@as(usize, 3), stepped.findBlock("loop").?.params.items.len);
+
+    try expectSameCalls(&orig_ctx, orig, &opt_ctx, opt, "cannot_wrap", &.{ &.{0}, &.{1}, &.{7} });
+    try expectSameCalls(&orig_ctx, orig, &opt_ctx, opt, "may_wrap", &.{ &.{-126}, &.{5} });
+}
+
 test "optimizer runs strength reduction and matches jit" {
     var orig_ctx = try ir.Context.init(alloc);
     defer orig_ctx.deinit();

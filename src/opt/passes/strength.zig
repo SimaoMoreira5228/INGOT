@@ -453,12 +453,8 @@ fn reduceLoop(
             analysis.outside.deinit(temp);
         }
 
-        const update_op = analysis.update_op;
-        const step_bytes = analysis.step_bytes;
-
         for (analysis.groups.items) |group| {
-            const factor_bytes = group.factor_bytes;
-            if (int_arith.isOne(factor_bytes)) {
+            if (group.ty == iv.ty and int_arith.isOne(group.factor_bytes)) {
                 for (group.muls.items) |mul_value| {
                     try replaced.forwards.put(temp, mul_value, iv);
                     if (mul_value.block) |mul_block| edit.removeInstruction(mul_block, mul_value);
@@ -466,52 +462,73 @@ fn reduceLoop(
                 changed = true;
                 continue;
             }
-            const derived = try header.addParam(iv.ty, null);
-            const new_index: usize = derived.param_index;
-
-            for (analysis.outside.items) |entry| {
-                const initial_bytes = constBytes(entry.initial) orelse unreachable;
-                const initial = try int_arith.mulMod(
-                    func.module.ctx.alloc,
-                    iv.ty,
-                    factor_bytes,
-                    initial_bytes,
-                );
-                const term = entry.pred.last orelse return error.InvalidEdge;
-                const initial_const = try emitConst(func, entry.pred, term, iv.ty, initial);
-                if (new_index >= entry.edge.args.len) return error.InvalidEdge;
-                entry.edge.args[new_index] = initial_const;
-            }
-
-            const backedge_term = analysis.backedge_pred.last orelse return error.InvalidEdge;
-            const increment = try int_arith.mulMod(
-                func.module.ctx.alloc,
-                iv.ty,
-                factor_bytes,
-                step_bytes,
-            );
-            var backedge_value: *Value = derived;
-            if (!int_arith.allZero(increment)) {
-                const inc_const = try emitConst(func, analysis.backedge_pred, backedge_term, iv.ty, increment);
-                const update = try func.newValue(update_op, iv.ty, &.{ derived, inc_const }, .{}, .none);
-                update.source_loc = backedge_term.source_loc;
-                edit.insertBefore(analysis.backedge_pred, backedge_term, update);
-                backedge_value = update;
-            }
-            if (new_index >= analysis.backedge_edge.args.len) return error.InvalidEdge;
-            analysis.backedge_edge.args[new_index] = backedge_value;
-
-            for (group.muls.items) |mul_value| {
-                try replaced.forwards.put(temp, mul_value, derived);
-                if (mul_value.block) |mul_block| edit.removeInstruction(mul_block, mul_value);
-            }
+            try deriveInduction(func, replaced, header, iv, analysis, group);
             changed = true;
         }
     }
     return changed;
 }
 
+// NOTE: gives the products their own induction variable, stepped by the step times the factor.
+fn deriveInduction(
+    func: *ir.Function,
+    replaced: *Replaced,
+    header: *Block,
+    iv: *Value,
+    analysis: InductionAnalysis,
+    group: FactorGroup,
+) !void {
+    const derived = try header.addParam(group.ty, null);
+    const index: usize = derived.param_index;
+
+    for (analysis.outside.items) |entry| {
+        const term = entry.pred.last orelse return error.InvalidEdge;
+        if (index >= entry.edge.args.len) return error.InvalidEdge;
+        entry.edge.args[index] = try emitProduct(func, entry.pred, term, group, iv.ty, entry.initial);
+    }
+
+    const term = analysis.backedge_pred.last orelse return error.InvalidEdge;
+    const increment = try emitProduct(func, analysis.backedge_pred, term, group, iv.ty, analysis.step);
+    const update = try emit(func, analysis.backedge_pred, term, analysis.update_op, group.ty, &.{ derived, increment });
+    if (index >= analysis.backedge_edge.args.len) return error.InvalidEdge;
+    analysis.backedge_edge.args[index] = update;
+
+    for (group.muls.items) |mul_value| {
+        try replaced.forwards.put(replaced.temp, mul_value, derived);
+        if (mul_value.block) |mul_block| edit.removeInstruction(mul_block, mul_value);
+    }
+}
+
+fn emitProduct(
+    func: *ir.Function,
+    block: *Block,
+    before: *Value,
+    group: FactorGroup,
+    narrow: *const Type,
+    value: *const Value,
+) !*Value {
+    const alloc = func.module.ctx.alloc;
+    const bytes = constBytes(value) orelse unreachable;
+    const wide = if (group.ty == narrow) bytes else try signExtended(alloc, narrow, group.ty, bytes);
+    const product = try int_arith.mulMod(alloc, group.ty, group.factor_bytes, wide);
+    return emitConst(func, block, before, group.ty, product);
+}
+
+fn signExtended(alloc: std.mem.Allocator, narrow: *const Type, wide: *const Type, bytes: []const u8) ![]u8 {
+    const out = try alloc.alloc(u8, wide.sizeBytes());
+    const sign = narrow.bits - 1;
+    const negative = bytes[sign / 8] >> @intCast(sign % 8) & 1 != 0;
+    for (0..wide.bits) |bit| {
+        const set = if (bit < narrow.bits) bytes[bit / 8] >> @intCast(bit % 8) & 1 != 0 else negative;
+        if (bit % 8 == 0) out[bit / 8] = 0;
+        if (set) out[bit / 8] |= @as(u8, 1) << @intCast(bit % 8);
+    }
+    return out;
+}
+
 const FactorGroup = struct {
+    // NOTE: wider than the induction variable when the products multiply its sign extension.
+    ty: *const Type,
     factor_bytes: []const u8,
     muls: std.ArrayList(*Value),
 };
@@ -522,7 +539,7 @@ const InductionAnalysis = struct {
     backedge_edge: *Edge,
     backedge_pred: *Block,
     update_op: ir.Op,
-    step_bytes: []const u8,
+    step: *Value,
 };
 
 fn analyzeInduction(
@@ -583,13 +600,13 @@ fn analyzeInduction(
         var cur = block.first;
         while (cur) |value| : (cur = value.next) {
             replaced.forwards.resolveSlots(value.operands);
-            const factor = matchInductionMul(value, iv) orelse continue;
+            const factor = matchInductionMul(value, iv, update.wraps) orelse continue;
             const factor_bytes = constBytes(factor) orelse continue;
             if (int_arith.allZero(factor_bytes)) continue;
 
             var found: ?usize = null;
             for (groups.items, 0..) |group, index| {
-                if (std.mem.eql(u8, group.factor_bytes, factor_bytes)) {
+                if (group.ty == value.ty and std.mem.eql(u8, group.factor_bytes, factor_bytes)) {
                     found = index;
                     break;
                 }
@@ -599,7 +616,7 @@ fn analyzeInduction(
             } else {
                 var muls: std.ArrayList(*Value) = .empty;
                 try muls.append(temp, value);
-                try groups.append(temp, .{ .factor_bytes = factor_bytes, .muls = muls });
+                try groups.append(temp, .{ .ty = value.ty, .factor_bytes = factor_bytes, .muls = muls });
             }
         }
     }
@@ -616,7 +633,7 @@ fn analyzeInduction(
         .backedge_edge = back_edge,
         .backedge_pred = back_pred,
         .update_op = update.op,
-        .step_bytes = step_bytes,
+        .step = update.step,
     };
 }
 
@@ -628,40 +645,43 @@ fn cleanupOutside(outside: *std.ArrayList(OutsideEdge), temp: std.mem.Allocator)
 const InductionUpdate = struct {
     op: ir.Op,
     step: *Value,
+    // NOTE: false when the step is `nsw`, so that sign extending distributes over it.
+    wraps: bool,
 };
 
 fn matchInductionUpdate(value: *Value, iv: *Value) ?InductionUpdate {
     if (value.op != .add and value.op != .sub) return null;
     if (!value.ty.isInt() or !value.ty.eql(iv.ty)) return null;
     if (value.secret or value.frame_state.len != 0 or value.trap_code != 0) return null;
-    if (ir.flagsToBits(value.flags) != 0) return null;
     if (value.operands.len != 2) return null;
 
-    if (value.op == .sub) {
-        if (value.operands[0] != iv) return null;
-        if (!isConst(value.operands[1])) return null;
-        return .{ .op = .sub, .step = value.operands[1] };
-    }
-
-    if (value.operands[0] == iv and isConst(value.operands[1])) {
-        return .{ .op = .add, .step = value.operands[1] };
-    }
-    if (value.operands[1] == iv and isConst(value.operands[0])) {
-        return .{ .op = .add, .step = value.operands[0] };
-    }
-    return null;
+    const step = if (value.operands[0] == iv)
+        value.operands[1]
+    else if (value.op == .add and value.operands[1] == iv)
+        value.operands[0]
+    else
+        return null;
+    if (!isConst(step)) return null;
+    return .{ .op = value.op, .step = step, .wraps = !value.flags.nsw };
 }
 
-fn matchInductionMul(value: *Value, iv: *Value) ?*Value {
+// NOTE: the factor of `iv * c`, or of `sext(iv) * c` when the induction variable cannot wrap.
+fn matchInductionMul(value: *Value, iv: *Value, wraps: bool) ?*Value {
     if (value.op != .mul) return null;
     if (value.block == null) return null;
-    if (!value.ty.isInt() or !value.ty.eql(iv.ty)) return null;
+    if (!value.ty.isInt()) return null;
     if (value.secret or value.frame_state.len != 0 or value.trap_code != 0) return null;
     if (ir.flagsToBits(value.flags) != 0) return null;
     if (value.operands.len != 2) return null;
 
-    if (value.operands[0] == iv and isConst(value.operands[1])) return value.operands[1];
-    if (value.operands[1] == iv and isConst(value.operands[0])) return value.operands[0];
+    for ([2][2]usize{ .{ 0, 1 }, .{ 1, 0 } }) |order| {
+        const variable = value.operands[order[0]];
+        const factor = value.operands[order[1]];
+        if (!isConst(factor)) continue;
+        if (variable == iv) return factor;
+        const extended = variable.op == .sext and variable.operands[0] == iv and !variable.secret;
+        if (extended and !wraps) return factor;
+    }
     return null;
 }
 
