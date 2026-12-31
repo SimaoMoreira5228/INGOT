@@ -50,6 +50,21 @@ const source =
     \\  ret %r
     \\}
     \\
+    \\func @triangle(%n: i64, %acc: i64) -> i64 {
+    \\entry:
+    \\  %c = icmp.eq.i64 %n, 0
+    \\  brif %c, done, recurse
+    \\done:
+    \\  br out(%acc)
+    \\recurse:
+    \\  %a = sub.i64 %n, 1
+    \\  %s = add.i64 %acc, %n
+    \\  %x = call.i64 @triangle(%a, %s)
+    \\  br out(%x)
+    \\out(%r: i64):
+    \\  ret %r
+    \\}
+    \\
 ;
 
 fn evaluate(func: *ir.Function, args: []const u64) !u128 {
@@ -109,6 +124,10 @@ test "turns a plain self tail call into a loop" {
     try expectRewrite("gcd", 0, &.{ &.{ 0, 0 }, &.{ 12, 18 }, &.{ 1071, 462 } });
 }
 
+test "loops a self tail call that reaches the return through another block" {
+    try expectRewrite("triangle", 0, &.{ &.{ 0, 0 }, &.{ 1, 0 }, &.{ 100, 7 } });
+}
+
 test "inlines a looped recursive function into itself without changing results" {
     var ctx = try ir.Context.init(alloc);
     defer ctx.deinit();
@@ -122,6 +141,6 @@ test "inlines a looped recursive function into itself without changing results" 
     try std.testing.expect(try recursive_inline.expandSelfRecursion(arena.allocator(), func));
     try verifier.verifyModule(alloc, module);
 
-    try std.testing.expectEqual(3, module.functions.items.len);
+    try std.testing.expectEqual(4, module.functions.items.len);
     try std.testing.expectEqual(expected, try evaluate(func, &.{15}));
 }

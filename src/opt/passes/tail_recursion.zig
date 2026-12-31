@@ -15,6 +15,7 @@ const Site = struct {
 pub fn eliminateTailRecursion(temp: std.mem.Allocator, func: *Function) !bool {
     if (!isCandidate(func)) return false;
 
+    const returned = try returnFromCallers(func);
     var sites: std.ArrayList(Site) = .empty;
     var accumulate_op: ?ir.Op = null;
 
@@ -31,7 +32,7 @@ pub fn eliminateTailRecursion(temp: std.mem.Allocator, func: *Function) !bool {
         try sites.append(temp, site);
     }
 
-    if (sites.items.len == 0) return false;
+    if (sites.items.len == 0) return returned;
 
     try rewriteAsLoop(temp, func, sites.items, accumulate_op);
     return true;
@@ -50,6 +51,38 @@ fn isCandidate(func: *Function) bool {
     }
 
     return true;
+}
+
+// NOTE: both arms of `?:` jump to one block that returns, which hides that a self call is in tail position.
+fn returnFromCallers(func: *Function) !bool {
+    var changed = false;
+    for (func.blocks.items) |block| {
+        const jump = block.last orelse continue;
+        if (jump.op != .br) continue;
+
+        const edge = jump.extra.br;
+        const ret = edge.block.first orelse continue;
+        if (ret.op != .ret or ret != edge.block.last.?) continue;
+        if (!endsInSelfCall(func, jump)) continue;
+
+        const operands = try func.module.ctx.alloc.alloc(*Value, ret.operands.len);
+        for (ret.operands, operands) |returned, *operand| {
+            const index = std.mem.indexOfScalar(*Value, edge.block.params.items, returned);
+            operand.* = if (index) |i| edge.args[i].? else returned;
+        }
+        jump.op = .ret;
+        jump.operands = operands;
+        jump.extra = .none;
+        changed = true;
+    }
+
+    if (changed) try edit.rebuildPreds(func);
+    return changed;
+}
+
+fn endsInSelfCall(func: *Function, terminator: *Value) bool {
+    const call = lastPinned(terminator) orelse return false;
+    return isSelfCall(func, call);
 }
 
 fn matchSite(func: *Function, block: *Block) ?Site {

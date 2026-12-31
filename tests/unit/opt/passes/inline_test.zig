@@ -255,7 +255,7 @@ test "inliner skips self and mutual recursion" {
         \\step(%x: i64):
         \\  %m = sub.i64 %x, %one
         \\  %r = call.i64 @fact(%m)
-        \\  %v = mul.i64 %x, %r
+        \\  %v = sub.i64 %x, %r
         \\  br done(%v)
         \\done(%r2: i64):
         \\  ret %r2
