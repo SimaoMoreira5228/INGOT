@@ -447,9 +447,13 @@ fn emitIntMul64(ctx: anytype, inst: mir.Inst) !void {
 }
 
 // NOTE: lowered code may write a register more than once, so only a lone write counts.
+// NOTE: coalescing may make a register a parameter as well, which is a definition with no instruction.
 fn soleDefinition(ctx: anytype, vreg: mir.VReg) ?mir.Inst {
+    if (std.mem.findScalar(mir.VReg, ctx.func.params, vreg) != null) return null;
+
     var found: ?mir.Inst = null;
     for (ctx.func.blocks) |block| {
+        if (std.mem.findScalar(mir.VReg, block.params, vreg) != null) return null;
         for (block.insts) |def| {
             if (def.dst != vreg) continue;
             if (found != null) return null;
