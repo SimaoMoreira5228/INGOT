@@ -147,6 +147,7 @@ test {
     _ = @import("tests/unit/opt/passes/tail_recursion_test.zig");
     _ = @import("tests/unit/opt/passes/select_test.zig");
     _ = @import("tests/unit/opt/passes/strength_test.zig");
+    _ = @import("tests/unit/opt/passes/state_threading_test.zig");
     _ = @import("tests/unit/opt/passes/threading_test.zig");
     _ = @import("tests/unit/opt/vector_test.zig");
     _ = @import("tests/unit/regalloc/ssa_alloc_test.zig");

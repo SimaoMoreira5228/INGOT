@@ -15,6 +15,7 @@ pub const safepoint_polls = @import("safepoint_polls.zig");
 pub const sccp = @import("sccp.zig");
 pub const select = @import("select.zig");
 pub const specialize = @import("specialize.zig");
+pub const state_threading = @import("state_threading.zig");
 pub const strength = @import("strength.zig");
 pub const threading = @import("threading.zig");
 pub const vector_constants = @import("vector_constants.zig");

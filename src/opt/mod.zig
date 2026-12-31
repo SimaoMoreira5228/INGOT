@@ -34,6 +34,7 @@ const safepoint_polls = passes.safepoint_polls;
 const sccp = passes.sccp;
 const select_form = passes.select;
 const specialize = passes.specialize;
+const state_threading = passes.state_threading;
 const strength = passes.strength;
 const tail_recursion = passes.tail_recursion;
 const threading = passes.threading;
@@ -167,6 +168,15 @@ fn shrinkPlan(plan: budget_mod.Plan, options: Options) budget_mod.Plan {
 // NOTE: inlining for size takes the limits of the lowest level that inlines.
 fn inlineLevel(opt_level: u8, options: Options) u8 {
     return if (options.optimize_size) @min(opt_level, 1) else opt_level;
+}
+
+// NOTE: after every loop pass, since none of them sees the irreducible loops this leaves.
+fn threadStateMachines(arena: *std.heap.ArenaAllocator, func: *ir.Function) !void {
+    if (!try state_threading.threadStateMachines(scratch(arena), func)) return;
+    _ = try cfg.simplifyCfg(scratch(arena), func);
+    _ = try sccp.propagate(scratch(arena), func);
+    _ = try cfg.simplifyCfg(scratch(arena), func);
+    _ = try dce.deadCodeElimination(scratch(arena), func);
 }
 
 fn fixedPlan(opt_level: u8) budget_mod.Plan {
@@ -582,6 +592,12 @@ fn optimizeFunctionWithPlan(
         changed = changed or placed;
 
         if (!changed) break;
+    }
+
+    if (plan.opt_level >= 2 and !options.optimize_size) {
+        if (chargeStage(active_budget, features, .threading, &skipped)) {
+            try threadStateMachines(&arena_state, func);
+        }
     }
 
     if (func.gc_strategy != null) {
