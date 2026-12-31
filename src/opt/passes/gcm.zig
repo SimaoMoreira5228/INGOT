@@ -281,7 +281,6 @@ pub fn isFloatingCandidate(value: *const Value) bool {
     if (!value.op.isPure()) return false;
     if (value.secret or value.frame_state.len != 0) return false;
     if (value.flags.volatile_) return false;
-    if (value.flags.nsw or value.flags.nuw or value.flags.exact or value.flags.inbounds) return false;
 
     return switch (value.op) {
         .udiv, .sdiv, .urem, .srem, .fptosi, .fptoui => false,

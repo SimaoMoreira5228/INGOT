@@ -108,7 +108,7 @@ fn isHoistCandidate(value: *const Value) bool {
     if (value.secret or value.frame_state.len != 0) return false;
 
     const flags = value.flags;
-    if (flags.nsw or flags.nuw or flags.exact or flags.inbounds or flags.volatile_) return false;
+    if (flags.volatile_) return false;
 
     return switch (value.op) {
         .udiv, .sdiv, .urem, .srem, .fptosi, .fptoui => false,

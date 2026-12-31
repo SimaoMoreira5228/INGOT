@@ -378,9 +378,6 @@ test "gcm keeps pinned trapping flagged secret and frame-state values fixed" {
         "sr",
         "fi",
         "fu",
-        "nsw",
-        "nuw",
-        "exact",
         "vol",
         "frozen",
         "sec",
@@ -389,11 +386,18 @@ test "gcm keeps pinned trapping flagged secret and frame-state values fixed" {
         "cv",
     };
 
+    const poisoning_names = [_][]const u8{ "nsw", "nuw", "exact" };
+
     _ = try runGcm(func);
     try std.testing.expect(!try runGcm(func));
     for (fixed_names) |name| {
         const value = findValue(func, name).?;
         try std.testing.expectEqual(entry, value.block.?);
+    }
+    // NOTE: a violated flag only makes poison, so these may run where their users do not.
+    for (poisoning_names) |name| {
+        const value = findValue(func, name).?;
+        try std.testing.expectEqual(left, value.block.?);
     }
     const store = blk: {
         var cur = left.first;
