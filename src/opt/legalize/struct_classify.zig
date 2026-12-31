@@ -156,12 +156,15 @@ pub fn homogeneousFloats(layout: *const Layout) ?Parts {
 }
 
 // NOTE: LP64D uses float registers for one float, two floats, or one float beside one integer.
+// A pointer does not count as an integer here.
 fn riscvFloatParts(layout: *const Layout) ?Parts {
     if (layout.fields.len > 2) return null;
 
     var parts = Parts{};
     var has_float = false;
     for (layout.fields) |field| {
+        if (field.ty.isPtr() or field.ty.isRef()) return null;
+
         const width = fieldWidth(field.ty);
         for (parts.slice()) |other| {
             if (field.offset < other.offset + other.bytes and other.offset < field.offset + width) return null;

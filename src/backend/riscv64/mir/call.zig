@@ -138,6 +138,7 @@ fn emitCustomCall(ctx: anytype, inst: mir.Inst, target_conv: *const abi.Conventi
                 const reg = target_conv.args[int_index];
                 int_index += 1;
                 try loadArgGpr(ctx, arg, reg, scratch);
+                try ctx.extendForAbi(reg, ty);
             },
             else => return error.Unsupported,
         }
@@ -235,6 +236,7 @@ fn emitTailCall(ctx: anytype, inst: mir.Inst) !void {
                 const reg = target_gprs[int_index];
                 int_index += 1;
                 try loadArgGpr(ctx, arg, reg, arg_scratch);
+                try ctx.extendForAbi(reg, ty);
             },
             else => return error.Unsupported,
         }
@@ -314,6 +316,7 @@ pub fn emitCall(ctx: anytype, inst: mir.Inst) !void {
         const place = stack_pass.next(ctx.func.vregs[arg].ty.kind == .float, arg_places.markOf(inst.arg_places, i));
         if (place != .stack) continue;
         try ctx.loadRaw(arg, R.t0);
+        try ctx.extendForAbi(R.t0, ctx.func.vregs[arg].ty);
         // NOTE: read from the frame before writing relative to `sp`.
         const base = ctx.base;
         ctx.base = R.sp;
@@ -331,7 +334,11 @@ pub fn emitCall(ctx: anytype, inst: mir.Inst) !void {
         }
         switch (assigner.next(ty.kind == .float, arg_places.markOf(inst.arg_places, i))) {
             .fpr => |index| try ctx.loadFloat(arg, encode.FRegs.fa0 + @as(encode.FReg, @intCast(index))),
-            .gpr => |index| try ctx.loadRaw(arg, R.a0 + @as(encode.Reg, @intCast(index))),
+            .gpr => |index| {
+                const reg = R.a0 + @as(encode.Reg, @intCast(index));
+                try ctx.loadRaw(arg, reg);
+                try ctx.extendForAbi(reg, ty);
+            },
             .stack => {},
             .result_register => return error.Unsupported,
         }
@@ -381,11 +388,7 @@ pub fn loadResults(ctx: anytype, inst: mir.Inst, keep_gprs: *u32, keep_fprs: *u3
                 if (int_count >= 2) return error.Unsupported;
                 const reg = R.a0 + @as(encode.Reg, @intCast(int_count));
                 try ctx.loadRaw(value, reg);
-                if (ty.kind == .int and ty.bits == 32) {
-                    try ctx.signExtend64(reg, 32);
-                } else if (ty.kind == .int) {
-                    try ctx.canonicalizeReg(reg, ty.bits);
-                }
+                try ctx.extendForAbi(reg, ty);
                 keep_gprs.* |= hardening_emit.registerBit(reg);
                 int_count += 1;
             },

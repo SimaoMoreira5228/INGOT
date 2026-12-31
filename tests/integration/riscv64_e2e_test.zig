@@ -3,6 +3,8 @@ const ir = @import("../../src/ir/mod.zig");
 const text = @import("../../src/ir/text/mod.zig");
 const object = @import("../../src/emit/mod.zig");
 
+const abi_ir = @embedFile("../fixtures/riscv64_e2e/abi.ig");
+const abi_harness = @embedFile("../fixtures/riscv64_e2e/abi_harness.c");
 const int_ir = @embedFile("../fixtures/riscv64_e2e/int.ig");
 const int_harness = @embedFile("../fixtures/riscv64_e2e/int_harness.c");
 const float_ir = @embedFile("../fixtures/riscv64_e2e/float.ig");
@@ -128,6 +130,11 @@ test "riscv64 zero locals and call-clobbered clearing run under qemu" {
         .init_locals_zero = true,
         .clear_call_clobbered = true,
     } });
+}
+
+test "riscv64 C calls extend 32-bit arguments and pass pointer structs in integer registers under qemu" {
+    try runRiscv64Case(abi_ir, abi_harness, 0);
+    try runRiscv64Case(abi_ir, abi_harness, 2);
 }
 
 const rotate_ir =

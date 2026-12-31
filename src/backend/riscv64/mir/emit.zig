@@ -510,6 +510,16 @@ pub const Emitter = struct {
         }
     }
 
+    // NOTE: LP64D sign extends a 32-bit value whatever its signedness.
+    pub fn extendForAbi(self: *Emitter, reg: encode.Reg, ty: mir.MirType) Error!void {
+        if (ty.kind != .int) return;
+        if (ty.bits == 32) {
+            try encode.encode_ADDIW(self.enc, reg, reg, 0);
+            return;
+        }
+        try self.canonicalizeReg(reg, ty.bits);
+    }
+
     pub fn signExtend64(self: *Emitter, reg: encode.Reg, bits: u16) Error!void {
         switch (bits) {
             1, 8, 16, 32 => {
