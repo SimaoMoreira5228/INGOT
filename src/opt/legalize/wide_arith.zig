@@ -196,15 +196,7 @@ pub fn wideShift(l: anytype, op: ir.Op, a: []*Value, shift_limbs: []*Value, bits
     const i1_ty = try l.intType(1);
     const k = l.wideSlotCount(bits);
     const sh = shift_limbs[0];
-    const shift6 = try l.limbConst(6, loc);
-    const shift63 = try l.limbConst(63, loc);
-    const shift64 = try l.limbConst(64, loc);
     const zero = try l.emitConstInt(limb_ty, 0, loc);
-    const word = try l.emit(.lshr, limb_ty, &.{ sh, shift6 }, .{}, .none, loc, false);
-    const bit = try l.emit(.and_, limb_ty, &.{ sh, shift63 }, .{}, .none, loc, false);
-    const bit_is_zero = try l.emit(.icmp, i1_ty, &.{ bit, zero }, .{}, .{ .cmp = .eq }, loc, false);
-    const raw_inverse = try l.emit(.sub, limb_ty, &.{ shift64, bit }, .{}, .none, loc, false);
-    const inverse = try l.emit(.select, limb_ty, &.{ bit_is_zero, zero, raw_inverse }, .{}, .none, loc, false);
 
     var sign_fill: *Value = zero;
     var source = a;
@@ -234,6 +226,15 @@ pub fn wideShift(l: anytype, op: ir.Op, a: []*Value, shift_limbs: []*Value, bits
             return wideMaskTop(l, try wideShiftConstant(l, op, source, fill, amount, loc), bits, loc);
         }
     }
+
+    const shift6 = try l.limbConst(6, loc);
+    const shift63 = try l.limbConst(63, loc);
+    const shift64 = try l.limbConst(64, loc);
+    const word = try l.emit(.lshr, limb_ty, &.{ sh, shift6 }, .{}, .none, loc, false);
+    const bit = try l.emit(.and_, limb_ty, &.{ sh, shift63 }, .{}, .none, loc, false);
+    const bit_is_zero = try l.emit(.icmp, i1_ty, &.{ bit, zero }, .{}, .{ .cmp = .eq }, loc, false);
+    const raw_inverse = try l.emit(.sub, limb_ty, &.{ shift64, bit }, .{}, .none, loc, false);
+    const inverse = try l.emit(.select, limb_ty, &.{ bit_is_zero, zero, raw_inverse }, .{}, .none, loc, false);
 
     const out = try l.alloc.alloc(*Value, k);
     for (0..k) |i| {
