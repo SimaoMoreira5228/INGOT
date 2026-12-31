@@ -58,6 +58,15 @@ pub const VectorOp = enum(u8) {
         };
     }
 
+    // NOTE: the float minimum and maximum are not, as they return the second operand for a NaN.
+    pub fn isCommutative(self: VectorOp) bool {
+        return switch (self) {
+            .add_sat_s, .add_sat_u, .min_s, .min_u, .max_s, .max_u, .avg_u => true,
+            .mul_high_s, .mul_high_u, .mul_round_s, .mul_add_words, .mul_even_s, .mul_even_u, .sum_abs_diff => true,
+            else => false,
+        };
+    }
+
     pub fn immediateLimit(self: VectorOp) u8 {
         return switch (self) {
             .round => 3,

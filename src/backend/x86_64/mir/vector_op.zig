@@ -350,7 +350,7 @@ pub fn emit(ctx: anytype, inst: mir.Inst) !void {
                     return ctx.storeVector(dst, out);
                 }
             }
-            const held = try vector.sources(ctx, source, inst.operands[1], out, false);
+            const held = try vector.sources(ctx, source, inst.operands[1], out, info.op.isCommutative());
             try emitBinary(ctx, info.op, info.imm, from.bits, ymm, out, held.first, held.second);
             return ctx.storeVector(dst, out);
         },

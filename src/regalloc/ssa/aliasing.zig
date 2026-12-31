@@ -9,6 +9,8 @@ pub fn shareable(inst: *const mir.Inst, dst: mir.MirType, operand: mir.MirType) 
     return switch (inst.op) {
         .sext, .zext, .trunc => !isFpr(dst) and !isFpr(operand),
         .bitcast => (!isFpr(dst) and !isFpr(operand)) or sameVectorBytes(dst, operand),
+        // NOTE: two operand vector lowerings order their moves so the result may be either input.
+        .vector_op => sameType(dst, operand) or (inst.operands.len == 2 and sameVectorBytes(dst, operand)),
         else => sameType(dst, operand),
     };
 }
