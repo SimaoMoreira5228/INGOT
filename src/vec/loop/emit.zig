@@ -139,6 +139,15 @@ pub fn emit(temp: std.mem.Allocator, func: *Function, plan: *const Plan) std.mem
         );
     }
 
+    var vector_entry = vheader;
+    var vector_entry_args: []?*Value = &.{};
+    var preheader: ?*Block = null;
+    if (hasInvariantLoad(plan)) {
+        const block = try func.createBlock(null);
+        block.name = try std.fmt.allocPrint(ctx_alloc, "{s}_splat_{d}", .{ loop_memory.marker_prefix, block.id });
+        preheader = block;
+    }
+
     const init_vh_args = try ctx_alloc.alloc(?*Value, 1 + red_count);
     init_vh_args[0] = plan.initial_iv;
     for (0..red_count) |index| {
@@ -147,11 +156,20 @@ pub fn emit(temp: std.mem.Allocator, func: *Function, plan: *const Plan) std.mem
 
     const scalar_args = try ctx_alloc.alloc(?*Value, plan.initial_args.len);
     @memcpy(scalar_args, plan.initial_args);
+    if (preheader) |block| {
+        // NOTE: only reached when the loop runs, so the loads cannot fault where the program would not.
+        try emitInvariantLoads(&state, block);
+        try emitBr(&state, block, .{ .block = vheader, .args = init_vh_args }, header_loc);
+        vector_entry = block;
+        vector_entry_args = try ctx_alloc.alloc(?*Value, 0);
+    } else {
+        vector_entry_args = init_vh_args;
+    }
     try emitBrIf(
         &state,
         ventry,
         guard,
-        .{ .block = vheader, .args = init_vh_args },
+        .{ .block = vector_entry, .args = vector_entry_args },
         .{ .block = plan.header, .args = scalar_args },
         header_loc,
     );
@@ -164,6 +182,30 @@ pub fn emit(temp: std.mem.Allocator, func: *Function, plan: *const Plan) std.mem
     plan.outside_edge.* = .{ .block = ventry, .args = empty_args };
     plan.header.name = try std.fmt.allocPrint(ctx_alloc, "{s}_scalar_{d}", .{ loop_memory.marker_prefix, plan.header.id });
     try edit.rebuildPreds(func);
+}
+
+fn hasInvariantLoad(plan: *const Plan) bool {
+    for (plan.accesses) |access| {
+        if (access.kind == .invariant_load) return true;
+    }
+    return false;
+}
+
+fn emitInvariantLoads(st: *EmitState, block: *Block) std.mem.Allocator.Error!void {
+    for (st.plan.accesses) |access| {
+        if (access.kind != .invariant_load) continue;
+        const loc = access.source_loc orelse st.plan.header_term.source_loc;
+        const memory = ir.MemoryInfo{
+            .alignment = access.alignment,
+            .volatile_ = false,
+            .alias_class = access.alias_class,
+            .scope = access.scope,
+            .scope_kind = access.scope_kind,
+        };
+        const extra: ir.Extra = .{ .memory = memory };
+        const scalar = try emitValue(st, block, .load, st.plan.elem_ty, &.{access.root}, .{}, extra, loc);
+        st.vec_values[access.instruction.id] = try emitSplat(st, block, scalar, st.plan.vec_ty, loc);
+    }
 }
 
 const VectorRange = struct {
@@ -494,6 +536,12 @@ fn emitGuard(st: *EmitState) std.mem.Allocator.Error!*Value {
             break :blk try emitValue(st, st.ventry, .ptradd, st.ptr_ty, &.{ root_ptr, start_const }, .{}, .none, loc);
         };
 
+        if (access.kind == .invariant_load) {
+            starts[index] = root_ptr;
+            ends[index] = try emitValue(st, st.ventry, .ptradd, st.ptr_ty, &.{ root_ptr, elem_size_const }, .{}, .none, loc);
+            continue;
+        }
+
         const bound64 = try extendIndexToI64(st, plan.bound, access.iv_ext, loc);
         const scaled = try emitBinary(st, st.ventry, .mul, st.i64_ty, bound64, elem_size_const, .{}, .none, loc);
         var end = try emitValue(st, st.ventry, .ptradd, st.ptr_ty, &.{ base, scaled }, .{}, .none, loc);
@@ -505,11 +553,7 @@ fn emitGuard(st: *EmitState) std.mem.Allocator.Error!*Value {
 
     for (accesses, 0..) |a, i| {
         for (accesses[i + 1 ..], i + 1..) |b, j| {
-            if (a.kind != .store and b.kind != .store) continue;
-            const root_a = loop_memory.classifyRoot(a.root);
-            const root_b = loop_memory.classifyRoot(b.root);
-            if (loop_memory.sameRoot(root_a, root_b)) continue;
-            if (loop_memory.isKnownRoot(root_a) and loop_memory.isKnownRoot(root_b)) continue;
+            if (loop_memory.dependence(a, b) != .checked_at_run_time) continue;
             const first = try emitIcmp(st, st.ventry, .ule, ends[i], starts[j], st.i1_ty, loc);
             const second = try emitIcmp(st, st.ventry, .ule, ends[j], starts[i], st.i1_ty, loc);
             const disjoint = try emitBinary(st, st.ventry, .or_, st.i1_ty, first, second, .{}, .none, loc);

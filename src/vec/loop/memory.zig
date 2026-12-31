@@ -10,8 +10,35 @@ pub const marker_prefix = "__ingot_loop_vec";
 
 pub const AccessKind = enum {
     load,
+    // NOTE: the address does not move with the loop, so the value is loaded once and splatted.
+    invariant_load,
     store,
 };
+
+pub const Dependence = enum {
+    independent,
+    same_lane,
+    carried,
+    checked_at_run_time,
+};
+
+pub fn dependence(a: anytype, b: anytype) Dependence {
+    if (a.kind != .store and b.kind != .store) return .independent;
+    const root_a = classifyRoot(a.root);
+    const root_b = classifyRoot(b.root);
+    const invariant = a.kind == .invariant_load or b.kind == .invariant_load;
+    if (sameRoot(root_a, root_b)) {
+        if (invariant) return .checked_at_run_time;
+        return if (a.const_offset == b.const_offset) .same_lane else .carried;
+    }
+    if (isKnownRoot(root_a) and isKnownRoot(root_b)) return .independent;
+    return .checked_at_run_time;
+}
+
+pub fn definedOutside(value: *const Value, loop: *const loops_mod.Loop) bool {
+    const block = value.block orelse return true;
+    return !loops_mod.contains(loop, block.id);
+}
 
 pub const IvExt = enum {
     none,
@@ -95,9 +122,7 @@ pub fn resolveAccess(
     if (std.math.cast(i64, linear.const_val) == null) return null;
     if (!root.ty.isPointer() and !(root.ty.isInt() and root.ty.bits == 64)) return null;
     if (iv.ty.bits != 64 and linear.iv_ext == .none) return null;
-    if (root.block) |block| {
-        if (loops_mod.contains(loop, block.id)) return null;
-    }
+    if (!definedOutside(root, loop)) return null;
     return .{
         .root = root,
         .const_offset = linear.const_val,
@@ -172,7 +197,7 @@ fn linearValue(value: *Value, iv: *Value, loop: *const loops_mod.Loop, depth: us
             if (operand.iv_coeff == 0) {
                 return .{ .const_val = convertConstant(value.op, operand.const_val, source.ty.bits) };
             }
-            if (source == iv) {
+            if (source == iv or extensionDistributes(value.op, source, iv)) {
                 return .{
                     .iv_coeff = operand.iv_coeff,
                     .const_val = operand.const_val,
@@ -193,6 +218,20 @@ fn linearValue(value: *Value, iv: *Value, loop: *const loops_mod.Loop, depth: us
         },
         else => return null,
     }
+}
+
+// NOTE: extending `iv + c` equals extending `iv` and adding `c` only while the narrow sum cannot wrap.
+fn extensionDistributes(extension: ir.Op, value: *const Value, iv: *const Value) bool {
+    if (value == iv) return true;
+    if (value.op != .add and value.op != .sub) return false;
+    if (value.operands.len != 2 or value.operands[1].op != .const_int) return false;
+    const cannot_wrap = switch (extension) {
+        .sext => value.flags.nsw,
+        // NOTE: the constant is read as signed, which a negative one added without wrapping is not.
+        .zext => value.flags.nuw and (constIntValue(value.operands[1]) orelse -1) >= 0,
+        else => false,
+    };
+    return cannot_wrap and extensionDistributes(extension, value.operands[0], iv);
 }
 
 fn combine(

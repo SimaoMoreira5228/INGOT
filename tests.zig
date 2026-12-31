@@ -158,6 +158,7 @@ test {
     _ = @import("tests/unit/tools/igfuzz_test.zig");
     _ = @import("tests/unit/tools/igtgen_test.zig");
     _ = @import("tests/unit/vec/loop/loop_edge_test.zig");
+    _ = @import("tests/unit/vec/loop/loop_invariant_test.zig");
     _ = @import("tests/unit/vec/loop/loop_test.zig");
     _ = @import("tests/unit/vec/slp/slp_edge_test.zig");
     _ = @import("tests/unit/vec/slp/slp_test.zig");

@@ -392,38 +392,42 @@ pub fn diagnose(
                 .hint = "use a power-of-two alignment for loop accesses",
             };
         }
-        const resolved = loop_memory.resolveAccess(instruction.operands[0], iv_value, loop, elem_ty) orelse {
-            return .{
-                .message = "legality: loop memory address is not a unit-stride contiguous access",
-                .hint = "use base + induction-variable * element-size addressing",
-            };
-        };
-        if (resolved.elem_size != elem_size) return generic();
-        try resolved_list.append(temp, .{
-            .kind = if (instruction.op == .load) .load else .store,
-            .root = resolved.root,
-            .const_offset = resolved.const_offset,
-            .iv_ext = resolved.iv_ext,
+        const pointer = instruction.operands[0];
+        const invariant = instruction.op == .load and loop_memory.definedOutside(pointer, loop);
+        var access: @TypeOf(resolved_list.items[0]) = .{
+            .kind = .invariant_load,
+            .root = pointer,
+            .const_offset = 0,
+            .iv_ext = .none,
             .instruction = instruction,
-        });
+        };
+        if (!invariant) {
+            const resolved = loop_memory.resolveAccess(pointer, iv_value, loop, elem_ty) orelse {
+                return .{
+                    .message = "legality: loop memory address is not a unit-stride contiguous access",
+                    .hint = "use base + induction-variable * element-size addressing",
+                };
+            };
+            if (resolved.elem_size != elem_size) return generic();
+            access.kind = if (instruction.op == .load) .load else .store;
+            access.root = resolved.root;
+            access.const_offset = resolved.const_offset;
+            access.iv_ext = resolved.iv_ext;
+        }
+        try resolved_list.append(temp, access);
     }
 
     var needs_guard = false;
     for (resolved_list.items, 0..) |a, index| {
         for (resolved_list.items[index + 1 ..]) |b| {
-            if (a.kind != .store and b.kind != .store) continue;
-            const root_a = loop_memory.classifyRoot(a.root);
-            const root_b = loop_memory.classifyRoot(b.root);
-            if (loop_memory.sameRoot(root_a, root_b)) {
-                if (a.const_offset != b.const_offset) {
-                    return .{
-                        .message = "legality: store may alias load through the same base at a different offset",
-                        .hint = "use disjoint bases or matching constant offsets for loop accesses",
-                    };
-                }
-                continue;
+            switch (loop_memory.dependence(a, b)) {
+                .independent, .same_lane => continue,
+                .carried => return .{
+                    .message = "legality: store may alias load through the same base at a different offset",
+                    .hint = "use disjoint bases or matching constant offsets for loop accesses",
+                },
+                .checked_at_run_time => {},
             }
-            if (loop_memory.isKnownRoot(root_a) and loop_memory.isKnownRoot(root_b)) continue;
             needs_guard = true;
         }
     }
@@ -450,7 +454,8 @@ pub fn diagnose(
             if (!access.root.ty.isPointer()) {
                 if (!(access.root.ty.isInt() and access.root.ty.bits == 64)) return guardUnsupported();
             }
-            if (iv_value.ty.bits != 64 and access.iv_ext == .none) return guardUnsupported();
+            const moves = access.kind != .invariant_load;
+            if (moves and iv_value.ty.bits != 64 and access.iv_ext == .none) return guardUnsupported();
         }
     }
 

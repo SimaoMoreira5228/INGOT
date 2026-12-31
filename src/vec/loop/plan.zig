@@ -381,19 +381,26 @@ pub fn analyze(
         if (memory.volatile_) return null;
         if (memory.alignment == 0 or !std.math.isPowerOfTwo(memory.alignment)) return null;
 
-        const resolved = loop_memory.resolveAccess(
-            instruction.operands[0],
-            iv,
-            loop,
-            elem_ty,
-        ) orelse return null;
-        if (resolved.elem_size != elem_size) return null;
+        const pointer = instruction.operands[0];
+        const invariant = instruction.op == .load and loop_memory.definedOutside(pointer, loop);
+        var kind: loop_memory.AccessKind = .invariant_load;
+        var root = pointer;
+        var const_offset: i128 = 0;
+        var iv_ext: loop_memory.IvExt = .none;
+        if (!invariant) {
+            const resolved = loop_memory.resolveAccess(pointer, iv, loop, elem_ty) orelse return null;
+            if (resolved.elem_size != elem_size) return null;
+            kind = if (instruction.op == .load) .load else .store;
+            root = resolved.root;
+            const_offset = resolved.const_offset;
+            iv_ext = resolved.iv_ext;
+        }
         const access = loop_memory.ResolvedAccess{
-            .kind = if (instruction.op == .load) .load else .store,
+            .kind = kind,
             .instruction = instruction,
-            .root = resolved.root,
-            .const_offset = resolved.const_offset,
-            .iv_ext = resolved.iv_ext,
+            .root = root,
+            .const_offset = const_offset,
+            .iv_ext = iv_ext,
             .elem_size = elem_size,
             .alignment = memory.alignment,
             .alias_class = memory.alias_class,
@@ -409,6 +416,8 @@ pub fn analyze(
 
     var addr_iterator = addr_set.keyIterator();
     while (addr_iterator.next()) |key_ptr| {
+        // NOTE: the vector loop steps its own counter, so `a[i + 1]` may share the value with `i++`.
+        if (key_ptr.* == update_value) continue;
         if (!addressValueOnlyUsedForAddresses(func, body, &addr_set, key_ptr.*)) return null;
     }
 
@@ -438,6 +447,7 @@ pub fn analyze(
         .addr_set = &addr_set,
         .reductions = reductions.items,
         .access_index = &access_map,
+        .accesses = access_tmp.items,
         .iv_update_value = update_value,
         .available = std.AutoHashMap(*Value, void).init(temp),
         .data_ops = .empty,
@@ -460,14 +470,11 @@ pub fn analyze(
     var needs_guard = false;
     for (access_tmp.items, 0..) |a, i| {
         for (access_tmp.items[i + 1 ..]) |b| {
-            if (a.kind != .store and b.kind != .store) continue;
-            const root_a = loop_memory.classifyRoot(a.root);
-            const root_b = loop_memory.classifyRoot(b.root);
-            if (loop_memory.sameRoot(root_a, root_b)) {
-                if (a.const_offset != b.const_offset) return null;
-                continue;
+            switch (loop_memory.dependence(a, b)) {
+                .independent, .same_lane => continue,
+                .carried => return null,
+                .checked_at_run_time => {},
             }
-            if (loop_memory.isKnownRoot(root_a) and loop_memory.isKnownRoot(root_b)) continue;
             needs_guard = true;
         }
     }
@@ -484,7 +491,8 @@ pub fn analyze(
             if (!access.root.ty.isPointer()) {
                 if (!(access.root.ty.isInt() and access.root.ty.bits == 64)) return null;
             }
-            if (iv.ty.bits != 64 and access.iv_ext == .none) return null;
+            const moves = access.kind != .invariant_load;
+            if (moves and iv.ty.bits != 64 and access.iv_ext == .none) return null;
         }
     }
 
@@ -576,6 +584,7 @@ const StepBuilder = struct {
     addr_set: *const std.AutoHashMap(*Value, void),
     reductions: []const Reduction,
     access_index: *const std.AutoHashMap(*Value, usize),
+    accesses: []const loop_memory.ResolvedAccess,
     iv_update_value: *Value,
     available: std.AutoHashMap(*Value, void),
     data_ops: std.ArrayList(*Value),
@@ -590,6 +599,7 @@ const StepBuilder = struct {
             if (value.op == .load) {
                 const access = self.access_index.get(value) orelse return false;
                 try self.available.put(value, {});
+                if (self.accesses[access].kind == .invariant_load) continue;
                 try self.steps.append(self.temp, .{ .load = access });
                 continue;
             }
