@@ -494,7 +494,7 @@ pub fn compileFunction(
         }
     }
     const stackmap_pre = try mir_stackmap.analyzeForAlloc(arena, mir_func);
-    const want_canary = hardening.stack_protector and hardening_mod.mirNeedsCanary(mir_func);
+    const want_canary = hardening.stack_protector and ir_escape.mayOverrunFrame(func);
     if (conventions.needsFullFrame() or want_canary) {
         const shape = mir_convention.Frame{
             .custom_function = conventions.own != null,

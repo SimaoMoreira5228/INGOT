@@ -144,20 +144,20 @@ fn float(expected: Expected) Expected {
 }
 
 const expected_variables = [_]Expected{
-    param("simple", "sa", 3, 18, .{ -40, -48, -48 }),
-    param("simple", "sb", 3, 26, .{ -32, -40, -40 }),
-    local("simple", "st", 4, 8, .{ -24, -32, -32 }),
-    param("pressure", "pa", 10, 20, .{ -432, -448, -448 }),
-    param("pressure", "pb", 10, 28, .{ -424, -440, -440 }),
-    local("pressure", "big", 11, 8, .{ -416, -432, -432 }),
-    local("pressure", "pcall", 12, 8, .{ -96, -112, -112 }),
-    param("helper", "hx", 30, 18, .{ -24, -32, -32 }),
-    float(param("floats", "fa", 40, 22, .{ -40, -48, -48 })),
-    float(param("floats", "fb", 40, 32, .{ -32, -40, -40 })),
-    float(local("floats", "fr", 41, 10, .{ -24, -32, -32 })),
+    param("simple", "sa", 3, 18, .{ -32, -48, -48 }),
+    param("simple", "sb", 3, 26, .{ -24, -40, -40 }),
+    local("simple", "st", 4, 8, .{ -16, -32, -32 }),
+    param("pressure", "pa", 10, 20, .{ -416, -432, -432 }),
+    param("pressure", "pb", 10, 28, .{ -408, -424, -424 }),
+    local("pressure", "big", 11, 8, .{ -400, -416, -416 }),
+    local("pressure", "pcall", 12, 8, .{ -80, -96, -96 }),
+    param("helper", "hx", 30, 18, .{ -16, -32, -32 }),
+    float(param("floats", "fa", 40, 22, .{ -32, -48, -48 })),
+    float(param("floats", "fb", 40, 32, .{ -24, -40, -40 })),
+    float(local("floats", "fr", 41, 10, .{ -16, -32, -32 })),
 };
 
-const total_offsets = [3]i64{ -88, -104, -104 };
+const total_offsets = [3]i64{ -72, -88, -88 };
 
 const arches = [_]object_types.Arch{ .x86_64, .aarch64, .riscv64 };
 

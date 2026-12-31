@@ -68,7 +68,9 @@ const simple_source =
     \\  ret %answer
     \\slow:
     \\  %buf = alloca.i64 4, align 8
-    \\  %p = ptradd %buf, 8
+    \\  %eight = const.i64 8
+    \\  %off = and.i64 %x, %eight
+    \\  %p = ptradd %buf, %off
     \\  store.i64 %p, %x, align 8
     \\  %v = load.i64 %p, align 8
     \\  ret %v
@@ -76,7 +78,17 @@ const simple_source =
     \\func @with_alloca(%x: i64) -> i64 {
     \\entry:
     \\  %buf = alloca.i64 4, align 8
-    \\  %p = ptradd %buf, 8
+    \\  %eight = const.i64 8
+    \\  %off = and.i64 %x, %eight
+    \\  %p = ptradd %buf, %off
+    \\  store.i64 %p, %x, align 8
+    \\  %v = load.i64 %p, align 8
+    \\  ret %v
+    \\}
+    \\func @fixed(%x: i64) -> i64 {
+    \\entry:
+    \\  %buf = alloca.i64 4, align 8
+    \\  %p = ptradd %buf, 24
     \\  store.i64 %p, %x, align 8
     \\  %v = load.i64 %p, align 8
     \\  ret %v
@@ -286,7 +298,7 @@ test "aarch64 bti and pac emit entry and return hardening with and without custo
     }
 }
 
-test "stack protector reads the platform guard only for alloca functions" {
+test "stack protector reads the platform guard only for overrunnable locals" {
     var ctx = try ir.Context.init(alloc);
     defer ctx.deinit();
     const module = try parse(&ctx, simple_source);
@@ -320,7 +332,9 @@ test "stack protector reads the platform guard only for alloca functions" {
         try std.testing.expectEqualSlices(u8, on.data, again.data);
         try std.testing.expect(on.globals.len == 0);
         try std.testing.expect(on.data.len == 0);
-        try std.testing.expectEqualSlices(u8, try functionBytes(&off, "leaf"), try functionBytes(&on, "leaf"));
+        for ([_][]const u8{ "leaf", "fixed" }) |name| {
+            try std.testing.expectEqualSlices(u8, try functionBytes(&off, name), try functionBytes(&on, name));
+        }
 
         var guard_relocs: usize = 0;
         for (on.relocs) |reloc| {
@@ -494,7 +508,10 @@ const x86_custom_source =
     \\func callconv @vm @xcustom(%x: i64, %y: i64) -> i64 {
     \\entry:
     \\  %buf = alloca.i8 20000, align 16
-    \\  %p = ptradd %buf, 19999
+    \\  %one = const.i64 1
+    \\  %odd = and.i64 %x, %one
+    \\  %last = ptradd %buf, 19998
+    \\  %p = ptradd %last, %odd
     \\  %v = trunc.i8 %y
     \\  store.i8 %p, %v, align 1
     \\  %l = load.i8 %p, align 1
@@ -515,7 +532,10 @@ const aarch64_custom_source =
     \\func callconv @avm @acustom(%x: i64, %y: i64) -> i64 {
     \\entry:
     \\  %buf = alloca.i8 20000, align 16
-    \\  %p = ptradd %buf, 19999
+    \\  %one = const.i64 1
+    \\  %odd = and.i64 %x, %one
+    \\  %last = ptradd %buf, 19998
+    \\  %p = ptradd %last, %odd
     \\  %v = trunc.i8 %y
     \\  store.i8 %p, %v, align 1
     \\  %l = load.i8 %p, align 1

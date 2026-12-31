@@ -1,6 +1,5 @@
 const std = @import("std");
 const ir = @import("../../ir/mod.zig");
-const mir = @import("../mod.zig");
 const object_types = @import("../../emit/types.zig");
 
 pub const Guard = union(enum) {
@@ -38,13 +37,4 @@ pub fn allocaBytes(v: *const ir.Value) !u32 {
     const size = @max(total, 1);
     if (size > std.math.maxInt(u32)) return error.OutputTooLarge;
     return @intCast(size);
-}
-
-pub fn mirNeedsCanary(func: *const mir.Function) bool {
-    for (func.blocks) |block| {
-        for (block.insts) |inst| {
-            if (inst.op == .alloca or inst.op == .alloca_dynamic) return true;
-        }
-    }
-    return false;
 }

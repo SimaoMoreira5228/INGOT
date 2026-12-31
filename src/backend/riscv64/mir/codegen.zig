@@ -576,7 +576,7 @@ pub fn compileFunction(
     for (mir_func.blocks) |block| {
         max_params = @max(max_params, block.params.len);
     }
-    const want_canary = hardening.stack_protector and hardening_mod.mirNeedsCanary(mir_func);
+    const want_canary = hardening.stack_protector and ir_escape.mayOverrunFrame(func);
     const frame = try mir_frame.layoutFrameWithCanary(
         arena,
         mir_func,
