@@ -177,6 +177,24 @@ fn hintInOrder(func: *const mir.Function, config: *const target.Config, hints: [
     }
 }
 
+// NOTE: the values joined to a hinted one by a copy want the same register, and the first of them to
+// be coloured decides it for the rest.
+fn spreadHints(hints: []?u8, prefs: []const std.ArrayList(mir.VReg), crossing: []const bool) void {
+    var changed = true;
+    while (changed) {
+        changed = false;
+        for (hints, prefs, crossing) |hinted, partners, crosses| {
+            const hint = hinted orelse continue;
+            if (crosses) continue;
+            for (partners.items) |partner| {
+                if (hints[partner] != null or crossing[partner]) continue;
+                hints[partner] = hint;
+                changed = true;
+            }
+        }
+    }
+}
+
 fn tryHint(hint: ?u8, pool: []const u8, used: []const bool) ?Location {
     const reg = hint orelse return null;
     const index = poolIndex(reg, pool) orelse return null;
@@ -306,6 +324,11 @@ const Coloring = struct {
 
     fn pick(self: *const Coloring, vreg: mir.VReg, is_fpr: bool, pool: []const u8, used: []const bool) Location {
         const crossing = self.ranges.call_crossing[vreg];
+        // NOTE: a partner's register saves one copy, and the argument register saves the one at the call.
+        if (!is_fpr and !crossing) {
+            if (tryHint(self.hints[vreg], pool, used)) |location| return location;
+        }
+
         const preferred = tryPreferred(
             self.prefs[vreg].items,
             self.analysis.vcount,
@@ -317,10 +340,6 @@ const Coloring = struct {
             used,
         );
         if (preferred) |location| return location;
-
-        if (!is_fpr and !crossing) {
-            if (tryHint(self.hints[vreg], pool, used)) |location| return location;
-        }
 
         return pickFreshColor(self.config, is_fpr, crossing, pool, used) orelse .slot;
     }
@@ -434,6 +453,10 @@ pub fn color(
     const held = try arena.alloc(u32, vcount);
     @memset(held, 0);
 
+    const prefs = try buildPreferences(arena, func, analysis, &ranges, active);
+    const hints = try argumentHints(arena, func, config, vcount);
+    spreadHints(hints, prefs, ranges.call_crossing);
+
     var coloring = Coloring{
         .func = func,
         .analysis = analysis,
@@ -442,8 +465,8 @@ pub fn color(
         .spilled = spilled,
         .active = active,
         .locations = locations,
-        .prefs = try buildPreferences(arena, func, analysis, &ranges, active),
-        .hints = try argumentHints(arena, func, config, vcount),
+        .prefs = prefs,
+        .hints = hints,
         .ranges = ranges,
         .points = points,
         .used = try arena.alloc(bool, @max(pools.gpr.len, pools.fpr.len)),
