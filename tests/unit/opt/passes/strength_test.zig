@@ -155,17 +155,17 @@ test "strength reduces constant operations and respects flags" {
     try verifier.verifyModule(alloc, opt);
 
     const flag_func = opt.findFunction("flag_ops").?;
-    try std.testing.expectEqual(ir.Op.mul, findValue(flag_func, "a").?.op);
-    try std.testing.expect(findValue(flag_func, "a").?.flags.nuw);
+    try std.testing.expectEqual(ir.Op.shl, findValue(flag_func, "a").?.op);
+    try std.testing.expect(!findValue(flag_func, "a").?.flags.nuw);
     try std.testing.expectEqual(ir.Op.lshr, findValue(flag_func, "b").?.op);
     try std.testing.expect(findValue(flag_func, "b").?.flags.exact);
     try std.testing.expectEqual(ir.Op.and_, findValue(flag_func, "c").?.op);
-    try std.testing.expectEqual(ir.Op.mul, findValue(flag_func, "d").?.op);
-    try std.testing.expect(findValue(flag_func, "d").?.flags.nsw);
+    try std.testing.expectEqual(ir.Op.shl, findValue(flag_func, "d").?.op);
+    try std.testing.expect(!findValue(flag_func, "d").?.flags.nsw);
     try std.testing.expectEqual(ir.Op.mul, findValue(flag_func, "e").?.op);
     try std.testing.expect(findValue(flag_func, "e").?.secret);
     try std.testing.expectEqual(ir.Op.shl, findValue(flag_func, "f").?.op);
-    try std.testing.expectEqual(@as(usize, 3), countOp(flag_func, .mul));
+    try std.testing.expectEqual(@as(usize, 1), countOp(flag_func, .mul));
 
     const narrow_changed = try strength.reduceStrength(temp, opt.findFunction("narrow_ops").?);
     try std.testing.expect(narrow_changed);
@@ -394,4 +394,114 @@ test "optimizer runs strength reduction and matches jit" {
         @as(i64, @bitCast(@as(u64, @truncate(neg_expected.bits)))),
         neg_fn(),
     );
+}
+
+fn evalNarrow(ctx: *ir.Context, module: *ir.Module, width: u16, x: u64) !u128 {
+    const func = module.findFunction("f") orelse return error.MissingFunction;
+    const inputs = [_]interp.Result{
+        .{ .ty = try ctx.typeInt(width), .bits = x },
+    };
+    const result = try interp.evalFunction(alloc, func, &inputs);
+    defer result.deinit(alloc);
+    try std.testing.expect(!result.poison);
+    return result.bits;
+}
+
+test "division by a constant narrower than the register needs no wide divide" {
+    const divisors = [_]u32{ 3, 5, 6, 7, 10, 11, 14, 25, 127, 641, 65535, 0x7fffffff, 0x80000000, 0x80000001, 0xffffffff };
+    const widths = [_]u16{ 8, 16, 32 };
+
+    var arena_state = std.heap.ArenaAllocator.init(alloc);
+    defer arena_state.deinit();
+    const temp = arena_state.allocator();
+
+    for (widths) |width| {
+        const mask = @as(u64, std.math.maxInt(u64)) >> @intCast(64 - width);
+        for (divisors) |divisor| {
+            if (divisor > mask) continue;
+            const source = try std.fmt.allocPrint(temp,
+                \\func @f(%x: i{[w]d}) -> i{[w]d} {{
+                \\entry:
+                \\  %q = udiv.i{[w]d} %x, {[d]d}
+                \\  %r = urem.i{[w]d} %x, {[d]d}
+                \\  %s = xor.i{[w]d} %q, %r
+                \\  ret %s
+                \\}}
+            , .{ .w = width, .d = divisor });
+
+            var orig_ctx = try ir.Context.init(alloc);
+            defer orig_ctx.deinit();
+            var opt_ctx = try ir.Context.init(alloc);
+            defer opt_ctx.deinit();
+            const orig = try parseModule(&orig_ctx, source);
+            const reduced = try parseModule(&opt_ctx, source);
+
+            const func = reduced.findFunction("f").?;
+            _ = try strength.reduceStrength(temp, func);
+            try verifier.verifyModule(alloc, reduced);
+            try std.testing.expectEqual(@as(usize, 0), countOp(func, .udiv) + countOp(func, .urem));
+            try std.testing.expectEqual(@as(usize, 0), countOp(func, .umulh));
+
+            const quotients = mask / divisor;
+            for ([_]u64{ 0, 1, divisor / 2, quotients / 2, quotients }) |multiple| {
+                for ([_]u64{ 0, 1, mask }) |offset| {
+                    const x = (multiple *% divisor +% offset) & mask;
+                    const before = try evalNarrow(&orig_ctx, orig, width, x);
+                    const after = try evalNarrow(&opt_ctx, reduced, width, x);
+                    try std.testing.expectEqual(before, after);
+                }
+            }
+        }
+    }
+}
+
+test "signed division by a constant narrower than the register needs no divide" {
+    const divisors = [_]u32{ 3, 5, 6, 7, 10, 11, 14, 25, 100, 127, 641, 32767, 0x7fffffff };
+    const widths = [_]u16{ 8, 16, 32 };
+
+    var arena_state = std.heap.ArenaAllocator.init(alloc);
+    defer arena_state.deinit();
+    const temp = arena_state.allocator();
+
+    for (widths) |width| {
+        const mask = @as(u64, std.math.maxInt(u64)) >> @intCast(64 - width);
+        const lowest = @as(u64, 1) << @intCast(width - 1);
+        for (divisors) |divisor| {
+            if (divisor >= lowest) continue;
+            const source = try std.fmt.allocPrint(temp,
+                \\func @f(%x: i{[w]d}) -> i{[w]d} {{
+                \\entry:
+                \\  %q = sdiv.i{[w]d} %x, {[d]d}
+                \\  %r = srem.i{[w]d} %x, {[d]d}
+                \\  %s = xor.i{[w]d} %q, %r
+                \\  ret %s
+                \\}}
+            , .{ .w = width, .d = divisor });
+
+            var orig_ctx = try ir.Context.init(alloc);
+            defer orig_ctx.deinit();
+            var opt_ctx = try ir.Context.init(alloc);
+            defer opt_ctx.deinit();
+            const orig = try parseModule(&orig_ctx, source);
+            const reduced = try parseModule(&opt_ctx, source);
+
+            const func = reduced.findFunction("f").?;
+            _ = try strength.reduceStrength(temp, func);
+            try verifier.verifyModule(alloc, reduced);
+            try std.testing.expectEqual(@as(usize, 0), countOp(func, .sdiv) + countOp(func, .srem));
+
+            var x: u64 = 0;
+            const step: u64 = if (width == 8) 1 else mask / 251;
+            while (x <= mask) : (x += step) {
+                const before = try evalNarrow(&orig_ctx, orig, width, x);
+                const after = try evalNarrow(&opt_ctx, reduced, width, x);
+                try std.testing.expectEqual(before, after);
+            }
+            for ([_]u64{ lowest - 1, lowest, lowest + 1, mask, divisor, mask - divisor + 1 }) |edge| {
+                const before = try evalNarrow(&orig_ctx, orig, width, edge);
+                const after = try evalNarrow(&opt_ctx, reduced, width, edge);
+                try std.testing.expectEqual(before, after);
+            }
+        }
+    }
 }

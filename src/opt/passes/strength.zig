@@ -45,9 +45,13 @@ pub fn reduceStrength(temp: std.mem.Allocator, func: *ir.Function) !bool {
 fn reduceConstantOp(func: *ir.Function, replaced: *Replaced, block: *Block, value: *Value) !bool {
     if (!value.ty.isInt()) return false;
     if (value.secret or value.frame_state.len != 0 or value.trap_code != 0) return false;
-    const dividing = value.op == .sdiv or value.op == .udiv;
     var flags = value.flags;
-    if (dividing) flags.exact = false;
+    if (value.op == .sdiv or value.op == .udiv) flags.exact = false;
+    // NOTE: a shift without the wrap flags is defined wherever the flagged multiply was.
+    if (value.op == .mul) {
+        flags.nsw = false;
+        flags.nuw = false;
+    }
     if (ir.flagsToBits(flags) != 0) return false;
     if (value.operands.len != 2) return false;
     if (!value.operands[0].ty.eql(value.ty) or !value.operands[1].ty.eql(value.ty)) return false;
@@ -58,6 +62,7 @@ fn reduceConstantOp(func: *ir.Function, replaced: *Replaced, block: *Block, valu
         .urem => return try reduceUrem(func, block, value),
         .sdiv => return try reduceSdiv(func, replaced, block, value),
         .srem => return try reduceSrem(func, replaced, block, value),
+        .lshr => return try reduceFieldExtract(func, block, value),
         else => return false,
     }
 }
@@ -94,6 +99,21 @@ fn reduceUdiv(func: *ir.Function, replaced: *Replaced, block: *Block, value: *Va
     const exact = value.flags.exact;
     try rewriteBinary(func, value, .lshr, value.operands[0], shift_const);
     value.flags.exact = exact;
+    return true;
+}
+
+// NOTE: a left shift undone by the same logical right shift only clears the top bits.
+fn reduceFieldExtract(func: *ir.Function, block: *Block, value: *Value) !bool {
+    const inner = value.operands[0];
+    if (inner.op != .shl or inner.secret or inner.frame_state.len != 0 or ir.flagsToBits(inner.flags) != 0) return false;
+    if (value.ty.bits > 64 or !isConst(value.operands[1]) or !isConst(inner.operands[1])) return false;
+    const amount = ir.intConstToU64(constBytes(value.operands[1]).?) orelse return false;
+    if (ir.intConstToU64(constBytes(inner.operands[1]).?) != amount) return false;
+    if (amount == 0 or amount >= value.ty.bits) return false;
+
+    const kept = @as(u64, std.math.maxInt(u64)) >> @intCast(64 - value.ty.bits + amount);
+    const mask = try emitNumber(func, block, value, value.ty, kept);
+    try rewriteBinary(func, value, .and_, inner.operands[0], mask);
     return true;
 }
 
@@ -178,17 +198,18 @@ fn reduceSdiv(func: *ir.Function, replaced: *Replaced, block: *Block, value: *Va
         return true;
     }
 
-    if (ty.bits != 32) return false;
+    if (!hasNarrowDivision(ty)) return false;
     const wide = try wideType(func);
     const log: u32 = 64 - @clz(divisor - 1);
-    const magic = (@as(u64, 1) << @intCast(31 + log)) / divisor + 1;
+    const top_bit: u32 = ty.bits - 1;
+    const magic = (@as(u64, 1) << @intCast(top_bit + log)) / divisor + 1;
     const extended = try emit(func, block, value, .sext, wide, &.{x});
     const factor = try emitNumber(func, block, value, wide, magic);
     const product = try emit(func, block, value, .mul, wide, &.{ extended, factor });
-    const amount = try emitNumber(func, block, value, wide, 31 + log);
+    const amount = try emitNumber(func, block, value, wide, top_bit + log);
     const high = try emit(func, block, value, .ashr, wide, &.{ product, amount });
     const floor = try emit(func, block, value, .trunc, ty, &.{high});
-    const top = try emitNumber(func, block, value, ty, 31);
+    const top = try emitNumber(func, block, value, ty, top_bit);
     const negative = try emit(func, block, value, .lshr, ty, &.{ x, top });
     try rewriteBinary(func, value, .add, floor, negative);
     return true;
@@ -209,7 +230,7 @@ fn reduceSrem(func: *ir.Function, replaced: *Replaced, block: *Block, value: *Va
         try rewriteBinary(func, value, .sub, x, whole);
         return true;
     }
-    if (ty.bits != 32) return false;
+    if (!hasNarrowDivision(ty)) return false;
     const quotient = try emit(func, block, value, .sdiv, ty, &.{ x, value.operands[1] });
     if (!try reduceSdiv(func, replaced, block, quotient)) unreachable;
     const reduced = value.prev.?;
@@ -225,18 +246,81 @@ fn wideType(func: *ir.Function) !*const Type {
     };
 }
 
+fn hasNarrowDivision(ty: *const Type) bool {
+    return ty.bits == 8 or ty.bits == 16 or ty.bits == 32;
+}
+
+fn emitShift(func: *ir.Function, block: *Block, before: *Value, op: ir.Op, x: *Value, amount: u32) !*Value {
+    if (amount == 0) return x;
+    const count = try emitNumber(func, block, before, x.ty, amount);
+    return emit(func, block, before, op, x.ty, &.{ x, count });
+}
+
 fn emitUnsignedQuotient(func: *ir.Function, block: *Block, value: *Value) !?*Value {
     const ty = value.ty;
-    if (ty.bits != 32) return null;
-    const divisor = positiveDivisor(value) orelse return null;
+    if (!hasNarrowDivision(ty) or !isConst(value.operands[1])) return null;
+    const divisor = ir.intConstToU64(constBytes(value.operands[1]).?) orelse return null;
     if (divisor < 3 or divisor & (divisor - 1) == 0) return null;
+    const x = value.operands[0];
+
+    if (divisor >> @intCast(ty.bits - 1) != 0) {
+        const bool_ty = func.module.ctx.typeInt(1) catch return error.OutOfMemory;
+        const reaches = try emit(func, block, value, .icmp, bool_ty, &.{ x, value.operands[1] });
+        reaches.extra = .{ .cmp = .uge };
+        return try emit(func, block, value, .zext, ty, &.{reaches});
+    }
+
     const wide = try wideType(func);
-    const magic = std.math.maxInt(u64) / divisor + 1;
-    const extended = try emit(func, block, value, .zext, wide, &.{value.operands[0]});
-    const factor = try emitNumber(func, block, value, wide, magic);
-    const high = try emit(func, block, value, .umulh, wide, &.{ extended, factor });
-    return try emit(func, block, value, .trunc, ty, &.{high});
+    const plan = UnsignedDivision.init(ty.bits, divisor);
+    const extended = try emit(func, block, value, .zext, wide, &.{x});
+    const numerator = try emitShift(func, block, value, .lshr, extended, plan.pre_shift);
+    const factor = try emitNumber(func, block, value, wide, plan.magic);
+    var high = try emit(func, block, value, .mul, wide, &.{ numerator, factor });
+    if (plan.add_numerator) {
+        const upper = try emitShift(func, block, value, .lshr, high, 32);
+        high = try emit(func, block, value, .add, wide, &.{ upper, numerator });
+    }
+    const quotient = try emitShift(func, block, value, .lshr, high, plan.post_shift);
+    return try emit(func, block, value, .trunc, ty, &.{quotient});
 }
+
+// NOTE: the quotient by a divisor that is no power of two and below half the range, in 64-bit arithmetic.
+const UnsignedDivision = struct {
+    pre_shift: u32 = 0,
+    magic: u64,
+    add_numerator: bool = false,
+    post_shift: u32,
+
+    fn init(bits: u16, divisor: u64) UnsignedDivision {
+        const width: u32 = bits;
+        const log: u32 = 64 - @clz(divisor - 1);
+        if (width < 32) {
+            return .{ .magic = roundedUp(width + log, divisor), .post_shift = width + log };
+        }
+
+        // NOTE: exact one bit early if rounding up overshoots by little enough.
+        const short = roundedUp(31 + log, divisor);
+        if (short * divisor - (@as(u64, 1) << @intCast(31 + log)) <= @as(u64, 1) << @intCast(log - 1)) {
+            return .{ .magic = short, .post_shift = 31 + log };
+        }
+
+        const even: u32 = @ctz(divisor);
+        if (even != 0) {
+            const odd = divisor >> @intCast(even);
+            const odd_log: u32 = 64 - @clz(odd - 1);
+            const shift = width - even + odd_log;
+            return .{ .pre_shift = even, .magic = roundedUp(shift, odd), .post_shift = shift };
+        }
+
+        // NOTE: the magic number has 33 bits; its top bit is added back after the multiply.
+        const low = roundedUp(32 + log, divisor) - (1 << 32);
+        return .{ .magic = low, .add_numerator = true, .post_shift = log };
+    }
+
+    fn roundedUp(shift: u32, divisor: u64) u64 {
+        return @intCast(((@as(u128, 1) << @intCast(shift)) + divisor - 1) / divisor);
+    }
+};
 
 fn reduceUdivOther(func: *ir.Function, replaced: *Replaced, block: *Block, value: *Value) !bool {
     const quotient = try emitUnsignedQuotient(func, block, value) orelse return false;
