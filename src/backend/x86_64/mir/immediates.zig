@@ -19,6 +19,18 @@ pub fn stored(ctx: anytype, inst: mir.Inst) ?u64 {
     };
 }
 
+// NOTE: the operand checked arithmetic can encode itself.
+pub fn checkedSide(ctx: anytype, inst: mir.Inst) ?u1 {
+    if (fitsImmediate(ctx, inst, 1)) return 1;
+    const commutes = inst.op != .sub_ovf;
+    return if (commutes and fitsImmediate(ctx, inst, 0)) 0 else null;
+}
+
+fn fitsImmediate(ctx: anytype, inst: mir.Inst, side: u1) bool {
+    const value = ctx.constants[inst.operands[side]] orelse return false;
+    return inst.ty.bits == 32 or std.math.cast(i32, @as(i64, @bitCast(value))) != null;
+}
+
 // NOTE: the operand a scalar float instruction can read from memory, when it is a constant.
 pub fn memorySide(ctx: anytype, inst: mir.Inst) ?u1 {
     switch (inst.op) {
@@ -86,6 +98,8 @@ pub fn plan(ctx: anytype) !void {
                 .store => if (stored(ctx, inst) != null) inst.storedValue() else continue,
                 .vector_op => vector_op.immediateCount(ctx, inst) orelse continue,
                 .fadd, .fsub, .fmul, .fdiv, .fcmp => inst.operands[memorySide(ctx, inst) orelse continue],
+                .check_bounds => if (ctx.constants[inst.operands[1]] == 1) inst.operands[1] else continue,
+                .add_ovf, .sub_ovf, .smul_ovf => inst.operands[checkedSide(ctx, inst) orelse continue],
                 else => continue,
             };
             taken[value] += 1;

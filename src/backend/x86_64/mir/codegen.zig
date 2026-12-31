@@ -16,6 +16,7 @@ const result_placement = @import("result_placement.zig");
 const bit_test = @import("bit_test.zig");
 const constant_pool = @import("constant_pool.zig");
 const float_compare = @import("float_compare.zig");
+const mir_overflow = @import("overflow.zig");
 const mir_isel = @import("isel.zig");
 const vector_move = @import("vector_move.zig");
 const mir_lower = @import("../../../mir/lower/mod.zig");
@@ -641,8 +642,12 @@ pub const Emitter = struct {
                     }
                 }
             }
-            if (inst.op == .fcmp) {
-                switch (try float_compare.fuse(self, block.insts, roles, index)) {
+            if (inst.op == .fcmp or inst.op == .overflow) {
+                const fused = if (inst.op == .fcmp)
+                    try float_compare.fuse(self, block.insts, roles, index)
+                else
+                    try mir_overflow.fuse(self, block.insts, roles, index);
+                switch (fused) {
                     .unfused => {},
                     .terminated => {
                         terminated = true;

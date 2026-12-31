@@ -16,6 +16,7 @@ const mir_gc = @import("gc.zig");
 const mir_atomic = @import("atomic.zig");
 const mir_bit = @import("bit.zig");
 const compare_mod = @import("compare.zig");
+const mir_overflow = @import("overflow.zig");
 pub const emitIcmpFlags = compare_mod.emitIcmpFlags;
 const emitIcmp = compare_mod.emitIcmp;
 const emitIntCast = compare_mod.emitIntCast;
@@ -38,7 +39,7 @@ fn loadImmToRax(ctx: anytype, value: u64) !void {
     try loadImmToReg(ctx, .rax, value);
 }
 
-fn emitAluImm(ctx: anytype, op: mir.Op, reg: encode.Reg, value: i32, bits: u16) !void {
+pub fn emitAluImm(ctx: anytype, op: mir.Op, reg: encode.Reg, value: i32, bits: u16) !void {
     const id = try mir_isel.aluImmId(op, value, bits);
     switch (id) {
         .ADD32ri8 => try encode.encode_ADD32ri8(ctx.enc, reg, value),
@@ -97,7 +98,7 @@ pub fn slotAddr(ctx: anytype, vreg: mir.VReg) !encode.AddrMode {
     return .{ .base = ctx.base, .disp = try ctx.valueDisp(vreg) };
 }
 
-fn emitBinOpWith(ctx: anytype, op: mir.Op, dst: encode.Reg, src: mir.VReg, bits: u16) !void {
+pub fn emitBinOpWith(ctx: anytype, op: mir.Op, dst: encode.Reg, src: mir.VReg, bits: u16) !void {
     if (try ctx.gprLocation(src)) |reg| return emitRegBinOp(ctx, op, dst, reg, bits);
     const slot = try slotAddr(ctx, src);
     switch (try mir_isel.regBinId(op, bits)) {
@@ -179,6 +180,8 @@ pub fn emitInst(ctx: anytype, inst: mir.Inst) !void {
         },
         .rotl => try emitRotate(ctx, inst),
         .umulh => try emitHighProduct(ctx, inst),
+        .add_ovf, .sub_ovf, .smul_ovf, .umul_ovf => try mir_overflow.emitArithmetic(ctx, inst),
+        .overflow => try mir_overflow.emitFlag(ctx, inst),
         .popcount, .byteswap, .ctz, .clz => try mir_bit.emitInst(ctx, inst),
         .add,
         .sub,
@@ -365,7 +368,7 @@ fn emitLea(ctx: anytype, bits: u16, dst: encode.Reg, addr: encode.AddrMode) !voi
     }
 }
 
-fn emitMulImm(ctx: anytype, bits: u16, dst: encode.Reg, src: encode.Reg, imm: i32) !void {
+pub fn emitMulImm(ctx: anytype, bits: u16, dst: encode.Reg, src: encode.Reg, imm: i32) !void {
     const sel_bits: u16 = if (bits == 32) 32 else 64;
     const expected: []const encode.InstId = if (sel_bits == 32) &.{.IMUL32rri} else &.{.IMUL64rri};
     const id = try mir_isel.requirePattern(.mul, sel_bits, null, expected);
@@ -763,14 +766,21 @@ fn emitPtrAdd(ctx: anytype, inst: mir.Inst) !void {
     if (dreg == null) try ctx.storeRaw(dst, out);
 }
 
-fn emitCheckBounds(ctx: anytype, inst: mir.Inst) !void {
+pub fn emitCheckBounds(ctx: anytype, inst: mir.Inst) !void {
     if (inst.operands.len != 2) return error.Unsupported;
     const ok = try ctx.newLabel();
     try ctx.loadRaw(inst.operands[0], .rax);
-    try ctx.loadRaw(inst.operands[1], .rcx);
-    _ = try mir_isel.requireInst(.CMP64rr);
-    try encode.encode_CMP64rr(ctx.enc, .rax, .rcx);
-    try ctx.emitJcc(.b, ok);
+    // NOTE: unsigned below one is zero, which needs no register for the bound.
+    if (ctx.constants[inst.operands[1]] == 1) {
+        _ = try mir_isel.requireInst(.TEST64rr);
+        try encode.encode_TEST64rr(ctx.enc, .rax, .rax);
+        try ctx.emitJcc(.e, ok);
+    } else {
+        try ctx.loadRaw(inst.operands[1], .rcx);
+        _ = try mir_isel.requireInst(.CMP64rr);
+        try encode.encode_CMP64rr(ctx.enc, .rax, .rcx);
+        try ctx.emitJcc(.b, ok);
+    }
     try ctx.emitTrap(inst.trap_code);
     try ctx.bindLabel(ok);
 }

@@ -664,7 +664,7 @@ const Spiller = struct {
 
                 // NOTE: further results are read from registers the instruction left behind.
                 const following = if (index + 1 < block.insts.len) block.insts[index + 1].op else .mov;
-                if (following == .call_result or following == .asm_result) continue;
+                if (following == .call_result or following == .asm_result or following == .overflow) continue;
                 try rebuilt.appendSlice(self.arena, defined.items);
                 defined.clearRetainingCapacity();
             }

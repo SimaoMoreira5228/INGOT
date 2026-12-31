@@ -183,7 +183,8 @@ fn collectUseCounts(arena: std.mem.Allocator, func: *const mir.Function) ![]u32 
 }
 
 fn passesFlags(inst: mir.Inst, next: mir.Inst) bool {
-    if (inst.op != .icmp and inst.op != .fcmp) return false;
+    if (next.op == .overflow) return true;
+    if (inst.op != .icmp and inst.op != .fcmp and inst.op != .overflow) return false;
     if (next.op != .brif and next.op != .select) return false;
     if (next.operands.len == 0) return false;
     const dst = inst.dst orelse return false;

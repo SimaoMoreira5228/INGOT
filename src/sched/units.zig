@@ -116,15 +116,16 @@ pub fn buildUnits(
             effectful = true;
             dst = block.insts[index + 1].dst;
         }
-        // NOTE: nothing may come between `call_result`/`asm_result` and its `call`/`asm_`.
+        // NOTE: nothing may come between a further result and the instruction that leaves it behind.
         const results: ?mir.Op = switch (block.insts[index + count - 1].op) {
             .call => .call_result,
             .asm_ => .asm_result,
+            .add_ovf, .sub_ovf, .smul_ovf, .umul_ovf => .overflow,
             else => null,
         };
         if (results) |result| {
             while (index + count < block.insts.len and block.insts[index + count].op == result) {
-                effectful = true;
+                effectful = effectful or result != .overflow;
                 count += 1;
             }
         }

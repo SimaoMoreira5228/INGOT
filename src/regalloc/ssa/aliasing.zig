@@ -67,14 +67,14 @@ pub fn aliasSafe(inst: *const mir.Inst, vreg: mir.VReg) bool {
 
     return switch (inst.op) {
         .mov, .freeze, .sext, .zext, .trunc, .bitcast, .fneg, .fabs => inst.operands.len == 1 and inst.operands[0] == vreg,
-        .add, .mul, .and_, .or_, .xor, .fadd, .fmul => {
+        .add, .mul, .and_, .or_, .xor, .fadd, .fmul, .add_ovf, .smul_ovf => {
             if (inst.operands.len >= 1 and inst.operands[0] == vreg) return true;
             return inst.operands.len >= 2 and inst.operands[1] == vreg;
         },
-        .sub, .shl, .lshr, .ashr, .popcount, .ctz, .clz, .byteswap, .rotl, .fsub, .fdiv, .ptradd => {
+        .sub, .sub_ovf, .shl, .lshr, .ashr, .popcount, .ctz, .clz, .byteswap, .rotl, .fsub, .fdiv, .ptradd => {
             return inst.operands.len >= 1 and inst.operands[0] == vreg;
         },
-        .udiv, .sdiv, .urem, .srem, .udiv_safe, .sdiv_safe, .urem_safe, .srem_safe => true,
+        .umul_ovf, .udiv, .sdiv, .urem, .srem, .udiv_safe, .sdiv_safe, .urem_safe, .srem_safe => true,
         .icmp, .fcmp, .load, .call => true,
         .select => inst.operands.len == 3 and inst.operands[2] == vreg,
         else => false,

@@ -16,6 +16,7 @@ pub const Error = error{
 } || std.mem.Allocator.Error;
 
 const validate = @import("validate.zig");
+const results = @import("results.zig");
 
 pub const LowerConfig = validate.LowerConfig;
 pub const supports = validate.supports;
@@ -28,7 +29,7 @@ const vectorElemSupported = validate.vectorElemSupported;
 const no_vreg = mir.no_vreg;
 const no_block: u32 = std.math.maxInt(u32);
 
-fn vregOf(map: []const u32, value: *const Value) Error!mir.VReg {
+pub fn vregOf(map: []const u32, value: *const Value) Error!mir.VReg {
     if (value.id >= map.len) return error.Unsupported;
     const vreg = map[value.id];
     if (vreg == no_vreg) return error.Unsupported;
@@ -142,7 +143,8 @@ pub fn lower(arena: std.mem.Allocator, func: *const Function, config: *const Low
             if (validate.foldedCompare(v, config)) continue;
             if (v.op == .extract and v.operands.len == 1 and v.operands[0].ty.isTuple()) continue;
             if (v.ty.isTuple()) {
-                if ((v.op != .call and v.op != .asm_) or v.ty.elems.len == 0) return error.Unsupported;
+                const multiple = v.op == .call or v.op == .asm_ or validate.isOverflowOp(v.op);
+                if (!multiple or v.ty.elems.len == 0) return error.Unsupported;
                 for (v.ty.elems, 0..) |elem, i| {
                     const ty = mirTypeOf(elem, config) orelse return error.Unsupported;
                     if (i == 0) {
@@ -185,6 +187,16 @@ pub fn lower(arena: std.mem.Allocator, func: *const Function, config: *const Low
     else
         null;
 
+    const flag_read = try arena.alloc(bool, func.next_value_id);
+    @memset(flag_read, false);
+    for (func.blocks.items) |block| {
+        var current = block.first;
+        while (current) |v| : (current = v.next) {
+            if (v.op != .extract or v.operands.len != 1 or v.extra != .extract_index) continue;
+            if (v.extra.extract_index == 1) flag_read[v.operands[0].id] = true;
+        }
+    }
+
     const mir_blocks = try arena.alloc(mir.Block, func.blocks.items.len);
     for (func.blocks.items, 0..) |block, block_index| {
         const params = try arena.alloc(mir.VReg, block.params.items.len);
@@ -199,12 +211,17 @@ pub fn lower(arena: std.mem.Allocator, func: *const Function, config: *const Low
             if (validate.foldedCompare(v, config)) continue;
             if (v.op == .extract and v.operands.len == 1 and v.operands[0].ty.isTuple()) continue;
             if (v.op == .asm_) {
-                try appendAsm(arena, &insts, v, map, extra_vregs, config);
+                try results.appendAsm(arena, &insts, v, map, extra_vregs, config);
+                continue;
+            }
+            if (validate.isOverflowOp(v.op)) {
+                const flag = if (flag_read[v.id]) extra_vregs[v.id] else null;
+                try results.appendOverflow(arena, &insts, v, map, flag, config);
                 continue;
             }
             const inst = try lowerInst(arena, v, map, block_map, config, strategy);
             try insts.append(arena, inst);
-            if (v.op == .call and v.ty.isTuple()) try appendCallResults(arena, &insts, v, inst, extra_vregs, config);
+            if (v.op == .call and v.ty.isTuple()) try results.appendCallResults(arena, &insts, v, inst, extra_vregs, config);
         }
 
         mir_blocks[block_index] = .{
@@ -304,86 +321,6 @@ fn addVReg(
     return vreg;
 }
 
-// NOTE: each result lists the earlier ones to keep their registers apart.
-fn appendCallResults(
-    arena: std.mem.Allocator,
-    insts: *std.ArrayList(mir.Inst),
-    v: *const Value,
-    call: mir.Inst,
-    extra_vregs: []const u32,
-    config: *const LowerConfig,
-) Error!void {
-    if (!validate.resultsFit(v.ty.elems, config) or call.dst == null) return error.Unsupported;
-
-    var earlier: std.ArrayList(mir.VReg) = .empty;
-    try earlier.append(arena, call.dst.?);
-
-    var int_used: u8 = @intFromBool(!v.ty.elems[0].isFloat());
-    var float_used: u8 = @intFromBool(v.ty.elems[0].isFloat());
-    for (v.ty.elems[1..], 0..) |elem, i| {
-        const used = if (elem.isFloat()) &float_used else &int_used;
-        const dst: mir.VReg = @intCast(extra_vregs[v.id] + i);
-        try insts.append(arena, .{
-            .op = .call_result,
-            .dst = dst,
-            .ty = mirTypeOf(elem, config) orelse return error.Unsupported,
-            .operands = try arena.dupe(mir.VReg, earlier.items),
-            .extra = .{ .result_register = used.* },
-            .source_loc = v.source_loc,
-        });
-        try earlier.append(arena, dst);
-        used.* += 1;
-    }
-}
-
-fn appendAsm(
-    arena: std.mem.Allocator,
-    insts: *std.ArrayList(mir.Inst),
-    v: *const Value,
-    map: []const u32,
-    extra_vregs: []const u32,
-    config: *const LowerConfig,
-) Error!void {
-    const info = v.extra.asm_;
-    const operands = try mapOperands(arena, v.operands, map);
-    const types: []const *const ir.Type = if (v.ty.isTuple()) v.ty.elems else &.{v.ty};
-
-    if (info.isBlank()) {
-        for (info.outputs, 0..) |_, output| {
-            const dst: mir.VReg = if (output == 0) try vregOf(map, v) else @intCast(extra_vregs[v.id] + output - 1);
-            const ty = mirTypeOf(types[output], config) orelse return error.Unsupported;
-            var copy = mir.Inst{ .op = .const_int, .dst = dst, .ty = ty, .source_loc = v.source_loc };
-            if (info.inputTiedTo(output)) |input| {
-                copy.op = .mov;
-                copy.operands = try arena.dupe(mir.VReg, &.{operands[input]});
-            } else if (ty.isFloat() or ty.isWide()) {
-                return error.Unsupported;
-            }
-            try insts.append(arena, copy);
-        }
-        return;
-    }
-
-    if (!config.inline_asm) return error.Unsupported;
-    var first = mir.Inst{ .op = .asm_, .operands = operands, .extra = .{ .asm_ = info }, .source_loc = v.source_loc };
-    if (info.outputs.len != 0) {
-        first.dst = try vregOf(map, v);
-        first.ty = mirTypeOf(types[0], config) orelse return error.Unsupported;
-    }
-    try insts.append(arena, first);
-
-    for (1..@max(info.outputs.len, 1)) |output| {
-        try insts.append(arena, .{
-            .op = .asm_result,
-            .dst = @intCast(extra_vregs[v.id] + output - 1),
-            .ty = mirTypeOf(types[output], config) orelse return error.Unsupported,
-            .extra = .{ .asm_ = info },
-            .imm = @intCast(output),
-            .source_loc = v.source_loc,
-        });
-    }
-}
-
 fn argPlaces(arena: std.mem.Allocator, args_abi: []const ir.ArgAbi) Error![]const ir.ArgPlace {
     const places = try arena.alloc(ir.ArgPlace, args_abi.len);
     for (args_abi, places) |abi, *place| {
@@ -408,7 +345,7 @@ fn addExtraVReg(
     return vreg;
 }
 
-fn mapOperands(arena: std.mem.Allocator, values: []const *Value, map: []const u32) Error![]mir.VReg {
+pub fn mapOperands(arena: std.mem.Allocator, values: []const *Value, map: []const u32) Error![]mir.VReg {
     const out = try arena.alloc(mir.VReg, values.len);
     for (values, 0..) |value, i| {
         out[i] = try vregOf(map, value);

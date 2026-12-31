@@ -1,12 +1,14 @@
 const std = @import("std");
 const mir = @import("mod.zig");
 const mir_analysis = @import("analysis.zig");
+const mir_flow = @import("flow.zig");
 
 // NOTE: brings each compare next to the branch or select that reads it, and the `and` it compares with
 // zero next to the compare, so that the flags can pass from one to the other.
 pub fn sink(arena: std.mem.Allocator, func: *mir.Function) !void {
     const uses = try mir_analysis.computeUseCounts(arena, func);
     for (func.blocks) |block| {
+        sinkOverflow(block.insts, uses);
         var index = block.insts.len;
         while (index > 0) {
             index -= 1;
@@ -24,6 +26,37 @@ pub fn sink(arena: std.mem.Allocator, func: *mir.Function) !void {
         }
     }
 }
+
+// NOTE: arithmetic and its `overflow` move as one, down to the first instruction reading either.
+fn sinkOverflow(insts: []mir.Inst, uses: []const u32) void {
+    var index = insts.len;
+    while (index > 1) {
+        index -= 1;
+        if (insts[index].op != .overflow) continue;
+        const flag = insts[index].dst.?;
+        const result = insts[index - 1].dst.?;
+        if (uses[flag] != 1) continue;
+
+        var reader = Reads{ .result = result, .flag = flag };
+        var end = index + 1;
+        while (end < insts.len) : (end += 1) {
+            mir_flow.visitUses(insts[end], .{}, &reader) catch unreachable;
+            if (reader.found) break;
+        }
+        if (end == index + 1 or end == insts.len) continue;
+        std.mem.rotate(mir.Inst, insts[index - 1 .. end], 2);
+    }
+}
+
+const Reads = struct {
+    result: mir.VReg,
+    flag: mir.VReg,
+    found: bool = false,
+
+    pub fn use(self: *Reads, vreg: mir.VReg) error{}!void {
+        if (vreg == self.result or vreg == self.flag) self.found = true;
+    }
+};
 
 fn definitionOf(insts: []const mir.Inst, vreg: mir.VReg) ?usize {
     var index = insts.len;

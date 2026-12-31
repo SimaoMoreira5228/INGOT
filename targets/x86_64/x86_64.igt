@@ -849,6 +849,12 @@ target x86_64 {
     sched: mul, lat 4
     asm: "mulq {multiplier}"
   }
+  inst MUL32r(multiplicand: gpr32?, multiplier: gpr32) {
+    encode: REX F7 /4(multiplier)
+    flags: reads [RAX], writes [RAX RDX CF OF SF ZF PF AF]
+    sched: mul, lat 4
+    asm: "mull {multiplier}"
+  }
   inst DIV64r(dividend: gpr64?, divisor: gpr64) {
     encode: REX.W F7 /6(divisor)
     flags: reads [RAX RDX], writes [RAX RDX CF OF SF ZF PF AF]

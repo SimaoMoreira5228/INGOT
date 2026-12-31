@@ -259,11 +259,14 @@ fn instSafeAlias(inst: *const mir.Inst, vreg: mir.VReg) bool {
         .and_,
         .or_,
         .xor,
+        .add_ovf,
+        .smul_ovf,
         => {
             if (inst.operands.len >= 1 and inst.operands[0] == vreg) return true;
             return inst.operands.len >= 2 and inst.operands[1] == vreg;
         },
         .sub,
+        .sub_ovf,
         .shl,
         .lshr,
         .ashr,
@@ -275,6 +278,7 @@ fn instSafeAlias(inst: *const mir.Inst, vreg: mir.VReg) bool {
         => {
             return inst.operands.len >= 1 and inst.operands[0] == vreg;
         },
+        .umul_ovf,
         .udiv,
         .sdiv,
         .urem,

@@ -368,11 +368,43 @@ fn compute(
     return .{ .result = result, .overflow = overflow };
 }
 
+fn flagged(l: anytype, v: *Value, ty: *const Type, loc: ?ir.SourceLoc, secret: bool) Error!Computed {
+    const op: ir.Op = switch (v.op) {
+        .add_trap_s => .add_ovf_s,
+        .add_trap_u => .add_ovf_u,
+        .sub_trap_s => .sub_ovf_s,
+        .sub_trap_u => .sub_ovf_u,
+        .mul_trap_s => .mul_ovf_s,
+        .mul_trap_u => .mul_ovf_u,
+        else => return error.Unsupported,
+    };
+    const lhs = try l.repOf(v.operands[0]);
+    const rhs = try l.repOf(v.operands[1]);
+    if (lhs.vals.len != 1 or rhs.vals.len != 1) return error.Unsupported;
+
+    const flag_ty = try l.intType(1);
+    const tuple_ty = try l.tupleType(&.{ ty, flag_ty });
+    const checked_op = try l.emit(op, tuple_ty, &.{ lhs.vals[0], rhs.vals[0] }, .{}, .none, loc, secret);
+    const result = try l.emitExtract(checked_op, ty, 0, loc, secret);
+    const overflow = try l.emitExtract(checked_op, flag_ty, 1, loc, secret);
+    return .{
+        .result = try l.alloc.dupe(*Value, &.{result}),
+        .overflow = overflow,
+    };
+}
+
+// NOTE: the backend reads overflow from the flags of its own arithmetic.
+fn usesFlags(config: anytype, bits: u16) bool {
+    return config.arch == .x86_64 and (bits == 32 or bits == 64);
+}
+
 pub fn rewriteOverflow(l: anytype, v: *Value, loc: ?ir.SourceLoc, secret: bool) Error!void {
     const orig_ty = v.ty;
     if (!orig_ty.isTuple() or orig_ty.elems.len != 2) return error.Unsupported;
     const result_ty = orig_ty.elems[0];
     if (!result_ty.isInt()) return error.Unsupported;
+    if (usesFlags(l.config, result_ty.bits)) return l.defaultValue(v, orig_ty, loc, secret);
+
     const computed = try compute(l, v, result_ty.bits, loc, secret);
     computed.result[0].name = v.name;
     try l.setOverflowTuple(v.id, computed.result, result_ty, computed.overflow);
@@ -382,7 +414,10 @@ pub fn rewriteTrap(l: anytype, v: *Value, loc: ?ir.SourceLoc, secret: bool) Erro
     const orig_ty = v.ty;
     if (!orig_ty.isInt()) return error.Unsupported;
     const bits = orig_ty.bits;
-    const computed = try compute(l, v, bits, loc, secret);
+    const computed = if (usesFlags(l.config, bits))
+        try flagged(l, v, orig_ty, loc, secret)
+    else
+        try compute(l, v, bits, loc, secret);
     const one = try wide_arith.emitI1Const(l, true, loc);
     const check = try l.emit(.check_bounds, try l.voidType(), &.{ computed.overflow, one }, .{}, .none, loc, false);
     check.trap_code = v.trap_code;

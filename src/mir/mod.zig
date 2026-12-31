@@ -81,6 +81,12 @@ pub const Op = enum {
     sub,
     mul,
     umulh,
+    // NOTE: the result is the wrapped value; an `overflow` reading the flags must follow at once.
+    add_ovf,
+    sub_ovf,
+    smul_ovf,
+    umul_ovf,
+    overflow,
     udiv,
     sdiv,
     urem,
@@ -241,6 +247,12 @@ pub const Extra = union(enum) {
     prefetch: ir.PrefetchInfo,
     asm_: *const ir.AsmInfo,
     vector: ir.VectorExtra,
+    overflow: OverflowFlag,
+};
+
+pub const OverflowFlag = enum {
+    overflow,
+    carry,
 };
 
 pub const ImmOperand = enum {

@@ -27,6 +27,7 @@ pub const LowerConfig = struct {
     vector_compare: bool = false,
     vector_bits: u16 = 128,
     vector_ops: bool = false,
+    overflow_flags: bool = false,
     tail_calls: bool = false,
 };
 
@@ -150,7 +151,31 @@ fn vectorOpSupported(op: ir.Op, ty: *const Type, config: *const LowerConfig) boo
     return gate.op_supported(op, ty);
 }
 
+pub fn isOverflowOp(op: ir.Op) bool {
+    return switch (op) {
+        .add_ovf_s,
+        .add_ovf_u,
+        .sub_ovf_s,
+        .sub_ovf_u,
+        .mul_ovf_s,
+        .mul_ovf_u,
+        => true,
+        else => false,
+    };
+}
+
+fn overflowSupported(v: *const Value, config: *const LowerConfig) bool {
+    if (!config.overflow_flags or !isOverflowOp(v.op)) return false;
+    if (v.operands.len != 2 or v.ty.elems.len != 2) return false;
+    const result = v.ty.elems[0];
+    const flag = v.ty.elems[1];
+    if (!result.isInt() or (result.bits != 32 and result.bits != 64)) return false;
+    if (!flag.isInt() or flag.bits != 1) return false;
+    return result.eql(v.operands[0].ty) and result.eql(v.operands[1].ty);
+}
+
 pub fn valueSupported(v: *const Value, config: *const LowerConfig) bool {
+    if (v.ty.isTuple() and isOverflowOp(v.op)) return overflowSupported(v, config);
     if (mirTypeOf(v.ty, config) == null and !foldedCompare(v, config)) {
         if (!(v.ty.isTuple() and (v.op == .call or v.op == .asm_))) return false;
     }
