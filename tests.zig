@@ -106,6 +106,7 @@ test {
     _ = @import("tests/unit/opt/switch_table_test.zig");
     _ = @import("tests/unit/opt/passes/branch_split_test.zig");
     _ = @import("tests/unit/opt/passes/checks_test.zig");
+    _ = @import("tests/unit/opt/passes/conditions_test.zig");
     _ = @import("tests/unit/opt/passes/const_global_test.zig");
     _ = @import("tests/unit/opt/passes/cse_test.zig");
     _ = @import("tests/unit/opt/passes/gcm_test.zig");

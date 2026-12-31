@@ -2,32 +2,35 @@ const std = @import("std");
 const ir = @import("../../ir/mod.zig");
 const edit = @import("../../ir/edit.zig");
 const known_bits = @import("../../analysis/known_bits.zig");
+const branch_join = @import("branch_join.zig");
+const value_sets = @import("value_sets.zig");
+const masked_tests = @import("masked_tests.zig");
 
 const Value = ir.Value;
 const Function = ir.Function;
 const Block = ir.Block;
 const max_depth = 6;
 
-const Bound = struct {
+pub const Bound = struct {
     subject: *Value,
     signed: bool,
     lower: bool,
     limit: u64,
 };
 
-const Rewriter = struct {
+pub const Rewriter = struct {
     func: *Function,
     block: *Block,
     before: *Value,
 
-    fn emit(self: Rewriter, op: ir.Op, ty: *const ir.Type, operands: []const *Value, extra: ir.Extra) !*Value {
+    pub fn emit(self: Rewriter, op: ir.Op, ty: *const ir.Type, operands: []const *Value, extra: ir.Extra) !*Value {
         const value = try self.func.newValue(op, ty, operands, .{}, extra);
         value.source_loc = self.before.source_loc;
         edit.insertBefore(self.block, self.before, value);
         return value;
     }
 
-    fn constant(self: Rewriter, ty: *const ir.Type, number: u64) !*Value {
+    pub fn constant(self: Rewriter, ty: *const ir.Type, number: u64) !*Value {
         const bytes = try self.func.module.ctx.alloc.alloc(u8, (ty.bits + 7) / 8);
         var full: [8]u8 = undefined;
         std.mem.writeInt(u64, &full, number & known_bits.widthMask(ty.bits), .little);
@@ -35,7 +38,7 @@ const Rewriter = struct {
         return self.emit(.const_int, ty, &.{}, .{ .int_const = bytes });
     }
 
-    fn compare(self: Rewriter, predicate: ir.CmpPred, ty: *const ir.Type, lhs: *Value, rhs: *Value) !*Value {
+    pub fn compare(self: Rewriter, predicate: ir.CmpPred, ty: *const ir.Type, lhs: *Value, rhs: *Value) !*Value {
         return self.emit(.icmp, ty, &.{ lhs, rhs }, .{ .cmp = predicate });
     }
 
@@ -77,7 +80,7 @@ fn atMost(signed: bool, bits: u16, lhs: u64, rhs: u64) bool {
     return lhs <= rhs;
 }
 
-fn comparedConstant(value: *const Value) ?u64 {
+pub fn comparedConstant(value: *const Value) ?u64 {
     if (value.op != .icmp or value.extra != .cmp or value.ty.isVector() or value.secret) return null;
     const subject = value.operands[0];
     if (!subject.ty.isInt() or subject.ty.bits < 2 or subject.ty.bits > 64) return null;
@@ -85,7 +88,7 @@ fn comparedConstant(value: *const Value) ?u64 {
 }
 
 // NOTE: the inclusive bound a compare with a constant puts on its subject.
-fn boundOf(value: *const Value) ?Bound {
+pub fn boundOf(value: *const Value) ?Bound {
     const limit = comparedConstant(value) orelse return null;
     const subject = value.operands[0];
     const mask = known_bits.widthMask(subject.ty.bits);
@@ -117,12 +120,11 @@ fn boundOf(value: *const Value) ?Bound {
 }
 
 // NOTE: two bounds on one value are one unsigned compare of its distance from the lower bound.
-fn joinedRange(rewriter: Rewriter, join: *Value) !?*Value {
-    const first = boundOf(join.operands[0]) orelse return null;
-    const second = boundOf(join.operands[1]) orelse return null;
+fn joinedRange(rewriter: Rewriter, ty: *const ir.Type, lhs: *Value, rhs: *Value, inside: bool) !?*Value {
+    const first = boundOf(lhs) orelse return null;
+    const second = boundOf(rhs) orelse return null;
     if (first.subject != second.subject or first.signed != second.signed or first.lower == second.lower) return null;
 
-    const inside = join.op == .and_;
     var low = if (first.lower) first else second;
     var high = if (first.lower) second else first;
     const bits = low.subject.ty.bits;
@@ -131,6 +133,11 @@ fn joinedRange(rewriter: Rewriter, join: *Value) !?*Value {
         // NOTE: `below || above` holds outside the range between the two, so bound that range instead.
         const above = low.limit;
         const below = high.limit;
+        const sign_bit = (mask >> 1) + 1;
+        const smallest: u64 = if (first.signed) sign_bit else 0;
+        const largest: u64 = if (first.signed) sign_bit - 1 else mask;
+        // NOTE: a side that always holds leaves no range outside, and stepping past it would wrap.
+        if (below == largest or above == smallest) return null;
         low.limit = (below +% 1) & mask;
         high.limit = (above -% 1) & mask;
     }
@@ -140,12 +147,12 @@ fn joinedRange(rewriter: Rewriter, join: *Value) !?*Value {
     const base = try rewriter.constant(subject.ty, low.limit);
     const distance = try rewriter.emit(.sub, subject.ty, &.{ subject, base }, .none);
     const span = try rewriter.constant(subject.ty, high.limit -% low.limit);
-    return try rewriter.compare(if (inside) .ule else .ugt, join.ty, distance, span);
+    return try rewriter.compare(if (inside) .ule else .ugt, ty, distance, span);
 }
 
-// NOTE: two constants one bit apart are one compare with that bit masked off.
+// NOTE: two excluded constants one bit apart are one compare with that bit masked off.
 fn joinedPair(rewriter: Rewriter, join: *Value) !?*Value {
-    const wanted: ir.CmpPred = if (join.op == .or_) .eq else .ne;
+    const wanted: ir.CmpPred = .ne;
     const first = join.operands[0];
     const second = join.operands[1];
     const lhs = comparedConstant(first) orelse return null;
@@ -160,7 +167,31 @@ fn joinedPair(rewriter: Rewriter, join: *Value) !?*Value {
     return try rewriter.compare(wanted, join.ty, masked, expected);
 }
 
-fn simplified(rewriter: Rewriter, value: *Value) !?*Value {
+const Sets = struct {
+    temp: std.mem.Allocator,
+    known: value_sets.Known = .empty,
+};
+
+// NOTE: a select of flags is how a short circuit looks once its branches are gone.
+fn joinedSelect(rewriter: Rewriter, sets: *Sets, value: *Value) !?*Value {
+    const taken = value.operands[1];
+    const other = value.operands[2];
+    const bool_ty = value.operands[0].ty;
+
+    var flag: ?*Value = null;
+    if (known_bits.constantOf(taken) == 1 and known_bits.constantOf(other) == null) {
+        const set = value_sets.decode(&sets.known, value, 0) orelse return null;
+        flag = try value_sets.membership(rewriter, &sets.known, sets.temp, bool_ty, set);
+    } else if (known_bits.constantOf(other) == 0 and known_bits.constantOf(taken) == null) {
+        if (taken.op != .zext or taken.operands[0].ty.bits != 1) return null;
+        flag = try joinedRange(rewriter, bool_ty, value.operands[0], taken.operands[0], true) orelse
+            try masked_tests.joinedFields(rewriter, bool_ty, value.operands[0], taken.operands[0], true);
+    }
+    const joined = flag orelse return null;
+    return try rewriter.emit(.zext, value.ty, &.{joined}, .none);
+}
+
+fn simplified(rewriter: Rewriter, sets: *Sets, value: *Value) !?*Value {
     if (value.secret or value.frame_state.len != 0 or value.ty.isVector()) return null;
     if (value.op == .icmp and value.extra == .cmp and value.extra.cmp == .ne) {
         if (known_bits.constantOf(value.operands[1]) != 0) return null;
@@ -168,27 +199,39 @@ fn simplified(rewriter: Rewriter, value: *Value) !?*Value {
         if (!tested.ty.isInt() or tested.ty.bits == 1) return null;
         return try rewriter.flagOf(tested, 0);
     }
-    if ((value.op == .and_ or value.op == .or_) and value.ty.isInt() and value.ty.bits == 1) {
-        if (try joinedRange(rewriter, value)) |range| return range;
+    if (!value.ty.isInt()) return null;
+    if (value.op == .select and value.ty.bits > 1) return try joinedSelect(rewriter, sets, value);
+    if (value.ty.bits != 1) return null;
+
+    const lhs = if (value.op == .and_ or value.op == .or_) value.operands[0] else return null;
+    const rhs = value.operands[1];
+    if (value.op == .and_) {
+        if (try joinedRange(rewriter, value.ty, lhs, rhs, true)) |range| return range;
+        if (try masked_tests.joinedFields(rewriter, value.ty, lhs, rhs, true)) |fields| return fields;
         return try joinedPair(rewriter, value);
     }
-    return null;
+    if (value_sets.decode(&sets.known, value, 0)) |set| {
+        if (try value_sets.membership(rewriter, &sets.known, sets.temp, value.ty, set)) |member| return member;
+    }
+    if (try joinedRange(rewriter, value.ty, lhs, rhs, false)) |range| return range;
+    return try masked_tests.joinedFields(rewriter, value.ty, lhs, rhs, false);
 }
 
 pub fn simplifyConditions(temp: std.mem.Allocator, func: *Function) !bool {
     if (func.entry == null) return false;
 
     var replacements: ir.Forwarding = .{};
+    var sets = Sets{ .temp = temp };
     for (func.blocks.items) |block| {
         var current = block.first;
         while (current) |value| : (current = value.next) {
             replacements.resolveSlots(value.operands);
             const rewriter = Rewriter{ .func = func, .block = block, .before = value };
-            const replacement = try simplified(rewriter, value) orelse continue;
+            const replacement = try simplified(rewriter, &sets, value) orelse continue;
             try replacements.put(temp, value, replacement);
         }
     }
-    if (replacements.count == 0) return false;
+    if (replacements.count == 0) return branch_join.joinBranches(temp, func);
 
     replacements.apply(func);
     for (func.blocks.items) |block| {
@@ -199,5 +242,6 @@ pub fn simplifyConditions(temp: std.mem.Allocator, func: *Function) !bool {
         }
     }
     edit.compactValues(func);
+    _ = try branch_join.joinBranches(temp, func);
     return true;
 }
