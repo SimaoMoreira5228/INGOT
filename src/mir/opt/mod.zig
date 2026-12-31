@@ -671,6 +671,8 @@ pub fn optimize(arena: std.mem.Allocator, func: *mir.Function, config: *const Co
         block.insts = post_lists[block_index].items;
     }
 
+    try opt_rematerialize.run(arena, func);
+
     const final_lists = try arena.alloc(std.ArrayList(mir.Inst), func.blocks.len);
     for (func.blocks, 0..) |block, block_index| {
         final_lists[block_index] = .empty;
@@ -682,5 +684,4 @@ pub fn optimize(arena: std.mem.Allocator, func: *mir.Function, config: *const Co
     for (func.blocks, 0..) |*block, block_index| {
         block.insts = final_lists[block_index].items;
     }
-    try opt_rematerialize.run(arena, func);
 }
