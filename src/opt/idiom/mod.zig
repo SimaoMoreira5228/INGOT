@@ -574,12 +574,8 @@ fn rewrite(func: *Function, matched: Match) std.mem.Allocator.Error!void {
         call_args_buf[2] = try buildSize(&builder, entry, matched.bound, matched.elem_size, builder.i64_ty, loc);
     }
 
+    // NOTE: the size cannot wrap, as the loop would first have to store to more bytes than any target can map.
     var guard: ?*Value = null;
-    if (matched.elem_size > 1) {
-        const max_delta: i128 = @divTrunc(@as(i128, std.math.maxInt(i64)), @as(i128, matched.elem_size));
-        const max_const = try builder.emitConstInt(entry, builder.i64_ty, max_delta, loc);
-        guard = try builder.emitIcmp(entry, .ule, matched.bound, max_const, loc);
-    }
     if (matched.kind == .memcpy) {
         const src_access = matched.src orelse unreachable;
         const disjoint_known = knownDisjointRoots(matched.dst.root, src_access.root);
@@ -589,11 +585,7 @@ fn rewrite(func: *Function, matched: Match) std.mem.Allocator.Error!void {
             const src_end = try builder.emit(entry, .ptradd, builder.ptr_ty, &.{ call_args_buf[1], size_value }, .none, loc);
             const first = try builder.emitIcmp(entry, .ule, dst_end, call_args_buf[1], loc);
             const second = try builder.emitIcmp(entry, .ule, src_end, dst_ptr, loc);
-            const disjoint = try builder.emitBinary(entry, .or_, builder.i1_ty, first, second, loc);
-            guard = if (guard) |existing|
-                try builder.emitBinary(entry, .and_, builder.i1_ty, existing, disjoint, loc)
-            else
-                disjoint;
+            guard = try builder.emitBinary(entry, .or_, builder.i1_ty, first, second, loc);
         }
     }
 

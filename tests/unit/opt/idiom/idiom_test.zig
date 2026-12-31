@@ -318,7 +318,7 @@ test "idiom recognition skips non-idioms at O1 and secret or volatile loops" {
     try std.testing.expect(std.mem.indexOf(u8, out3, "@memset") == null);
 }
 
-test "recognizes multi-byte constant fill with size guard" {
+test "a multi-byte constant fill leaves no scalar loop behind" {
     const source =
         \\func @fill32(%n: i64) -> i32 {
         \\entry:
@@ -356,6 +356,7 @@ test "recognizes multi-byte constant fill with size guard" {
     const printed = try text.printModule(alloc, opt);
     defer alloc.free(printed);
     try std.testing.expect(std.mem.indexOf(u8, printed, "@memset") != null);
+    try std.testing.expect(std.mem.indexOf(u8, printed, "store.i32") == null);
 
     for ([_][1]i64{ .{3}, .{0} }) |case| {
         const before = try evalInt(&orig_ctx, orig, "fill32", &case);
