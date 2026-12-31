@@ -684,6 +684,36 @@ test "mir keeps an indexed base and folds the second index into the access" {
     try std.testing.expectEqual(@as(u64, 6), two_fn(&words, 3, 2));
 }
 
+test "mir keeps the constant added to a scaled index behind an indexed base" {
+    var ctx = try ir.Context.init(std.testing.allocator);
+    defer ctx.deinit();
+    const mod = try ctx.createModule("mir_offset_sum_mod");
+    const i64_ty = try ctx.typeInt(64);
+    const ptr_ty = try ctx.typePtr(0);
+
+    const neighbour = try mod.createFunction("neighbour", .c, &.{ ptr_ty, i64_ty, i64_ty }, i64_ty);
+    {
+        var fb = try FunctionBuilder.init(neighbour);
+        const base = try fb.use(try fb.paramVar(0, "base"));
+        const row_offset = try fb.use(try fb.paramVar(1, "row"));
+        const i = try fb.use(try fb.paramVar(2, "i"));
+        const eight = try fb.constInt(i64_ty, 8);
+        const row = try fb.ptradd(base, row_offset, false);
+        const scaled = try fb.binary(.mul, i, eight, .{});
+        const next = try fb.binary(.add, scaled, eight, .{});
+        const cell = try fb.ptradd(row, next, false);
+        _ = try fb.ret(try fb.load(i64_ty, cell, .{ .alignment = 8 }));
+    }
+
+    var jit = Jit.init(std.testing.allocator);
+    defer jit.deinit();
+    try jit.addModule(mod, .{});
+    const NeighbourFn = *const fn (*const [6]u64, u64, u64) callconv(.c) u64;
+    const neighbour_fn = try lookupFunction(NeighbourFn, &jit, "neighbour");
+    const words = [_]u64{ 1, 2, 3, 4, 5, 6 };
+    try std.testing.expectEqual(@as(u64, 5), neighbour_fn(&words, 8, 2));
+}
+
 test "mir simplifies select conditions fed by icmp against zero" {
     var ctx = try ir.Context.init(std.testing.allocator);
     defer ctx.deinit();

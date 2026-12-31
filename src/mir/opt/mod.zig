@@ -239,6 +239,28 @@ fn scaledIndex(
     }
 }
 
+const AddedConstant = struct {
+    variable: mir.VReg,
+    constant: u64,
+};
+
+fn addedConstant(
+    func: *const mir.Function,
+    defs: []const ?DefRef,
+    constants: *const Constants,
+    vreg: mir.VReg,
+) ?AddedConstant {
+    const def = defOf(func, defs, stripWrappers(func, defs, vreg)) orelse return null;
+    if (def.op != .add or def.ty.bits != 64 or def.operands.len != 2) return null;
+    for ([2][2]usize{ .{ 0, 1 }, .{ 1, 0 } }) |order| {
+        const value = constOf(func, constants, def.operands[order[1]]) orelse continue;
+        const variable = def.operands[order[0]];
+        if (constOf(func, constants, variable) != null) return null;
+        return .{ .variable = variable, .constant = maskToBits(value, 64) };
+    }
+    return null;
+}
+
 fn decomposeAddr(
     func: *const mir.Function,
     defs: []const ?DefRef,
@@ -255,14 +277,20 @@ fn decomposeAddr(
         .ptradd => {
             if (def.operands.len != 2) return null;
             const base = def.operands[0];
-            const offset = def.operands[1];
+            var offset = def.operands[1];
             var addr = decomposeAddr(func, defs, constants, base, depth + 1) orelse return null;
+            var displacement: u64 = 0;
+            if (addedConstant(func, defs, constants, offset)) |sum| {
+                displacement = sum.constant;
+                offset = sum.variable;
+            }
             if (constOf(func, constants, offset)) |value| {
                 const off_bits = func.vregs[offset].ty.bits;
                 addr.disp +%= signExtendTo64(value, off_bits);
                 return addr;
             }
             if (addr.index != null) addr = .{ .base = stripWrappers(func, defs, base) };
+            addr.disp +%= displacement;
             if (scaledIndex(func, defs, constants, offset)) |scaled| {
                 addr.index = scaled.index;
                 addr.scale = scaled.scale;

@@ -720,8 +720,8 @@ pub fn emitFloatBinary(ctx: anytype, inst: mir.Inst) !void {
     };
     const id = try mir_isel.requireVectorBinary(inst.op, inst.ty, expected);
 
-    // NOTE: never swap float operands, since that changes which NaN payload survives.
-    const held = try sources(ctx, lhs, rhs, out_xmm, false);
+    const commutative = inst.op == .fadd or inst.op == .fmul;
+    const held = try sources(ctx, lhs, rhs, out_xmm, commutative);
     switch (id) {
         inline .ADDPSrr, .ADDPDrr, .SUBPSrr, .SUBPDrr, .MULPSrr, .MULPDrr, .DIVPSrr, .DIVPDrr => |tag| {
             try binary(ctx, @tagName(tag), isYmm(ctx, dst), out_xmm, held.first, held.second);
