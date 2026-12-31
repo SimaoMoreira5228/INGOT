@@ -412,7 +412,9 @@ fn optimizeFunctionWithPlan(
             const idiom_changed = try idiom.recognizeIdioms(scratch(&arena_state), func);
             changed = changed or idiom_changed;
             if (!chargeStage(active_budget, features, .idioms, &skipped)) break;
-            const bit_idiom_changed = try idiom.bit.recognizeIdioms(scratch(&arena_state), func);
+            const bit_idiom_changed = try idiom.bit.recognizeIdioms(scratch(&arena_state), func, .{
+                .tables = !options.optimize_size,
+            });
             changed = changed or bit_idiom_changed;
         }
 

@@ -4,12 +4,17 @@ const popcount = @import("popcount.zig");
 const byteswap = @import("byteswap.zig");
 const crc = @import("crc.zig");
 
-pub fn recognizeIdioms(temp: std.mem.Allocator, func: *ir.Function) std.mem.Allocator.Error!bool {
+pub const Options = struct {
+    // NOTE: off when optimizing for size, since a table is larger than the loop.
+    tables: bool = true,
+};
+
+pub fn recognizeIdioms(temp: std.mem.Allocator, func: *ir.Function, options: Options) std.mem.Allocator.Error!bool {
     if (func.entry == null) return false;
     var changed = false;
     var attempts: usize = 0;
     while (attempts < 32) : (attempts += 1) {
-        if (try crc.recognizeOnce(temp, func)) {
+        if (options.tables and try crc.recognizeOnce(temp, func)) {
             changed = true;
             continue;
         }

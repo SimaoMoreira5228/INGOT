@@ -112,6 +112,7 @@ test {
     _ = @import("tests/unit/opt/passes/cse_test.zig");
     _ = @import("tests/unit/opt/passes/gcm_test.zig");
     _ = @import("tests/unit/opt/idiom/bit_test.zig");
+    _ = @import("tests/unit/opt/idiom/crc_test.zig");
     _ = @import("tests/unit/opt/idiom/idiom_test.zig");
     _ = @import("tests/unit/opt/passes/inline_test.zig");
     _ = @import("tests/unit/opt/passes/overflow_test.zig");
