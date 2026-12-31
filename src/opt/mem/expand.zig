@@ -48,18 +48,22 @@ fn expandCall(
         .symbol => |symbol| symbol,
         else => return false,
     };
-    const kind: Kind = if (std.mem.eql(u8, name, "memcpy") or std.mem.eql(u8, name, "memmove"))
-        .copy
-    else if (std.mem.eql(u8, name, "memset"))
-        .set
-    else
-        return false;
     // NOTE: a module that defines the name means its own function by it.
     if (func.module.findFunction(name) != null) return false;
     if (call.operands.len != 3) return false;
     for (call.operands) |operand| {
         if (operand.secret) return false;
     }
+    if (std.mem.eql(u8, name, "memcmp") or std.mem.eql(u8, name, "bcmp")) {
+        return expandEquality(func, block, call);
+    }
+
+    const kind: Kind = if (std.mem.eql(u8, name, "memcpy") or std.mem.eql(u8, name, "memmove"))
+        .copy
+    else if (std.mem.eql(u8, name, "memset"))
+        .set
+    else
+        return false;
     const destination = call.operands[0];
     const source = call.operands[1];
     if (!destination.ty.isPointer()) return false;
@@ -100,6 +104,60 @@ fn expandCall(
 
     if (!call.ty.isVoid()) try forwards.put(temp, call, destination);
     edit.removeInstruction(block, call);
+    return true;
+}
+
+// NOTE: only whether the bytes differ is computed, so every use must be a test against zero.
+fn expandEquality(func: *Function, block: *Block, call: *Value) !bool {
+    const lhs = call.operands[0];
+    const rhs = call.operands[1];
+    if (!lhs.ty.isPointer() or !rhs.ty.isPointer() or !call.ty.isInt()) return false;
+    const length = constant(call.operands[2]) orelse return false;
+    if (length != 1 and length != 2 and length != 4 and length != 8 and length != 16) return false;
+    if (!onlyTestedAgainstZero(func, call)) return false;
+
+    const context = func.module.ctx;
+    var emitter = Emitter{ .func = func, .block = block, .before = call };
+    const size: u64 = @min(length, 8);
+    const ty = try context.typeInt(@intCast(size * 8));
+    var left = try emitter.emit(.load, ty, &.{lhs}, .{ .memory = .{} });
+    var right = try emitter.emit(.load, ty, &.{rhs}, .{ .memory = .{} });
+    if (length > size) {
+        const left_high = try emitter.emit(.load, ty, &.{try emitter.address(lhs, size)}, .{ .memory = .{} });
+        const right_high = try emitter.emit(.load, ty, &.{try emitter.address(rhs, size)}, .{ .memory = .{} });
+        const low = try emitter.emit(.xor, ty, &.{ left, right }, .none);
+        const high = try emitter.emit(.xor, ty, &.{ left_high, right_high }, .none);
+        left = try emitter.emit(.or_, ty, &.{ low, high }, .none);
+        right = try emitter.number(ty, 0);
+    }
+
+    for (func.blocks.items) |user_block| {
+        var current = user_block.first;
+        while (current) |user| : (current = user.next) {
+            if (std.mem.indexOfScalar(*Value, user.operands, call) == null) continue;
+            user.operands = try context.alloc.dupe(*Value, &.{ left, right });
+        }
+    }
+    edit.removeInstruction(block, call);
+    return true;
+}
+
+fn onlyTestedAgainstZero(func: *const Function, call: *const Value) bool {
+    for (func.blocks.items) |block| {
+        var current = block.first;
+        while (current) |user| : (current = user.next) {
+            if (std.mem.indexOfScalar(*Value, user.frame_state, @constCast(call)) != null) return false;
+            var edges = user.edges();
+            while (edges.next()) |edge| {
+                if (std.mem.indexOfScalar(?*Value, edge.args, @constCast(call)) != null) return false;
+            }
+
+            if (std.mem.indexOfScalar(*Value, user.operands, @constCast(call)) == null) continue;
+            if (user.op != .icmp or user.extra != .cmp) return false;
+            if (user.extra.cmp != .eq and user.extra.cmp != .ne) return false;
+            if (user.operands[0] != call or constant(user.operands[1]) != 0) return false;
+        }
+    }
     return true;
 }
 
