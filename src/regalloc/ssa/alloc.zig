@@ -20,7 +20,6 @@ pub const SpillCause = enum {
     call,
     names_differ,
     dropped_at_join,
-    used_after_loop,
     lost_in_loop,
     loop_entry_full,
     block_parameter,

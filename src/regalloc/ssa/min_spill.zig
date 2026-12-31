@@ -215,7 +215,6 @@ const Spiller = struct {
                     if (other[at].name != entry.name) continue :inherit;
                 }
                 const distance = self.next.fromEntry(self.block, entry.value);
-                if (has_unseen and distance >= ssa_next_use.loop_exit_penalty) continue;
                 if (has_unseen and self.banned.contains(.{ .block = self.block, .value = entry.value })) continue;
                 const class = @intFromBool(self.isFpr(entry.value));
                 try candidates[class].append(self.arena, .{ .held = entry, .distance = distance });
@@ -271,13 +270,10 @@ const Spiller = struct {
             }
             if (holding == 0) continue;
 
-            const distance = self.next.fromEntry(self.block, value);
             const cause: SpillCause = if (holding != seen)
                 .dropped_at_join
             else if (differs)
                 .names_differ
-            else if (has_unseen and distance >= ssa_next_use.loop_exit_penalty)
-                .used_after_loop
             else if (has_unseen and self.banned.contains(.{ .block = self.block, .value = value }))
                 .lost_in_loop
             else
