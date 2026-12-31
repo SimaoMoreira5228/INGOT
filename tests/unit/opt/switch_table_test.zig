@@ -33,6 +33,27 @@ test "a switch that only picks a constant becomes a table load" {
     ));
 }
 
+test "a switch that only returns constants becomes a table load" {
+    try std.testing.expectEqual(@as(usize, 1), try tablesAfter(
+        \\func @f(%x: i32) -> i64 {
+        \\entry:
+        \\  %z = const.i64 0
+        \\  switch %x, none, 0 one, 1 two, 2 three, 4 one
+        \\one:
+        \\  %a = const.i64 10
+        \\  ret %a
+        \\two:
+        \\  %b = const.i64 20
+        \\  ret %b
+        \\three:
+        \\  %c = const.i64 30
+        \\  ret %c
+        \\none:
+        \\  ret %z
+        \\}
+    ));
+}
+
 test "a switch with a computing case or sparse values stays a search" {
     try std.testing.expectEqual(@as(usize, 0), try tablesAfter(
         \\func @f(%x: i64) -> i64 {

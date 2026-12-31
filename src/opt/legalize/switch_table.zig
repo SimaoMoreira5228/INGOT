@@ -11,8 +11,9 @@ const Error = std.mem.Allocator.Error;
 const min_cases = 4;
 const max_entries = 1024;
 
+// NOTE: a null join means the cases return their value.
 const Choice = struct {
-    join: *Block,
+    join: ?*Block,
     number: u64,
 };
 
@@ -31,6 +32,11 @@ fn choiceOf(edge: ir.Edge) ?Choice {
     var current = edge.block.first;
     while (current) |value| : (current = value.next) {
         if (value.op == .const_int) continue;
+        if (value.op == .ret) {
+            if (value.operands.len != 1 or value.frame_state.len != 0) return null;
+            const number = constantOf(value.operands[0]) orelse return null;
+            return .{ .join = null, .number = number };
+        }
         if (value.op != .br or value.extra.br.args.len != 1) return null;
         const number = constantOf(value.extra.br.args[0] orelse return null) orelse return null;
         return .{ .join = value.extra.br.block, .number = number };
@@ -38,8 +44,15 @@ fn choiceOf(edge: ir.Edge) ?Choice {
     return null;
 }
 
+fn returnedType(block: *const Block) ?*const ir.Type {
+    const last = block.last orelse return null;
+    if (last.op != .ret or last.operands.len != 1) return null;
+    return last.operands[0].ty;
+}
+
 const Table = struct {
-    join: *Block,
+    join: ?*Block,
+    result: *const ir.Type,
     first: u64,
     entries: []u64,
 };
@@ -63,8 +76,13 @@ fn plan(temp: std.mem.Allocator, selector_bits: u16, info: ir.SwitchInfo) Error!
 
     const head = choiceOf(info.cases[0].edge) orelse return null;
     const join = head.join;
-    if (join.params.items.len != 1) return null;
-    const result = join.params.items[0].ty;
+    var result: *const ir.Type = undefined;
+    if (join) |target| {
+        if (target.params.items.len != 1) return null;
+        result = target.params.items[0].ty;
+    } else {
+        result = returnedType(info.cases[0].edge.block) orelse return null;
+    }
     if (!result.isInt()) return null;
     if (result.bits != 8 and result.bits != 16 and result.bits != 32 and result.bits != 64) return null;
 
@@ -85,7 +103,7 @@ fn plan(temp: std.mem.Allocator, selector_bits: u16, info: ir.SwitchInfo) Error!
         if (fallback.join != join) return null;
         entry.* = fallback.number;
     }
-    return .{ .join = join, .first = first, .entries = entries };
+    return .{ .join = join, .result = result, .first = first, .entries = entries };
 }
 
 fn createTable(func: *Function, result: *const ir.Type, entries: []const u64) Error!*ir.Global {
@@ -118,7 +136,7 @@ fn rewrite(func: *Function, block: *Block, terminator: *Value, table: Table) Err
     const selector = terminator.operands[0];
     const fallback = terminator.extra.switch_.default_edge;
     const loc = terminator.source_loc;
-    const result = table.join.params.items[0].ty;
+    const result = table.result;
     const global = try createTable(func, result, table.entries);
 
     const void_ty = ctx.typeVoid() catch return error.OutOfMemory;
@@ -152,9 +170,13 @@ fn rewrite(func: *Function, block: *Block, terminator: *Value, table: Table) Err
     const address = try builder.emit(.ptradd, ptr_ty, &.{ base, offset }, .none, loc);
     const loaded = try builder.emit(.load, result, &.{address}, .{ .memory = .{ .alignment = width } }, loc);
 
-    const args = try ctx.alloc.alloc(?*Value, 1);
-    args[0] = loaded;
-    _ = try builder.emit(.br, void_ty, &.{}, .{ .br = .{ .block = table.join, .args = args } }, loc);
+    if (table.join) |join| {
+        const args = try ctx.alloc.alloc(?*Value, 1);
+        args[0] = loaded;
+        _ = try builder.emit(.br, void_ty, &.{}, .{ .br = .{ .block = join, .args = args } }, loc);
+    } else {
+        _ = try builder.emit(.ret, void_ty, &.{loaded}, .none, loc);
+    }
 }
 
 pub fn buildSwitchTables(temp: std.mem.Allocator, func: *Function) Error!bool {
