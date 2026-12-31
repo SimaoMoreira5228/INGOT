@@ -278,6 +278,16 @@ pub const Inst = struct {
         };
     }
 
+    // NOTE: the pointer a load or store adds its offsets to, unless it addresses a slot or a symbol.
+    pub fn baseOperand(self: *const Inst) ?VReg {
+        if (self.addr_alloca != null or self.extra == .symbol) return null;
+        return self.operands[0];
+    }
+
+    pub fn storedValue(self: *const Inst) VReg {
+        return self.operands[self.operands.len - 1];
+    }
+
     pub fn isSafepoint(self: *const Inst) bool {
         return self.op.isCallLike() and !self.nogc;
     }

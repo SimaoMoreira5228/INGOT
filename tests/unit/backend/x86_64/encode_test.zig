@@ -205,3 +205,23 @@ test "x86 generated isel patterns and metadata" {
     try std.testing.expect(add_desc.flags.writes.len > 0);
     try std.testing.expectEqualStrings("alu", encode.instDesc(.ADD64rr).sched.unit);
 }
+
+test "x86 rip-relative operands keep the immediate after the displacement" {
+    var enc = encode.Encoder.init(std.testing.allocator);
+    defer enc.deinit();
+    const address = encode.AddrMode{ .base = .rbp, .rip = true, .disp = 4 };
+
+    try encode.encode_MOV64rm(&enc, .r10, address);
+    try expectCode(&enc, &.{ 0x4C, 0x8B, 0x15, 0x04, 0x00, 0x00, 0x00 });
+    try encode.encode_MOV8mi(&enc, address, -1);
+    try expectCode(&enc, &.{ 0xC6, 0x05, 0x04, 0x00, 0x00, 0x00, 0xFF });
+    try encode.encode_MOV16mi(&enc, address, 300);
+    try expectCode(&enc, &.{ 0x66, 0xC7, 0x05, 0x04, 0x00, 0x00, 0x00, 0x2C, 0x01 });
+    try encode.encode_TEST8mi(&enc, .{ .base = .rdi, .disp = 16 }, 4);
+    try expectCode(&enc, &.{ 0xF6, 0x47, 0x10, 0x04 });
+
+    try encode.encode_MOV32rm(&enc, .rax, address);
+    const decoded = encode.decode(enc.code.items) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(encode.InstId.MOV32rm, decoded.inst);
+    try std.testing.expect(decoded.operands[1].mem.rip);
+}

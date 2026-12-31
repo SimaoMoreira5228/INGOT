@@ -25,6 +25,7 @@ test {
     _ = @import("tests/unit/backend/x86_64/mir_alloc_test.zig");
     _ = @import("tests/unit/backend/x86_64/mir_codegen_opt_test.zig");
     _ = @import("tests/unit/backend/x86_64/mir_global_test.zig");
+    _ = @import("tests/unit/backend/x86_64/operand_fold_test.zig");
     _ = @import("tests/unit/backend/x86_64/mir_isel_test.zig");
     _ = @import("tests/unit/backend/x86_64/mir_opt_test.zig");
     _ = @import("tests/unit/backend/x86_64/mir_rotate_test.zig");

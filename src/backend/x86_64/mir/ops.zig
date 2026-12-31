@@ -170,7 +170,12 @@ pub fn emitInst(ctx: anytype, inst: mir.Inst) !void {
             }
             try emitConstInt(ctx, inst);
         },
-        .const_float => try emitConstFloat(ctx, inst),
+        .const_float => {
+            if (inst.dst) |dst| {
+                if (ctx.unread.isSet(dst)) return;
+            }
+            try emitConstFloat(ctx, inst);
+        },
         .rotl => try emitRotate(ctx, inst),
         .umulh => try emitHighProduct(ctx, inst),
         .popcount, .byteswap, .ctz, .clz => try mir_bit.emitInst(ctx, inst),
@@ -696,7 +701,8 @@ fn emitPtrAdd(ctx: anytype, inst: mir.Inst) !void {
     if (inst.imm_operand == .rhs) {
         const signed: i64 = @bitCast(inst.imm);
         const fits = signed >= std.math.minInt(i32) and signed <= std.math.maxInt(i32);
-        if (try ctx.gprLocation(dst)) |dreg| {
+        // NOTE: an offset too wide for the instruction passes through `rax`, which `dst` may be.
+        if (try ctx.gprLocation(dst)) |dreg| if (fits or dreg != .rax) {
             if (fits) {
                 if (try ctx.gprLocation(base)) |breg| {
                     try emitLea(ctx, 64, dreg, .{ .base = breg, .disp = @intCast(signed) });
@@ -712,7 +718,7 @@ fn emitPtrAdd(ctx: anytype, inst: mir.Inst) !void {
             _ = try mir_isel.requirePattern(.add, 64, null, &.{.ADD64rr});
             try encode.encode_ADD64rr(ctx.enc, dreg, .rax);
             return;
-        }
+        };
         if (fits) {
             try ctx.loadRaw(base, .rax);
             _ = try mir_isel.requirePattern(.add, 64, null, &.{.ADD64ri32});

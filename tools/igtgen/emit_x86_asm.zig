@@ -80,6 +80,7 @@ pub fn emit(out: *Out, program: *const analyze.Program) EmitError!void {
         \\
         \\fn appendMemory(out: *std.ArrayList(u8), alloc: std.mem.Allocator, desc: *const OperandDesc, m: AddrMode) std.mem.Allocator.Error!void {{
         \\    if (m.disp != 0) try out.print(alloc, "{{d}}", .{{m.disp}});
+        \\    if (m.rip) return out.appendSlice(alloc, "(%rip)");
         \\    try out.append(alloc, '(');
         \\    try out.append(alloc, '%');
         \\    try out.appendSlice(alloc, registerName(desc.class_id, @intFromEnum(m.base)));

@@ -702,6 +702,12 @@ target x86_64 {
     semantics: (xor.i64 src1 (sext.i32.i64 imm))
     asm: "xorq {imm}, {dst}"
   }
+  inst TEST8mi(m: base_index_scale_disp, imm: i8) {
+    encode: REX F6 /0(m) imm8(imm)
+    flags: writes [CF OF SF ZF PF AF]
+    sched: load, lat 5
+    asm: "testb {imm}, {m}"
+  }
   inst CMP8mi(m: base_index_scale_disp, imm: i8) {
     encode: REX 80 /7(m) imm8(imm)
     flags: writes [CF OF SF ZF PF AF]
@@ -989,6 +995,16 @@ target x86_64 {
     flags: writes [CF OF SF ZF PF AF]
     sched: mem, lat 6
     asm: "xorl {imm}, {m}"
+  }
+  inst MOV8mi(m: base_index_scale_disp, imm: i8) {
+    encode: REX C6 /0(m) imm8(imm)
+    sched: mem, lat 1
+    asm: "movb {imm}, {m}"
+  }
+  inst MOV16mi(m: base_index_scale_disp, imm: i16) {
+    encode: prefix 66 REX C7 /0(m) imm16(imm)
+    sched: mem, lat 1
+    asm: "movw {imm}, {m}"
   }
   inst MOV32mi(m: base_index_scale_disp, imm: i32) {
     encode: REX C7 /0(m) imm32(imm)

@@ -10,9 +10,11 @@ const mir_config = @import("config.zig");
 const mir_ops = @import("ops.zig");
 const compare_branch = @import("../../../mir/compare_branch.zig");
 const memory_operand = @import("memory_operand.zig");
+const immediates = @import("immediates.zig");
+const direct_globals = @import("direct_globals.zig");
+const result_placement = @import("result_placement.zig");
 const bit_test = @import("bit_test.zig");
 const mir_isel = @import("isel.zig");
-const mir_vector_op = @import("vector_op.zig");
 const vector_move = @import("vector_move.zig");
 const mir_lower = @import("../../../mir/lower/mod.zig");
 const mir_opt = @import("../../../mir/opt/mod.zig");
@@ -46,7 +48,6 @@ const Error = ct.Error;
 const FunctionInfo = ct.FunctionInfo;
 const no_disp = mir_frame.no_disp;
 const FrameInfo = mir_frame.FrameInfo;
-const int_arg_regs = [_]encode.Reg{ .rdi, .rsi, .rdx, .rcx, .r8, .r9 };
 
 fn hasAssignedCall(func: *const mir.Function) bool {
     for (func.blocks) |block| {
@@ -104,6 +105,7 @@ pub const Emitter = struct {
     folded: ?mir.Inst = null,
     // NOTE: the `and` whose flags the compare being emitted takes without keeping the result.
     tested: ?mir.Inst = null,
+    constants: []const ?u64 = &.{},
     unread: std.DynamicBitSetUnmanaged = .{},
     recorder: debug_info.Recorder,
     report: ?*codegen_report.Report = null,
@@ -537,100 +539,11 @@ pub const Emitter = struct {
         }
     }
 
-    fn callArgIntIndex(func: *const mir.Function, call: mir.Inst, vreg: mir.VReg) ?usize {
-        var int_index: usize = 0;
-        for (call.operands) |arg| {
-            if (arg >= func.vregs.len) return null;
-            const ty = func.vregs[arg].ty;
-            switch (ty.kind) {
-                .float, .vector, .x87 => {},
-                .int, .ptr, .ref => {
-                    if (arg == vreg) return int_index;
-                    int_index += 1;
-                },
-                else => return null,
-            }
-        }
-        return null;
-    }
-
-    fn fusableCallArgOp(op: mir.Op) bool {
-        return switch (op) {
-            .const_int,
-            .const_null,
-            .mov,
-            .freeze,
-            .add,
-            .sub,
-            .mul,
-            .and_,
-            .or_,
-            .xor,
-            .shl,
-            .lshr,
-            .ashr,
-            .rotl,
-            .sext,
-            .zext,
-            .trunc,
-            .bitcast,
-            .ptradd,
-            .load,
-            .global_addr,
-            => true,
-            else => false,
-        };
-    }
-
-    fn lives(self: *const Emitter, vreg: mir.VReg, reg: encode.Reg) Error!bool {
-        return switch (try self.locationOf(vreg)) {
-            .gpr => |id| id == @backingInt(reg),
-            else => false,
-        };
-    }
-
-    fn emitFusedCallArg(self: *Emitter, inst: mir.Inst, next: mir.Inst) Error!bool {
-        if (self.func.gc_strategy != null) return false;
-        if (next.op != .call) return false;
-        if (!fusableCallArgOp(inst.op)) return false;
-        const dst = inst.dst orelse return false;
-        if (dst >= self.use_counts.len or self.use_counts[dst] != 1) return false;
-        if (dst >= self.func.vregs.len) return false;
-        if (self.func.vregs[dst].ty.isFloat() or self.func.vregs[dst].ty.isWide()) return false;
-        if (next.arg_places.len != 0) return false;
-        const int_index = callArgIntIndex(self.func, next, dst) orelse return false;
-        if (int_index >= 2) return false;
-        const arg_reg = int_arg_regs[int_index];
-        // NOTE: writing the register early must not destroy a value the instruction or call reads.
-        for (inst.operands) |operand| {
-            if (try self.lives(operand, arg_reg)) return false;
-        }
-        if (inst.addr_index) |index| {
-            if (try self.lives(index, arg_reg)) return false;
-        }
-        for (next.operands) |operand| {
-            if (operand != dst and try self.lives(operand, arg_reg)) return false;
-        }
-        if (next.extra == .call and next.extra.call == .indirect) {
-            if (try self.lives(next.extra.call.indirect, arg_reg)) return false;
-        }
-
-        self.override_vreg = dst;
-        self.override_location = .{ .gpr = @backingInt(arg_reg) };
-        defer {
-            self.override_vreg = null;
-            self.override_location = .unused;
-        }
-        try mir_ops.emitInst(self, inst);
-        try self.recordLine(next.source_loc);
-        try mir_ops.emitInst(self, next);
-        return true;
-    }
-
     fn emitBlock(self: *Emitter, block_index: u32) Error!void {
         if (block_index >= self.func.blocks.len) return error.InvalidBlock;
         const block = &self.func.blocks[block_index];
         self.current_block = block_index;
+        self.override_vreg = null;
         try self.bindBlock(block_index);
         if (self.plan.prologue_block) |prologue_block| {
             if (prologue_block == block_index) {
@@ -674,13 +587,17 @@ pub const Emitter = struct {
                 },
                 .reads => |load| {
                     if (inst.op != .icmp) {
+                        try result_placement.place(self, block.insts, roles, index);
                         try memory_operand.emitOperation(self, inst, block.insts[load]);
                         index += 1;
                         continue;
                     }
                     self.folded = block.insts[load];
                 },
-                .tests => |mask| self.tested = block.insts[mask],
+                .tests => |read| {
+                    self.tested = block.insts[read.mask];
+                    if (read.load) |load| self.folded = block.insts[load];
+                },
             }
             self.current_op = inst.op;
             try report_emit.instruction(self, inst);
@@ -712,6 +629,7 @@ pub const Emitter = struct {
                                 for (block.insts[index + 1 .. position]) |constant| {
                                     try mir_ops.emitKeepingFlags(self, constant);
                                 }
+                                try result_placement.place(self, block.insts, roles, position);
                                 try mir_ops.emitSelect(self, select, cond);
                                 index = position + 1;
                                 continue;
@@ -730,18 +648,7 @@ pub const Emitter = struct {
                 self.stackmap.pending = site.roots;
                 self.stackmap.pending_derived = site.derived;
             }
-            const plain = self.func.gc_strategy == null and !self.conventions.needsFullFrame();
-            if (index + 1 < block.insts.len and plain and roles[index + 1] == .normal) {
-                const next = block.insts[index + 1];
-                if (try self.emitFusedCallArg(inst, next)) {
-                    if (next.tail) {
-                        terminated = true;
-                        break;
-                    }
-                    index += 2;
-                    continue;
-                }
-            }
+            try result_placement.place(self, block.insts, roles, index);
             try mir_ops.emitInst(self, inst);
             if (inst.tail) {
                 terminated = true;
@@ -763,7 +670,7 @@ pub const Emitter = struct {
         );
         self.jump_targets = threading.targets;
         self.switches = try jump_table.plan(self.arena, self.func, self.use_counts, self.plan.prologue_block);
-        self.unread = try mir_vector_op.unreadConstants(self, self.use_counts);
+        try immediates.plan(self);
 
         const order = threading.order;
         const loop_headers = try loop_align.smallLoopHeaders(self.arena, self.func, order, threading.targets);
@@ -834,6 +741,7 @@ pub fn compileFunction(
     if (opt_level >= 1) {
         try early_return.isolate(arena, mir_func);
         try compare_branch.sink(arena, mir_func);
+        if (mir_func.gc_strategy == null) try direct_globals.fold(arena, mir_func);
     }
     const stackmap_pre = try mir_stackmap.analyzeForAlloc(arena, mir_func);
     const want_canary = hardening.stack_protector and hardening_mod.mirNeedsCanary(mir_func);

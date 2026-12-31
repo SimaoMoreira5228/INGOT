@@ -5,6 +5,7 @@ const encode = @import("x86_64_gen");
 const mir_x87 = @import("x87.zig");
 const mir_config = @import("config.zig");
 const mir_isel = @import("isel.zig");
+const immediates = @import("immediates.zig");
 const frame_emit = @import("frame_emit.zig");
 const hardening = @import("../hardening.zig");
 
@@ -15,6 +16,9 @@ pub fn resolveAddress(ctx: anytype, inst: mir.Inst, base_vreg: ?mir.VReg) !AddrO
     var base: ?encode.Reg = null;
     var base_slot: ?mir.VReg = null;
     var disp: i32 = inst.addr_disp;
+
+    // NOTE: the offset goes into the relocation, which `relocateAddress` adds once the field exists.
+    if (inst.extra == .symbol) return .{ .base = .rbp, .rip = true };
 
     if (inst.addr_alloca) |alloca_vreg| {
         const alloca_disp = try ctx.allocaDisp(alloca_vreg);
@@ -62,6 +66,20 @@ pub fn resolveAddress(ctx: anytype, inst: mir.Inst, base_vreg: ?mir.VReg) !AddrO
     };
 }
 
+// NOTE: `trailing` is the size of the immediate that follows the displacement.
+pub fn relocateAddress(ctx: anytype, inst: mir.Inst, trailing: u8) !void {
+    const symbol = switch (inst.extra) {
+        .symbol => |s| s,
+        else => return,
+    };
+    try ctx.relocs.append(ctx.gpa, .{
+        .offset = std.math.cast(u32, ctx.enc.len() - 4 - trailing) orelse return error.OutputTooLarge,
+        .symbol = symbol,
+        .kind = .pc32,
+        .addend = @as(i64, inst.addr_disp) - 4 - trailing,
+    });
+}
+
 fn usesRax(addr: AddrOperand) bool {
     return addr.base == .rax or (addr.index != null and addr.index.? == .rax);
 }
@@ -82,10 +100,7 @@ fn emitLoadBits(ctx: anytype, dst: encode.Reg, addr: AddrOperand, ty: mir.MirTyp
     const bits: u16 = if (ty.isPointer()) 64 else ty.bits;
     if (addr.index) |idx| {
         switch (bits) {
-            1, 8 => {
-                try encode.encode_MOVZX32m8(ctx.enc, dst, .{ .base = addr.base, .index = idx, .scale = addr.scale, .disp = addr.disp });
-                if (bits == 1) try encode.encode_AND32ri8(ctx.enc, dst, 1);
-            },
+            1, 8 => try encode.encode_MOVZX32m8(ctx.enc, dst, .{ .base = addr.base, .index = idx, .scale = addr.scale, .disp = addr.disp }),
             16 => try encode.encode_MOVZX32m16(ctx.enc, dst, .{ .base = addr.base, .index = idx, .scale = addr.scale, .disp = addr.disp }),
             32 => try encode.encode_MOV32rm(ctx.enc, dst, .{ .base = addr.base, .index = idx, .scale = addr.scale, .disp = addr.disp }),
             64 => try encode.encode_MOV64rm(ctx.enc, dst, .{ .base = addr.base, .index = idx, .scale = addr.scale, .disp = addr.disp }),
@@ -94,13 +109,10 @@ fn emitLoadBits(ctx: anytype, dst: encode.Reg, addr: AddrOperand, ty: mir.MirTyp
         return;
     }
     switch (bits) {
-        1, 8 => {
-            try encode.encode_MOVZX32m8(ctx.enc, dst, .{ .base = addr.base, .disp = addr.disp });
-            if (bits == 1) try encode.encode_AND32ri8(ctx.enc, dst, 1);
-        },
-        16 => try encode.encode_MOVZX32m16(ctx.enc, dst, .{ .base = addr.base, .disp = addr.disp }),
-        32 => try encode.encode_MOV32rm(ctx.enc, dst, .{ .base = addr.base, .disp = addr.disp }),
-        64 => try encode.encode_MOV64rm(ctx.enc, dst, .{ .base = addr.base, .disp = addr.disp }),
+        1, 8 => try encode.encode_MOVZX32m8(ctx.enc, dst, addr),
+        16 => try encode.encode_MOVZX32m16(ctx.enc, dst, addr),
+        32 => try encode.encode_MOV32rm(ctx.enc, dst, addr),
+        64 => try encode.encode_MOV64rm(ctx.enc, dst, addr),
         else => return error.Unsupported,
     }
 }
@@ -118,10 +130,10 @@ fn emitStoreBits(ctx: anytype, addr: AddrOperand, src: encode.Reg, ty: mir.MirTy
         return;
     }
     switch (bits) {
-        1, 8 => try encode.encode_MOV8mr(ctx.enc, src, .{ .base = addr.base, .disp = addr.disp }),
-        16 => try encode.encode_MOV16mr(ctx.enc, src, .{ .base = addr.base, .disp = addr.disp }),
-        32 => try encode.encode_MOV32mr(ctx.enc, src, .{ .base = addr.base, .disp = addr.disp }),
-        64 => try encode.encode_MOV64mr(ctx.enc, src, .{ .base = addr.base, .disp = addr.disp }),
+        1, 8 => try encode.encode_MOV8mr(ctx.enc, src, addr),
+        16 => try encode.encode_MOV16mr(ctx.enc, src, addr),
+        32 => try encode.encode_MOV32mr(ctx.enc, src, addr),
+        64 => try encode.encode_MOV64mr(ctx.enc, src, addr),
         else => return error.Unsupported,
     }
 }
@@ -136,8 +148,8 @@ fn emitLoadFloat(ctx: anytype, xmm: u8, addr: AddrOperand, ty: mir.MirType) !voi
         return;
     }
     switch (ty.bits) {
-        32 => try encode.encode_MOVSSrm(ctx.enc, xmm, .{ .base = addr.base, .disp = addr.disp }),
-        64 => try encode.encode_MOVSDrm(ctx.enc, xmm, .{ .base = addr.base, .disp = addr.disp }),
+        32 => try encode.encode_MOVSSrm(ctx.enc, xmm, addr),
+        64 => try encode.encode_MOVSDrm(ctx.enc, xmm, addr),
         else => return error.Unsupported,
     }
 }
@@ -152,8 +164,8 @@ fn emitStoreFloat(ctx: anytype, addr: AddrOperand, xmm: u8, ty: mir.MirType) !vo
         return;
     }
     switch (ty.bits) {
-        32 => try encode.encode_MOVSSmr(ctx.enc, xmm, .{ .base = addr.base, .disp = addr.disp }),
-        64 => try encode.encode_MOVSDmr(ctx.enc, xmm, .{ .base = addr.base, .disp = addr.disp }),
+        32 => try encode.encode_MOVSSmr(ctx.enc, xmm, addr),
+        64 => try encode.encode_MOVSDmr(ctx.enc, xmm, addr),
         else => return error.Unsupported,
     }
 }
@@ -216,6 +228,9 @@ pub fn emitVaArea(ctx: anytype, inst: mir.Inst) !void {
 
 pub fn emitAlloca(ctx: anytype, inst: mir.Inst) !void {
     const dst = inst.dst orelse return error.MissingSlot;
+    // NOTE: loads and stores of the slot address it themselves and are not counted as uses.
+    if (ctx.use_counts[dst] == 0 and !ctx.hardening.init_locals_zero and ctx.func.gc_strategy == null) return;
+
     _ = try mir_isel.requirePattern(.ptradd, 64, null, &.{.LEA64rm});
     const disp = try ctx.allocaDisp(dst);
     const size = switch (inst.extra) {
@@ -260,11 +275,36 @@ fn emitVectorStoreMemory(ctx: anytype, addr: AddrOperand, src_xmm: u8, ty: mir.M
     }
 }
 
+fn emitLoadInteger(ctx: anytype, inst: mir.Inst, dst: encode.Reg, addr: AddrOperand, ty: mir.MirType) !void {
+    try emitLoadBits(ctx, dst, addr, ty);
+    try relocateAddress(ctx, inst, 0);
+    if (!ty.isPointer() and ty.bits == 1) try encode.encode_AND32ri8(ctx.enc, dst, 1);
+}
+
+// NOTE: returns the size of the immediate, which the relocation of a symbol has to step back over.
+fn emitStoreImmediate(ctx: anytype, addr: AddrOperand, value: u64, ty: mir.MirType) !u8 {
+    const bits: u16 = if (ty.isPointer()) 64 else ty.bits;
+    const imm: i32 = @bitCast(@as(u32, @truncate(value)));
+    switch (bits) {
+        1, 8 => {
+            try encode.encode_MOV8mi(ctx.enc, addr, @truncate(imm));
+            return 1;
+        },
+        16 => {
+            try encode.encode_MOV16mi(ctx.enc, addr, @truncate(imm));
+            return 2;
+        },
+        32 => try encode.encode_MOV32mi(ctx.enc, addr, imm),
+        64 => try encode.encode_MOV64mi(ctx.enc, addr, imm),
+        else => return error.Unsupported,
+    }
+    return 4;
+}
+
 pub fn emitLoad(ctx: anytype, inst: mir.Inst) !void {
     const dst = inst.dst orelse return error.MissingSlot;
     const ty = ctx.func.vregs[dst].ty;
-    const base_vreg: ?mir.VReg = if (inst.addr_alloca != null) null else inst.operands[0];
-    const addr = try resolveAddress(ctx, inst, base_vreg);
+    const addr = try resolveAddress(ctx, inst, inst.baseOperand());
 
     if (ty.isX87()) {
         try encode.encode_MOVDQUrm(ctx.enc, 0, addr);
@@ -275,9 +315,11 @@ pub fn emitLoad(ctx: anytype, inst: mir.Inst) !void {
     if (ty.isVector()) {
         if (try ctx.xmmLocation(dst)) |xdst| {
             try emitVectorLoadMemory(ctx, xdst, addr, ty);
+            try relocateAddress(ctx, inst, 0);
             return;
         }
         try emitVectorLoadMemory(ctx, 0, addr, ty);
+        try relocateAddress(ctx, inst, 0);
         try ctx.storeVector(dst, 0);
         return;
     }
@@ -288,26 +330,27 @@ pub fn emitLoad(ctx: anytype, inst: mir.Inst) !void {
     if (ty.isFloat()) {
         if (try ctx.xmmLocation(dst)) |xdst| {
             try emitLoadFloat(ctx, xdst, addr, ty);
+            try relocateAddress(ctx, inst, 0);
             return;
         }
         try emitLoadFloat(ctx, 0, addr, ty);
+        try relocateAddress(ctx, inst, 0);
         try ctx.storeXmm(dst, 0);
         return;
     }
 
     if (try ctx.gprLocation(dst)) |dreg| {
-        try emitLoadBits(ctx, dreg, addr, ty);
+        try emitLoadInteger(ctx, inst, dreg, addr, ty);
         return;
     }
-    try emitLoadBits(ctx, .rax, addr, ty);
+    try emitLoadInteger(ctx, inst, .rax, addr, ty);
     try ctx.storeRaw(dst, .rax);
 }
 
 pub fn emitStore(ctx: anytype, inst: mir.Inst) !void {
-    const value = if (inst.addr_alloca != null) inst.operands[0] else inst.operands[1];
+    const value = inst.storedValue();
     const ty = ctx.func.vregs[value].ty;
-    const base_vreg: ?mir.VReg = if (inst.addr_alloca != null) null else inst.operands[0];
-    const addr = try resolveAddress(ctx, inst, base_vreg);
+    const addr = try resolveAddress(ctx, inst, inst.baseOperand());
 
     if (ty.isX87()) return mir_x87.emitStore(ctx, value, addr);
 
@@ -315,11 +358,13 @@ pub fn emitStore(ctx: anytype, inst: mir.Inst) !void {
         switch (try ctx.locationOf(value)) {
             .fpr => |xmm| {
                 try emitVectorStoreMemory(ctx, addr, xmm, ty);
+                try relocateAddress(ctx, inst, 0);
                 return;
             },
             .slot => {
                 try ctx.loadVector(value, 0);
                 try emitVectorStoreMemory(ctx, addr, 0, ty);
+                try relocateAddress(ctx, inst, 0);
                 return;
             },
             .gpr => return error.Unsupported,
@@ -330,23 +375,32 @@ pub fn emitStore(ctx: anytype, inst: mir.Inst) !void {
     const bits: u16 = if (ty.isPointer()) 64 else ty.bits;
     try validateStore(ty, bits);
 
+    if (immediates.stored(ctx, inst)) |imm| {
+        const trailing = try emitStoreImmediate(ctx, addr, imm, ty);
+        try relocateAddress(ctx, inst, trailing);
+        return;
+    }
+
     const value_location = try ctx.locationOf(value);
     switch (value_location) {
         .gpr => |id| {
             if (ty.kind == .float) return error.Unsupported;
             const reg = try mir_config.regFromId(id);
             try emitStoreBits(ctx, addr, reg, ty);
+            try relocateAddress(ctx, inst, 0);
             return;
         },
         .fpr => |xmm| {
             if (ty.kind != .float) return error.Unsupported;
             try emitStoreFloat(ctx, addr, xmm, ty);
+            try relocateAddress(ctx, inst, 0);
             return;
         },
         .slot => {
             if (ty.kind == .float) {
                 try ctx.loadFloat(value, 0);
                 try emitStoreFloat(ctx, addr, 0, ty);
+                try relocateAddress(ctx, inst, 0);
                 return;
             }
         },
@@ -356,6 +410,7 @@ pub fn emitStore(ctx: anytype, inst: mir.Inst) !void {
     if (usesRax(addr)) return emitStoreBorrowing(ctx, addr, value, ty);
     try ctx.loadRaw(value, .rax);
     try emitStoreBits(ctx, addr, .rax, ty);
+    try relocateAddress(ctx, inst, 0);
 }
 
 // NOTE: initial-exec TLS; the linker may relax this exact sequence.

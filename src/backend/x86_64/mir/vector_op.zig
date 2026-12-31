@@ -262,27 +262,16 @@ fn countIsImmediate(op: ir.VectorOp, bits: u16) bool {
     return bits >= 32 and !(op == .ashr_all and bits == 64);
 }
 
-// NOTE: constants that only shifts with an immediate form read, which need no register.
-pub fn unreadConstants(ctx: anytype, use_counts: []const u32) !std.DynamicBitSetUnmanaged {
-    const vregs = ctx.func.vregs;
-    const taken = try ctx.arena.alloc(u32, vregs.len);
-    @memset(taken, 0);
-    var unread = try std.DynamicBitSetUnmanaged.initEmpty(ctx.arena, vregs.len);
-    for (ctx.func.blocks) |block| {
-        for (block.insts) |inst| {
-            if (inst.op != .vector_op) continue;
-            switch (inst.extra.vector.op) {
-                .shl_all, .lshr_all, .ashr_all => {},
-                else => continue,
-            }
-            if (!countIsImmediate(inst.extra.vector.op, vregs[inst.operands[0]].ty.bits)) continue;
-            const count = inst.operands[1];
-            if (vector.constantOf(ctx, count) == null) continue;
-            taken[count] += 1;
-            if (taken[count] == use_counts[count]) unread.set(count);
-        }
+// NOTE: the constant shift count that the instruction takes as an immediate.
+pub fn immediateCount(ctx: anytype, inst: mir.Inst) ?mir.VReg {
+    switch (inst.extra.vector.op) {
+        .shl_all, .lshr_all, .ashr_all => {},
+        else => return null,
     }
-    return unread;
+    if (!countIsImmediate(inst.extra.vector.op, ctx.func.vregs[inst.operands[0]].ty.bits)) return null;
+
+    const count = inst.operands[1];
+    return if (ctx.constants[count] != null) count else null;
 }
 
 pub fn emit(ctx: anytype, inst: mir.Inst) !void {

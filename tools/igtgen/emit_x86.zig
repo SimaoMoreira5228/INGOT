@@ -97,6 +97,8 @@ pub fn emitTypes(out: *Out, program: *const analyze.Program) EmitError!void {
             }
         }
     }
+    // NOTE: a `rip` operand takes `rbp` as its base, whose encoding it shares.
+    try out.print("    rip: bool = false,\n", .{});
     try out.print("}};\n\n", .{});
     try out.print(
         \\fn vexPrefix(enc: *Encoder, r: bool, x: bool, b: bool, map: u8, w: bool, vvvv: u32, l: u8, pp: u8) Error!void {{
@@ -217,7 +219,13 @@ fn emitModrmMem(out: *Out, addr: []const u8, reg_low_expr: []const u8) EmitError
     try out.print("const __mem_base: u32 = @intFromEnum({s}.base);\n", .{addr});
     try out.print("const __mem_mod: u8 = dispMode({s}.disp, __mem_base);\n", .{addr});
     try out.print("const __mem_reg: u8 = @as(u8, @intCast(({s}) & 7)) << 3;\n", .{reg_low_expr});
-    try out.print("if ({s}.index) |__mem_index| {{\n", .{addr});
+    try out.print(
+        \\if ({s}.rip) {{
+        \\    try enc.byte(__mem_reg | 5);
+        \\    try emitDisp(enc, 0x80, {s}.disp);
+        \\}} else if ({s}.index) |__mem_index| {{
+        \\
+    , .{ addr, addr, addr });
     try out.print("    const __mem_idx_value: u32 = @intFromEnum(__mem_index);\n", .{});
     try out.print(
         \\    const __mem_scale_bits: u8 = switch ({s}.scale) {{
@@ -232,13 +240,14 @@ fn emitModrmMem(out: *Out, addr: []const u8, reg_low_expr: []const u8) EmitError
     , .{addr});
     try out.print("    try enc.byte((__mem_scale_bits << 6) | (@as(u8, @intCast(__mem_idx_value & 7)) << 3) | @as(u8, @intCast(__mem_base & 7)));\n", .{});
     try out.print(
+        \\    try emitDisp(enc, __mem_mod, {s}.disp);
         \\}} else {{
         \\    try enc.byte(__mem_mod | __mem_reg | @as(u8, @intCast(__mem_base & 7)));
         \\    if ((__mem_base & 7) == 4) try enc.byte(0x24);
+        \\    try emitDisp(enc, __mem_mod, {s}.disp);
         \\}}
-        \\try emitDisp(enc, __mem_mod, {s}.disp);
         \\
-    , .{addr});
+    , .{ addr, addr });
 }
 
 const EncodeForm = enum { dispatch, vex128, vex256 };
@@ -502,42 +511,12 @@ fn rexModeValue(mode: analyze.X86RexMode) u8 {
     };
 }
 
-pub fn emitDecoder(out: *Out, program: *const analyze.Program) EmitError!void {
-    try out.print(
-        \\const X86DecRole = enum(u8) {{
-        \\    none,
-        \\    reg_modrm_reg,
-        \\    reg_modrm_rm,
-        \\    reg_opcode,
-        \\    cond_opcode,
-        \\    mem,
-        \\    imm_signed,
-        \\    imm_unsigned,
-        \\}};
-        \\
-        \\const X86DecOperand = struct {{
-        \\    kind: X86DecRole,
-        \\    width: u8 = 0,
-        \\}};
-        \\
-        \\const X86DecInsn = struct {{
-        \\    inst: InstId,
-        \\    prefixes: []const u8,
-        \\    rex_mode: u8,
-        \\    opcode_len: u8,
-        \\    opcode: [3]u8,
-        \\    opcode_mask: [3]u8,
-        \\    modrm_kind: u8,
-        \\    modrm_ext: i8,
-        \\    operands: []const X86DecOperand,
-        \\}};
-        \\
-        \\const x86_dec_insns = [_]X86DecInsn{{
-        \\
-    , .{});
+fn emitDecInsns(out: *Out, program: *const analyze.Program, rip: bool) EmitError!void {
     for (program.insts) |*info| {
         const inst_ast = info.ast_inst;
         const form = info.x86.?;
+        if ((form.modrm == .rip) != rip) continue;
+
         try out.print("    .{{ .inst = .{s}, .prefixes = ", .{inst_ast.name});
         if (form.prefixes.len == 0) {
             try out.print("&.{{}}", .{});
@@ -574,6 +553,44 @@ pub fn emitDecoder(out: *Out, program: *const analyze.Program) EmitError!void {
         }
         try out.print("    }} }},\n", .{});
     }
+}
+
+pub fn emitDecoder(out: *Out, program: *const analyze.Program) EmitError!void {
+    try out.print(
+        \\const X86DecRole = enum(u8) {{
+        \\    none,
+        \\    reg_modrm_reg,
+        \\    reg_modrm_rm,
+        \\    reg_opcode,
+        \\    cond_opcode,
+        \\    mem,
+        \\    imm_signed,
+        \\    imm_unsigned,
+        \\}};
+        \\
+        \\const X86DecOperand = struct {{
+        \\    kind: X86DecRole,
+        \\    width: u8 = 0,
+        \\}};
+        \\
+        \\const X86DecInsn = struct {{
+        \\    inst: InstId,
+        \\    prefixes: []const u8,
+        \\    rex_mode: u8,
+        \\    opcode_len: u8,
+        \\    opcode: [3]u8,
+        \\    opcode_mask: [3]u8,
+        \\    modrm_kind: u8,
+        \\    modrm_ext: i8,
+        \\    operands: []const X86DecOperand,
+        \\}};
+        \\
+        \\const x86_dec_insns = [_]X86DecInsn{{
+        \\
+    , .{});
+    // NOTE: the decoder takes the first match, and the fixed `rip` forms overlap the general memory ones.
+    try emitDecInsns(out, program, true);
+    try emitDecInsns(out, program, false);
     try out.print(
         \\}};
         \\
@@ -670,12 +687,21 @@ pub fn emitDecoder(out: *Out, program: *const analyze.Program) EmitError!void {
         \\            const rm_bits = modrm & 7;
         \\            switch (insn.modrm_kind) {{
         \\                1 => if (mod_bits != 3) return null,
-        \\                2 => if (mod_bits == 3 or (mod_bits == 0 and rm_bits == 5)) return null,
+        \\                2 => if (mod_bits == 3) return null,
         \\                3 => if (mod_bits != 0 or rm_bits != 5) return null,
         \\                else => {{}},
         \\            }}
         \\            if (insn.modrm_ext >= 0 and @as(i8, @intCast((modrm >> 3) & 7)) != insn.modrm_ext) return null;
-        \\            if (insn.modrm_kind == 2) {{
+        \\            if (insn.modrm_kind == 2 and mod_bits == 0 and rm_bits == 5) {{
+        \\                const disp_raw = readLE(bytes, cursor, 4) orelse return null;
+        \\                cursor += 4;
+        \\                mem_operand = .{{
+        \\                    .base = .rbp,
+        \\                    .rip = true,
+        \\                    .disp = @bitCast(@as(u32, @truncate(disp_raw))),
+        \\                }};
+        \\                has_mem = true;
+        \\            }} else if (insn.modrm_kind == 2) {{
         \\                var base_bits: u32 = modrm & 7;
         \\                var index_reg: ?u8 = null;
         \\                var scale: u8 = 1;

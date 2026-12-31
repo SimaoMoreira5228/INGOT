@@ -13,8 +13,13 @@ pub const Role = union(enum) {
     reads: u32,
     // NOTE: a store that applies an operation to memory in place.
     updates: Update,
-    // NOTE: a compare with zero of the `and` at this index of the block.
-    tests: u32,
+    tests: Test,
+};
+
+// NOTE: a compare with zero of the `and` at `mask`, which tests the byte `load` reads if there is one.
+pub const Test = struct {
+    mask: u32,
+    load: ?u32 = null,
 };
 
 pub const Update = struct {
@@ -45,10 +50,10 @@ fn accessBits(ty: mir.MirType) ?u16 {
 }
 
 // NOTE: null when the address needs a scratch register, which the user of the load may want too.
-fn addressOf(ctx: anytype, load: mir.Inst) !?Address {
+pub fn addressOf(ctx: anytype, load: mir.Inst) !?Address {
     var address: Address = .{};
-    if (load.addr_alloca == null) {
-        const location = try ctx.locationOf(load.operands[0]);
+    if (load.baseOperand()) |base| {
+        const location = try ctx.locationOf(base);
         if (location != .gpr) return null;
         address.base = location.gpr;
     }
@@ -120,7 +125,9 @@ fn canOperate(ctx: anytype, user: mir.Inst, loaded: mir.VReg, bits: u16, address
 fn sameAccess(load: mir.Inst, store: mir.Inst) bool {
     if (load.addr_alloca != store.addr_alloca or load.addr_index != store.addr_index) return false;
     if (load.addr_scale != store.addr_scale or load.addr_disp != store.addr_disp) return false;
-    return load.addr_alloca != null or load.operands[0] == store.operands[0];
+    if (load.baseOperand() != store.baseOperand()) return false;
+    if (load.extra != .symbol) return true;
+    return store.extra == .symbol and std.mem.eql(u8, load.extra.symbol, store.extra.symbol);
 }
 
 // NOTE: the store that writes the result of `operation` back where its operand was loaded from.
@@ -158,8 +165,7 @@ fn updatingStore(
             continue;
         }
         if (inst.op != .store or !sameAccess(load, inst)) return null;
-        const value = if (inst.addr_alloca != null) inst.operands[0] else inst.operands[1];
-        if (value != result) return null;
+        if (inst.storedValue() != result) return null;
         return .{ @intCast(position), source };
     }
     return null;
@@ -206,9 +212,8 @@ pub fn plan(ctx: anytype, insts: []const mir.Inst, limit: usize) ![]Role {
     return roles;
 }
 
-fn memoryOf(ctx: anytype, load: mir.Inst) !encode.AddrMode {
-    const base: ?mir.VReg = if (load.addr_alloca != null) null else load.operands[0];
-    return mir_memory.resolveAddress(ctx, load, base);
+pub fn memoryOf(ctx: anytype, load: mir.Inst) !encode.AddrMode {
+    return mir_memory.resolveAddress(ctx, load, load.baseOperand());
 }
 
 fn conditionOf(predicate: mir.CmpPred) !encode.Condition {
@@ -261,6 +266,8 @@ pub fn emitCompare(ctx: anytype, compare: mir.Inst, load: mir.Inst) !encode.Cond
                 try encode.encode_CMP64mi(ctx.enc, memory, imm),
             else => return error.Unsupported,
         }
+        const trailing: u8 = if (bits == 8 or short) 1 else 4;
+        try mir_memory.relocateAddress(ctx, load, trailing);
         return condition;
     }
 
@@ -273,6 +280,7 @@ pub fn emitCompare(ctx: anytype, compare: mir.Inst, load: mir.Inst) !encode.Cond
     } else {
         try encode.encode_CMP64rm(ctx.enc, reg, memory);
     }
+    try mir_memory.relocateAddress(ctx, load, 0);
     return if (loaded_first) mirrored(condition) else condition;
 }
 
@@ -294,6 +302,7 @@ pub fn emitOperation(ctx: anytype, user: mir.Inst, load: mir.Inst) !void {
         .mul => if (wide) try encode.encode_IMUL64rm(ctx.enc, out, memory) else try encode.encode_IMUL32rm(ctx.enc, out, memory),
         else => return error.Unsupported,
     }
+    try mir_memory.relocateAddress(ctx, load, 0);
     if (held == null) try ctx.storeRaw(dst, .rax);
 }
 
@@ -314,14 +323,21 @@ pub fn emitUpdate(ctx: anytype, store: mir.Inst, operation: mir.Inst, source_vre
                     else => "XOR",
                 };
                 if (wide) {
-                    if (short) return @field(encode, "encode_" ++ name ++ "64mi8")(ctx.enc, memory, imm);
-                    return @field(encode, "encode_" ++ name ++ "64mi")(ctx.enc, memory, imm);
+                    if (short) {
+                        try @field(encode, "encode_" ++ name ++ "64mi8")(ctx.enc, memory, imm);
+                    } else {
+                        try @field(encode, "encode_" ++ name ++ "64mi")(ctx.enc, memory, imm);
+                    }
+                } else if (short) {
+                    try @field(encode, "encode_" ++ name ++ "32mi8")(ctx.enc, memory, imm);
+                } else {
+                    try @field(encode, "encode_" ++ name ++ "32mi")(ctx.enc, memory, imm);
                 }
-                if (short) return @field(encode, "encode_" ++ name ++ "32mi8")(ctx.enc, memory, imm);
-                return @field(encode, "encode_" ++ name ++ "32mi")(ctx.enc, memory, imm);
             },
             else => return error.Unsupported,
         }
+        const trailing: u8 = if (short) 1 else 4;
+        return mir_memory.relocateAddress(ctx, store, trailing);
     }
 
     const source = (try ctx.gprLocation(source_vreg.?)) orelse return error.MissingSlot;
@@ -333,4 +349,5 @@ pub fn emitUpdate(ctx: anytype, store: mir.Inst, operation: mir.Inst, source_vre
         .xor => if (wide) try encode.encode_XOR64mr(ctx.enc, source, memory) else try encode.encode_XOR32mr(ctx.enc, source, memory),
         else => return error.Unsupported,
     }
+    try mir_memory.relocateAddress(ctx, store, 0);
 }

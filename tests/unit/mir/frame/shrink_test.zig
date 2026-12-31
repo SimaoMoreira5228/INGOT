@@ -217,6 +217,7 @@ fn decodeRaw(arch: object_types.Arch, bytes: []const u8) !RawInsn {
 fn paddingLength(bytes: []const u8) usize {
     var prefix: usize = 0;
     while (prefix < bytes.len and bytes[prefix] == 0x66) : (prefix += 1) {}
+    if (prefix > 0 and prefix < bytes.len and bytes[prefix] == 0x90) return prefix + 1;
     if (bytes.len < prefix + 3 or bytes[prefix] != 0x0f or bytes[prefix + 1] != 0x1f) return 0;
 
     const modrm = bytes[prefix + 2];
