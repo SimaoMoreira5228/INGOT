@@ -47,20 +47,22 @@ The fair way to ask is to compile real C with it (that's what [Crucible](https:/
 
 | Program | Run speed | Code size | Compile time |
 |---|---:|---:|---:|
-| BLAKE3, SIMD | 1.05 | 2.07x | 0.30x |
-| xxHash | 0.92 to 1.05 | 1.65x | 0.25x |
-| miniz | 0.88 | 1.75x | 0.24x |
-| cJSON | 0.87 | 1.44x | 0.18x |
-| BLAKE3, portable | 0.85 | 1.95x | 0.32x |
-| zlib | 0.71 to 0.83 | 1.63x | 0.25x |
-| yyjson | 0.72 | 1.67x | 0.43x |
-| Lua | 0.68 | 1.48x | 0.21x |
-| zstd | 0.64 to 0.71 | 1.26x | 0.20x |
-| lz4 | 0.63 to 0.80 | 1.38x | 0.20x |
-| SQLite | 0.64 | 1.30x | 0.18x |
-| CoreMark | 0.55 | 1.35x | 0.26x |
+| BLAKE3, SIMD | 1.06 | 2.02x | 0.28x |
+| xxHash | 0.92 to 1.05 | 1.55x | 0.26x |
+| CoreMark | 0.92 | 1.17x | 0.26x |
+| miniz | 0.90 | 1.52x | 0.25x |
+| zlib | 0.88 to 0.94 | 1.45x | 0.26x |
+| cJSON | 0.88 | 1.30x | 0.18x |
+| BLAKE3, portable | 0.86 | 1.69x | 0.32x |
+| lz4 | 0.77 to 0.92 | 1.21x | 0.21x |
+| yyjson | 0.74 | 1.48x | 0.44x |
+| zstd | 0.70 to 0.78 | 1.12x | 0.20x |
+| SQLite | 0.71 | 1.15x | 0.19x |
+| Lua | 0.69 | 1.33x | 0.21x |
 
-So compiling is usually three to five times quicker. The code it makes is slower and bigger, sometimes a little, sometimes a lot. CoreMark hurts the most. Register allocation is a big part of that, and it's being worked on.
+So compiling is usually three to five times quicker. The code it makes is mostly slower and always bigger, sometimes a little, sometimes a lot. Lua, SQLite and zstd hurt the most. Register allocation is a big part of that, and it's being worked on.
+
+CoreMark's number flatters us a bit: INGOT recognizes its CRC loop and swaps in a table lookup, as gcc does. Without that it's about 0.71.
 
 These are from one old Haswell Xeon. Yours will differ.
 
