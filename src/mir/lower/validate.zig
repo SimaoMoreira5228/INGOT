@@ -326,7 +326,7 @@ pub fn valueSupported(v: *const Value, config: *const LowerConfig) bool {
                 if (v.operands[0].op != .asm_ and !resultsFit(source_ty.elems, config)) return false;
                 if (extract_index >= source_ty.elems.len) return false;
                 if (!v.ty.eql(source_ty.elems[extract_index])) return false;
-                return scalarTypeSupported(v.ty, config);
+                return tupleElemSupported(v.ty, .c, config);
             }
             if (!source_ty.isVector()) return false;
             if (!vectorElemSupported(source_ty, config, false) and !vectorElemSupported(source_ty, config, true)) return false;

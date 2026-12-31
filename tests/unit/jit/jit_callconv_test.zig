@@ -634,3 +634,33 @@ test "jit returns integers and floats together in their own registers" {
     try std.testing.expectEqual(@as(f64, 2.5), pair.a);
     try std.testing.expectEqual(@as(i64, 41), pair.b);
 }
+
+test "jit returns two float pairs in the two vector registers" {
+    if (builtin.cpu.arch != .x86_64) return error.SkipZigTest;
+
+    const source =
+        \\func @make(%a: v2xf32, %b: v2xf32) -> (v2xf32, v2xf32) {
+        \\entry:
+        \\  ret %a, %b
+        \\}
+        \\func @swap(%a: v2xf32, %b: v2xf32) -> (v2xf32, v2xf32) {
+        \\entry:
+        \\  %x, %y = call.(v2xf32, v2xf32) @make(%a, %b)
+        \\  ret %y, %x
+        \\}
+    ;
+    const Pair = extern struct { a: f64, b: f64 };
+    for ([_]u8{ 0, 2 }) |level| {
+        var ctx = try ir.Context.init(std.testing.allocator);
+        defer ctx.deinit();
+        const module = try text.parseModule(std.testing.allocator, &ctx, source);
+        var jit = Jit.init(std.testing.allocator);
+        defer jit.deinit();
+        try jit.addModule(module, .{ .opt_level = level });
+
+        const entry: *const fn (f64, f64) callconv(.c) Pair = @ptrCast(@alignCast(jit.lookup("swap").?));
+        const pair = entry(2.5, -41);
+        try std.testing.expectEqual(@as(f64, -41), pair.a);
+        try std.testing.expectEqual(@as(f64, 2.5), pair.b);
+    }
+}
