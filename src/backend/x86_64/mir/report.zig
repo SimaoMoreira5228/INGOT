@@ -45,10 +45,12 @@ pub fn edge(ctx: anytype, taken: mir.Edge) !void {
         if (from != .slot and std.meta.eql(from, to)) continue;
         if (from == .slot and to == .slot and ctx.frame.value_disp[arg] == ctx.frame.value_disp[param]) continue;
 
-        if (from == .slot) {
-            try note(ctx, .edge_copy, causeOf(ctx, arg), 1);
+        if (from == .slot and to == .slot) {
+            try note(ctx, .edge_slot_move, causeOf(ctx, arg), 1);
+        } else if (from == .slot) {
+            try note(ctx, .edge_reload, causeOf(ctx, arg), 1);
         } else if (to == .slot) {
-            try note(ctx, .edge_copy, causeOf(ctx, param), 1);
+            try note(ctx, .edge_store, causeOf(ctx, param), 1);
         } else {
             try note(ctx, .register_copy, "edge", 1);
         }
