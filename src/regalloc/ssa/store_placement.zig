@@ -31,8 +31,19 @@ const Reads = struct {
     }
 };
 
+pub const Spills = struct {
+    // NOTE: the analysed block each block stands for.
+    origins: []const u32,
+    // NOTE: the stack copy of each value that has one.
+    home: []const mir.VReg,
+    // NOTE: the values each block is entered with in the registers that defined them.
+    unrenamed: []const []const mir.VReg,
+    vreg_count: usize,
+};
+
 // NOTE: a value is stored where its stack copy is first needed rather than where it is defined, so that
-// paths which never read the copy do not pay for it. The register is kept live down to the store.
+// paths which never read the copy do not pay for it, but no further than it stays in its register:
+// keeping it there only to store it would take that register from the blocks between.
 pub const Placement = struct {
     // NOTE: the values whose store was moved to the start of each block.
     moved_to: []std.ArrayList(mir.VReg),
@@ -42,10 +53,10 @@ pub const Placement = struct {
         arena: std.mem.Allocator,
         func: *const mir.Function,
         analysis: *const ssa_flow.Analysis,
-        origins: []const u32,
-        home: []const mir.VReg,
-        vreg_count: usize,
+        spills: Spills,
     ) !Placement {
+        const home = spills.home;
+        const vreg_count = spills.vreg_count;
         const placement = Placement{
             .moved_to = try arena.alloc(std.ArrayList(mir.VReg), func.blocks.len),
             .moved = try arena.alloc(bool, home.len),
@@ -63,7 +74,7 @@ pub const Placement = struct {
         var reads = Reads{ .analysis = analysis, .owner = owner, .common = try arena.alloc(u32, home.len) };
         @memset(reads.common, no_block);
         for (func.blocks, 0..) |block, block_index| {
-            reads.block = origins[block_index];
+            reads.block = spills.origins[block_index];
             for (block.insts) |inst| try mir_flow.visitUses(inst, .{}, &reads);
         }
 
@@ -88,7 +99,10 @@ pub const Placement = struct {
             if (copy == none or origin == no_block or target_block == no_block) continue;
             if (!analysis.dominates(origin, target_block)) continue;
             // NOTE: never into a loop that the definition is outside of.
-            while (target_block != origin and analysis.block_depth[target_block] > analysis.block_depth[origin]) {
+            while (target_block != origin) {
+                const inside_loop = analysis.block_depth[target_block] > analysis.block_depth[origin];
+                const held = std.mem.indexOfScalar(mir.VReg, spills.unrenamed[target_block], @intCast(value)) != null;
+                if (!inside_loop and held) break;
                 target_block = analysis.dominators.idom[target_block];
             }
             if (target_block == origin) continue;
