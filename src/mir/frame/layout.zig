@@ -22,6 +22,29 @@ fn alignUp(value: u64, alignment: u64) u64 {
     return (value + alignment - 1) & ~(alignment - 1);
 }
 
+fn isWideRegister(func: *const mir.Function, vreg: mir.VReg) bool {
+    return vreg < func.vregs.len and func.vregs[vreg].ty.isWide();
+}
+
+// NOTE: loads and stores move a vector in one instruction; anything else may build it in the scratch area.
+fn needsScratch(func: *const mir.Function) bool {
+    for (func.vregs) |info| {
+        if (info.ty.kind == .x87) return true;
+    }
+    for (func.blocks) |block| {
+        for (block.insts) |inst| {
+            if (inst.op == .load or inst.op == .store) continue;
+            if (inst.dst) |dst| {
+                if (isWideRegister(func, dst)) return true;
+            }
+            for (inst.operands) |operand| {
+                if (isWideRegister(func, operand)) return true;
+            }
+        }
+    }
+    return false;
+}
+
 pub fn layoutFrame(
     arena: std.mem.Allocator,
     func: *const mir.Function,
@@ -55,6 +78,7 @@ pub fn layoutFrameWithCanary(
     const has_wide = wide_bytes != 0;
 
     var cursor: u64 = arg_places.outgoingBytes(func, config);
+    var wide_on_stack = false;
     for (func.vregs, 0..) |info, vreg| {
         if (info.ty.kind == .void) continue;
         switch (alloc.locations[vreg]) {
@@ -67,6 +91,7 @@ pub fn layoutFrameWithCanary(
         const slot_size: u64 = if (wide_slot) info.ty.slotBytes() else config.word_size;
         cursor = alignUp(cursor, slot_alignment);
         value_disp[vreg] = @intCast(cursor);
+        wide_on_stack = wide_on_stack or wide_slot;
         cursor += slot_size;
         if (cursor > target.max_frame_size) return error.OutputTooLarge;
     }
@@ -92,7 +117,8 @@ pub fn layoutFrameWithCanary(
     }
 
     var scratch_disp: i32 = no_disp;
-    if (has_wide) {
+    if (has_wide and needsScratch(func)) {
+        wide_on_stack = true;
         cursor = alignUp(cursor, 16);
         const scratch_bytes = 3 * @as(u64, wide_bytes);
         if (cursor + scratch_bytes > target.max_frame_size) return error.OutputTooLarge;
@@ -101,7 +127,8 @@ pub fn layoutFrameWithCanary(
     }
 
     var has_call = false;
-    var max_align: u64 = if (has_wide) 16 else config.word_size;
+    if (needs_temp and has_wide) wide_on_stack = true;
+    var max_align: u64 = if (wide_on_stack) 16 else config.word_size;
     for (func.blocks) |block| {
         for (block.insts) |inst| {
             if (inst.op.isCallLike() or inst.op.movesStack()) has_call = true;
