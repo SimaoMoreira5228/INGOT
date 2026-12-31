@@ -1,4 +1,5 @@
 const std = @import("std");
+const builtin = @import("builtin");
 const mir = @import("../mir/mod.zig");
 const mir_flow = @import("../mir/flow.zig");
 const mir_analysis = @import("../mir/analysis.zig");
@@ -435,12 +436,16 @@ pub fn allocateWithOptions(
     options: Options,
 ) !Alloc {
     const forced = try forceX87Slots(arena, func, options.force_slots);
-    if (options.opt_level >= 1) {
-        if (try ssa_alloc.tryAllocate(arena, func, config, options.opt_level, forced, options.explain)) |alloc| {
-            return alloc;
+    const alloc = chosen: {
+        if (options.opt_level >= 1) {
+            if (try ssa_alloc.tryAllocate(arena, func, config, options.opt_level, forced, options.explain)) |alloc| {
+                break :chosen alloc;
+            }
         }
-    }
-    return allocateLinear(arena, func, config, forced);
+        break :chosen try allocateLinear(arena, func, config, forced);
+    };
+    if (builtin.mode == .debug) try ssa.check.run(arena, func, config, &alloc);
+    return alloc;
 }
 
 // NOTE: no register holds an `x87` value between instructions, so each needs a stack slot.
