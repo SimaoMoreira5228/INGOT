@@ -8,7 +8,6 @@ const pattern = @import("pattern.zig");
 const Value = ir.Value;
 const Block = ir.Block;
 const Edge = ir.Edge;
-const Function = ir.Function;
 const Loop = loops_mod.Loop;
 const Word = gf2.Word;
 const Bit = gf2.Bit;
@@ -26,7 +25,6 @@ pub const Input = struct {
 // NOTE: runs a loop with a constant trip count on symbolic inputs.
 pub const Evaluator = struct {
     temp: std.mem.Allocator,
-    func: *Function,
     loop: *const Loop,
     words: std.AutoHashMapUnmanaged(*Value, Word) = .empty,
     inputs: std.ArrayList(Input) = .empty,

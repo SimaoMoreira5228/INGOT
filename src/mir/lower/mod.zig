@@ -1,6 +1,7 @@
 const std = @import("std");
 const mir_analysis = @import("../analysis.zig");
 const ir = @import("../../ir/mod.zig");
+const known_bits = @import("../../analysis/known_bits.zig");
 const mir = @import("../mod.zig");
 
 const Type = ir.Type;
@@ -365,6 +366,13 @@ fn lowerEdge(arena: std.mem.Allocator, edge: ir.Edge, map: []const u32, block_ma
     return .{ .target = target, .args = args };
 }
 
+fn dropsClearBits(v: *const Value) bool {
+    const source = v.operands[0];
+    if (!v.ty.isInt() or !source.ty.isInt() or source.ty.bits > 64) return false;
+    const dropped = known_bits.widthMask(source.ty.bits) & ~known_bits.widthMask(v.ty.bits);
+    return dropped & ~known_bits.knownZerosWithinBlocks(source) == 0;
+}
+
 fn lowerInst(
     arena: std.mem.Allocator,
     v: *const Value,
@@ -418,6 +426,7 @@ fn lowerInst(
             .ty = ty,
             .operands = operands,
             .extra = extra,
+            .drops_zeros = v.op == .trunc and dropsClearBits(v),
             .source_loc = v.source_loc,
         };
     }

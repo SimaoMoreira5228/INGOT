@@ -275,6 +275,8 @@ pub const Inst = struct {
     trap_code: u16 = 0,
     tail: bool = false,
     nogc: bool = false,
+    // NOTE: a truncation that drops only bits known to be zero.
+    drops_zeros: bool = false,
     // NOTE: a call marked as variadic, or to a function declared so.
     variadic_call: bool = false,
     call_cc: ir.CallingConvention = .c,

@@ -396,7 +396,9 @@ fn emitIntCast(ctx: anytype, inst: mir.Inst) !void {
             try ctx.canonicalizeReg(out_reg, inst.ty.bits);
         },
         .zext => {},
-        .trunc => try ctx.canonicalizeReg(out_reg, inst.ty.bits),
+        .trunc => if (!inst.drops_zeros) {
+            try ctx.canonicalizeReg(out_reg, inst.ty.bits);
+        },
         else => return error.Unsupported,
     }
     if (try ctx.gprLocation(dst) == null) {

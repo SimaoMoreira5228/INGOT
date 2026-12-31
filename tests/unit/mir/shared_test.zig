@@ -147,3 +147,36 @@ test "shared edge planner resolves parallel copy cycles with temporary slots" {
     try std.testing.expectEqual(@as(i32, 64), moves[2].src.disp);
     try std.testing.expectEqual(@as(u8, 31), moves[2].dst.gpr);
 }
+
+test "lowering marks a truncation that drops only zero bits" {
+    var ctx = try ir.Context.init(std.testing.allocator);
+    defer ctx.deinit();
+    const mod = try ctx.createModule("truncations_mod");
+    const i8_ty = try ctx.typeInt(8);
+    const i32_ty = try ctx.typeInt(32);
+    const params = [_]*const Type{ i8_ty, i32_ty };
+    const func = try mod.createFunction("truncations", .c, &params, i8_ty);
+    {
+        var fb = try FunctionBuilder.init(func);
+        const byte = try fb.use(try fb.paramVar(0, "byte"));
+        const word = try fb.use(try fb.paramVar(1, "word"));
+        const widened = try fb.convert(.zext, byte, i32_ty);
+        const narrow = try fb.convert(.trunc, widened, i8_ty);
+        const cut = try fb.convert(.trunc, word, i8_ty);
+        _ = try fb.ret(try fb.binary(.add, narrow, cut, .{}));
+    }
+
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const mir_func = try lower.lower(arena_state.allocator(), func, &.{});
+
+    var marks: [2]bool = undefined;
+    var count: usize = 0;
+    for (mir_func.blocks[mir_func.entry].insts) |inst| {
+        if (inst.op != .trunc) continue;
+        marks[count] = inst.drops_zeros;
+        count += 1;
+    }
+    try std.testing.expectEqual(2, count);
+    try std.testing.expectEqualSlices(bool, &.{ true, false }, &marks);
+}

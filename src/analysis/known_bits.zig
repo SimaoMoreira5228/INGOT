@@ -33,7 +33,7 @@ fn leadingZeros(zeros: u64, bits: u16) u16 {
 }
 
 const Query = struct {
-    func: *Function,
+    func: ?*Function,
     visits: u32 = 0,
 
     // NOTE: predecessor lists must be current.
@@ -101,13 +101,14 @@ const Query = struct {
     }
 
     fn incoming(self: *Query, value: *const Value, depth: u32) u64 {
+        const func = self.func orelse return 0;
         const block = value.block orelse return 0;
-        if (block == self.func.entry or block.preds.items.len == 0) return 0;
+        if (block == func.entry or block.preds.items.len == 0) return 0;
 
         var known = widthMask(value.ty.bits);
         for (block.preds.items) |pred| {
             const terminator = pred.block.last orelse return 0;
-            const edge = self.func.edgePtr(terminator, pred.edge) orelse return 0;
+            const edge = func.edgePtr(terminator, pred.edge) orelse return 0;
             if (value.param_index >= edge.args.len) return 0;
             const argument = edge.args[value.param_index] orelse return 0;
             if (argument == value) continue;
@@ -120,5 +121,11 @@ const Query = struct {
 
 pub fn knownZeros(func: *Function, value: *const Value) u64 {
     var query = Query{ .func = func };
+    return query.zeros(value, 0);
+}
+
+// NOTE: assumes nothing of block parameters, so predecessor lists may be stale.
+pub fn knownZerosWithinBlocks(value: *const Value) u64 {
+    var query = Query{ .func = null };
     return query.zeros(value, 0);
 }

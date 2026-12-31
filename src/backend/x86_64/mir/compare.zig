@@ -151,7 +151,11 @@ pub fn emitIntCast(ctx: anytype, inst: mir.Inst) !void {
     switch (inst.op) {
         .sext => try ctx.loadSigned(src, out, src_bits),
         .zext => try ctx.loadRaw(src, out),
-        .trunc => try ctx.loadCanonical(src, out, dst_bits),
+        .trunc => if (inst.drops_zeros) {
+            try ctx.loadRaw(src, out);
+        } else {
+            try ctx.loadCanonical(src, out, dst_bits);
+        },
         else => return error.Unsupported,
     }
     // NOTE: the sign bits above a narrow result are cleared again.

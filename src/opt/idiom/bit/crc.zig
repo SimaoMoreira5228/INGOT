@@ -148,7 +148,7 @@ fn rewriteLoop(
     if (header == func.entry) return false;
     const preheader = preheaderEdge(func, loop, header) orelse return false;
 
-    var evaluator = Evaluator{ .temp = temp, .func = func, .loop = loop };
+    var evaluator = Evaluator{ .temp = temp, .loop = loop };
     const relevant = collectInputs(&evaluator, preheader, blocks_by_id) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         error.Unsupported => return false,
