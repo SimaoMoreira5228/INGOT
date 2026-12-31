@@ -224,14 +224,18 @@ fn linearValue(value: *Value, iv: *Value, loop: *const loops_mod.Loop, depth: us
 fn extensionDistributes(extension: ir.Op, value: *const Value, iv: *const Value) bool {
     if (value == iv) return true;
     if (value.op != .add and value.op != .sub) return false;
-    if (value.operands.len != 2 or value.operands[1].op != .const_int) return false;
+    if (value.operands.len != 2) return false;
+    const constant_first = value.op == .add and value.operands[0].op == .const_int;
+    const constant = value.operands[if (constant_first) 0 else 1];
+    const variable = value.operands[if (constant_first) 1 else 0];
+    if (constant.op != .const_int) return false;
     const cannot_wrap = switch (extension) {
         .sext => value.flags.nsw,
         // NOTE: the constant is read as signed, which a negative one added without wrapping is not.
-        .zext => value.flags.nuw and (constIntValue(value.operands[1]) orelse -1) >= 0,
+        .zext => value.flags.nuw and (constIntValue(constant) orelse -1) >= 0,
         else => false,
     };
-    return cannot_wrap and extensionDistributes(extension, value.operands[0], iv);
+    return cannot_wrap and extensionDistributes(extension, variable, iv);
 }
 
 fn combine(
