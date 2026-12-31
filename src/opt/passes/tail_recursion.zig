@@ -1,6 +1,7 @@
 const std = @import("std");
 const ir = @import("../../ir/mod.zig");
 const edit = @import("../../ir/edit.zig");
+const tail_position = @import("tail_position.zig");
 
 const Value = ir.Value;
 const Block = ir.Block;
@@ -53,36 +54,17 @@ fn isCandidate(func: *Function) bool {
     return true;
 }
 
-// NOTE: both arms of `?:` jump to one block that returns, which hides that a self call is in tail position.
 fn returnFromCallers(func: *Function) !bool {
     var changed = false;
     for (func.blocks.items) |block| {
         const jump = block.last orelse continue;
-        if (jump.op != .br) continue;
-
-        const edge = jump.extra.br;
-        const ret = edge.block.first orelse continue;
-        if (ret.op != .ret or ret != edge.block.last.?) continue;
-        if (!endsInSelfCall(func, jump)) continue;
-
-        const operands = try func.module.ctx.alloc.alloc(*Value, ret.operands.len);
-        for (ret.operands, operands) |returned, *operand| {
-            const index = std.mem.indexOfScalar(*Value, edge.block.params.items, returned);
-            operand.* = if (index) |i| edge.args[i].? else returned;
-        }
-        jump.op = .ret;
-        jump.operands = operands;
-        jump.extra = .none;
-        changed = true;
+        const call = lastPinned(jump) orelse continue;
+        if (!isSelfCall(func, call)) continue;
+        if (try tail_position.returnFromJump(func, jump)) changed = true;
     }
 
     if (changed) try edit.rebuildPreds(func);
     return changed;
-}
-
-fn endsInSelfCall(func: *Function, terminator: *Value) bool {
-    const call = lastPinned(terminator) orelse return false;
-    return isSelfCall(func, call);
 }
 
 fn matchSite(func: *Function, block: *Block) ?Site {

@@ -1,4 +1,5 @@
 const std = @import("std");
+const tail_position = @import("../../opt/passes/tail_position.zig");
 pub const inline_asm = @import("mir/inline_asm.zig");
 const constant_time = @import("../../analysis/constant_time.zig");
 const abi_args = @import("../../opt/legalize/abi_args.zig");
@@ -120,6 +121,7 @@ pub fn compileModuleWithFunctionOptions(
         .arch = .x86_64,
         .homogeneous_float_results = mir_config.lower_config.max_float_results,
     });
+    if (options.opt_level >= 2 and !windows and !options.hardening.keep_frame_pointer) try tail_position.markSiblingCalls(module);
     try verifier.verifyModule(gpa, module);
 
     var arena_state = std.heap.ArenaAllocator.init(gpa);

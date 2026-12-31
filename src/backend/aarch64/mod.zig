@@ -1,4 +1,5 @@
 const std = @import("std");
+const tail_position = @import("../../opt/passes/tail_position.zig");
 const constant_time = @import("../../analysis/constant_time.zig");
 const abi_args = @import("../../opt/legalize/abi_args.zig");
 const branch_split = @import("../../opt/passes/branch_split.zig");
@@ -67,6 +68,7 @@ pub fn compileModule(gpa: std.mem.Allocator, module: *ir.Module, options: Compil
         .arch = .aarch64,
         .homogeneous_float_results = mir_config.lower_config.max_float_results,
     });
+    if (options.opt_level >= 2 and options.hardening.runtime != .windows and !options.hardening.keep_frame_pointer) try tail_position.markSiblingCalls(module);
     try verifier.verifyModule(gpa, module);
 
     var arena_state = std.heap.ArenaAllocator.init(gpa);
