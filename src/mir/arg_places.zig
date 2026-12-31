@@ -95,17 +95,20 @@ pub fn hasStackParams(func: *const mir.Function, config: *const target.Config) b
     return stackCount(func, func.params, func.param_places, config) > 0;
 }
 
-// NOTE: System V aligns the stack to 32 bytes at a call that passes something aligned so on it.
-pub fn passesWideAlignedOnStack(func: *const mir.Function, inst: mir.Inst, config: *const target.Config) bool {
-    if (inst.op != .call or inst.call_cc != .c) return false;
+// NOTE: System V aligns the stack at a call to the largest alignment passed on it. Null when the
+// usual 16 bytes do.
+pub fn wideStackAlignment(func: *const mir.Function, inst: mir.Inst, config: *const target.Config) ?u32 {
+    if (inst.op != .call or inst.call_cc != .c) return null;
+
     var assigner = Assigner.init(config);
+    var alignment: ?u32 = null;
     for (inst.operands, 0..) |operand, i| {
         const ty = func.vregs[operand].ty;
         const mark = markOf(inst.arg_places, i);
-        const wide = ty.isYmm() or (mark == .block and mark.block.alignment > 16);
-        if (assigner.nextFor(ty, mark) == .stack and wide) return true;
+        const wanted: u32 = if (mark == .block) mark.block.alignment else if (ty.isYmm()) 32 else 0;
+        if (assigner.nextFor(ty, mark) == .stack and wanted > 16) alignment = @max(alignment orelse 0, wanted);
     }
-    return false;
+    return alignment;
 }
 
 pub fn outgoingBytes(func: *const mir.Function, config: *const target.Config) u64 {

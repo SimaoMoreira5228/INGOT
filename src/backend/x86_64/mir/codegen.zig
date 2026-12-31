@@ -708,13 +708,15 @@ pub const Emitter = struct {
     }
 };
 
-fn passesWideAlignedOnStack(func: *const mir.Function) bool {
+fn wideStackAlignment(func: *const mir.Function) ?u32 {
+    var alignment: ?u32 = null;
     for (func.blocks) |block| {
         for (block.insts) |inst| {
-            if (arg_places.passesWideAlignedOnStack(func, inst, &mir_config.target_config)) return true;
+            const wanted = arg_places.wideStackAlignment(func, inst, &mir_config.target_config) orelse continue;
+            alignment = @max(alignment orelse 0, wanted);
         }
     }
-    return false;
+    return alignment;
 }
 
 fn hasYmm(func: *const mir.Function) bool {
@@ -752,7 +754,7 @@ pub fn compileFunction(
     var lower_config = mir_config.lowerConfig(enc.vex);
     lower_config.pic = pic;
     const mir_func = try mir_lower.lower(arena, func, &lower_config);
-    conventions.wide_stack = passesWideAlignedOnStack(mir_func);
+    conventions.wide_stack = wideStackAlignment(mir_func);
     try mir_opt.optimize(arena, mir_func, &mir_config.opt_config);
     if (opt_level >= 1) {
         if (target_config.sched_model) |model| {
@@ -776,7 +778,9 @@ pub fn compileFunction(
     }
     const dynamic = mir_func.hasDynamicFrame();
     var registers = target_config.*;
-    if (hardening.keep_frame_pointer) {
+    // NOTE: a realigned frame finds its incoming arguments through `rbp` as well.
+    const links_frame = hardening.keep_frame_pointer or conventions.realignment() != null;
+    if (links_frame) {
         registers.gpr_pool = &mir_config.gpr_pool_without_rbp;
         registers.leaf_gpr_pool = &mir_config.leaf_gpr_pool_without_rbp;
     }
@@ -822,7 +826,7 @@ pub fn compileFunction(
         alloc.callee_used,
         &mir_config.callee_gprs,
     );
-    if (hardening.keep_frame_pointer) {
+    if (links_frame) {
         // NOTE: the frame layout counts pushes from `callee_used` to keep calls aligned.
         for (mir_config.callee_gprs, alloc.callee_used) |id, *used| {
             if (id == @backingInt(encode.Reg.rbp)) used.* = true;

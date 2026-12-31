@@ -20,16 +20,16 @@ pub const Conventions = struct {
     module: *const ir.Module,
     own: ?abi.Convention = null,
     // NOTE: set when a call passes a 256-bit vector on the stack, which frames are not aligned for.
-    wide_stack: bool = false,
+    wide_stack: ?u32 = null,
     saved: []const abi.Preserved = &.{},
 
     pub fn realignment(self: Conventions) ?u32 {
-        const own = self.own orelse return if (self.wide_stack) 32 else null;
+        const own = self.own orelse return self.wide_stack;
         return if (own.stack_align > 16) own.stack_align else null;
     }
 
     pub fn needsFullFrame(self: Conventions) bool {
-        return self.own != null or self.saved.len > 0 or self.wide_stack;
+        return self.own != null or self.saved.len > 0 or self.wide_stack != null;
     }
 };
 
