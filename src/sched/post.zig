@@ -182,6 +182,14 @@ fn collectUseCounts(arena: std.mem.Allocator, func: *const mir.Function) ![]u32 
     return counts;
 }
 
+fn passesFlags(inst: mir.Inst, next: mir.Inst) bool {
+    if (inst.op != .icmp and inst.op != .fcmp) return false;
+    if (next.op != .brif and next.op != .select) return false;
+    if (next.operands.len == 0) return false;
+    const dst = inst.dst orelse return false;
+    return next.operands[0] == dst;
+}
+
 fn isFusedBarrier(
     block: *const mir.Block,
     index: usize,
@@ -192,11 +200,8 @@ fn isFusedBarrier(
         return false;
     }
     const next = block.insts[index + 1];
-    if (inst.op == .icmp and next.op == .brif and next.operands.len > 0) {
-        const dst = inst.dst orelse return false;
-        if (next.operands[0] == dst) {
-            return true;
-        }
+    if (passesFlags(inst, next)) {
+        return true;
     }
     if (next.op == .call) {
         const dst = inst.dst orelse return false;
@@ -394,7 +399,8 @@ fn scheduleBlock(
     }
     const movable = try arena.alloc(bool, block.insts.len);
     for (block.insts, 0..) |inst, index| {
-        movable[index] = !isFusedBarrier(block, index, use_counts) and
+        const reads_flags = index > 0 and passesFlags(block.insts[index - 1], inst);
+        movable[index] = !reads_flags and !isFusedBarrier(block, index, use_counts) and
             isMovable(func, alloc, inst);
     }
 

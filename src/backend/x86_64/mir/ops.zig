@@ -8,6 +8,7 @@ const inline_asm = @import("inline_asm.zig");
 const mir_call = @import("call.zig");
 const mir_float = @import("float.zig");
 const mir_x87 = @import("x87.zig");
+const float_compare = @import("float_compare.zig");
 const mir_isel = @import("isel.zig");
 const mir_vector = @import("vector.zig");
 const mir_vector_op = @import("vector_op.zig");
@@ -174,7 +175,7 @@ pub fn emitInst(ctx: anytype, inst: mir.Inst) !void {
             if (inst.dst) |dst| {
                 if (ctx.unread.isSet(dst)) return;
             }
-            try emitConstFloat(ctx, inst);
+            try mir_float.emitConstFloat(ctx, inst);
         },
         .rotl => try emitRotate(ctx, inst),
         .umulh => try emitHighProduct(ctx, inst),
@@ -230,7 +231,7 @@ pub fn emitInst(ctx: anytype, inst: mir.Inst) !void {
                 try emitIcmp(ctx, inst);
             }
         },
-        .fcmp => try mir_float.emitFcmp(ctx, inst),
+        .fcmp => try float_compare.emitFcmp(ctx, inst),
         .sext, .zext, .trunc => try emitIntCast(ctx, inst),
         .bitcast => {
             if (!inst.ty.isVector() and ctx.func.vregs[inst.operands[0]].ty.isVector()) {
@@ -316,6 +317,12 @@ fn emitMove(ctx: anytype, inst: mir.Inst) !void {
 pub fn emitKeepingFlags(ctx: anytype, inst: mir.Inst) !void {
     if (inst.op == .mov) return emitInst(ctx, inst);
     if (inst.op == .global_addr) return mir_memory.emitGlobalAddr(ctx, inst);
+    // NOTE: loading a float register leaves the flags alone, unlike the `xor` of an integer zero.
+    if (inst.op == .const_float) {
+        const dst = inst.dst orelse return error.MissingSlot;
+        if (ctx.unread.isSet(dst)) return;
+        if (try ctx.xmmLocation(dst) != null) return mir_float.emitConstFloat(ctx, inst);
+    }
     if (inst.imm != 0) return emitConstInt(ctx, inst);
 
     const dst = inst.dst orelse return error.MissingSlot;
@@ -338,12 +345,6 @@ fn emitConstInt(ctx: anytype, inst: mir.Inst) !void {
         try loadImmToReg(ctx, dreg, inst.imm);
         return;
     }
-    try loadImmToRax(ctx, inst.imm);
-    try ctx.storeRaw(dst, .rax);
-}
-
-fn emitConstFloat(ctx: anytype, inst: mir.Inst) !void {
-    const dst = inst.dst orelse return error.MissingSlot;
     try loadImmToRax(ctx, inst.imm);
     try ctx.storeRaw(dst, .rax);
 }
@@ -647,6 +648,10 @@ pub fn emitSelect(ctx: anytype, inst: mir.Inst, flags: ?encode.Condition) !void 
     const cond = inst.operands[0];
     const if_true = inst.operands[1];
     const if_false = inst.operands[2];
+    if (inst.ty.isFloat()) {
+        const condition: ?float_compare.Condition = if (flags) |code| .{ .code = code } else null;
+        return float_compare.emitSelect(ctx, inst, condition);
+    }
     const expected: []const encode.InstId = if (inst.ty.bits == 32) &.{.CMOV32rr} else &.{.CMOV64rr};
     const id = try mir_isel.requireSelect(inst.ty.bits, expected);
 
@@ -671,13 +676,7 @@ pub fn emitSelect(ctx: anytype, inst: mir.Inst, flags: ?encode.Condition) !void 
     } else {
         try ctx.loadRaw(if_false, out);
     }
-    var source_reg = try ctx.gprLocation(source);
-    if (try ctx.locationOf(source) == .fpr) {
-        // NOTE: a float select keeps nothing in `rcx`, and `movq` leaves the flags alone.
-        try ctx.loadRaw(source, .rcx);
-        source_reg = .rcx;
-    }
-    if (source_reg) |reg| {
+    if (try ctx.gprLocation(source)) |reg| {
         switch (id) {
             .CMOV32rr => try encode.encode_CMOV32rr(ctx.enc, condition, out, reg),
             .CMOV64rr => try encode.encode_CMOV64rr(ctx.enc, condition, out, reg),

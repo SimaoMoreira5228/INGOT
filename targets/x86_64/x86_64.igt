@@ -1401,6 +1401,88 @@ target x86_64 {
     pattern: (fcmp.f64 lhs rhs) unverified
     asm: "ucomisd {rhs}, {lhs}"
   }
+  inst ADDSSrm(dst: xmm = src1, m: base_index_scale_disp) {
+    encode: prefix F3 REX 0F 58 /r(dst, m) vex(dst)
+    sched: alu, lat 3
+    asm: "addss {m}, {dst}"
+  }
+  inst SUBSSrm(dst: xmm = src1, m: base_index_scale_disp) {
+    encode: prefix F3 REX 0F 5C /r(dst, m) vex(dst)
+    sched: alu, lat 3
+    asm: "subss {m}, {dst}"
+  }
+  inst MULSSrm(dst: xmm = src1, m: base_index_scale_disp) {
+    encode: prefix F3 REX 0F 59 /r(dst, m) vex(dst)
+    sched: alu, lat 3
+    asm: "mulss {m}, {dst}"
+  }
+  inst DIVSSrm(dst: xmm = src1, m: base_index_scale_disp) {
+    encode: prefix F3 REX 0F 5E /r(dst, m) vex(dst)
+    sched: alu, lat 10
+    asm: "divss {m}, {dst}"
+  }
+  inst MINSSrr(dst: xmm = src1, src2: xmm) {
+    encode: prefix F3 REX 0F 5D /r(dst, src2) vex(dst)
+    sched: alu, lat 3
+    asm: "minss {src2}, {dst}"
+  }
+  inst MAXSSrr(dst: xmm = src1, src2: xmm) {
+    encode: prefix F3 REX 0F 5F /r(dst, src2) vex(dst)
+    sched: alu, lat 3
+    asm: "maxss {src2}, {dst}"
+  }
+  inst ADDSDrm(dst: xmm = src1, m: base_index_scale_disp) {
+    encode: prefix F2 REX 0F 58 /r(dst, m) vex(dst)
+    sched: alu, lat 3
+    asm: "addsd {m}, {dst}"
+  }
+  inst SUBSDrm(dst: xmm = src1, m: base_index_scale_disp) {
+    encode: prefix F2 REX 0F 5C /r(dst, m) vex(dst)
+    sched: alu, lat 3
+    asm: "subsd {m}, {dst}"
+  }
+  inst MULSDrm(dst: xmm = src1, m: base_index_scale_disp) {
+    encode: prefix F2 REX 0F 59 /r(dst, m) vex(dst)
+    sched: alu, lat 3
+    asm: "mulsd {m}, {dst}"
+  }
+  inst DIVSDrm(dst: xmm = src1, m: base_index_scale_disp) {
+    encode: prefix F2 REX 0F 5E /r(dst, m) vex(dst)
+    sched: alu, lat 10
+    asm: "divsd {m}, {dst}"
+  }
+  inst MINSDrr(dst: xmm = src1, src2: xmm) {
+    encode: prefix F2 REX 0F 5D /r(dst, src2) vex(dst)
+    sched: alu, lat 3
+    asm: "minsd {src2}, {dst}"
+  }
+  inst MAXSDrr(dst: xmm = src1, src2: xmm) {
+    encode: prefix F2 REX 0F 5F /r(dst, src2) vex(dst)
+    sched: alu, lat 3
+    asm: "maxsd {src2}, {dst}"
+  }
+  inst UCOMISSrm(lhs: xmm, m: base_index_scale_disp) {
+    encode: REX 0F 2E /r(lhs, m) vex
+    flags: writes [CF PF ZF OF SF AF]
+    sched: alu, lat 2
+    asm: "ucomiss {m}, {lhs}"
+  }
+  inst UCOMISDrm(lhs: xmm, m: base_index_scale_disp) {
+    encode: prefix 66 REX 0F 2E /r(lhs, m) vex
+    flags: writes [CF PF ZF OF SF AF]
+    sched: alu, lat 2
+    asm: "ucomisd {m}, {lhs}"
+  }
+  inst XORPSrm(dst: xmm = src1, m: base_index_scale_disp) {
+    encode: REX 0F 57 /r(dst, m) vex(dst)
+    sched: alu, lat 1
+    asm: "xorps {m}, {dst}"
+  }
+  inst ANDPSrm(dst: xmm = src1, m: base_index_scale_disp) {
+    encode: REX 0F 54 /r(dst, m) vex(dst)
+    sched: alu, lat 1
+    asm: "andps {m}, {dst}"
+  }
   inst CVTSI2SS64(dst: xmm, src: gpr64) {
     encode: prefix F3 REX.W 0F 2A /r(dst, src) vex(dst)
     sched: alu, lat 4

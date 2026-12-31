@@ -1,6 +1,7 @@
 const std = @import("std");
 const mir = @import("../../../mir/mod.zig");
 const vector_op = @import("vector_op.zig");
+const float_compare = @import("float_compare.zig");
 
 // NOTE: the bits a store writes when its instruction can hold them itself.
 pub fn stored(ctx: anytype, inst: mir.Inst) ?u64 {
@@ -16,6 +17,24 @@ pub fn stored(ctx: anytype, inst: mir.Inst) ?u64 {
         64 => if (std.math.cast(i32, @as(i64, @bitCast(imm))) != null) imm else null,
         else => null,
     };
+}
+
+// NOTE: the operand a scalar float instruction can read from memory, when it is a constant.
+pub fn memorySide(ctx: anytype, inst: mir.Inst) ?u1 {
+    switch (inst.op) {
+        .fadd, .fmul, .fsub, .fdiv => {
+            if (!inst.ty.isFloat()) return null;
+            if (ctx.constants[inst.operands[1]] != null) return 1;
+            const commutes = inst.op == .fadd or inst.op == .fmul;
+            return if (commutes and ctx.constants[inst.operands[0]] != null) 0 else null;
+        },
+        .fcmp => {
+            if (!ctx.func.vregs[inst.operands[0]].ty.isFloat()) return null;
+            const side = float_compare.memoryOperand(inst) catch return null;
+            return if (ctx.constants[inst.operands[side]] != null) side else null;
+        },
+        else => return null,
+    }
 }
 
 // NOTE: coalescing may leave a register with several definitions, or make it a block's parameter, and
@@ -66,6 +85,7 @@ pub fn plan(ctx: anytype) !void {
             const value = switch (inst.op) {
                 .store => if (stored(ctx, inst) != null) inst.storedValue() else continue,
                 .vector_op => vector_op.immediateCount(ctx, inst) orelse continue,
+                .fadd, .fsub, .fmul, .fdiv, .fcmp => inst.operands[memorySide(ctx, inst) orelse continue],
                 else => continue,
             };
             taken[value] += 1;

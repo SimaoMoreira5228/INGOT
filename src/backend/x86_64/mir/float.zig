@@ -2,7 +2,8 @@ const std = @import("std");
 const mir = @import("../../../mir/mod.zig");
 const encode = @import("x86_64_gen");
 const mir_isel = @import("isel.zig");
-const mir_x87 = @import("x87.zig");
+const constant_pool = @import("constant_pool.zig");
+const immediates = @import("immediates.zig");
 
 fn floatBinaryId(op: mir.Op, bits: u16) !encode.InstId {
     const expected: []const encode.InstId = switch (op) {
@@ -35,6 +36,17 @@ pub fn emitFloatBinary(ctx: anytype, inst: mir.Inst) !void {
     const rhs = inst.operands[1];
     const is_f32 = inst.ty.bits == 32;
     const id = try floatBinaryId(inst.op, inst.ty.bits);
+
+    if (immediates.memorySide(ctx, inst)) |side| {
+        const constant = inst.operands[side];
+        if (ctx.unread.isSet(constant)) {
+            const out = (try ctx.xmmLocation(dst)) orelse 0;
+            try ctx.loadFloat(inst.operands[side ^ 1], out);
+            try emitFloatBinMemory(ctx, id, out, ctx.constants[constant].?);
+            try ctx.storeXmm(dst, out);
+            return;
+        }
+    }
 
     if (try ctx.xmmLocation(dst)) |xdst| {
         const rhs_xmm = try ctx.xmmLocation(rhs);
@@ -75,109 +87,85 @@ pub fn emitFloatBinary(ctx: anytype, inst: mir.Inst) !void {
     try ctx.storeXmm(dst, 0);
 }
 
+// NOTE: the legacy forms of these read all 128 bits of a mask, which must then be aligned.
 pub fn emitFloatUnary(ctx: anytype, inst: mir.Inst) !void {
     const dst = inst.dst orelse return error.MissingSlot;
     const src = inst.operands[0];
-    const is_f32 = inst.ty.bits == 32;
-    const id = try mir_isel.requireFloatUnary(inst.op, inst.ty.bits);
-    try ctx.loadRaw(src, .rax);
-    const mask: u64 = if (inst.op == .fneg)
-        if (is_f32) 0x80000000 else 0x8000000000000000
-    else if (is_f32) 0x7FFFFFFF else 0x7FFFFFFFFFFFFFFF;
-    try encode.encode_MOV64ri(ctx.enc, .rcx, mask);
-    switch (id) {
-        .XOR64rr => try encode.encode_XOR64rr(ctx.enc, .rax, .rcx),
-        .AND64rr => try encode.encode_AND64rr(ctx.enc, .rax, .rcx),
+    const sign: u64 = if (inst.ty.bits == 32) 0x8000000080000000 else 0x8000000000000000;
+    const negates = switch (inst.op) {
+        .fneg => true,
+        .fabs => false,
         else => return error.Unsupported,
+    };
+    const lane = if (negates) sign else ~sign;
+
+    const out = (try ctx.xmmLocation(dst)) orelse 0;
+    try ctx.loadFloat(src, out);
+
+    if (ctx.optimize_size) {
+        _ = try mir_isel.requireInst(.MOVSDrm);
+        try encode.encode_MOVSDrm(ctx.enc, 1, constant_pool.address);
+        try constant_pool.reference(ctx, .{ lane, 0 }, 8);
+        if (negates) {
+            try encode.encode_XORPSrr(ctx.enc, out, 1);
+        } else {
+            try encode.encode_ANDPDrr(ctx.enc, out, 1);
+        }
+    } else {
+        if (negates) {
+            try encode.encode_XORPSrm(ctx.enc, out, constant_pool.address);
+        } else {
+            try encode.encode_ANDPSrm(ctx.enc, out, constant_pool.address);
+        }
+        try constant_pool.reference(ctx, .{ lane, lane }, 16);
     }
+    try ctx.storeXmm(dst, out);
+}
+
+pub fn emitConstFloat(ctx: anytype, inst: mir.Inst) !void {
+    const dst = inst.dst orelse return error.MissingSlot;
+    const is_f32 = inst.ty.bits == 32;
+    const bits = if (is_f32) inst.imm & std.math.maxInt(u32) else inst.imm;
+
+    if (try ctx.xmmLocation(dst)) |xdst| {
+        if (bits == 0) {
+            _ = try mir_isel.requireInst(.XORPSrr);
+            try encode.encode_XORPSrr(ctx.enc, xdst, xdst);
+        } else if (is_f32) {
+            _ = try mir_isel.requireInst(.MOVSSrm);
+            try encode.encode_MOVSSrm(ctx.enc, xdst, constant_pool.address);
+            try constant_pool.reference(ctx, .{ bits, 0 }, 4);
+        } else {
+            _ = try mir_isel.requireInst(.MOVSDrm);
+            try encode.encode_MOVSDrm(ctx.enc, xdst, constant_pool.address);
+            try constant_pool.reference(ctx, .{ bits, 0 }, 8);
+        }
+        return;
+    }
+
+    _ = try mir_isel.requireInst(.MOV64ri);
+    try encode.encode_MOV64ri(ctx.enc, .rax, bits);
     try ctx.storeRaw(dst, .rax);
 }
 
-fn emitFlags(ctx: anytype, lhs: mir.VReg, rhs: mir.VReg, pred: mir.CmpPred) !void {
-    const ty = ctx.func.vregs[lhs].ty;
-    if (ty.isX87()) return mir_x87.emitCompare(ctx, lhs, rhs);
-
-    const expected: []const encode.InstId = if (ty.bits == 32) &.{.UCOMISSrr} else &.{.UCOMISDrr};
-    const cmp_id = try mir_isel.requireFcmp(ty.bits, pred, expected);
-    try ctx.loadFloat(lhs, 0);
-    try ctx.loadFloat(rhs, 1);
-    switch (cmp_id) {
-        .UCOMISSrr => try encode.encode_UCOMISSrr(ctx.enc, 0, 1),
-        .UCOMISDrr => try encode.encode_UCOMISDrr(ctx.enc, 0, 1),
+fn emitFloatBinMemory(ctx: anytype, id: encode.InstId, dst: u8, constant: u64) !void {
+    const address = constant_pool.address;
+    switch (id) {
+        .ADDSSrr => try encode.encode_ADDSSrm(ctx.enc, dst, address),
+        .SUBSSrr => try encode.encode_SUBSSrm(ctx.enc, dst, address),
+        .MULSSrr => try encode.encode_MULSSrm(ctx.enc, dst, address),
+        .DIVSSrr => try encode.encode_DIVSSrm(ctx.enc, dst, address),
+        .ADDSDrr => try encode.encode_ADDSDrm(ctx.enc, dst, address),
+        .SUBSDrr => try encode.encode_SUBSDrm(ctx.enc, dst, address),
+        .MULSDrr => try encode.encode_MULSDrm(ctx.enc, dst, address),
+        .DIVSDrr => try encode.encode_DIVSDrm(ctx.enc, dst, address),
         else => return error.Unsupported,
     }
-}
-
-pub fn emitFcmp(ctx: anytype, inst: mir.Inst) !void {
-    const dst = inst.dst orelse return error.MissingSlot;
-    const pred = switch (inst.extra) {
-        .cmp => |p| p,
-        else => return error.Unsupported,
+    const size: u8 = switch (id) {
+        .ADDSSrr, .SUBSSrr, .MULSSrr, .DIVSSrr => 4,
+        else => 8,
     };
-    _ = try mir_isel.requireInst(.SETccReg);
-    _ = try mir_isel.requireCast(.zext, 8, 32, &.{.MOVZX32r8});
-    _ = try mir_isel.requirePattern(.and_, 64, null, &.{.AND64rr});
-    _ = try mir_isel.requirePattern(.or_, 64, null, &.{.OR64rr});
-    try emitFlags(ctx, inst.operands[0], inst.operands[1], pred);
-
-    const dst_gpr = try ctx.gprLocation(dst);
-    const out_reg: encode.Reg = dst_gpr orelse .rax;
-
-    switch (pred) {
-        .eq, .oeq => {
-            try encode.encode_SETccReg(ctx.enc, .e, out_reg);
-            try encode.encode_MOVZX32r8(ctx.enc, out_reg, out_reg);
-            try encode.encode_SETccReg(ctx.enc, .np, .rcx);
-            try encode.encode_MOVZX32r8(ctx.enc, .rcx, .rcx);
-            try encode.encode_AND64rr(ctx.enc, out_reg, .rcx);
-        },
-        .one => {
-            try encode.encode_SETccReg(ctx.enc, .ne, out_reg);
-            try encode.encode_MOVZX32r8(ctx.enc, out_reg, out_reg);
-        },
-        .ne => {
-            try encode.encode_SETccReg(ctx.enc, .ne, out_reg);
-            try encode.encode_MOVZX32r8(ctx.enc, out_reg, out_reg);
-            try encode.encode_SETccReg(ctx.enc, .p, .rcx);
-            try encode.encode_MOVZX32r8(ctx.enc, .rcx, .rcx);
-            try encode.encode_OR64rr(ctx.enc, out_reg, .rcx);
-        },
-        .olt => {
-            try encode.encode_SETccReg(ctx.enc, .b, out_reg);
-            try encode.encode_MOVZX32r8(ctx.enc, out_reg, out_reg);
-            try encode.encode_SETccReg(ctx.enc, .np, .rcx);
-            try encode.encode_MOVZX32r8(ctx.enc, .rcx, .rcx);
-            try encode.encode_AND64rr(ctx.enc, out_reg, .rcx);
-        },
-        .ole => {
-            try encode.encode_SETccReg(ctx.enc, .be, out_reg);
-            try encode.encode_MOVZX32r8(ctx.enc, out_reg, out_reg);
-            try encode.encode_SETccReg(ctx.enc, .np, .rcx);
-            try encode.encode_MOVZX32r8(ctx.enc, .rcx, .rcx);
-            try encode.encode_AND64rr(ctx.enc, out_reg, .rcx);
-        },
-        .ogt => {
-            try encode.encode_SETccReg(ctx.enc, .a, out_reg);
-            try encode.encode_MOVZX32r8(ctx.enc, out_reg, out_reg);
-        },
-        .oge => {
-            try encode.encode_SETccReg(ctx.enc, .ae, out_reg);
-            try encode.encode_MOVZX32r8(ctx.enc, out_reg, out_reg);
-        },
-        .ord => {
-            try encode.encode_SETccReg(ctx.enc, .np, out_reg);
-            try encode.encode_MOVZX32r8(ctx.enc, out_reg, out_reg);
-        },
-        .uno => {
-            try encode.encode_SETccReg(ctx.enc, .p, out_reg);
-            try encode.encode_MOVZX32r8(ctx.enc, out_reg, out_reg);
-        },
-        else => return error.Unsupported,
-    }
-
-    if (dst_gpr == null) {
-        try ctx.storeRaw(dst, .rax);
-    }
+    try constant_pool.reference(ctx, .{ constant, 0 }, size);
 }
 
 pub fn emitIntToFloat(ctx: anytype, inst: mir.Inst) !void {

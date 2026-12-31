@@ -14,6 +14,8 @@ const immediates = @import("immediates.zig");
 const direct_globals = @import("direct_globals.zig");
 const result_placement = @import("result_placement.zig");
 const bit_test = @import("bit_test.zig");
+const constant_pool = @import("constant_pool.zig");
+const float_compare = @import("float_compare.zig");
 const mir_isel = @import("isel.zig");
 const vector_move = @import("vector_move.zig");
 const mir_lower = @import("../../../mir/lower/mod.zig");
@@ -106,6 +108,7 @@ pub const Emitter = struct {
     // NOTE: the `and` whose flags the compare being emitted takes without keeping the result.
     tested: ?mir.Inst = null,
     constants: []const ?u64 = &.{},
+    pool: std.ArrayList(constant_pool.Entry) = .empty,
     unread: std.DynamicBitSetUnmanaged = .{},
     recorder: debug_info.Recorder,
     report: ?*codegen_report.Report = null,
@@ -638,6 +641,19 @@ pub const Emitter = struct {
                     }
                 }
             }
+            if (inst.op == .fcmp) {
+                switch (try float_compare.fuse(self, block.insts, roles, index)) {
+                    .unfused => {},
+                    .terminated => {
+                        terminated = true;
+                        break;
+                    },
+                    .resume_at => |next| {
+                        index = next;
+                        continue;
+                    },
+                }
+            }
             if (inst.op.isCallLike()) self.stackmap.suppressed = inst.nogc;
             if (inst.isSafepoint() and self.func.gc_strategy != null) {
                 const site = mir_stackmap.siteAt(
@@ -679,6 +695,7 @@ pub const Emitter = struct {
             self.fallthrough_block = if (order_index + 1 < order.len) order[order_index + 1] else null;
             try self.emitBlock(block_index);
         }
+        try constant_pool.emit(self);
 
         for (threading.targets, 0..) |target_block, block_index| {
             self.labels.items[block_index] = self.labels.items[target_block];

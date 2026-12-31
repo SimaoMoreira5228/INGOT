@@ -18,7 +18,8 @@ pub fn sink(arena: std.mem.Allocator, func: *mir.Function) !void {
             };
             if (user.operands.len == 0 or uses[user.operands[0]] != 1) continue;
             const from = definitionOf(block.insts[0..index], user.operands[0]) orelse continue;
-            if (block.insts[from].op != wanted) continue;
+            const found = block.insts[from].op;
+            if (found != wanted and !(user.op != .icmp and found == .fcmp)) continue;
             std.mem.rotate(mir.Inst, block.insts[from..index], 1);
         }
     }

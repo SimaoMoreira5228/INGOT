@@ -128,6 +128,34 @@ fn returnRegister(ctx: anytype, inst: mir.Inst, ret: mir.Inst, dst: mir.VReg) ?e
     }
 }
 
+// NOTE: `xmm0` is a scratch register; list an operation here only if its emitter still works when the
+// result is `xmm0`.
+fn returnsFloat(ctx: anytype, inst: mir.Inst, ret: mir.Inst, dst: mir.VReg) bool {
+    if (ctx.conventions.own != null) return false;
+    if (ctx.func.ret_arity != 1 or ret.operands.len != 1 or ret.operands[0] != dst) return false;
+
+    return switch (inst.op) {
+        .const_float,
+        .mov,
+        .freeze,
+        .fadd,
+        .fsub,
+        .fmul,
+        .fdiv,
+        .fneg,
+        .fabs,
+        .fpext,
+        .fptrunc,
+        .sitofp,
+        .uitofp,
+        .select,
+        .load,
+        .call_result,
+        => true,
+        else => false,
+    };
+}
+
 fn reads(inst: mir.Inst, vreg: mir.VReg) bool {
     return std.mem.findScalar(mir.VReg, inst.operands, vreg) != null;
 }
@@ -148,6 +176,12 @@ pub fn place(ctx: anytype, insts: []const mir.Inst, roles: []const memory_operan
     if (ctx.use_counts[dst] != 1) return;
     switch (ctx.func.vregs[dst].ty.kind) {
         .int, .ptr, .ref => {},
+        .float => {
+            if (next.op != .ret or !returnsFloat(ctx, inst, next, dst)) return;
+            ctx.override_vreg = dst;
+            ctx.override_location = .{ .fpr = 0 };
+            return;
+        },
         else => return,
     }
     if (ctx.func.vregs[dst].ty.isWide()) return;

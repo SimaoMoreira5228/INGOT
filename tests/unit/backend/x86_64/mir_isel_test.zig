@@ -78,11 +78,6 @@ test "x86 mir isel selects float, comparison, select, and conversion forms" {
     try std.testing.expectEqual(encode.InstId.DIVSSrr, try mir_isel.requirePattern(.fdiv, 32, null, &.{.DIVSSrr}));
     try std.testing.expectEqual(encode.InstId.DIVSDrr, try mir_isel.requirePattern(.fdiv, 64, null, &.{.DIVSDrr}));
 
-    try std.testing.expectEqual(encode.InstId.XOR64rr, try mir_isel.requireFloatUnary(.fneg, 32));
-    try std.testing.expectEqual(encode.InstId.XOR64rr, try mir_isel.requireFloatUnary(.fneg, 64));
-    try std.testing.expectEqual(encode.InstId.AND64rr, try mir_isel.requireFloatUnary(.fabs, 32));
-    try std.testing.expectEqual(encode.InstId.AND64rr, try mir_isel.requireFloatUnary(.fabs, 64));
-
     const int_preds = [_]ir.CmpPred{ .eq, .ne, .ult, .ule, .ugt, .uge, .slt, .sle, .sgt, .sge };
     for (int_preds) |pred| {
         try std.testing.expectEqual(encode.InstId.CMP64rr, try mir_isel.requirePattern(.icmp, 64, pred, &.{.CMP64rr}));
@@ -172,8 +167,6 @@ test "x86 mir isel selects memory, control flow, metadata, and rejects unsupport
     try std.testing.expectError(error.Unsupported, mir_isel.requireCast(.sext, 7, 64, &.{.MOVSX64r8}));
     try std.testing.expectError(error.Unsupported, mir_isel.requireBitcast(false, 16, &.{.MOVDXmmGpr32}));
     try std.testing.expectError(error.Unsupported, mir_isel.requireFcmp(16, null, &.{.UCOMISSrr}));
-    try std.testing.expectError(error.Unsupported, mir_isel.requireFloatUnary(.fneg, 16));
-    try std.testing.expectError(error.Unsupported, mir_isel.requireFloatUnary(.fadd, 32));
 }
 
 test "x86 mir jit exercises generated isel through emission" {

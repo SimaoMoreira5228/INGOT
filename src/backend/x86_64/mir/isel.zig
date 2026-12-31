@@ -222,22 +222,6 @@ pub fn requireBitcast(dst_is_float: bool, bits: u16, expected: []const encode.In
     return requireInst(id);
 }
 
-pub fn requireFloatUnary(op: mir.Op, bits: u16) !encode.InstId {
-    if (bits != 32 and bits != 64) return error.Unsupported;
-    const src_bitcast: encode.InstId = if (bits == 32) .MOVDXmmGpr32 else .MOVQXmmGpr64;
-    const dst_bitcast: encode.InstId = if (bits == 32) .MOVDGprXmm32 else .MOVQGprXmm64;
-    const src_expected = [_]encode.InstId{src_bitcast};
-    const dst_expected = [_]encode.InstId{dst_bitcast};
-    _ = try requireBitcast(false, bits, &src_expected);
-    _ = try requireBitcast(true, bits, &dst_expected);
-    _ = try requireInst(.MOV64ri);
-    return switch (op) {
-        .fneg => requirePattern(.xor, 64, null, &.{.XOR64rr}),
-        .fabs => requirePattern(.and_, 64, null, &.{.AND64rr}),
-        else => error.Unsupported,
-    };
-}
-
 pub fn aluImmId(op: mir.Op, value: i32, bits: u16) !encode.InstId {
     const short = value >= -128 and value <= 127;
     if (bits == 32) {

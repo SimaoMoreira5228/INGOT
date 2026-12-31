@@ -103,6 +103,8 @@ pub fn clobbers(func: *const mir.Function, inst: mir.Inst) u32 {
         .load,
         .store,
         .call,
+        .fneg,
+        .fabs,
         .br,
         .brif,
         .ret,
@@ -115,7 +117,7 @@ pub fn clobbers(func: *const mir.Function, inst: mir.Inst) u32 {
             if (ty.isVector()) break :blk both;
             break :blk if (inst.imm_operand != .rhs and ty.kind == .int and ty.bits < 32) both else 0;
         },
-        .select => if (inst.ty.isFloat()) both else 0,
+        .select => if (inst.ty.isX87()) both else 0,
         .global_addr => if (inst.extra == .tls_descriptor) both else 0,
         else => both,
     };
