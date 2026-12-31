@@ -2,6 +2,7 @@ const std = @import("std");
 const ir = @import("../../ir/mod.zig");
 const edit = @import("../../ir/edit.zig");
 const mem2reg = @import("mem2reg.zig");
+const packed_access = @import("packed_access.zig");
 
 const Value = ir.Value;
 const Function = ir.Function;
@@ -170,6 +171,8 @@ fn splitOne(
     var fills: std.ArrayList(Access) = .empty;
     var placed: std.ArrayList(Access) = .empty;
     var lanes: std.ArrayList(Lane) = .empty;
+    var composites: std.ArrayList(Access) = .empty;
+    const narrowest = try narrowestAccesses(temp, size, accesses.items);
     // NOTE: vectors come first, so that they make the slots the lane accesses fall into.
     std.mem.sort(Access, accesses.items, {}, vectorFirst);
     for (accesses.items) |access| {
@@ -179,18 +182,31 @@ fn splitOne(
             try placed.append(temp, access);
             continue;
         }
-        if (laneOf(slots.items, access.offset, ty)) |slot| {
-            try lanes.append(temp, .{ .inst = access.inst, .offset = access.offset, .slot = slot.offset });
+        const over_vector = !ty.isVector() and coversVector(slots.items, access.offset, end);
+        if (over_vector or (!ty.isVector() and containsNarrower(narrowest, access.offset, ty.sizeBytes()))) {
+            if (isFill(access.inst) and !over_vector) {
+                try fills.append(temp, access);
+                continue;
+            }
+            if (!packed_access.splittable(ty)) return false;
+            try composites.append(temp, access);
             continue;
         }
-        if (isFill(access.inst)) {
-            try fills.append(temp, access);
+        if (laneOf(slots.items, access.offset, ty)) |slot| {
+            slot.alignment = @max(slot.alignment, access.inst.extra.memory.alignment);
+            try lanes.append(temp, .{ .inst = access.inst, .offset = access.offset, .slot = slot.offset });
             continue;
         }
         try placed.append(temp, access);
         if (!mem2reg.isRegisterType(ty)) return false;
         const slot = try place(temp, &slots, access.offset, ty, size) orelse return false;
         slot.alignment = @max(slot.alignment, access.inst.extra.memory.alignment);
+    }
+    // NOTE: narrowest first, so that a wider one fills only what those inside it left.
+    std.mem.sort(Access, composites.items, {}, narrowerFirst);
+    for (composites.items) |access| {
+        const end = access.offset + accessType(access.inst).sizeBytes();
+        if (!try fillGaps(temp, func, &slots, access.offset, end, size)) return false;
     }
     var cut: std.ArrayList(Access) = .empty;
     for (fills.items) |access| {
@@ -213,7 +229,11 @@ fn splitOne(
         slot.alignment = @max(slot.alignment, access.inst.extra.memory.alignment);
     }
     if (regions.items.len != 0 and slots.items.len == 0) return false;
-    if (regions.items.len == 0 and addresses.items.len == 1 and slots.items.len < 2) return false;
+    const whole = regions.items.len == 0 and addresses.items.len == 1 and lanes.items.len == 0;
+    // NOTE: splitting what `mem2reg` takes as it is would repeat forever.
+    if (whole and composites.items.len == 0 and slots.items.len < 2) {
+        if (slots.items.len == 0 or mem2reg.typeFitsAlloca(info.elem_ty, size, slots.items[0].ty)) return false;
+    }
 
     const entry = func.entry.?;
     for (regions.items) |*region| {
@@ -237,6 +257,14 @@ fn splitOne(
         const slot = find(slots.items, access.slot).?;
         try accessLane(func, access, slot, try slotAddress(func, entry, alloca, slot));
     }
+    for (composites.items) |access| {
+        const pieces = try piecesOf(temp, func, entry, alloca, slots.items, access);
+        if (access.inst.op == .load) {
+            try packed_access.load(func, access.inst, pieces);
+        } else {
+            try packed_access.store(func, access.inst, pieces);
+        }
+    }
     for (cut.items) |access| {
         const filled = access.inst.operands[1];
         const end = access.offset + filled.ty.sizeBytes();
@@ -258,7 +286,99 @@ fn vectorFirst(_: void, a: Access, b: Access) bool {
     return accessType(a.inst).isVector() and !accessType(b.inst).isVector();
 }
 
-fn laneOf(slots: []const Slot, offset: u64, ty: *const ir.Type) ?*const Slot {
+fn narrowerFirst(_: void, a: Access, b: Access) bool {
+    return accessType(a.inst).sizeBytes() < accessType(b.inst).sizeBytes();
+}
+
+// NOTE: for each byte, the size of the smallest access starting there.
+fn narrowestAccesses(temp: Allocator, size: u64, accesses: []const Access) ![]u64 {
+    const narrowest = try temp.alloc(u64, @intCast(size));
+    @memset(narrowest, std.math.maxInt(u64));
+    for (accesses) |access| {
+        if (access.offset >= size) continue;
+        const at: usize = @intCast(access.offset);
+        narrowest[at] = @min(narrowest[at], accessType(access.inst).sizeBytes());
+    }
+    return narrowest;
+}
+
+fn containsNarrower(narrowest: []const u64, offset: u64, length: u64) bool {
+    if (length > 8) return false;
+    for (0..@intCast(length)) |i| {
+        const inner = narrowest[@as(usize, @intCast(offset)) + i];
+        if (inner < length and inner <= length - i) return true;
+    }
+    return false;
+}
+
+fn coversVector(slots: []const Slot, start: u64, end: u64) bool {
+    for (slots) |slot| {
+        if (slot.ty.isVector() and slot.offset >= start and slot.offset + slot.ty.sizeBytes() <= end) return true;
+    }
+    return false;
+}
+
+fn fillGaps(
+    temp: Allocator,
+    func: *Function,
+    slots: *std.ArrayList(Slot),
+    start: u64,
+    end: u64,
+    size: u64,
+) !bool {
+    for (slots.items) |slot| {
+        const slot_end = slot.offset + slot.ty.sizeBytes();
+        if (slot.offset >= end or start >= slot_end) continue;
+        if (slot.offset < start or slot_end > end) return false;
+        if (slot.ty.isVector() and !packed_access.splittable(slot.ty.elem.?)) return false;
+        if (!slot.ty.isVector() and !packed_access.splittable(slot.ty)) return false;
+    }
+    var at = start;
+    while (at < end) {
+        var next = end;
+        var taken: ?u64 = null;
+        for (slots.items) |slot| {
+            const slot_end = slot.offset + slot.ty.sizeBytes();
+            if (slot.offset <= at and at < slot_end) taken = slot_end;
+            if (slot.offset > at) next = @min(next, slot.offset);
+        }
+        if (taken) |past| {
+            at = past;
+            continue;
+        }
+        var chunk = std.math.floorPowerOfTwo(u64, next - at);
+        if (at != 0) chunk = @min(chunk, @as(u64, 1) << @intCast(@ctz(at)));
+        const ty = func.module.ctx.typeInt(@intCast(chunk * 8)) catch return error.OutOfMemory;
+        const slot = try place(temp, slots, at, ty, size) orelse return false;
+        slot.alignment = @intCast(chunk);
+        at += chunk;
+    }
+    return true;
+}
+
+fn piecesOf(
+    temp: Allocator,
+    func: *Function,
+    entry: *ir.Block,
+    alloca: *Value,
+    slots: []Slot,
+    access: Access,
+) ![]packed_access.Piece {
+    const end = access.offset + accessType(access.inst).sizeBytes();
+    var pieces: std.ArrayList(packed_access.Piece) = .empty;
+    for (slots) |*slot| {
+        if (slot.offset < access.offset or slot.offset >= end) continue;
+        try pieces.append(temp, .{
+            .address = try slotAddress(func, entry, alloca, slot),
+            .ty = slot.ty,
+            .shift = (slot.offset - access.offset) * 8,
+            .alignment = slot.alignment,
+        });
+    }
+    return pieces.items;
+}
+
+fn laneOf(slots: []Slot, offset: u64, ty: *const ir.Type) ?*Slot {
     if (ty.kind != .int and ty.kind != .float) return null;
     for (slots) |*slot| {
         if (!slot.ty.isVector() or offset < slot.offset) continue;

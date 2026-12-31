@@ -11,6 +11,7 @@ pub const Part = struct {
     offset: u32,
     bytes: u32,
     is_float: bool,
+    float_pair: bool = false,
     place: ir.ArgPlace = .assigned,
 };
 
@@ -42,6 +43,25 @@ fn fieldWidth(ty: *const Type) u32 {
 
 fn wordCount(layout: *const Layout) u32 {
     return std.math.divCeil(u32, layout.size, 8) catch unreachable;
+}
+
+pub fn partType(ctx: *ir.Context, part: Part) error{OutOfMemory}!*const Type {
+    const bytes = if (std.math.isPowerOfTwo(part.bytes)) part.bytes else 8;
+    const bits: u16 = @intCast(bytes * 8);
+    const made = if (part.float_pair)
+        ctx.typeVector(2, ctx.typeFloat(32) catch return error.OutOfMemory, false)
+    else if (part.is_float)
+        ctx.typeFloat(bits)
+    else
+        ctx.typeInt(bits);
+    return made catch return error.OutOfMemory;
+}
+
+fn holdsOnlyFloats32(layout: *const Layout, word: usize) bool {
+    for (layout.fields) |field| {
+        if (field.offset / 8 == word and field.ty.bits != 32) return false;
+    }
+    return true;
 }
 
 pub fn wordPart(layout: *const Layout, word: u32) Part {
@@ -107,6 +127,7 @@ pub fn systemVParts(layout: *const Layout) ?Parts {
         var part = wordPart(layout, @intCast(word));
         part.is_float = class == .sse;
         if (part.is_float and part.bytes != 4 and part.bytes != 8) return null;
+        part.float_pair = part.is_float and part.bytes == 8 and holdsOnlyFloats32(layout, word);
         parts.append(part);
     }
     return parts;

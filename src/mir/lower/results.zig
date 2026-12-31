@@ -25,10 +25,11 @@ pub fn appendCallResults(
     var earlier: std.ArrayList(mir.VReg) = .empty;
     try earlier.append(arena, call.dst.?);
 
-    var int_used: u8 = @intFromBool(!v.ty.elems[0].isFloat());
-    var float_used: u8 = @intFromBool(v.ty.elems[0].isFloat());
+    const first_floating = v.ty.elems[0].isFloat() or v.ty.elems[0].isVector();
+    var int_used: u8 = @intFromBool(!first_floating);
+    var float_used: u8 = @intFromBool(first_floating);
     for (v.ty.elems[1..], 0..) |elem, i| {
-        const used = if (elem.isFloat()) &float_used else &int_used;
+        const used = if (elem.isFloat() or elem.isVector()) &float_used else &int_used;
         const dst: mir.VReg = @intCast(extra_vregs[v.id] + i);
         try insts.append(arena, .{
             .op = .call_result,

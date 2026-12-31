@@ -10,6 +10,7 @@ const loops_mod = @import("../analysis/loops.zig");
 const remarks = @import("../diagnostics/mod.zig");
 const idiom = @import("idiom/mod.zig");
 const redundant_masks = @import("passes/redundant_masks.zig");
+const bit_slices = @import("passes/bit_slices.zig");
 const conditions = @import("passes/conditions.zig");
 const switch_lowering = @import("legalize/switch.zig");
 const switch_table = @import("legalize/switch_table.zig");
@@ -397,6 +398,8 @@ fn optimizeFunctionWithPlan(
         changed = changed or tested;
 
         if (!chargeStage(active_budget, features, .redundant_masks, &skipped)) break;
+        const forwarded = try bit_slices.forwardBitSlices(scratch(&arena_state), func);
+        changed = changed or forwarded;
         const unmasked = try redundant_masks.removeRedundantMasks(scratch(&arena_state), func);
         changed = changed or unmasked;
 

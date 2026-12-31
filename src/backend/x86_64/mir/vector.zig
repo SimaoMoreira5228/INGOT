@@ -2,6 +2,7 @@ const std = @import("std");
 const mir = @import("../../../mir/mod.zig");
 const encode = @import("x86_64_gen");
 const mir_isel = @import("isel.zig");
+const vector_lane = @import("vector_lane.zig");
 const vector_move = @import("vector_move.zig");
 
 fn sized(comptime name: []const u8, ymm: bool, args: anytype) !void {
@@ -17,7 +18,7 @@ fn vectorBytes(ctx: anytype, vreg: mir.VReg) i32 {
     return if (isYmm(ctx, vreg)) 32 else 16;
 }
 
-fn scratchAddr(ctx: anytype, offset: i32) !encode.AddrMode {
+pub fn scratchAddr(ctx: anytype, offset: i32) !encode.AddrMode {
     const disp = try ctx.scratchDisp(offset);
     return .{ .base = ctx.base, .disp = disp };
 }
@@ -39,17 +40,17 @@ pub fn memoryOperand(ctx: anytype, vreg: mir.VReg) !?encode.AddrMode {
     return .{ .base = ctx.base, .disp = try ctx.valueDisp(vreg) };
 }
 
-fn storeVectorToScratch(ctx: anytype, vreg: mir.VReg, offset: i32) !void {
+pub fn storeVectorToScratch(ctx: anytype, vreg: mir.VReg, offset: i32) !void {
     try ctx.loadVector(vreg, 0);
     try vector_move.store(ctx, isYmm(ctx, vreg), try scratchAddr(ctx, offset), 0);
 }
 
-fn loadVectorFromScratch(ctx: anytype, dst: mir.VReg, offset: i32) !void {
+pub fn loadVectorFromScratch(ctx: anytype, dst: mir.VReg, offset: i32) !void {
     try vector_move.load(ctx, isYmm(ctx, dst), 0, try scratchAddr(ctx, offset));
     try ctx.storeVector(dst, 0);
 }
 
-fn memLoadScalar(ctx: anytype, bits: u16, addr: encode.AddrMode) !void {
+pub fn memLoadScalar(ctx: anytype, bits: u16, addr: encode.AddrMode) !void {
     switch (bits) {
         8 => {
             _ = try mir_isel.requireInst(.MOVZX32m8);
@@ -71,7 +72,7 @@ fn memLoadScalar(ctx: anytype, bits: u16, addr: encode.AddrMode) !void {
     }
 }
 
-fn memStoreScalar(ctx: anytype, bits: u16, addr: encode.AddrMode) !void {
+pub fn memStoreScalar(ctx: anytype, bits: u16, addr: encode.AddrMode) !void {
     switch (bits) {
         8 => {
             _ = try mir_isel.requireInst(.MOV8mr);
@@ -105,6 +106,14 @@ pub fn emitSplat(ctx: anytype, inst: mir.Inst) !void {
     const dst = inst.dst orelse return error.MissingSlot;
     const src = inst.operands[0];
     const out_xmm = try ctx.xmmLocation(dst) orelse 0;
+
+    const zero = if (ctx.constants[src]) |bits| bits == 0 else false;
+    if (zero and !isYmm(ctx, dst)) {
+        _ = try mir_isel.requireInst(.XORPSrr);
+        try encode.encode_XORPSrr(ctx.enc, out_xmm, out_xmm);
+        try ctx.storeVector(dst, out_xmm);
+        return;
+    }
 
     try ctx.loadRaw(src, .rax);
     if (ctx.enc.vex) {
@@ -151,76 +160,6 @@ fn emitBroadcast(ctx: anytype, bits: u16, ymm: bool, out_xmm: u8) !void {
         64 => try sized("VPBROADCASTQ", ymm, .{ ctx.enc, out_xmm, out_xmm }),
         else => return error.Unsupported,
     }
-}
-
-pub fn emitExtract(ctx: anytype, inst: mir.Inst) !void {
-    const dst = inst.dst orelse return error.MissingSlot;
-    const src = inst.operands[0];
-    const elem_bytes: i32 = inst.ty.bits / 8;
-    const lane_offset = std.math.mul(i32, @intCast(inst.imm), elem_bytes) catch return error.OutputTooLarge;
-
-    try storeVectorToScratch(ctx, src, 0);
-    const addr = try scratchAddr(ctx, lane_offset);
-
-    if (inst.ty.isFloat()) {
-        const out_xmm = try ctx.xmmLocation(dst) orelse 0;
-        switch (inst.ty.bits) {
-            32 => {
-                _ = try mir_isel.requireInst(.MOVSSrm);
-                try encode.encode_MOVSSrm(ctx.enc, out_xmm, addr);
-            },
-            64 => {
-                _ = try mir_isel.requireInst(.MOVSDrm);
-                try encode.encode_MOVSDrm(ctx.enc, out_xmm, addr);
-            },
-            else => return error.Unsupported,
-        }
-        if (try ctx.xmmLocation(dst) == null) {
-            try ctx.storeXmm(dst, out_xmm);
-        }
-        return;
-    }
-
-    try memLoadScalar(ctx, inst.ty.bits, addr);
-    try ctx.storeRaw(dst, .rax);
-}
-
-pub fn emitInsert(ctx: anytype, inst: mir.Inst) !void {
-    const dst = inst.dst orelse return error.MissingSlot;
-    const vec = inst.operands[0];
-    const scalar = inst.operands[1];
-    const elem_bytes: i32 = inst.ty.bits / 8;
-    const lane_offset = std.math.mul(i32, @intCast(inst.imm), elem_bytes) catch return error.OutputTooLarge;
-
-    if (ctx.enc.vex) return insertInRegister(ctx, inst);
-
-    try storeVectorToScratch(ctx, vec, 0);
-    try ctx.loadRaw(scalar, .rax);
-    try memStoreScalar(ctx, inst.ty.bits, try scratchAddr(ctx, lane_offset));
-    try loadVectorFromScratch(ctx, dst, 0);
-}
-
-// NOTE: a 128-bit VEX insert clears the upper half, so a 256-bit vector takes the lane through `xmm1`.
-fn insertInRegister(ctx: anytype, inst: mir.Inst) !void {
-    const dst = inst.dst orelse return error.MissingSlot;
-    const ymm = isYmm(ctx, dst);
-    const per: u32 = 128 / inst.ty.bits;
-    const half: u8 = @intCast(inst.imm / per);
-    const lane: u8 = @intCast(inst.imm % per);
-    const target: u4 = if (ymm) 1 else 0;
-
-    try ctx.loadRaw(inst.operands[1], .rax);
-    try ctx.loadVector(inst.operands[0], 0);
-    if (ymm) try encode.encode_VEXTRACTI128_256(ctx.enc, 0, 1, half);
-    switch (inst.ty.bits) {
-        8 => try encode.encode_VPINSRB(ctx.enc, target, target, .rax, lane),
-        16 => try encode.encode_VPINSRW(ctx.enc, target, target, .rax, lane),
-        32 => try encode.encode_VPINSRD(ctx.enc, target, target, .rax, lane),
-        64 => try encode.encode_VPINSRQ(ctx.enc, target, target, .rax, lane),
-        else => return error.Unsupported,
-    }
-    if (ymm) try encode.encode_VINSERTI128_256(ctx.enc, 0, 0, 1, half);
-    try ctx.storeVector(dst, 0);
 }
 
 pub fn emitShuffle(ctx: anytype, inst: mir.Inst) !void {
@@ -831,8 +770,8 @@ pub fn emitFloatUnary(ctx: anytype, inst: mir.Inst) !void {
 pub fn emitInst(ctx: anytype, inst: mir.Inst) !void {
     switch (inst.op) {
         .splat => try emitSplat(ctx, inst),
-        .extract => try emitExtract(ctx, inst),
-        .insert => try emitInsert(ctx, inst),
+        .extract => try vector_lane.emitExtract(ctx, inst),
+        .insert => try vector_lane.emitInsert(ctx, inst),
         .shuffle => try emitShuffle(ctx, inst),
         else => return error.Unsupported,
     }

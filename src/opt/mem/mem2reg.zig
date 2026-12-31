@@ -417,11 +417,11 @@ fn constantCount(v: *const Value) ?u64 {
 }
 
 pub fn isRegisterType(ty: *const Type) bool {
-    if (ty.isVector()) return !ty.scalable and ty.elem.?.sizeBytes() > 0 and (ty.sizeBytes() == 16 or ty.sizeBytes() == 32) and !(ty.elem.?.isInt() and ty.elem.?.bits == 1);
+    if (ty.isVector()) return !ty.scalable and ty.elem.?.sizeBytes() > 0 and (ty.sizeBytes() == 8 or ty.sizeBytes() == 16 or ty.sizeBytes() == 32) and !(ty.elem.?.isInt() and ty.elem.?.bits == 1);
     return ty.isInt() or ty.isFloat() or ty.isPointer();
 }
 
-fn typeFitsAlloca(elem_ty: *const Type, total_bytes: u64, access_ty: *const Type) bool {
+pub fn typeFitsAlloca(elem_ty: *const Type, total_bytes: u64, access_ty: *const Type) bool {
     if (!isRegisterType(access_ty)) return false;
     const access_size: u64 = access_ty.sizeBytes();
     if (access_size == 0 or access_size > total_bytes) return false;

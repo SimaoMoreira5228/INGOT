@@ -383,6 +383,7 @@ pub fn emitCallResult(ctx: anytype, inst: mir.Inst) !void {
         else => return error.Unsupported,
     };
     if (inst.ty.kind == .float) return ctx.storeXmm(dst, index);
+    if (inst.ty.kind == .vector) return ctx.storeVector(dst, index);
     if (inst.ty.kind != .int and !inst.ty.isPointer()) return error.Unsupported;
 
     const reg: encode.Reg = if (index == 0) .rax else .rdx;

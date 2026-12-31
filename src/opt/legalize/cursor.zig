@@ -35,13 +35,6 @@ pub const Cursor = struct {
         return self.ctx().typeInt(@intCast(bytes * 8)) catch return error.OutOfMemory;
     }
 
-    pub fn partType(self: *Cursor, part: Part) Error!*const Type {
-        if (part.is_float) {
-            return self.ctx().typeFloat(@intCast(part.bytes * 8)) catch return error.OutOfMemory;
-        }
-        return self.intType(if (std.math.isPowerOfTwo(part.bytes)) part.bytes else 8);
-    }
-
     pub fn constant(self: *Cursor, ty: *const Type, number: u64) Error!*Value {
         const bytes = try self.ctx().alloc.alloc(u8, std.math.divCeil(u16, ty.bits, 8) catch unreachable);
         for (bytes, 0..) |*byte, i| {
@@ -58,7 +51,7 @@ pub const Cursor = struct {
 
     // SECURITY: 3, 5, 6 and 7 byte parts use smaller accesses, so nothing past the struct is touched.
     pub fn load(self: *Cursor, base: *Value, part: Part) Error!*Value {
-        const ty = try self.partType(part);
+        const ty = try classify.partType(self.ctx(), part);
         const memory: ir.Extra = .{ .memory = .{} };
         if (part.is_float or std.math.isPowerOfTwo(part.bytes)) {
             return self.emit(.load, ty, &.{try self.address(base, part.offset)}, memory);

@@ -206,7 +206,7 @@ pub fn emitRet(ctx: anytype, inst: mir.Inst) !void {
                 float_count += 1;
             },
             .vector => {
-                if (float_count >= 1) return error.Unsupported;
+                if (float_count >= 2) return error.Unsupported;
                 try ctx.loadVector(value, float_count);
                 keep_fprs |= hardening.registerBit(float_count);
                 float_count += 1;

@@ -494,13 +494,13 @@ test "mem2reg leaves escaping volatile and incompatible allocas untouched" {
         "wrong_type",
         "dynamic_count",
         "too_small",
-        "mixed_access",
     };
     for (untouched) |name| {
         const func = opt.findFunction(name).?;
         try std.testing.expectEqual(@as(usize, 1), countOp(func, .alloca));
     }
     try std.testing.expectEqual(@as(usize, 0), countOp(opt.findFunction("misaligned").?, .alloca));
+    try std.testing.expectEqual(@as(usize, 0), countOp(opt.findFunction("mixed_access").?, .alloca));
     try std.testing.expectEqual(@as(usize, 0), countOp(opt.findFunction("escape_ptradd").?, .alloca));
 
     try std.testing.expectEqual(@as(usize, 1), countOp(opt.findFunction("escape_call").?, .load));
@@ -518,6 +518,7 @@ test "mem2reg leaves escaping volatile and incompatible allocas untouched" {
     try expectSameIntCalls(&orig_ctx, orig, &opt_ctx, opt, "escape_call", &call_args);
     try expectSameIntCalls(&orig_ctx, orig, &opt_ctx, opt, "escape_ptradd", &call_args);
     try expectSameIntCalls(&orig_ctx, orig, &opt_ctx, opt, "volatile_local", &call_args);
+    try expectSameIntCalls(&orig_ctx, orig, &opt_ctx, opt, "mixed_access", &call_args);
 }
 
 const scalar_source =

@@ -49,6 +49,48 @@ const source =
     \\  %x = load.i64 %s, align 8
     \\  ret %x
     \\}
+    \\func @packed_fields(%a: i64, %b: i32) -> i64 {
+    \\entry:
+    \\  %s = alloca.i64 2, align 8
+    \\  %out = alloca.i64, align 8
+    \\  %one = const.i64 1
+    \\  %two = const.i64 2
+    \\  %four = const.i64 4
+    \\  %eight = const.i64 8
+    \\  store.i64 %s, %a, align 8
+    \\  %p1 = ptradd %s, %one
+    \\  %p2 = ptradd %s, %two
+    \\  %p4 = ptradd %s, %four
+    \\  %low = load.i8 %s, align 1
+    \\  %half = load.i16 %p2, align 2
+    \\  %float = load.f32 %p4, align 4
+    \\  %byte = load.i8 %p1, align 1
+    \\  %doubled = fadd.f32 %float, %float
+    \\  %o4 = ptradd %out, %four
+    \\  %o2 = ptradd %out, %two
+    \\  store.f32 %o4, %doubled, align 4
+    \\  store.i8 %out, %byte, align 1
+    \\  store.i16 %o2, %half, align 2
+    \\  %o1 = ptradd %out, %one
+    \\  store.i8 %o1, %low, align 1
+    \\  %x = load.i64 %out, align 8
+    \\  ret %x
+    \\}
+    \\func @lanes(%a: i64, %b: i32) -> i64 {
+    \\entry:
+    \\  %s = alloca.i64, align 8
+    \\  %t = alloca.i64, align 8
+    \\  %four = const.i64 4
+    \\  %p = ptradd %s, %four
+    \\  %f = bitcast.f32 %b
+    \\  store.f32 %s, %f, align 4
+    \\  store.f32 %p, %f, align 4
+    \\  %v = load.v2xf32 %s, align 8
+    \\  store.v2xf32 %t, %v, align 8
+    \\  %x = load.i64 %t, align 8
+    \\  %r = xor.i64 %x, %a
+    \\  ret %r
+    \\}
     \\func @moves(%a: i64, %b: i32) -> i64 {
     \\entry:
     \\  %s = alloca.i64 4, align 8
@@ -73,7 +115,7 @@ const source =
 
 test "aggregates are split and small memory calls expanded without changing results" {
     const Fn = *const fn (u64, u32) callconv(.c) u64;
-    const names = [_][:0]const u8{ "fields", "overlapping", "moves" };
+    const names = [_][:0]const u8{ "fields", "overlapping", "moves", "packed_fields", "lanes" };
     const inputs = [_]struct { u64, u32 }{ .{ 1, 2 }, .{ 0x1122334455667788, 0xffffffff }, .{ std.math.maxInt(u64), 0x1a5 } };
     var expected: [names.len][inputs.len]u64 = undefined;
     for ([_]u8{ 0, 2 }) |level| {
@@ -102,7 +144,9 @@ test "aggregates are split and small memory calls expanded without changing resu
     try optimize.optimizeModuleWithOptions(alloc, module, 2, .{ .unaligned_memory = true });
     try verifier.verifyModule(alloc, module);
     try std.testing.expectEqual(@as(usize, 0), countOp(module.findFunction("fields").?, .alloca));
-    try std.testing.expectEqual(@as(usize, 1), countOp(module.findFunction("overlapping").?, .alloca));
+    for ([_][]const u8{ "overlapping", "packed_fields", "lanes" }) |name| {
+        try std.testing.expectEqual(@as(usize, 0), countOp(module.findFunction(name).?, .alloca));
+    }
     try std.testing.expectEqual(@as(usize, 0), countOp(module.findFunction("moves").?, .call));
 }
 

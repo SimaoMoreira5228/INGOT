@@ -107,9 +107,13 @@ pub fn resultsFit(elems: []const *const Type, config: *const LowerConfig) bool {
     var ints: usize = 0;
     var floats: usize = 0;
     for (elems) |elem| {
-        if (elem.isFloat()) floats += 1 else ints += 1;
+        if (elem.isFloat() or elem.isVector()) floats += 1 else ints += 1;
     }
     return elems.len > 0 and ints <= config.max_int_results and floats <= config.max_float_results;
+}
+
+fn tupleElemSupported(ty: *const Type, cc: ir.CallingConvention, config: *const LowerConfig) bool {
+    return cVector(ty, cc, config) or scalarTypeSupported(ty, config);
 }
 
 pub fn callArgsSupported(args: []const *Value, config: *const LowerConfig) bool {
@@ -457,7 +461,7 @@ pub fn valueSupported(v: *const Value, config: *const LowerConfig) bool {
             if (v.ty.isTuple()) {
                 if (!resultsFit(v.ty.elems, config)) return false;
                 for (v.ty.elems) |elem| {
-                    if (!scalarTypeSupported(elem, config)) return false;
+                    if (!tupleElemSupported(elem, info.cc, config)) return false;
                 }
             } else {
                 if (mirTypeOf(v.ty, config) == null) return false;
@@ -612,7 +616,7 @@ pub fn supports(func: *const Function, config: *const LowerConfig) bool {
     if (func.ret_type.isTuple()) {
         if (!resultsFit(func.ret_type.elems, config)) return false;
         for (func.ret_type.elems) |elem| {
-            if (!scalarTypeSupported(elem, config)) return false;
+            if (!tupleElemSupported(elem, func.cc, config)) return false;
         }
     } else {
         if (mirTypeOf(func.ret_type, config) == null) return false;

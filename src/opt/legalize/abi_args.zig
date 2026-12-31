@@ -148,7 +148,7 @@ fn lowerParams(func: *ir.Function, arch: ir.TargetArch, hidden: *?*Value) Error!
             .parts => |parts| {
                 if (parts.skips_register) _ = try params.add(func, try cursor.intType(8), .assigned);
                 for (parts.slice()) |part| {
-                    const scalar = try params.add(func, try cursor.partType(part), part.place);
+                    const scalar = try params.add(func, try classify.partType(cursor.ctx(), part), part.place);
                     try cursor.store(temporary, part, scalar);
                 }
             },
@@ -160,7 +160,7 @@ fn lowerParams(func: *ir.Function, arch: ir.TargetArch, hidden: *?*Value) Error!
                 var offset: u32 = 0;
                 while (offset < struct_layout.size) : (offset += 8) {
                     const part = classify.wordPart(struct_layout, offset / 8);
-                    const scalar = try params.add(func, try cursor.partType(part), .stack);
+                    const scalar = try params.add(func, try classify.partType(cursor.ctx(), part), .stack);
                     try cursor.store(temporary, part, scalar);
                     registers.stack += 1;
                 }
@@ -222,8 +222,7 @@ fn returnType(ctx: *ir.Context, parts: Parts) Error!*const Type {
     if (parts.len == 0) return ctx.typeVoid() catch return error.OutOfMemory;
     var elems: [classify.max_parts]*const Type = undefined;
     for (parts.slice(), 0..) |part, i| {
-        const bits: u16 = @intCast(if (std.math.isPowerOfTwo(part.bytes)) part.bytes * 8 else 64);
-        elems[i] = (if (part.is_float) ctx.typeFloat(bits) else ctx.typeInt(bits)) catch return error.OutOfMemory;
+        elems[i] = try classify.partType(ctx, part);
     }
     if (parts.len == 1) return elems[0];
     return ctx.typeTuple(elems[0..parts.len]) catch return error.OutOfMemory;
