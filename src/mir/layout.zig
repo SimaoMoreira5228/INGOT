@@ -79,22 +79,89 @@ const LoopBody = struct {
     }
 };
 
+const Visit = struct {
+    block: u32,
+    next: usize,
+};
+
+fn reversePostorderNumbers(arena: std.mem.Allocator, func: *const mir.Function) ![]u32 {
+    const unvisited = std.math.maxInt(u32);
+    const numbers = try arena.alloc(u32, func.blocks.len);
+    @memset(numbers, unvisited);
+    const seen = try arena.alloc(bool, func.blocks.len);
+    @memset(seen, false);
+
+    var stack: std.ArrayList(Visit) = .empty;
+    try stack.append(arena, .{ .block = func.entry, .next = 0 });
+    seen[func.entry] = true;
+    var number: u32 = @intCast(func.blocks.len);
+    while (stack.items.len > 0) {
+        const top = &stack.items[stack.items.len - 1];
+        const succs = successorsOf(&func.blocks[top.block]);
+        if (top.next == succs.len) {
+            number -= 1;
+            numbers[top.block] = number;
+            _ = stack.pop();
+            continue;
+        }
+        const target = succs.targets[top.next];
+        top.next += 1;
+        if (target >= func.blocks.len or seen[target]) continue;
+        seen[target] = true;
+        try stack.append(arena, .{ .block = target, .next = 0 });
+    }
+    return numbers;
+}
+
+// NOTE: a block follows its predecessor when nothing else that jumps forward to it is still unplaced, so
+// merges stay below every arm; otherwise the lowest numbered ready block comes next.
+fn successorChains(arena: std.mem.Allocator, func: *const mir.Function) ![]u32 {
+    const count = func.blocks.len;
+    const numbers = try reversePostorderNumbers(arena, func);
+    const waiting = try arena.alloc(u32, count);
+    @memset(waiting, 0);
+    for (func.blocks, numbers) |block, number| {
+        const succs = successorsOf(&block);
+        for (succs.targets[0..succs.len]) |target| {
+            if (target < count and number < numbers[target]) waiting[target] += 1;
+        }
+    }
+
+    const placed = try arena.alloc(bool, count);
+    @memset(placed, false);
+    const order = try arena.alloc(u32, count);
+    var current = func.entry;
+    var lowest: u32 = 0;
+    for (order, 0..) |*slot, length| {
+        slot.* = current;
+        placed[current] = true;
+        if (length + 1 == count) break;
+
+        var follower: ?u32 = null;
+        const succs = successorsOf(&func.blocks[current]);
+        for (succs.targets[0..succs.len]) |target| {
+            if (target >= count or numbers[current] >= numbers[target]) continue;
+            waiting[target] -= 1;
+            if (waiting[target] == 0 and !placed[target] and follower == null) follower = target;
+        }
+        current = follower orelse ready: {
+            while (placed[lowest]) lowest += 1;
+            var candidate = lowest;
+            while (placed[candidate] or waiting[candidate] != 0) candidate += 1;
+            break :ready candidate;
+        };
+    }
+    return order;
+}
+
 pub fn blockOrder(arena: std.mem.Allocator, func: *const mir.Function) ![]u32 {
     const entry = func.entry;
     if (entry >= func.blocks.len) return error.InvalidBlock;
 
     const count = func.blocks.len;
-    const order = try arena.alloc(u32, count);
+    const order = try successorChains(arena, func);
     const positions = try arena.alloc(usize, count);
-    order[0] = entry;
-    positions[entry] = 0;
-    var order_len: usize = 1;
-    for (func.blocks, 0..) |_, block_index| {
-        if (block_index == entry) continue;
-        order[order_len] = @intCast(block_index);
-        positions[block_index] = order_len;
-        order_len += 1;
-    }
+    for (order, 0..) |block_index, position| positions[block_index] = position;
 
     const BackEdge = struct {
         source: u32,

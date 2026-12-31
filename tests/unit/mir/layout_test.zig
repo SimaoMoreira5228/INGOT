@@ -40,3 +40,24 @@ test "a loop is laid out before the exit block that is listed inside it" {
 
     try std.testing.expectEqualSlices(u32, &.{ 0, 3, 1, 2 }, order);
 }
+
+test "a join is laid out after both of its arms, whatever its number" {
+    var arena_state = std.heap.ArenaAllocator.init(alloc);
+    defer arena_state.deinit();
+
+    const order = try orderOf(arena_state.allocator(),
+        \\func @f(%c: i1, %a: i64, %b: i64) -> i64 {
+        \\entry:
+        \\  brif %c, yes, no
+        \\join(%value: i64):
+        \\  ret %value
+        \\yes:
+        \\  br join(%a)
+        \\no:
+        \\  br join(%b)
+        \\}
+        \\
+    );
+
+    try std.testing.expectEqualSlices(u32, &.{ 0, 2, 3, 1 }, order);
+}
