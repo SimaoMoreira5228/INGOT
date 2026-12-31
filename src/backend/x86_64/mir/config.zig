@@ -388,4 +388,5 @@ pub fn lowerConfig(avx2: bool) mir_lower.LowerConfig {
 
 pub const opt_config = mir_opt.Config{
     .immediate_bits = 32,
+    .compares_words = true,
 };

@@ -36,12 +36,13 @@ pub fn emitIcmpFlags(ctx: anytype, inst: mir.Inst) !encode.Condition {
     const signed = pred == .slt or pred == .sle or pred == .sgt or pred == .sge;
     const lhs_ty = ctx.func.vregs[lhs].ty;
     const narrow_signed = signed and lhs_ty.kind == .int and lhs_ty.bits < 64;
+    const word = lhs_ty.kind == .int and lhs_ty.bits == 32;
 
     if (inst.imm_operand == .rhs) {
         _ = try mir_isel.requirePattern(.icmp, 64, pred, &.{.CMP64ri32});
         // NOTE: a 32-bit compare reads the sign itself; narrower values have to be extended first.
-        const bits: u16 = if (narrow_signed and lhs_ty.bits == 32) 32 else 64;
-        const extends = narrow_signed and lhs_ty.bits != 32;
+        const bits: u16 = if (word) 32 else 64;
+        const extends = narrow_signed and !word;
         const held = if (extends) null else try ctx.gprLocation(lhs);
         const reg = held orelse encode.Reg.rax;
         if (extends) {
@@ -63,14 +64,14 @@ pub fn emitIcmpFlags(ctx: anytype, inst: mir.Inst) !encode.Condition {
                 break :blk .rax;
             };
             if (try ctx.gprLocation(rhs)) |rreg| {
-                if (narrow_signed) {
+                if (narrow_signed or word) {
                     try encode.encode_CMP32rr(ctx.enc, lreg, rreg);
                 } else {
                     try encode.encode_CMP64rr(ctx.enc, lreg, rreg);
                 }
             } else {
                 const slot = try ops.slotAddr(ctx, rhs);
-                if (narrow_signed) {
+                if (narrow_signed or word) {
                     try encode.encode_CMP32rm(ctx.enc, lreg, slot);
                 } else {
                     try encode.encode_CMP64rm(ctx.enc, lreg, slot);

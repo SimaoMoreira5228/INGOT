@@ -7,6 +7,8 @@ const opt_rematerialize = @import("rematerialize.zig");
 
 pub const Config = struct {
     immediate_bits: u16,
+    // NOTE: a 32-bit compare encodes any 32-bit pattern, so its constant need not fit sign extended.
+    compares_words: bool = false,
 };
 
 const DefRef = struct {
@@ -413,7 +415,8 @@ fn foldIcmp(
     } else if (lhs_ty.bits < 64) {
         effective = maskToBits(raw, lhs_ty.bits);
     }
-    if (!fitsImmediate(effective, 64, config)) return;
+    const word = config.compares_words and lhs_ty.kind == .int and lhs_ty.bits == 32;
+    if (!word and !fitsImmediate(effective, 64, config)) return;
 
     inst.operands = try singleOperand(arena, lhs);
     inst.imm = effective;

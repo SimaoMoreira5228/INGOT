@@ -242,14 +242,14 @@ test "mir folds integer immediates and shifts when operands are constant" {
 
     const lowered_cmp_u32 = try lowerOptimized(cmp_u32);
     defer lowered_cmp_u32.arena.deinit();
-    var u32_unfolded = false;
+    var u32_folded = false;
     for (lowered_cmp_u32.mir_func.blocks) |block| {
         for (block.insts) |inst| {
             if (inst.op != .icmp) continue;
-            u32_unfolded = inst.imm_operand == .none;
+            u32_folded = inst.imm_operand == .rhs and inst.imm == 0xFFFF_FFFF;
         }
     }
-    try std.testing.expect(u32_unfolded);
+    try std.testing.expect(u32_folded);
 
     var jit = Jit.init(std.testing.allocator);
     defer jit.deinit();
