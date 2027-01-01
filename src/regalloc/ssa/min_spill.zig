@@ -235,7 +235,10 @@ const Spiller = struct {
             for (list.items[0..@min(free, list.items.len)]) |candidate| {
                 var name = candidate.held.name;
                 if (name == none and is_join) name = try self.merge(predecessors, candidate.held.value);
-                if (name == none) name = try self.reloadAtEndOf(preheader.?, candidate.held.value);
+                if (name == none) {
+                    const entry = try self.edges.own(preheader.?, self.block);
+                    name = try self.reloadAtEndOf(entry, candidate.held.value);
+                }
                 try self.hold(candidate.held.value, name);
             }
         }
@@ -350,7 +353,7 @@ const Spiller = struct {
         return merged;
     }
 
-    // NOTE: the one block that enters a loop from outside and goes nowhere else.
+    // NOTE: the one block that enters a loop from outside, whose edge into it can take reloads.
     fn soleEntry(self: *const Spiller, predecessors: []const u32) ?u32 {
         var entry: ?u32 = null;
         for (predecessors) |predecessor| {
@@ -360,7 +363,11 @@ const Spiller = struct {
         }
         const from = entry orelse return null;
         const insts = self.func.blocks[from].insts;
-        return if (insts[insts.len - 1].op == .br) from else null;
+        return switch (insts[insts.len - 1].extra) {
+            .edge => from,
+            .brif => |info| if (info.then_edge.target != info.else_edge.target) from else null,
+            else => null,
+        };
     }
 
     // NOTE: values the loop uses that are on the stack on the way in, marked by having no name yet.

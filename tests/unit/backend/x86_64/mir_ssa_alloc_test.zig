@@ -9,6 +9,7 @@ const mir_lower = @import("../../../../src/mir/lower/mod.zig");
 const mir_opt = @import("../../../../src/mir/opt/mod.zig");
 const mir_regalloc = @import("../../../../src/regalloc/mod.zig");
 const mir_config = @import("../../../../src/backend/x86_64/mir/config.zig");
+const text = @import("../../../../src/ir/text/mod.zig");
 
 const Jit = jit_mod.Jit;
 const FunctionBuilder = builder_mod.FunctionBuilder;
@@ -419,4 +420,141 @@ test "x86 ssa allocator splits spilled loop values and rematerializes float cons
             try std.testing.expect(float_o2_alloc.locations[dst] != .slot);
         }
     }
+}
+
+const loop_after_pressure =
+    \\module @entry_pressure {
+    \\func @f(%p: ptr, %n: i64) -> i64 {
+    \\entry:
+    \\  %oa = const.i64 0
+    \\  %pa = ptradd %p, %oa
+    \\  %a = load.i64 %pa, align 8, volatile
+    \\  %ob = const.i64 8
+    \\  %pb = ptradd %p, %ob
+    \\  %b = load.i64 %pb, align 8, volatile
+    \\  %oc = const.i64 16
+    \\  %pc = ptradd %p, %oc
+    \\  %c = load.i64 %pc, align 8, volatile
+    \\  %o0 = const.i64 24
+    \\  %p0 = ptradd %p, %o0
+    \\  %x0 = load.i64 %p0, align 8, volatile
+    \\  %o1 = const.i64 32
+    \\  %p1 = ptradd %p, %o1
+    \\  %x1 = load.i64 %p1, align 8, volatile
+    \\  %o2 = const.i64 40
+    \\  %p2 = ptradd %p, %o2
+    \\  %x2 = load.i64 %p2, align 8, volatile
+    \\  %o3 = const.i64 48
+    \\  %p3 = ptradd %p, %o3
+    \\  %x3 = load.i64 %p3, align 8, volatile
+    \\  %o4 = const.i64 56
+    \\  %p4 = ptradd %p, %o4
+    \\  %x4 = load.i64 %p4, align 8, volatile
+    \\  %o5 = const.i64 64
+    \\  %p5 = ptradd %p, %o5
+    \\  %x5 = load.i64 %p5, align 8, volatile
+    \\  %o6 = const.i64 72
+    \\  %p6 = ptradd %p, %o6
+    \\  %x6 = load.i64 %p6, align 8, volatile
+    \\  %o7 = const.i64 80
+    \\  %p7 = ptradd %p, %o7
+    \\  %x7 = load.i64 %p7, align 8, volatile
+    \\  %o8 = const.i64 88
+    \\  %p8 = ptradd %p, %o8
+    \\  %x8 = load.i64 %p8, align 8, volatile
+    \\  %o9 = const.i64 96
+    \\  %p9 = ptradd %p, %o9
+    \\  %x9 = load.i64 %p9, align 8, volatile
+    \\  %o10 = const.i64 104
+    \\  %p10 = ptradd %p, %o10
+    \\  %x10 = load.i64 %p10, align 8, volatile
+    \\  %o11 = const.i64 112
+    \\  %p11 = ptradd %p, %o11
+    \\  %x11 = load.i64 %p11, align 8, volatile
+    \\  %o12 = const.i64 120
+    \\  %p12 = ptradd %p, %o12
+    \\  %x12 = load.i64 %p12, align 8, volatile
+    \\  %o13 = const.i64 128
+    \\  %p13 = ptradd %p, %o13
+    \\  %x13 = load.i64 %p13, align 8, volatile
+    \\  %o14 = const.i64 136
+    \\  %p14 = ptradd %p, %o14
+    \\  %x14 = load.i64 %p14, align 8, volatile
+    \\  %o15 = const.i64 144
+    \\  %p15 = ptradd %p, %o15
+    \\  %x15 = load.i64 %p15, align 8, volatile
+    \\  %o16 = const.i64 152
+    \\  %p16 = ptradd %p, %o16
+    \\  %x16 = load.i64 %p16, align 8, volatile
+    \\  %o17 = const.i64 160
+    \\  %p17 = ptradd %p, %o17
+    \\  %x17 = load.i64 %p17, align 8, volatile
+    \\  %s1 = xor.i64 %x0, %x17
+    \\  %s2 = xor.i64 %s1, %x16
+    \\  %s3 = xor.i64 %s2, %x15
+    \\  %s4 = xor.i64 %s3, %x14
+    \\  %s5 = xor.i64 %s4, %x13
+    \\  %s6 = xor.i64 %s5, %x12
+    \\  %s7 = xor.i64 %s6, %x11
+    \\  %s8 = xor.i64 %s7, %x10
+    \\  %s9 = xor.i64 %s8, %x9
+    \\  %s10 = xor.i64 %s9, %x8
+    \\  %s11 = xor.i64 %s10, %x7
+    \\  %s12 = xor.i64 %s11, %x6
+    \\  %s13 = xor.i64 %s12, %x5
+    \\  %s14 = xor.i64 %s13, %x4
+    \\  %s15 = xor.i64 %s14, %x3
+    \\  %s16 = xor.i64 %s15, %x2
+    \\  %s17 = xor.i64 %s16, %x1
+    \\  %zero = const.i64 0
+    \\  %runs = icmp.sgt.i64 %n, %zero
+    \\  brif %runs, loop(%zero, %s17), done(%s17)
+    \\loop(%i: i64, %acc: i64):
+    \\  %one = const.i64 1
+    \\  %t0 = add.i64 %acc, %a
+    \\  %t1 = mul.i64 %t0, %b
+    \\  %t2 = add.i64 %t1, %c
+    \\  %next = add.i64 %i, %one
+    \\  %more = icmp.slt.i64 %next, %n
+    \\  brif %more, loop(%next, %t2), done(%t2)
+    \\done(%r: i64):
+    \\  ret %r
+    \\}
+    \\}
+;
+
+fn branchesToItself(block: mir.Block, index: usize) bool {
+    return switch (block.insts[block.insts.len - 1].extra) {
+        .brif => |info| info.then_edge.target == index or info.else_edge.target == index,
+        else => false,
+    };
+}
+
+test "x86 ssa allocator reloads loop values on a conditional entry edge" {
+    var ctx = try ir.Context.init(Gpa);
+    defer ctx.deinit();
+    const module = try text.parseModule(Gpa, &ctx, loop_after_pressure);
+    var arena = std.heap.ArenaAllocator.init(Gpa);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+    const func = try mir_lower.lower(allocator, module.findFunction("f").?, &mir_config.lower_config);
+    try mir_opt.optimize(allocator, func, &mir_config.opt_config);
+    const allocation = try mir_regalloc.allocateWithOptions(
+        allocator,
+        func,
+        &mir_config.target_config,
+        .{ .opt_level = 2 },
+    );
+
+    var loops: usize = 0;
+    for (func.blocks, 0..) |block, index| {
+        if (!branchesToItself(block, index)) continue;
+        loops += 1;
+        for (block.insts) |inst| {
+            for (inst.operands) |operand| {
+                try std.testing.expect(allocation.locations[operand] != .slot);
+            }
+        }
+    }
+    try std.testing.expectEqual(@as(usize, 1), loops);
 }
